@@ -119,7 +119,10 @@ if (dialog) {
       }),
   );
   dialog.querySelector("button").onclick = () => dialog.close();
-  dialog.onclick = (event) => event.target === dialog && dialog.close();
+  // An onclick handler returning false cancels links inside the dialog.
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close();
+  });
 }
 
 // The hero moves only while the reader allows it. The stylesheet animates under .moving.

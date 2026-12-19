@@ -136,8 +136,9 @@ async function check(width, height, lang, light) {
   assert.ok(page.url().endsWith(lang === "zh" ? "/sources/" : "/zh/sources/"));
   await at(".language").click();
   if (width < 941) {
+    await page.waitForLoadState("domcontentloaded");
     await at(".menu").click();
-    assert.ok(await at("#nav").isVisible());
+    await at("#nav").waitFor({ state: "visible" });
     await snap("menu");
     await page.keyboard.press("Escape");
     assert.equal(await at(".menu").getAttribute("aria-expanded"), "false");
@@ -170,7 +171,8 @@ async function check(width, height, lang, light) {
       await at("#status[data-state]").waitFor();
       await snap("portfolio");
       const requests = [];
-      page.on("request", req => requests.push(req.method() + " " + new URL(req.url()).pathname));
+      const record = req => requests.push(req.method() + " " + new URL(req.url()).pathname);
+      page.on("request", record);
       assert.equal(await at("[data-try]").count(), 6);
       for (const button of await at("[data-try]").all()) {
         await button.click();
@@ -179,8 +181,21 @@ async function check(width, height, lang, light) {
         assert.equal(await at("dialog a").count(), 1);
         await page.keyboard.press("Escape");
       }
+      page.off("request", record);
       assert.deepEqual(requests.filter(r => r !== "GET /api/demo"), []);
       await fit();
+      // Check real navigation. A bubbling click can cancel even a correct href.
+      await at("[data-try]").nth(2).click();
+      const prompt = at("dialog[open]");
+      await prompt.waitFor();
+      assert.ok((await prompt.boundingBox()).height < height * 0.8);
+      await snap("download-prompt");
+      await prompt.locator("a").click();
+      await page.waitForURL(base + home + "open-source/");
+      await at('a[href$="/archive/refs/heads/main.zip"]').waitFor();
+      await fit();
+      await page.goto(base + home + path);
+      await at("#status[data-state]").waitFor();
     }
     if (width === 390 && lang === "en" && !light) await audit(page, path);
   }

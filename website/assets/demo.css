@@ -40,7 +40,7 @@
 .demo .empty { color: var(--quiet); text-align: center; font-size: var(--tiny); padding: 2rem 0; }
 .demo aside { margin: 2.5rem 0 1.5rem; max-width: 62rem; }
 .demo aside p { font-size: 0.9375rem; margin-top: 0.75rem; line-height: 1.7; }
-.demo dialog { width: min(26rem, 92vw); height: auto; padding: 2rem; border: 1px solid var(--line); background: var(--surface); }
+.demo dialog { width: min(26rem, 92vw); height: fit-content; max-height: calc(100dvh - 2rem); overflow: auto; padding: 2rem; border: 1px solid var(--line); background: var(--surface); }
 .demo dialog button { position: absolute; right: 0.5rem; top: 0.5rem; border: 0; color: var(--mid); background: transparent; }
 .demo dialog h2 { padding-right: 1.25rem; }
 .demo dialog p { margin: 1rem 0 1.5rem; }
