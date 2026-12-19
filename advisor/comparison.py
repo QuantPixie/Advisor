@@ -1,0 +1,163 @@
+"""Find comparison symbols from public sources; market data, not the model, validates their history.
+
+The peers are what the stock is read beside, to tell its own moves from its group's: direct
+competitors where there are listed ones, and companies of the same theme or chain of supply where
+there are too few - each marked with its kind and the business it shares. The sector ETF comes from
+the SIC table's funds, the theme ETF from ``THEMES``; the reader's own hint steers the search and
+changes none of the rules a choice must pass.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, Field
+
+from .analytics.peers import MARKET_ETFS, SECTORS, THEMES, TICKER, fresh
+from .research import BENCHMARK
+from .util import market_day
+
+if TYPE_CHECKING:
+    from .llm import LLM
+    from .research import Research
+
+FUNDS = frozenset(etf for _, _, etf in SECTORS)
+HINT_CHARS = 500  # what the reader may ask of a search, at most
+BACKGROUND_CHARS = 1200  # of the stock's background brief, handed on to set the search's direction
+
+
+class Candidate(BaseModel):
+    symbol: str
+    reason: str
+    url: str
+
+
+class Peer(Candidate):
+    kind: Literal["direct", "theme"] = Field(
+        description="direct：直接竞争者；theme：同主题或同一产业链、业务有实际交集"
+    )
+
+
+class Comparisons(BaseModel):
+    peers: list[Peer] = Field(description="至多八家公司，直接竞争者在前；证据不足时给空列表")
+    sector_etf: Candidate | None = Field(description="最贴近主营业务的行业 ETF；不需要或证据不足时给 null")
+    theme_etf: Candidate | None = Field(
+        description="最贴近公司主题的主题 ETF；不需要、没有贴近的或证据不足时给 null"
+    )
+    shortfall: str = Field(
+        description="needed 里要的同行不到三家，或要的 ETF 留空时，用一句话说明原因；"
+        "不提 needed 以外的字段；都找到了就给空字符串"
+    )
+
+
+@dataclass
+class Discovery:
+    """What a search found, field by field, and what fell short with the reason."""
+
+    chosen: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    short: dict[str, dict[str, str]] = field(default_factory=dict)
+
+
+def _evidence(item: Candidate, pages: set[str]) -> dict[str, str] | None:
+    symbol, reason, url = item.symbol.strip().upper(), item.reason.strip(), item.url.strip()
+    if not TICKER.fullmatch(symbol) or not reason or len(url) > 1500 or url not in pages:
+        return None
+    try:
+        address = urlsplit(url)
+        host = (address.hostname or "").lower().rstrip(".")
+        if (
+            address.scheme != "https"
+            or not host
+            or address.username is not None
+            or address.port not in (None, 443)
+            or host == "duodecimal.capital"
+            or host.endswith(".duodecimal.capital")
+        ):
+            return None
+    except ValueError:
+        return None
+    return {"symbol": symbol, "reason": reason[:280], "url": url}
+
+
+def material(watch: dict[str, Any], fields: list[str], context: dict[str, Any]) -> str:
+    """What the model is given: the stock, what to look for, the funds it may choose among, what is
+    known of the business, and the reader's hint where they wrote one."""
+    given: dict[str, Any] = {"symbol": watch["symbol"], "name": watch["name"], "needed": fields}
+    if context.get("industry"):
+        given["sec_industry"] = context["industry"]
+    if background := (context.get("background") or "").strip():
+        given["background"] = background[:BACKGROUND_CHARS]
+    if hint := (watch.get("comparison_hint") or "").strip():
+        given["reader_hint"] = hint[:HINT_CHARS]
+    if "peers" in fields and (current := context.get("peers")):
+        given["peers_found_before"] = current
+    if "sector_etf" in fields:
+        given["sector_etf_candidates"] = sorted(FUNDS)
+    if "theme_etf" in fields:
+        given["theme_etf_candidates"] = [
+            {"symbol": symbol, "covers": covers} for symbol, covers in THEMES.items()
+        ]
+    return json.dumps(given, ensure_ascii=False)
+
+
+async def discover(
+    watch: dict[str, Any],
+    fields: list[str],
+    llm: LLM,
+    research: Research,
+    context: dict[str, Any] | None = None,
+) -> Discovery:
+    symbol = watch["symbol"]
+    context = context or {}
+    if context.get("fund"):
+        # A fund holds its group: it is read beside the market, and has no peers or sector of its own.
+        return Discovery(short={name: {"outcome": "fund"} for name in fields})
+    found, receipt = await llm.answer(Comparisons, user=material(watch, fields, context), task="comparison")
+    pages = set(receipt.pages_read)
+    shortfall = found.shortfall.strip()[:280]
+    kept: dict[str, list[dict[str, str]]] = {}
+    if "peers" in fields:
+        # Do not compare an issuer with itself across share classes.
+        excluded = {symbol.split(".")[0].split("-")[0], *FUNDS, *THEMES, *MARKET_ETFS}
+        for candidate in found.peers[: research.policy()["peer_max_count"]]:
+            entry = _evidence(candidate, pages)
+            if entry and (root := entry["symbol"].split(".")[0].split("-")[0]) not in excluded:
+                kept.setdefault("peers", []).append(entry | {"kind": candidate.kind})
+                excluded.add(root)
+    for name, allowed in (("sector_etf", FUNDS), ("theme_etf", frozenset(THEMES))):
+        chosen = getattr(found, name)
+        if (
+            name in fields
+            and chosen
+            and (entry := _evidence(chosen, pages))
+            and entry["symbol"] in allowed - {symbol}
+        ):
+            kept[name] = [entry]
+    verified: dict[str, list[dict[str, str]]] = {}
+    if kept:
+        names = [item["symbol"] for choices in kept.values() for item in choices]
+        bars = await research.reference_bars([BENCHMARK, *names])
+        market = bars.get(BENCHMARK) or []
+        if market and fresh(last := market[-1][0], market_day()):
+            verified = {
+                name: listed
+                for name, choices in kept.items()
+                if (
+                    listed := [
+                        item
+                        for item in choices
+                        if len(series := bars.get(item["symbol"]) or []) >= 2 and series[-1][0] == last
+                    ]
+                )
+            }
+    found_out = Discovery(chosen=verified)
+    for name in fields:
+        if name not in verified:
+            found_out.short[name] = {"outcome": "insufficient", "note": shortfall}
+        elif name == "peers" and len(verified[name]) < research.policy()["peer_min_count"]:
+            # Fewer than a group: kept for the reader to add to, and looked for again in a few days.
+            found_out.short[name] = {"outcome": "partial", "note": shortfall}
+    return found_out

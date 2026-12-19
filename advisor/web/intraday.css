@@ -1,0 +1,97 @@
+/* Keep the strategy desk usable in either theme, with and without a connected feed. */
+.day-desk { overflow-wrap: anywhere; }
+.day-desk [id^="day-"] { scroll-margin-block: 16px; }
+.day-guide .day-instruction {
+  width: 100%; min-height: 100px; field-sizing: content; max-height: 42vh; resize: vertical; font: inherit; line-height: 1.55;
+  padding: 12px 14px; display: block; color: var(--ink);
+}
+/* Put example actions below the submit button so starting a draft never moves it. */
+.day-examples, .day-members-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.day-examples svg { color: var(--accent); }
+.day-examples .btn { border-radius: 20px; box-shadow: none; }
+.day-members { padding: 4px 2px; }
+.day-members:has(.day-pool) {
+  background: var(--bg-sheet); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px; gap: 12px;
+}
+.day-pool { gap: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+.day-pool p { flex: 2 1 260px; margin: 0; }
+.day-allocation > b { padding: 14px 14px 6px; }
+.day-allocation .day-path { flex-direction: column; align-items: flex-start; gap: 6px; }
+@media (min-width: 1081px) {
+  .day-allocation { max-height: 50vh; overflow-y: auto; }
+}
+.day-members-list .btn { min-width: 0; overflow-wrap: anywhere; }
+.day-members-list .btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-blue-soft); border-color: var(--accent); }
+.day-members .day-field { flex: 1 1 160px; max-width: 320px; }
+.day-member-result { border-top: 1px solid var(--line); padding-top: 12px; }
+.day-prefill { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.day-prefill .input { flex: 1 1 245px; min-width: 0; }
+.day-task.input { width: auto; max-width: 100%; }
+.day-guide .day-shortcuts { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 10px; }
+.day-shortcuts > summary { color: var(--ink-2); }
+.day-shortcuts > div { margin-top: 8px; gap: 6px; }
+.day-guide .day-reply { max-height: 34vh; overflow: auto; color: var(--ink-2); font-size: 14px; }
+.day-proposal { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 8px; }
+.day-proposal > .small { line-height: 1.55; }
+.day-rank > summary, .day-archive > details > summary {
+  padding-block: 12px; color: var(--ink-2); font-size: 14px; font-weight: 500;
+}
+.day-archive > details + details { border-top: 1px solid var(--line); }
+.day-conditions { margin-top: 12px; padding: 12px; background: var(--bg-metric); border-radius: 8px; }
+.day-criterion { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)) auto;
+  align-items: end; gap: 10px; }
+.day-scope { gap: 10px; margin-top: 12px; }
+.day-desk .btn { min-height: 34px; height: auto; white-space: normal; max-width: 100%; }
+.day-desk .btn.primary { min-height: 38px; }
+.day-desk progress { max-width: 100%; }
+@media (max-width: 950px) {
+  .day-criterion { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .day-criterion > .day-field:first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 620px) {
+  .day-desk .page-head { align-items: flex-start; gap: 12px; }
+  .day-guide .parallel-bar > .btn { width: 100%; }
+  .day-guide .day-instruction { font-size: 16px; min-height: 132px; }
+  .day-desk .day-criterion { grid-template-columns: 1fr; }
+  .day-desk .day-buttons { gap: 6px; }
+  .day-desk .day-scope { gap: 8px 12px; }
+  .day-desk .day-path { align-items: flex-start; }
+  .day-desk .day-path span { overflow-wrap: anywhere; }
+}
+
+/* The strategy field starts directly beneath the desk heading. */
+.day-desk .page-head {
+  margin: 0; align-items: center; padding: 26px clamp(20px, 3vw, 34px); gap: 16px;
+  border-radius: var(--radius); color: #f9f8f4; background:
+    linear-gradient(90deg, #0f1424 2%, #11162ab8 40%, transparent 80%),
+    url(relief.svg) right 46% / 69% auto no-repeat, linear-gradient(110deg,#121625,#293371);
+}
+.day-desk .page-head > div:first-child { max-width: min(100%, 575px); flex: 1 1 315px; }
+.day-desk .page-head .page-title { color: white; font-size: 28px; letter-spacing: -.04em; }
+.day-desk .page-head .page-sub { color: #d5dafa; margin-top: 9px; max-width: 530px; text-wrap: balance; }
+.day-desk .page-head .day-beta { background: #ffc53314; border-color: #ffc53359; color: #ffd774; margin-left: 5px; }
+.day-desk .page-head .muted { color: #f6f7ff; padding: 5px 9px; background: #101527cf; border-radius: 6px; }
+.day-desk .day-guide { padding: clamp(18px, 2.6vw, 32px); }
+.day-desk .day-guide .card-title { font-size: 19px; letter-spacing: -.03em; }
+.day-desk .day-guide .card-title svg { color: var(--accent); width: 20px; height: 20px; }
+.day-guide .day-instruction { min-height: 132px; padding: 17px; font-size: 15px; border-radius: 10px; }
+.day-guide .day-instruction:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-blue-soft); }
+.day-guide .parallel-bar { margin-block: 7px 3px; }
+.day-guide .day-submit > .day-buttons, .day-history-study .day-history-export, .day-history-study .day-priority-export, .day-mark-study .day-mark-export { flex: 0 0 auto; }
+.day-history-study .btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-blue-soft); }
+.day-history-study .local-grid td:first-child button { text-align: left; white-space: normal; }
+.day-history-study .local-grid td { font-variant-numeric: tabular-nums; }
+@media (max-width: 620px) {
+  .day-guide .day-submit > .day-buttons { width: 100%; }
+  .day-guide .day-submit > .day-buttons > button { flex: 1; }
+}
+@media (max-width: 760px) {
+  .day-desk .page-head {
+    padding: 20px; background-size: auto, auto 118%, auto;
+    box-shadow: inset 0 -130px 70px -50px #0d102c88;
+  }
+  .day-desk .page-head .page-title { font-size: 24px; }
+  .day-desk .day-guide .card-title { font-size: 16px; }
+  .day-guide .day-instruction { font-size: 16px; min-height: 120px; padding: 12px; }
+}

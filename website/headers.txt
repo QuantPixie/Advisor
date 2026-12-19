@@ -1,0 +1,9 @@
+/*
+  Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Cache-Control: public, no-cache, no-transform
+/assets/geist.woff2
+  ! Cache-Control
+  Cache-Control: public, max-age=604800

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "QuantPixie Advisor",
+  "version": "1.0.0",
+  "identifier": "org.quantpixie.advisor",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost; font-src 'self'; img-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": [{"identifier": "connection", "windows": ["setup"], "permissions": ["allow-preferences", "allow-connect", "allow-cancel", "core:event:allow-listen"]}]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "dmg", "nsis"],
+    "icon": ["assets/icon.png", "assets/icon.icns", "assets/icon.ico"],
+    "category": "Finance",
+    "license": "MIT",
+    "publisher": "QuantPixie Advisor",
+    "homepage": "https://quantpixie.com/",
+    "shortDescription": "QuantPixie Advisor desktop dashboard",
+    "longDescription": "Run Advisor locally or connect to a dashboard on your own server.",
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "14.0" },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "minimumWebview2Version": "101.0.1210.32",
+      "nsis": { "installMode": "currentUser", "languages": ["English", "SimpChinese"] }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "quantpixie-desktop",
+  "productName": "QuantPixie Advisor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "QuantPixie Advisor desktop dashboard",
+  "author": {
+    "name": "QuantPixie Advisor",
+    "email": "QuantPixie@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "homepage": "https://quantpixie.com/",
+  "scripts": {
+    "start": "cargo run --locked",
+    "prepare-runtime": "node package-runtime.mjs",
+    "package-runtime": "node runtime-asset.mjs",
+    "dist": "node dist.mjs",
+    "smoke": "node smoke.mjs",
+    "test": "cargo test --locked"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

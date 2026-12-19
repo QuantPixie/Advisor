@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>QuantPixie Advisor</title>
+  <link rel="icon" href="/static/mark.svg">
+  <link rel="modulepreload" href="/static/js/app.js">
+  <link rel="modulepreload" href="/static/js/lib.js">
+  <link rel="modulepreload" href="/static/js/i18n.js">
+  <link rel="modulepreload" href="/static/js/ui.js">
+  <link rel="modulepreload" href="/static/js/api.js">
+  <link rel="modulepreload" href="/static/js/format.js">
+  <link rel="modulepreload" href="/static/vendor/preact-htm.module.js">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/intraday.css">
+  <link rel="stylesheet" href="/static/longcard.css">
+  <script>
+    // Apply the saved theme and direction palette before first paint.
+    document.documentElement.dataset.systemTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    try {
+      for (const key of ["theme", "palette"]) {
+        const saved = localStorage.getItem("qp." + key);
+        if (saved) document.documentElement.dataset[key] = saved;
+      }
+    } catch (error) { /* storage unavailable: fall back to system defaults */ }
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

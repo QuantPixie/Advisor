@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>QuantPixie Advisor</title>
+  <link rel="stylesheet" href="./setup.css">
+  <script src="./setup.js" defer></script>
+</head>
+<body>
+  <main class="sheet">
+    <header class="brand">
+      <img src="./assets/mark.svg" width="36" height="36" alt="">
+      <p>QuantPixie <span>Advisor</span></p>
+    </header>
+    <form>
+      <fieldset>
+        <legend id="mode-heading">Where should Advisor run?</legend>
+        <div class="modes">
+          <label class="mode">
+            <input type="radio" name="mode" value="local" checked>
+            <span><b id="local-label">On this computer</b><small id="local-help">Download the runtime once. Keep your data here.</small></span>
+          </label>
+          <label class="mode">
+            <input type="radio" name="mode" value="remote">
+            <span><b id="remote-label">Connect to a server</b><small id="remote-help">Use an existing dashboard. No runtime download needed.</small></span>
+          </label>
+        </div>
+        <label id="address" hidden>
+          <span id="address-label">Server address</span>
+          <input type="url" id="url" name="url" placeholder="https://advisor.example.com" maxlength="2048" spellcheck="false" autocomplete="off">
+        </label>
+      </fieldset>
+      <button id="continue" class="btn-primary" type="submit">Continue</button>
+      <button id="archive" class="btn-secondary" type="button" hidden>Install from file…</button>
+      <button id="cancel" class="btn-secondary" type="button" hidden>Cancel installation</button>
+    </form>
+    <div id="installation" hidden>
+      <span id="installation-message" role="status"></span>
+      <progress id="installation-progress" max="100" aria-labelledby="installation-message"></progress>
+    </div>
+    <div id="error" class="banner" role="alert" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <span id="error-message"></span>
+    </div>
+    <details id="logs" class="section-card" hidden>
+      <summary id="log-label" class="section-head">Startup log</summary>
+      <pre></pre>
+    </details>
+    <details class="section-card" id="optional-tools" hidden>
+      <summary class="section-head" id="tools-summary">Optional local tools</summary>
+      <div class="tool-options">
+        <p id="tools-help">Install just the tools your model setup needs.</p>
+        <button class="btn-secondary" id="tool-opencodex" type="button">Install OpenCodex…</button>
+        <button class="btn-secondary" id="tool-codex" type="button">Install Codex CLI…</button>
+        <p id="tools-message" role="status" hidden></p>
+      </div>
+    </details>
+  </main>
+</body>
+</html>

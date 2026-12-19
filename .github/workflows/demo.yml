@@ -1,0 +1,33 @@
+name: Follow dev on demo
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror-dev-to-demo
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # No checkout or access to broker, publisher or deployment credentials.
+      # Read the current tip, including pushes queued during an earlier run.
+      - name: Advance demo without rewriting its history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)
+          demo=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/demo" --jq .object.sha)
+          if [[ "$sha" != "$demo" ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/demo" \
+              -f sha="$sha" -F force=false --silent
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/demo" --jq .object.sha)" = "$sha"

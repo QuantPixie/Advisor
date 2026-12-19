@@ -1,0 +1,3480 @@
+"""The running service wires the desks together and schedules their background work.
+
+news loops     follow enabled news streams, poll each source on its own clock and triage stored stories
+market loop    refresh prices and options, catch unexplained moves, schedule periodic reviews
+analysis loop  debounce queued requests per symbol and run the analyst
+digest loop    send the scheduled summary
+
+The loops run side by side, and so does the model work inside them: batches of news are judged in
+parallel, several stocks are analysed at once, and tidying a stock's background never waits for either.
+
+Nothing here places an order. The only outputs are advisories, alerts and dashboard events.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import re
+import time
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Iterator, Sequence
+from datetime import date, datetime, timedelta
+from functools import partial
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from . import brief as quick_read
+from . import comparison, decision_cutoffs, riskbook, timing, tuning, wording
+from . import team as roles
+from .analyst import TRIGGERS, Analyst
+from .analytics import cite, credibility, newsflow, track
+from .analytics.market import annual_volatility, regular_session
+from .analytics.peers import is_fund
+from .analytics.ticket import describe, draft_order
+from .assistant import Assistant
+from .calibration import Calibration
+from .calibration_judges import Judges
+from .checkpoint_reviews import Reviews
+from .config import Config
+from .connections import PROVIDERS, Connections, polled_news
+from .decision_wire import PROVIDERS as DECISION_PROVIDERS
+from .decision_wire import model_id
+from .discussion import Discussion
+from .dossier import Dossier
+from .event_watch import SOURCE_JUDGES, EventWatcher
+from .intraday import Intraday, IntradayError
+from .jev import KEY_FIELDS, OUTCOMES, USES, Jev
+from .livebars import FINAL, LiveBars, fold_minutes, in_night
+from .llm import EFFORTS, LLM, DraftRejected, LLMError, ReviewConflict
+from .narration import Progress, narrated
+from .newsroom import POLL_LOOKBACK, Newsroom
+from .notify import LEVELS, Message, channel_defaults, dispatch, push_decision
+from .opencodex import HARNESSES, MODES
+from .pagereader import PageReader
+from .planner import Planner
+from .position_reviews import PositionReviews
+from .prompts import CONSULT_WHEN, revised
+from .replay import Replays
+from .research import BENCHMARK, INTRADAY, Research, SourceChanged
+from .sameness import SameStory
+from .schemas import BULLISHNESS, STANCES
+from .settings import Settings
+from .source_checks import checks
+from .sources import Http, SourceError
+from .sources.robinhood_broker import RobinhoodBroker
+from .sources.rss import Rss
+from .sources.rtpr import HEADLINE_FORM, WIRE_FORM, Rtpr
+from .sources.schwab_broker import SchwabBroker
+from .sources.sec import Sec
+from .sources.tradestation_broker import TradeStationBroker
+from .store import COMPARISON_FIELDS, Store, comparison_due, comparison_source
+from .util import (
+    MARKET_TZ,
+    is_extended_hours,
+    is_market_open,
+    iso,
+    market_day,
+    parse_iso,
+    pct_change,
+    trade_day,
+    utcnow,
+)
+
+log = logging.getLogger("advisor")
+
+SYMBOL_PATTERN = re.compile(r"^[A-Z][A-Z0-9]{0,5}([.-][A-Z])?$")
+TRIGGER_PRIORITY = ("manual", "discussion", "news", "plan", "anomaly", "initial", "scheduled")
+# Never skipped for the day's ceiling: what the reader asked for, and what their own plan calls for
+# (a stop that triggered, a key date that says the plan needs another look).
+UNCAPPED = frozenset({"manual", "discussion", "plan"})
+# An analysis that failed is owed and stays in the queue, to be tried again by a clock of its own:
+# this long after it last failed, by how many times it has failed in a row (the last wait repeats),
+# for a day. So a stock whose analysis keeps failing never stands in front of the others. While the
+# last analysis to finish failed they are tried one at a time; when two stocks have failed one after
+# the other the model channel is taken to be at fault, and what is owed is then tried one at a time
+# and this far apart, a step further each time such a try fails, until one succeeds. The reader is
+# told when a second analysis in a row has failed, whether of one stock or of several.
+REVIEW_PAUSE = 3600.0  # only the market loop; new material and reader requests keep their normal path
+RETRY_AFTER = tuple(
+    tuning.DEFAULTS[f"retry_{stage}_minutes"] * 60 for stage in ("first", "second", "third", "later")
+)
+OWED_FOR = 24 * 3600.0
+TOLD_AFTER = 2
+CONSULTED_DAYS = 30  # how far back the Models page counts the analyses that asked an advisor
+# When opencodex's log is read for what served a run: soon after it ends, and once
+# more in case the last request was still being written down (``Engine._price_served``).
+SERVED_LOOKS = (5.0, 60.0)
+JEV_DAYS = 7
+DECISION_BENCHMARK = json.loads(
+    (Path(__file__).parent / "decision_benchmark.json").read_text(encoding="utf-8")
+)
+JEV_LABELS = {
+    "intraday": "按日内策略筛选机会和复盘",
+    "event_source": "根据公告正文初判事件走向",
+    "screen": "初筛前筛掉与公司无关的新闻",
+    "same_story": "认出重复报道，不再重复研判",
+    "expedite": "明确的新披露直接送去研判",
+    "research": "判断能否沿用刚做过的联网查证",
+    "sentinel": "检查网页里有没有针对 AI 的指令",
+    "consistency": "核对研判的结论和建议是否一致",
+    "plan_basis": "记录退出步骤的沿用线索",
+}
+# What each use of a decision model is, as the Models and Team pages draw it: ``speed`` lets a standard
+# model's step be skipped or shortened, ``guard`` adds a check and saves nothing, ``trader`` reads a
+# primary document the reader signed. ``stage`` is where in the work it sits, ``task`` the standard
+# model's task it stands in front of, and ``does`` what a confident answer does.
+JEV_USES: dict[str, dict[str, str]] = {
+    "screen": {
+        "kind": "speed",
+        "stage": "news",
+        "task": "triage",
+        "name": "噪音初筛",
+        "does": "没有新事实、又不重要的新闻直接记为噪音，不再交给标准模型初筛",
+    },
+    "same_story": {
+        "kind": "speed",
+        "stage": "weigh",
+        "task": "gate",
+        "name": "复述识别",
+        "does": "72 小时内研判过的同一件事、没有新事实的复述，不再对照计划、不再重新研判",
+    },
+    "expedite": {
+        "kind": "speed",
+        "stage": "weigh",
+        "task": "gate",
+        "name": "新披露直送",
+        "does": "计划没在等事件时，明确的新披露不等对照计划，直接送去深度研判",
+    },
+    "research": {
+        "kind": "speed",
+        "stage": "analysis",
+        "task": "research",
+        "name": "沿用查证",
+        "does": "6 小时内的联网查证已经覆盖新报道的说法时沿用它，不再上网查",
+    },
+    "sentinel": {
+        "kind": "guard",
+        "stage": "analysis",
+        "task": "reading",
+        "name": "网页指令警示",
+        "does": "查证读到的网页里有写给 AI 的指令时提醒查证模型另找来源，网页照常读",
+    },
+    "consistency": {
+        "kind": "guard",
+        "stage": "analysis",
+        "task": "analysis",
+        "name": "结论核对",
+        "does": "研判写完后核对结论和建议的方向，标明冲突的部分并保留原文",
+    },
+    "plan_basis": {
+        "kind": "guard",
+        "stage": "plan",
+        "task": "analysis",
+        "name": "退出依据观察",
+        "does": "修计划时记录退出步骤的沿用线索，只记录，不填任何字段",
+    },
+    "intraday": {
+        "kind": "trader",
+        "stage": "trader",
+        "task": "intraday",
+        "name": "日内策略",
+        "does": "只在日内模板里按步骤筛选、拟订计划或复盘，不授予下单权",
+    },
+    "event_source": {
+        "kind": "trader",
+        "stage": "trader",
+        "task": "event_review",
+        "name": "公告初判",
+        "does": "按你确认的清单初判公告，标准模型同时独立复核",
+    },
+}
+# A failure whose cause is the reader's to mend, said in their terms.
+OUTAGE_HINTS = (
+    (
+        ("sign-in", "ocx login", "Failed to authenticate", "OAuth session expired"),
+        "这是模型账号的登录失效了：到 opencodex 的管理界面重新登录这个账号（“模型”页有入口），"
+        "登录好以后研判会自己恢复。",
+    ),
+)
+PLAN_TICK_SECONDS = 30.0  # how often the clock is checked against the plans' key dates
+STREAM_IDLE_SECONDS = 5.0  # between looks for a market source that can push its prices
+IDLE_QUOTE_SECONDS = 900  # outside the session prices barely move
+# Before the open and after the close, how often the lines an order was confirmed for in those hours
+# are looked at against a fresh reading of the market source: the push may hear nothing for minutes.
+EARLY_SECONDS = 60.0
+TRIAGE_ROUNDS_PER_CYCLE = 6
+TRIAGE_IDLE_SECONDS = 180.0  # retry pending stories even when no new article arrives
+# Each market source whose watchlist news is polled is a job of its own, "<provider>_news", beside
+# the public sources; a source that pushes its news (Alpaca) is not polled.
+NEWS_PUSH = {f"{name}_news": name for name, provider in PROVIDERS.items() if provider.supports("news_push")}
+SHARED_PUSH = {
+    f"{name}_news_stream": name
+    for name, provider in PROVIDERS.items()
+    if provider.supports("shared_news_push")
+}
+FEED_POLLS = {f"{name}_news": name for name in polled_news()}
+POLLED_NEWS = (*FEED_POLLS, "google_news", "sec_filings")
+OPTION_REFRESHES_PER_CYCLE = 3
+REVIEWS_PER_CYCLE = 1
+SCORECARD_DAYS = 180
+DIGEST_GRACE_SECONDS = 90 * 60
+TAIL_GRACE_SECONDS = 2.0  # how long after a bar is over the market source is asked for it
+TAIL_BARS = 20
+CHART_RANGES = {"1D": 1, "5D": 5, "1M": 31, "3M": 92, "6M": 183, "YTD": 0, "1Y": 366, "5Y": 1827, "ALL": 0}
+
+
+def _said(part: dict[str, Any] | None, *keys: str) -> dict[str, Any] | None:
+    """A copy of ``part`` with the fixed labels under ``keys`` said in the reader's language."""
+    return part and part | {key: wording.say(part[key]) for key in keys if part.get(key)}
+
+
+def _setting_said(setting: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What goes on around a stock as the page shows it: the trend of its sector's fund and of each
+    index said in the reader's language. The analyst's copy stays as it is measured."""
+    if not setting:
+        return setting
+    market = setting.get("market")
+    return setting | {
+        "sector": _said(setting.get("sector"), "trend"),
+        "theme": _said(setting.get("theme"), "trend"),
+        "market": market and market | {"indexes": [_said(index, "trend") for index in market["indexes"]]},
+    }
+
+
+def _holdability_said(holdability: dict[str, Any] | None) -> dict[str, Any] | None:
+    """How well a stock holds, as a page shows it: the grade's label and the factors' names said in the
+    reader's language (``fundamentals.holdability`` keeps both in Chinese, and goes by the names)."""
+    said = _said(holdability, "label")
+    if said and said.get("factors"):
+        said["factors"] = [_said(factor, "name") for factor in said["factors"]]
+    return said
+
+
+def _same_week(first: str, day: str) -> bool:
+    """Whether two days (ISO dates) fall in one calendar week, as weekly bars are folded."""
+    return date.fromisoformat(first).isocalendar()[:2] == date.fromisoformat(day).isocalendar()[:2]
+
+
+class Hub:
+    """In-process fan-out of dashboard events (server-sent events)."""
+
+    def __init__(self) -> None:
+        self._subscribers: set[asyncio.Queue[str]] = set()
+
+    def publish(self, kind: str, data: dict[str, Any] | None = None) -> None:
+        frame = f"event: {kind}\ndata: {json.dumps(data or {}, ensure_ascii=False)}\n\n"
+        for queue in self._subscribers:
+            with contextlib.suppress(asyncio.QueueFull):
+                queue.put_nowait(frame)
+
+    async def stream(self) -> AsyncIterator[str]:
+        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=200)
+        self._subscribers.add(queue)
+        try:
+            yield "event: hello\ndata: {}\n\n"
+            while True:
+                try:
+                    yield await asyncio.wait_for(queue.get(), timeout=20)
+                except TimeoutError:
+                    yield ": keep-alive\n\n"
+        finally:
+            self._subscribers.discard(queue)
+
+
+class Engine:
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.password_set: Callable[[], bool] = lambda: False
+        self.hub = Hub()
+        self.store = Store(config.data_dir / "advisor.sqlite3", lambda: self.hub.publish("activity", {}))
+        timing.record(self.store.interrupt_analysis_timings)
+        self.settings = Settings(self.store, channel_defaults())
+        wording.use(self.settings["reader"]["language"])
+        self.http = Http("QuantPixie-Advisor/1.0")
+        self._jev_http = httpx.AsyncClient(trust_env=False)
+        self.jev = Jev(self._jev_http, self.settings, self.store)
+        self.sec = Sec(self.http, self.store, self.settings["sources"]["sec_user_agent"])
+        self.sec.policy = lambda: self.settings["tuning"]
+        self.llm = LLM(self.settings["llm"], config.data_dir)
+        self.llm.tuning = lambda: self.settings["tuning"]
+        self.llm.resize_tuned_lanes()
+        self.llm.jev = self.jev
+        self.llm.ledger = self._record_call  # every call on the record, for the Models page
+        self._pricing_slots = asyncio.Semaphore(2)
+        self.llm.instruct(self.settings["prompts"])
+        # Claude Code reaches the page reader over this service's own port, from this machine.
+        self.pages = self.llm.pages = PageReader(
+            self.llm,
+            f"{config.local_url}/mcp/pages",
+            lambda: self.settings["sources"]["sec_user_agent"],
+            jev=self.jev,
+            store=self.store,
+            settings=self.settings,
+        )
+        self.dossier = Dossier(self.store, self.llm, self.settings)
+        self.connections = Connections(self.http, self.store, self.settings, config)
+        market, feeds, broker = self.connections.wired()
+        self.research = Research(
+            self.store,
+            market,
+            self.sec,
+            broker,
+            option_source=self.connections.option_source,
+            calendar_sources=self.connections.calendar_sources,
+        )
+        self._set_research_sources()
+        self._stream_changes = {
+            name: asyncio.Event() for name in ("price", "chart", "rtpr", "broker", *NEWS_PUSH, *SHARED_PUSH)
+        }
+        self._rtpr = self.connections.rtpr if self.settings["sources"]["rtpr_push"] else None
+        self.live = LiveBars()  # the newest minutes as the trade stream tells them, for the charts
+        self.replays = Replays(self.store)
+        self.research.policy = lambda: self.settings["tuning"]
+        self.research.on_exit_alert = lambda row: self._spawn(self._deliver_alert(**row))
+        if isinstance(broker, (RobinhoodBroker, SchwabBroker, TradeStationBroker)):
+            self._bind_broker_write_check(broker)
+        self.rss = Rss(self.http)
+        self.newsroom = Newsroom(self.store, self.settings, self.rss, self.sec, feeds, self.llm, jev=self.jev)
+        self.discussion = Discussion(self.store, self.llm, self.research, self.dossier)
+        self.discussion.policy = lambda: self.settings["tuning"]
+        self.planner = Planner(
+            self.store,
+            self.settings,
+            self.research,
+            self.llm,
+            alert=self.raise_alert,
+            jev=self.jev,
+            reanalyse=self.request_analysis,
+            publish=self.hub.publish,
+        )
+        self.reviews = Reviews(self)
+        self.planner.position_reviews = self.position_reviews = PositionReviews(self)
+        if not config.demo:
+            self.planner.reviews = self.reviews
+        self.intraday = Intraday(self)
+        self.calibration = Calibration(
+            self.store,
+            self.settings,
+            self.jev,
+            JEV_USES,
+            self.hub.publish,
+            self.planner.expedite_coverage,
+            Judges(self.llm, self.settings, self.store),
+        )
+        self.analyst = Analyst(
+            self.store,
+            self.research,
+            self.llm,
+            self.sec,
+            self.dossier,
+            jev=self.jev,
+            settings=self.settings,
+            settling=self.planner.settling,
+        )
+        self.assistant = Assistant(self)
+        self.llm.team = lambda: self.settings["team"]  # what each role may do narrows its tasks
+        self._queue: dict[str, dict[str, Any]] = {}
+        self._running: dict[str, dict[str, Any]] = {}  # the analyses under way, each with the job it answers
+        # Analyses are failing: the error, since when, how many in a row, and of which stocks.
+        self._outage: dict[str, Any] | None = None
+        self._retry_at = 0.0  # monotonic: while the channel is at fault, when what is owed is next tried
+        self._progress: dict[str, Progress] = {}  # what each running analysis has said so far
+        self._work: dict[str, Progress] = {}  # what other model work a page waits on has said (``following``)
+        self._onboarding: set[str] = set()
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._discussing: dict[int, asyncio.Task[Any]] = {}  # each answer to the reader in the making
+        self._discussion_steered: set[int] = set()  # answers stopped because the reader steered
+        self._startup_alerts: list[dict[str, Any]] = []
+        self._anomalies: dict[str, str] = {}
+        self._resurvey = False  # the market source changed: the next market cycle reviews every stock
+        self._reviewing_market: asyncio.Task[Any] | None = None
+        self._beside: asyncio.Task[Any] | None = None  # fetching what the watchlist is compared with
+        self._comparison_run = ""
+        self._last_poll = dict.fromkeys(("news", *POLLED_NEWS, "market"), 0.0)
+        self._news_poll_started: dict[str, float] = {}  # monotonic starts of the independent polls
+        self._session_open = is_market_open()
+        self.event_watcher: EventWatcher | None = None
+        self._wakes = {
+            name: asyncio.Event()
+            for name in (
+                "triage",
+                *POLLED_NEWS,
+                "market",
+                "analysis",
+                "digest",
+                "plan",
+                "checkpoint_review",
+                "position_review",
+                "early",
+                "comparison",
+                "event_source",
+                "decision_replay",
+                "intraday",
+            )
+        }
+        self.store.on_triage_reopened = self._wakes["triage"].set
+        self._robinhood_binding = self.store.load_settings().get("robinhood_broker") or {}
+        self._oauth_bindings = {
+            name: self.store.load_settings().get(f"{name}_broker_binding") or {}
+            for name in self.connections.oauth
+        }
+        self.connections.robinhood.on_grant_changed = self.robinhood_changed
+        self._record_robinhood_binding()
+        self._record_oauth_bindings()
+        if not self.wire_source(connected=False):
+            self._retire_wire()
+        if self.newsroom.feed("rtpr") is None:
+            self.intraday.wire_changed()
+
+    def wire_source(self, *, connected: bool = True) -> Rtpr | None:
+        feed = self.newsroom.feed("rtpr")
+        if feed is self._rtpr and feed and (not connected or feed.state == "live"):
+            return feed
+        return None
+
+    def _retire_wire(self) -> None:
+        """The push a watch was signed with is gone: one that needs it, beside an 8-K or alone,
+        is never read off another connection."""
+        for form in (WIRE_FORM, HEADLINE_FORM):
+            self._retire_watches(wording.say("RTPR 来源已更换或关闭，请重新核对触发条件。"), form=form)
+
+    def _bind_broker_write_check(self, broker: RobinhoodBroker | SchwabBroker | TradeStationBroker) -> None:
+        def allowed() -> bool:
+            return (
+                self.research.broker is broker
+                and self.settings["broker"]["provider"] == broker.name
+                and self.password_set()
+                and self.settings["trading"]["enabled"]
+            )
+
+        broker.allow_write = allowed
+
+    def _retire_watches(
+        self,
+        reason: str,
+        *,
+        judged_otherwise: str | None = None,
+        model_otherwise: str | None = None,
+        form: str | None = None,
+    ) -> None:
+        for arm in self.store.void_event_watches(
+            reason=reason, judged_otherwise=judged_otherwise, model_otherwise=model_otherwise, form=form
+        ):
+            self.store.log("trade", reason, "warning")
+            notice = dict(
+                level="urgent",
+                symbol=arm["symbol"],
+                advisory_id=arm["advisory_id"],
+                title=wording.say("{symbol}｜公告狙击授权已作废", symbol=arm["symbol"]),
+                body=reason,
+            )
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:  # a changed binding can be discovered while constructing the app
+                self._startup_alerts.append(notice)
+            else:
+                self._spawn(self.raise_alert(**notice))
+
+    def _account_changed(self) -> None:
+        self.store.portfolio_suspend()
+        self._retire_watches(wording.say("券商账户已更换，这条预授权作废"))
+        if any(self.settings["trading"][key] for key in ("standing_on_source", "standing_on_wire")):
+            self.settings.update({"trading": {"standing_on_source": False, "standing_on_wire": False}})
+        if self.settings["trading"]["overnight"]:  # said of the old account's broker and its orders
+            self.settings.update({"trading": {"overnight": False}})
+            self.store.log(
+                "trade",
+                wording.say("券商账户已更换，“夜盘里也执行预授权”已关闭：核对新账户后请在设置里重新开启"),
+                "warning",
+            )
+        if self.settings["trading"]["enabled"]:
+            self.settings.update({"trading": {"enabled": False}})
+            self.store.log(
+                "trade",
+                wording.say("券商账户已更换，“从看板提交订单”已关闭：核对新账户后请在设置里重新开启"),
+                "warning",
+            )
+        self.store.end_standing(None, "void", wording.say("券商账户已更换，这条预授权作废"))
+
+    def _record_robinhood_binding(self) -> bool:
+        # A grant can be committed just before a restart interrupts its local safety resets.
+        if self.settings["broker"]["provider"] == "robinhood":
+            binding = {"grant": self.connections.robinhood.broker_grant}
+        else:
+            binding = {}
+        if binding == self._robinhood_binding:
+            return False
+        self._account_changed()
+        self.store.save_settings("robinhood_broker", binding)
+        self._robinhood_binding = binding
+        return True
+
+    def _record_oauth_bindings(self) -> bool:
+        changed = False
+        for name, logins in self.connections.oauth.items():
+            binding = {"grant": logins["broker"].grant} if self.settings["broker"]["provider"] == name else {}
+            if binding == self._oauth_bindings[name]:
+                continue
+            if not changed:
+                self._account_changed()
+            self.store.save_settings(f"{name}_broker_binding", binding)
+            self._oauth_bindings[name] = binding
+            changed = True
+        return changed
+
+    def robinhood_changed(self) -> None:
+        payload: dict[str, Any] = {"data_mode": self.research.data_mode}
+        if self.settings["broker"]["provider"] == "robinhood":
+            self.rewire()
+            self.wake()
+            payload["trading_enabled"] = self.settings["trading"]["enabled"]
+        self.hub.publish("settings", payload)
+
+    # --- lifecycle --------------------------------------------------------------------
+
+    def _record_call(self, row: dict[str, Any]) -> None:
+        """Every proxy run needs its receipts, including named combos with a known base price."""
+        called = self.store.add_model_call(row)
+        conversation = row.get("conversation")
+        if not (called and conversation and row.get("backend") == "opencodex"):
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._spawn(self._price_served(called, str(conversation), row["model"], row.get("tokens")))
+
+    async def _price_served(
+        self, called: int, conversation: str, model: str, tokens: int | None = None
+    ) -> None:
+        """Read from opencodex's log which models served one run, and keep that with the call."""
+        recorded = 0
+        for wait in SERVED_LOOKS:
+            await asyncio.sleep(wait)
+            try:
+                async with self._pricing_slots:
+                    requests = await self.llm.opencodex.requests(conversation, model)
+                total = sum(request.get("tokens", 0) for request in requests)
+                if requests and total >= recorded:
+                    self.store.set_model_requests(called, requests)
+                    recorded = total
+                if requests and total >= (tokens or 0) and all("tokens" in r for r in requests):
+                    return
+            except Exception as error:  # the record is a courtesy: it never troubles the service
+                log.debug("What served a run of %s could not be read: %s", model, error)
+
+    def _set_research_sources(self) -> None:
+        self.research.use_series(self.connections.history, self.connections.intraday)
+        explicit = bool(self.settings["sources"]["options"])
+        self.research.use_options(self.connections.option_source if explicit else None, follow=not explicit)
+        self.research.use_calendars(self.connections.calendar_sources)
+
+    def rewire(self) -> None:
+        """Take the market source, the news feeds and the broker as Settings now have them.
+
+        A role whose credentials did not change keeps its connection and everything fetched over
+        it. Another broker is another account: what the reader switched on or confirmed for the
+        old one was not said of this one.
+        """
+        self.reviews.reader.clear()
+        previous = {source.name: source for source in self.newsroom.feeds}
+        prior = self._listeners()
+        evidence = self.research.evidence_sources
+        chart = (
+            self.research.market,
+            self.research.history,
+            self.research.intraday,
+            self.connections.chart_stream,
+        )
+        old_wire = self.connections.rtpr
+        old_trigger = self.wire_source(connected=False)
+        market, self.newsroom.feeds, broker = self.connections.wired()
+        self._rtpr = self.connections.rtpr if self.settings["sources"]["rtpr_push"] else None
+        if old_trigger and old_trigger is not self.wire_source(connected=False):
+            self._retire_wire()
+        if previous.get("rtpr") is not self.newsroom.feed("rtpr"):
+            self.intraday.wire_changed()
+        if old_wire and old_wire is not self._rtpr:
+            old_wire.clear()
+        if old_wire is not self.connections.rtpr or prior["rtpr"] is not self._rtpr:
+            self.hub.publish("rtpr", {"reset": True})
+        for name, source in previous.items():
+            if source is not self.newsroom.feed(name):
+                self.newsroom.source_errors.pop(name, None)
+        for job, name in FEED_POLLS.items():
+            if self.newsroom.feed(name) is not previous.get(name):  # new credentials: poll them at once
+                self._news_poll_started.pop(job, None)
+                self._last_poll[job] = 0.0
+        binding_changed = self._record_robinhood_binding()
+        oauth_changed = self._record_oauth_bindings()
+        if broker is not self.research.broker or market is not self.research.market:
+            self.intraday.suspend(all_tracks=True)
+            self.store.portfolio_suspend()
+        if broker is not self.research.broker:
+            if not binding_changed and not oauth_changed:
+                self._account_changed()
+            self.research.attach(broker)
+            if isinstance(broker, (RobinhoodBroker, SchwabBroker, TradeStationBroker)):
+                self._bind_broker_write_check(broker)
+        if market is not self.research.market:
+            self.research.use(market)
+            self._resurvey = True
+
+        self._set_research_sources()
+        if evidence != self.research.evidence_sources and self._reviewing_market:
+            self._reviewing_market.cancel()
+            self._reviewing_market = None
+        if chart != (market, self.research.history, self.research.intraday, self.connections.chart_stream):
+            self.live = LiveBars()
+            self.hub.publish("chart_source", {"epoch": self.live.epoch})
+        for role, source in self._listeners().items():
+            if prior[role] is not source:
+                self._stream_changes[role].set()
+
+    def apply_settings(self, patch: dict[str, Any]) -> None:
+        """Persist a settings change and rebuild whatever depends on it."""
+        sources = self.settings["sources"]
+        previous = {key: sources[key] for key in ("google_news", "sec_filings")}
+        source_was_on = self.settings["trading"]["standing_on_source"]
+        headline_was_on = self.settings["trading"]["standing_on_wire"]
+        judge_was = self.settings["trading"]["source_judge"]
+        decided_by = self.jev.model_id
+        self.settings.update(patch)
+        trading = self.settings["trading"]
+        if trading["standing_on_wire"] and not trading["standing_on_source"]:
+            # The switch for a headline alone stands on the one for any first-hand text, and goes
+            # off with it: switching that one on again later says nothing of headlines.
+            self.settings.update({"trading": {"standing_on_wire": False}})
+        if "trading" in patch and not (
+            self.settings["trading"]["enabled"] and self.settings["trading"]["standing"]
+        ):
+            self.intraday.suspend(all_tracks=True)
+            self.store.portfolio_suspend()
+        for key, enabled in previous.items():
+            if self.settings["sources"][key] != enabled:
+                self._news_poll_started.pop(key, None)
+                self._last_poll[key] = 0.0
+                self.newsroom.source_errors.pop("sec" if key == "sec_filings" else key, None)
+        if "llm" in patch:
+            self.llm.configure(self.settings["llm"])
+        if "tuning" in patch:
+            self.llm.resize_tuned_lanes()
+        if "reader" in patch:  # what is written from here on is written in the reader's language
+            wording.use(self.settings["reader"]["language"])
+        if "sources" in patch or "broker" in patch:
+            self.rewire()
+            self.sec.set_user_agent(self.settings["sources"]["sec_user_agent"])
+        if source_was_on and not self.source_ready():
+            self._retire_watches(wording.say("公告狙击所需的设置已关闭，这份授权已作废。"))
+        if headline_was_on and not self.settings["trading"]["standing_on_wire"]:
+            self._retire_watches(
+                wording.say("“RTPR 标题单独触发”已关闭，这份授权已作废。"), form=HEADLINE_FORM
+            )
+        if (judge := self.settings["trading"]["source_judge"]) != judge_was:
+            # A watch is read by the reader it was signed for: none is handed to another.
+            self._retire_watches(
+                wording.say(
+                    "判读模型已更换为{judge}。原有公告狙击授权已作废，需要时请重新确认。",
+                    judge=wording.say(SOURCE_JUDGES.get(judge, judge)),
+                ),
+                judged_otherwise=judge,
+            )
+        if judge == "jev" and (model := self.jev.model_id) != decided_by:
+            # A checklist was rehearsed on one decision model and signed for it: another model reads
+            # the same passages its own way, so nothing signed for the first is read by the second.
+            self._retire_watches(
+                wording.say(
+                    "决策模型已经换成 {model}。原有公告狙击授权已作废，需要时请重新确认。", model=model
+                ),
+                model_otherwise=model,
+            )
+        # Which sections changed goes out too: a Settings page open elsewhere shows what is in force
+        # now, and does not put its older copy back with its next save.
+        self.hub.publish("settings", {"data_mode": self.research.data_mode, "sections": sorted(patch)})
+        if "plan" in patch:  # a plan card shows what the plan's rules make of it, the risk budget for one
+            self.hub.publish("plan", {})
+        self.wake()
+
+    def reword(self, name: str, text: str) -> dict[str, Any]:
+        """Take the reader's wording of one prompt from the next call on; blank puts ours back.
+
+        Raises ``ValueError`` saying why a wording cannot be used.
+        """
+        self.settings.update({"prompts": {name: revised(name, text)}})
+        self.llm.instruct(self.settings["prompts"])
+        prompt = self.llm.prompts()[name]
+        title = prompt["title"]  # named in the reader's language already
+        if prompt["state"] == "builtin":
+            line = wording.say("提示词“{title}”已恢复内置版本，从下一次调用起生效", title=title)
+        elif prompt["state"] == "added":
+            line = wording.say("提示词“{title}”已加上读者的补充，从下一次调用起生效", title=title)
+        else:
+            line = wording.say("提示词“{title}”已由读者改写，从下一次调用起生效", title=title)
+        self.store.log("system", line)
+        self.hub.publish("settings", {"data_mode": self.research.data_mode})
+        return prompt
+
+    def wake(self) -> None:
+        """Run every loop now instead of waiting out its interval."""
+        for event in self._wakes.values():
+            event.set()
+
+    def _spawn(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        # Independent background work (e.g. dossier consolidation) owns none of this attempt’s time.
+        with timing.using_attempt(None):
+            task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._task_finished)
+        return task
+
+    def _task_finished(self, task: asyncio.Task[Any]) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            operation = task.get_coro().__qualname__
+            log.error("background task %s failed", operation, exc_info=error)
+            self.store.log_error(
+                operation, wording.say("后台任务异常终止（{kind}）", kind=type(error).__name__)
+            )
+
+    async def start(self) -> None:
+        for notice in self._startup_alerts:
+            self._spawn(self.raise_alert(**notice))
+        self._startup_alerts.clear()
+        for key in self.intraday.interrupted_tracks:
+            self._spawn(self.intraday.notice(self.store.intraday_live(key)))
+        self.intraday.interrupted_tracks.clear()
+        if interrupted := self.intraday.interrupted:
+            self.intraday.interrupted = None
+            self._spawn(self.intraday.notice(self.store.intraday_live(interrupted["id"])))
+        mode, backend = self.research.data_mode, self.llm.status()["backend"]
+        self.store.log(
+            "system",
+            wording.say(
+                "服务启动（行情源：{data_mode}，模型通道：{backend}）", data_mode=mode, backend=backend
+            )
+            if backend
+            else wording.say("服务启动（行情源：{data_mode}，模型通道：未配置）", data_mode=mode),
+        )
+        self.store.orphan_pending_discussion()
+        self.store.orphan_pending_assistant()
+        for name in POLLED_NEWS:
+            self._spawn(self._forever(name, partial(self._poll_news_source, name)))
+        for name, loop in (
+            ("triage", self._triage_cycle),
+            ("market", self._market_cycle),
+            ("analysis", self._analysis_cycle),
+            ("digest", self._digest_cycle),
+            ("plan", self._plan_cycle),
+            ("early", self._early_cycle),
+            ("comparison", self._comparison_cycle),
+            ("event_source", self._watch_cycle),
+            ("decision_replay", self._replay_cycle),
+            ("intraday", self._intraday_cycle),
+        ):
+            self._spawn(self._forever(name, loop))
+        if self.planner.reviews:
+            self._spawn(self._forever("checkpoint_review", self.reviews.cycle))
+            self._spawn(self._forever("position_review", self.position_reviews.cycle))
+        self._spawn(self._recover_reviews())
+        self._spawn(self._news_stream())
+        self._spawn(self._price_stream())
+        self._spawn(self._selected_stream("chart", self._read_chart))
+        self._spawn(self._selected_stream("rtpr", self._read_wire))
+        self._spawn(self._order_stream())
+
+    async def stop(self) -> None:
+        await self.intraday.close()
+        await self.calibration.close()
+        for task in list(self._tasks):
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await self.planner.close()
+        timing.record(self.store.interrupt_analysis_timings)
+        if self.event_watcher:
+            await self.event_watcher.close()
+        await self.llm.close()
+        await self._jev_http.aclose()
+        await self.pages.close()
+        await self.connections.robinhood.close()
+        await self.http.close()
+        self.store.close()
+
+    def source_ready(self) -> bool:
+        return bool(
+            self.password_set()
+            and self.settings["sources"]["sec_filings"]
+            and all(
+                self.settings["trading"][key] is True for key in ("enabled", "standing", "standing_on_source")
+            )
+            # The reader the watches are signed for must be there to read: Jev, or the model channel.
+            and (self.settings["trading"]["source_judge"] == "model" or self.jev.mode("event_source") == "on")
+            and self.llm.ready
+        )
+
+    async def _recover_reviews(self) -> None:
+        # A restart can interrupt the independent reader after an order has left the desk.
+        # Recover only its missing opinion, from the identical document, never the fast decision.
+        if not self.event_watcher:
+            return
+        for arm in self.store.event_reviews_due():
+            self.position_reviews.prepare_context(arm["symbol"])
+            try:
+                if self.settings["sources"]["sec_filings"] and self.llm.ready:
+                    await self.event_watcher.resume_review(arm)
+                else:
+                    await self.event_watcher.on_result(
+                        arm,
+                        "review",
+                        arm["fast"]
+                        | {
+                            "outcome": "unknown",
+                            "evidence": [],
+                            "reason": wording.say(
+                                "重启后暂时无法独立复核原公告。建议暂缓追加操作，原委托不会重发。"
+                            ),
+                            "judged_at": iso(utcnow()),
+                        },
+                    )
+            except Exception as error:
+                self.store.log_error("event_source", type(error).__name__)
+                await self.raise_alert(
+                    level="urgent",
+                    symbol=arm["symbol"],
+                    advisory_id=arm["advisory_id"],
+                    title=wording.say("{symbol}｜公告狙击复核", symbol=arm["symbol"]),
+                    body=wording.say("重启后暂时无法独立复核原公告。建议暂缓追加操作，原委托不会重发。"),
+                )
+
+    async def _intraday_cycle(self) -> float:
+        if not self.intraday.ready():
+            self.intraday.lost_focus()
+            if not self.store.intraday_tracks():
+                return 15.0
+        try:
+            await self.intraday.scan()
+        except IntradayError as error:
+            self.intraday.issue = str(error)
+            return 5.0
+        except SourceError:
+            self.intraday.issue = "source"
+            return 5.0
+        return 1.0
+
+    async def _watch_cycle(self) -> float:
+        if not self.event_watcher or not self.source_ready():
+            return 60.0
+        return await self.event_watcher.tick()
+
+    async def _forever(self, name: str, cycle: Any) -> None:
+        """Run one loop for the life of the process; a failed cycle is logged, never fatal."""
+        wake = self._wakes[name]
+        while True:
+            wake.clear()  # cleared before the cycle so a wake-up arriving mid-cycle is not lost
+            try:
+                delay = await cycle()
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                log.exception("%s loop failed", name)
+                failed = wording.say("后台任务出错：{kind}: {error}", kind=type(error).__name__, error=error)
+                self.store.log_error(name, failed)
+                delay = 30.0
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(wake.wait(), delay)
+
+    # --- watchlist --------------------------------------------------------------------
+
+    async def identify(self, raw_symbol: str) -> dict[str, Any]:
+        """Whose ticker this is: ``{symbol, name, cik}``, as far as it is known. Raises ``ValueError``
+        for one that is neither registered with the SEC nor quoted by a real market source."""
+        symbol = raw_symbol.strip().upper()
+        if not SYMBOL_PATTERN.match(symbol):
+            raise ValueError(wording.say("股票代码格式不正确"))
+        entry = None
+        with contextlib.suppress(SourceError):
+            entry = await self.sec.lookup(symbol) or await self.sec.lookup(symbol.replace(".", "-"))
+        if entry is None:
+            # Not an SEC registrant: accept only if a real market source can actually quote it.
+            quotes = {}
+            if self.research.data_mode == "live":
+                with contextlib.suppress(SourceError):
+                    quotes = await self.research.market.quotes([symbol])  # type: ignore[union-attr]
+            if symbol not in quotes:
+                raise ValueError(
+                    wording.say("找不到代码 {symbol}，请确认它是美股上市的股票或 ETF", symbol=symbol)
+                )
+        return {
+            "symbol": symbol,
+            "name": entry["name"] if entry else symbol,
+            "cik": entry["cik"] if entry else None,
+        }
+
+    async def add_symbol(self, raw_symbol: str) -> dict[str, Any]:
+        symbol = raw_symbol.strip().upper()
+        if self.store.watch(symbol):
+            raise ValueError(wording.say("{symbol} 已在自选中", symbol=symbol))
+        known = await self.identify(symbol)
+        self.store.add_watch(symbol, known["name"], known["cik"])
+        if self.connections.rtpr:
+            self.hub.publish("rtpr", {"reset": True})
+        self.store.log("watchlist", wording.say("加入自选：{symbol}", symbol=symbol))
+        self._spawn(self._onboard(symbol))
+        self._wakes["market"].set()
+        self._wakes["comparison"].set()
+        return self.store.watch(symbol)  # type: ignore[return-value]
+
+    async def _onboard(self, symbol: str) -> None:
+        """Bring a new symbol up to date: price history, a month of news, then a first analysis."""
+        watch = self.store.watch(symbol)
+        if watch is None:
+            return
+        self._onboarding.add(symbol)
+        try:
+            await self.research.warm([symbol])
+            await self.research.refresh_quotes([symbol])
+            since = utcnow() - timedelta(days=self.settings["sources"]["backfill_days"])
+            await self.newsroom.collect([watch], since=since)
+            self.hub.publish("news", {"symbol": symbol})
+            for _ in range(self.settings["tuning"]["triage_rounds"]):
+                if not await self.newsroom.triage():
+                    break
+        finally:
+            self._onboarding.discard(symbol)
+        self.hub.publish("news", {"symbol": symbol})
+        if self.store.watch(symbol):
+            self.request_analysis(symbol, trigger="initial", delay=0)
+
+    def remove_symbol(self, symbol: str) -> None:
+        self.store.void_event_watches(symbol, reason=wording.say("股票已移出关注列表"))
+        self.store.remove_watch(symbol)
+        if wire := self.connections.rtpr:
+            wire.items({watch["symbol"] for watch in self.store.watchlist()})
+            self.hub.publish("rtpr", {"reset": True})
+        self.store.cache_drop(f"draft-review:{symbol}:")
+        self.store.cache_drop(f"plan-check:{symbol}")
+        self.store.purge_symbol_news(symbol)
+        if queued := self._queue.pop(symbol, None):
+            timing.record(self.store.close_queued_timing, queued["job_id"], "cancelled")
+        self.store.log("watchlist", wording.say("移出自选：{symbol}", symbol=symbol))
+
+    def comparison_changed(self, symbol: str) -> None:
+        self.hub.publish("comparison", {"symbol": symbol})
+        self._wakes["comparison"].set()
+
+    def _comparison_enabled(self) -> bool:
+        return (
+            self.settings["analysis"]["comparison_research"]
+            and self.research.data_mode == "live"
+            and self.llm.can_research
+        )
+
+    def _comparisons_shown(self, watch: dict[str, Any]) -> dict[str, Any]:
+        shown = {"enabled": self._comparison_enabled()}
+        for field in COMPARISON_FIELDS:
+            entry = watch["comparison"].get(field) or {}
+            shown[field] = {
+                **{key: entry[key] for key in ("at", "outcome", "evidence", "note") if key in entry},
+                "by": comparison_source(watch, field),
+                "running": bool(self._comparison_run and entry.get("run") == self._comparison_run),
+            }
+        return shown
+
+    async def _comparison_cycle(self) -> float:
+        """One symbol at a time; never hold up plan, news or page requests."""
+        if not self._comparison_enabled():
+            return 60.0
+        since = iso(utcnow() - timedelta(days=3))
+        for watch in self.store.watchlist():
+            fields = [field for field in COMPARISON_FIELDS if comparison_due(watch, field, since)]
+            if fields:
+                await self._find_comparisons(watch, fields)
+                return 15.0
+        return 60.0
+
+    async def _comparison_context(self, watch: dict[str, Any]) -> dict[str, Any]:
+        """What the search is told of the stock besides its name: the SEC's industry, the start of its
+        background brief, the peers the agent found before, and whether it is a fund at all."""
+        symbol, cik = watch["symbol"], watch.get("cik")
+        company = await self.research.company(symbol, cik) if cik else None
+        profile = (company or {}).get("profile") or {}
+        # A fund by what it files, as its holdability is rated: an ETF that is one series of a trust has
+        # no registrant of its own on file, and is known by the SEC's list of fund tickers.
+        fundamentals = await self.research.fundamentals(cik)
+        filed_as_fund = bool(
+            fundamentals.get("fund") or await self.research.product(watch, profile, fundamentals)
+        )
+        return {
+            "fund": is_fund(symbol, profile.get("sic"), filed_as_fund=filed_as_fund),
+            "industry": profile.get("industry") or "",
+            "background": self.store.background(symbol)["brief"],
+            "peers": watch.get("peers") if comparison_source(watch, "peers") == "agent" else [],
+        }
+
+    async def _find_comparisons(self, watch: dict[str, Any], fields: list[str]) -> None:
+        symbol, run = watch["symbol"], uuid4().hex
+        fields = self.store.begin_comparison(symbol, fields, run, iso(utcnow()))
+        if not fields:
+            return
+        self._comparison_run = run
+        self.hub.publish("comparison", {"symbol": symbol})
+        provider = self.research.evidence_sources
+        found, result = comparison.Discovery(), "insufficient"
+        try:
+            context = await self._comparison_context(watch)
+            with self.following(f"comparison:{symbol}"):
+                found = await comparison.discover(watch, fields, self.llm, self.research, context)
+        except (LLMError, SourceError) as error:
+            result = "unavailable"
+            log.info("comparison research for %s unavailable: %s", symbol, type(error).__name__)
+        finally:
+            self._comparison_run = ""
+            if provider != self.research.evidence_sources or not self._comparison_enabled():
+                found, result = comparison.Discovery(), "unavailable"
+            if self.store.finish_comparison(symbol, run, found.chosen, outcome=result, short=found.short):
+                self.hub.publish("comparison", {"symbol": symbol})
+
+    # --- analysis queue ---------------------------------------------------------------
+
+    def material_news(self, symbol: str, days: int = 7, limit: int | None = 3) -> list[int]:
+        """The most important recent stories: the evidence for an analysis no headline triggered."""
+        rows = self.store.search_news(
+            symbol=symbol,
+            min_importance=50,
+            limit=-1 if limit is None else 40,
+            since=iso(utcnow() - timedelta(days=days)),
+        )
+        leads = {row["cluster_id"]: row for row in sorted(rows, key=lambda row: row["importance"])}
+        return [row["id"] for row in sorted(leads.values(), key=lambda row: -row["importance"])[:limit]]
+
+    def request_analysis(
+        self,
+        symbol: str,
+        *,
+        trigger: str,
+        news_ids: list[int] | None = None,
+        note: str = "",
+        delay: float | None = None,
+    ) -> None:
+        """Queue an analysis, or hand important news to the analysis already under way."""
+        if news_ids is None:
+            news_ids = (
+                self.material_news(symbol, limit=None) if trigger == "manual" else self.material_news(symbol)
+            )
+        running = self._running.get(symbol)
+        if trigger == "news" and news_ids and running is not None and self._queue.get(symbol) is not running:
+            incoming = running.setdefault("incoming_news", [])
+            known = {*running["news_ids"], *incoming}
+            if fresh := [news_id for news_id in dict.fromkeys(news_ids) if news_id not in known]:
+                incoming.extend(fresh)
+                self.hub.publish("job", {"symbol": symbol, "state": "running"})
+            return
+        wait = self.settings["analysis"]["debounce_seconds"] if delay is None else delay
+        now = time.monotonic()
+        job = self._queue.get(symbol)
+        if job is None:
+            job = self._queue[symbol] = {
+                "job_id": uuid4().hex,
+                "queued_clock": now,
+                "trigger": trigger,
+                "news_ids": [],
+                "note": note,
+                "due": now + wait,
+                "uncapped": False,
+                "asked_at": timing.timestamp(),
+            }
+        # Requests merge under the foremost trigger; one that may not be skipped keeps the merged job alive.
+        job["uncapped"] = job["uncapped"] or trigger in UNCAPPED
+        if TRIGGER_PRIORITY.index(trigger) < TRIGGER_PRIORITY.index(job["trigger"]):
+            job["trigger"], job["note"] = trigger, note or job["note"]
+        job["news_ids"] = list(dict.fromkeys([*job["news_ids"], *news_ids]))
+        if "owed" not in job:
+            if delay == 0:
+                job["due"] = now
+        elif trigger in UNCAPPED:  # asked for by the reader or their plan: it waits for no retry
+            del job["owed"]
+            job["due"] = now + wait
+        timing.record(
+            self.store.queue_timing,
+            job["job_id"],
+            symbol,
+            job["trigger"],
+            self.research.data_mode,
+            timing.version(),
+            job["asked_at"],
+            news_ids if trigger == "news" else [],
+        )
+        if "owed" not in job:
+            self.hub.publish("job", {"symbol": symbol, "state": "queued"})
+
+    def job_state(self, symbol: str) -> str | None:
+        """What is being done about a stock. An analysis that failed and waits to be tried again is
+        not shown as under way: the page stays free for the reader to ask for one."""
+        return (
+            "running"
+            if symbol in self._running
+            else "queued"
+            if symbol in self._queue and "owed" not in self._queue[symbol]
+            else "onboarding"
+            if symbol in self._onboarding
+            else None
+        )
+
+    def progress(self, symbol: str) -> dict[str, Any]:
+        """What the analysis of a stock has said since it began, for a page that was opened halfway."""
+        told = self._progress.get(symbol)
+        return {"state": self.job_state(symbol), **(told.view() if told else {})}
+
+    def begin_work(self, key: str) -> Progress:
+        """Keep what a piece of model work a page waits on says, under ``key``, and pass each change on as a
+        ``work`` event: a quick read, an answer in a discussion, a test of a model, ... The work itself is
+        run under ``narrated(told.hear)``; ``end_work`` says when it is over."""
+        told = self._work[key] = Progress(lambda change: self.hub.publish("work", {"key": key, **change}))
+        return told
+
+    def end_work(self, key: str, told: Progress) -> None:
+        told.close()
+        if self._work.get(key) is told:
+            del self._work[key]
+        self.hub.publish("work", {"key": key, "done": True})
+
+    @contextlib.contextmanager
+    def following(self, key: str) -> Iterator[Progress]:
+        """Whatever runs inside this block is followed live under ``key`` (``begin_work``)."""
+        told = self.begin_work(key)
+        try:
+            with narrated(told.hear):
+                yield told
+        finally:
+            self.end_work(key, told)
+
+    def work(self, key: str) -> dict[str, Any]:
+        """What the work under ``key`` has said so far, for a page that began to wait halfway (or nothing)."""
+        told = self._work.get(key)
+        return told.view() if told else {}
+
+    def _written_today(self) -> int:
+        """How many analyses the market's day has seen so far: what its ceiling is counted against."""
+        day_start = datetime.combine(market_day(), datetime.min.time(), ZoneInfo("America/New_York"))
+        return self.store.advisories_since(iso(day_start))
+
+    def _reserved_analyses(self) -> int:
+        """Ordinary work admitted but still unwritten, including a promised retry. Its row
+        counts on the day it is saved, so outstanding reservations carry across midnight.
+        """
+        return sum(
+            1
+            for jobs in (self._running, self._queue)
+            for job in jobs.values()
+            if job.get("reserved") and not job["uncapped"]
+        )
+
+    def _deep_budget_left(self) -> bool:
+        committed = self._written_today() + self._reserved_analyses()
+        return committed < self.settings["analysis"]["daily_deep_limit"]
+
+    def _ready_at(self, job: dict[str, Any]) -> float:
+        """When a queued analysis may be started (monotonic): at its own time and, for one that is
+        owed while the model channel is taken to be at fault, not before the channel is next tried."""
+        return max(job["due"], self._retry_at) if "owed" in job else job["due"]
+
+    def _lined_up(self) -> list[str]:
+        """The queued analyses whose time has come, in the order they are started.
+
+        What the reader asked for goes first; among equals, whichever was tried longest ago, one
+        that has not been tried at all before any that failed. A stock whose analysis keeps failing
+        is out of the line while its own clock runs, and so never stands in front of the others.
+        """
+        now = time.monotonic()
+        return sorted(
+            (
+                symbol
+                for symbol, job in self._queue.items()
+                if symbol not in self._running and self._ready_at(job) <= now
+            ),
+            key=lambda symbol: (
+                TRIGGER_PRIORITY.index(self._queue[symbol]["trigger"]),
+                self._queue[symbol].get("tried_at", 0.0),
+            ),
+        )
+
+    def _at_once(self) -> int:
+        """How many analyses may be under way together: one while the last to finish failed."""
+        return 1 if self._outage else max(1, int(self.settings["llm"]["concurrency"]))
+
+    async def _analysis_cycle(self) -> float:
+        if self.llm.ready:
+            for symbol in self._lined_up()[: max(0, self._at_once() - len(self._running))]:
+                job = self._running[symbol] = self._queue.pop(symbol)
+                task = self._spawn(self._analyse(symbol, job))
+                task.add_done_callback(partial(self._cancelled_before_start, symbol, job))
+        return 2.0
+
+    def _cancelled_before_start(self, symbol: str, job: dict[str, Any], task: asyncio.Task[Any]) -> None:
+        # A coroutine cancelled before its first instruction never reaches its finally clause.
+        if task.cancelled() and self._running.get(symbol) is job:
+            del self._running[symbol]
+            with timing.measure(self.store, job) as attempt:
+                attempt.state = "cancelled"
+            self.hub.publish("job", {"symbol": symbol, "state": "done"})
+            self._return_news(symbol, job)
+
+    async def _called_for(self, symbol: str, job: dict[str, Any]) -> bool:
+        """Whether a queued job goes on to a full analysis.
+
+        Fresh news is first weighed against the plan in force (``Planner.weigh``): a story that bears
+        on nothing is marked as weighed, with the reason, and goes no further; one that says how an
+        awaited event turned out has already moved the plan on, and is analysed with that said. A
+        failure to weigh it settles nothing, and the news is analysed as it always was. Then the
+        day's ceiling applies.
+        """
+        if job["trigger"] == "news" and not await self._weigh_news(symbol, job):
+            return False
+        if not job["uncapped"] and not self._deep_budget_left():
+            skipped = wording.say("{symbol}：已达到每日深度分析上限，本次跳过", symbol=symbol)
+            self.store.log("analysis", skipped, "warning")
+            return False
+        return True
+
+    async def _weigh_news(self, symbol: str, job: dict[str, Any]) -> bool:
+        """Filter retellings and apply the existing plan's news gate, without admitting another job."""
+        articles = self.store.news_by_ids(job["news_ids"])
+        leads = {article["cluster_id"]: self.store.story_lead(article["cluster_id"]) for article in articles}
+        omitted, continues = await SameStory(self.store, self.settings, self.jev).check(
+            symbol, [lead for lead in leads.values() if lead]
+        )
+        if continues:
+            job["continues"] = continues
+        if omitted:
+            dropped = {row["id"] for row in articles if row["cluster_id"] in omitted}
+            job["news_ids"] = [news_id for news_id in job["news_ids"] if news_id not in dropped]
+            for cluster_id in omitted:
+                leads.pop(cluster_id, None)
+            self.store.log(
+                "analysis",
+                wording.say(
+                    "{symbol}：{n} 条报道是已处理消息的复述，不再重复研判", symbol=symbol, n=len(dropped)
+                ),
+            )
+            self.hub.publish("news", {"count": len(dropped)})
+            if not job["news_ids"]:
+                self._checked(symbol, len(dropped), wording.say("都是已处理消息的复述"))
+                return False
+        if self.settings["analysis"]["weigh_news"]:
+            try:
+                bearing = await self.planner.weigh(
+                    symbol, [lead for lead in leads.values() if lead], earlier_coverage=job.get("continues")
+                )
+            except Exception as error:
+                log.exception("weighing the news about %s against its plan failed", symbol)
+                self.store.log_error(
+                    "analysis",
+                    wording.say(
+                        "{symbol} 新闻与计划对照失败（{kind}）", symbol=symbol, kind=type(error).__name__
+                    ),
+                )
+                bearing = None
+            if bearing and bearing["effect"] == "none":
+                self.store.weigh_news(job["news_ids"], bearing["reason"])
+                self._checked(symbol, len(job["news_ids"]), bearing["reason"])
+                self.store.log(
+                    "analysis",
+                    wording.say(
+                        "{symbol}：新消息不改变现有计划｜{reason}", symbol=symbol, reason=bearing["reason"]
+                    ),
+                )
+                self.hub.publish("news", {"count": len(job["news_ids"])})
+                hours = self.settings["tuning"]["stale_news_review_hours"]
+                latest = self.store.latest_advisory(symbol)
+                return bool(
+                    hours and latest and utcnow() - parse_iso(latest["created_at"]) >= timedelta(hours=hours)
+                )
+            if bearing and bearing["effect"] == "outcome":
+                # The plan has moved on because of it: the analysis that follows is the plan's own business.
+                job["uncapped"] = True
+                job["note"] = wording.say(
+                    "计划里的“{what}”已有结果：{label}。{reason}",
+                    what=bearing["what"],
+                    label=bearing["label"],
+                    reason=bearing["reason"],
+                )
+        return True
+
+    async def _take_news(self, symbol: str, job: dict[str, Any]) -> tuple[list[int], str]:
+        incoming = job.get("incoming_news", [])
+        taken, notes = [], []
+        while incoming:
+            batch = incoming[:]
+            covered = {row["cluster_id"] for row in self.store.news_by_ids(job["news_ids"])}
+            ids = [row["id"] for row in self.store.news_by_ids(batch) if row["cluster_id"] not in covered]
+            extra = {"news_ids": ids, "note": "", "uncapped": False}
+            if ids and await self._weigh_news(symbol, extra):
+                added = extra["news_ids"]
+                taken.extend(added)
+                job["news_ids"].extend(added)
+                job.setdefault("absorbed_news", []).extend(added)
+                if extra["note"]:
+                    notes.append(extra["note"])
+                    job["note"] = "\n".join(filter(None, (job["note"], extra["note"])))
+                timing.record(
+                    self.store.queue_timing,
+                    job["job_id"],
+                    symbol,
+                    job["trigger"],
+                    self.research.data_mode,
+                    timing.version(),
+                    job["asked_at"],
+                    added,
+                )
+                self.hub.publish("job", {"symbol": symbol, "state": "running"})
+            del incoming[: len(batch)]
+        return taken, "\n".join(notes)
+
+    def _return_news(self, symbol: str, job: dict[str, Any], *, saved: bool = False) -> None:
+        incoming = job.pop("incoming_news", [])
+        absorbed = job.pop("absorbed_news", [])
+        if self._queue.get(symbol) is job:
+            # An owed retry already owns the admitted news; unread arrivals still go through the gate.
+            job["incoming_news"] = incoming
+        elif (news := incoming + ([] if saved else absorbed)) and self.store.watch(symbol):
+            self.request_analysis(symbol, trigger="news", news_ids=news)
+
+    def _owe(self, symbol: str, job: dict[str, Any], error: str) -> None:
+        """An analysis failed: it is owed, and goes back in the queue to be tried again.
+
+        What called for it was not answered, and dropping it would bury the story it was about. So
+        the job waits, taking in whatever is asked for the stock meanwhile, and is tried again by
+        its own clock: further apart the more often it has failed in a row. Until an analysis
+        succeeds they go one at a time (``_at_once``), and one that has not failed yet is not kept
+        waiting: it is what tells one stock's own trouble from the channel's. Two stocks failing one
+        after the other is the channel's: what is owed is then retried with the configured delays, whichever
+        was tried longest ago first (``_ready_at``, ``_lined_up``), and the first success lets it
+        all through (``_analyse``). The reader is told once a second analysis in a row has failed -
+        a single failure is tried again before anybody is troubled - and again if that word was
+        held back.
+        """
+        policy = self.settings["tuning"]
+        delays = tuple(
+            policy[f"retry_{stage}_minutes"] * 60 for stage in ("first", "second", "third", "later")
+        )
+        now, last = time.monotonic(), len(delays) - 1
+        outage = self._outage = self._outage or {
+            "since": iso(utcnow()),
+            "failures": 0,
+            "told": False,
+            "stocks": set(),
+            "waits": 0,
+        }
+        outage["error"] = error
+        outage["failures"] += 1
+        outage["stocks"].add(symbol)
+        # Not one stock's own trouble: the channel is tried, not each of them. A wait that is running
+        # stays as it is - what failed meanwhile had not failed before, and was tried as it came.
+        if len(outage["stocks"]) > 1 and now >= self._retry_at:
+            self._retry_at = now + delays[min(outage["waits"], last)]
+            outage["waits"] += 1
+        job["failures"] = job.get("failures", 0) + 1
+        job |= {"error": error, "tried_at": now, "owed": True}
+        job["due"] = now + delays[min(job["failures"] - 1, last)]
+        if now - job.setdefault("failed_at", now) > self.settings["tuning"]["retry_owed_hours"] * 3600:
+            self.store.log(
+                "analysis", wording.say("{symbol}：研判失败超过一天，不再重试", symbol=symbol), "warning"
+            )
+            return
+        if not self.store.watch(symbol):
+            return
+        asked_since = self._queue.pop(symbol, None)
+        self._queue[symbol] = job
+        job["queued_clock"] = now
+        if asked_since:  # asked for while it ran: one job, under the foremost trigger
+            timing.record(self.store.close_queued_timing, asked_since["job_id"], "merged", job["job_id"])
+            # The waiting request may itself combine news with a plan trigger. Its displayed
+            # trigger alone does not say whether it may be capped or made to wait for a retry.
+            if asked_since["uncapped"]:
+                job["uncapped"] = True
+                job.pop("owed")
+                job["due"] = asked_since["due"]
+            self.request_analysis(
+                symbol,
+                trigger=asked_since["trigger"],
+                news_ids=asked_since["news_ids"],
+                note=asked_since["note"],
+            )
+        in_a_row = (
+            outage["failures"] >= self.settings["tuning"]["outage_notice_failures"] and not outage["told"]
+        )
+        its_own = (
+            job["failures"] >= self.settings["tuning"]["outage_notice_failures"]
+            and not job.get("told")
+            and len(outage["stocks"]) == 1
+        )
+        if in_a_row or its_own:
+            self._spawn(self._tell_of_failures(symbol, job, outage if in_a_row else None))
+
+    async def _tell_of_failures(
+        self, symbol: str, job: dict[str, Any], outage: dict[str, Any] | None
+    ) -> None:
+        """Say that analyses keep failing: one stock's (``outage`` None, or it names no other stock),
+        or those of several, which is the model channel's doing."""
+        told = [job, *([outage] if outage else [])]
+        for record in told:
+            record["told"] = True  # before the first await: one alert, however many fail meanwhile
+        stocks = sorted(outage["stocks"]) if outage else [symbol]
+        if several := len(stocks) > 1:
+            title = wording.say("研判中断：模型调用连续失败")
+            what = wording.say(
+                "{stocks} 的研判接连 {count} 次没有做出来，最近一次是 {symbol}",
+                stocks=wording.joined(stocks),
+                count=outage["failures"],  # type: ignore[index]
+                symbol=symbol,
+            )
+            then = wording.say(
+                "系统会隔一段时间试一份，恢复后把欠下的研判补上。你处理好以后，在任何一只股票上点“重新研判”，"
+                "会马上再试。概览页的“研判队列”里能看到每一份在等什么。"
+            )
+        else:
+            title = what = wording.say(
+                "{symbol} 的研判连续 {count} 次没有做出来", symbol=symbol, count=job["failures"]
+            )
+            then = wording.say(
+                "系统会隔一段时间再试这一份；别的股票的研判不等它，照常进行。你处理好以后，在这只股票上点“重新研判”，"
+                "会马上再试。概览页的“研判队列”里能看到每一份在等什么。"
+            )
+        alert = await self.raise_alert(
+            level="notice",
+            title=title,
+            body="\n".join(
+                filter(
+                    None,
+                    (
+                        wording.say("{what}：{error}", what=what, error=job["error"]),
+                        self._hint(job["error"]),
+                        then,
+                    ),
+                )
+            ),
+            symbol="" if several else symbol,
+        )
+        for record in told:  # held back (quiet hours): said again at the next failure
+            record["told"] = "held" not in alert["deliveries"]
+
+    @staticmethod
+    def _hint(error: str) -> str:
+        return next(
+            (wording.say(hint) for marks, hint in OUTAGE_HINTS if any(mark in error for mark in marks)), ""
+        )
+
+    def outage(self) -> dict[str, Any] | None:
+        """The model channel taken to be at fault as things stand - the analyses of two stocks have
+        failed one after the other - for the page: why, since when, when it is next tried, and which
+        stocks are owed an analysis."""
+        if not self._outage or len(self._outage["stocks"]) < 2:
+            return None
+        wait = max(self._retry_at - time.monotonic(), 0.0)
+        return {
+            **{key: self._outage[key] for key in ("error", "since", "failures")},
+            "hint": self._hint(self._outage["error"]),
+            "retry_at": iso(utcnow() + timedelta(seconds=wait)),
+            "owed": [symbol for symbol, job in self._queue.items() if "owed" in job],
+        }
+
+    def queue(self) -> dict[str, Any]:
+        """Every analysis asked for and not yet written, for the page: where each one stands, what
+        it waits for (``waits``) and until when. Those under way first, then in the order they will
+        be taken up.
+
+        ``waits`` is one of: ``turn`` (its time has come; ``ahead`` analyses go before it, none when
+        it is about to start), ``model`` (no model channel is set up), ``settling`` (news is given
+        a moment for the rest of the story to arrive, so that one analysis answers it all),
+        ``retry`` (it failed, and is tried again by its own clock) and ``channel`` (the model
+        channel is taken to be at fault, and what is owed is tried one at a time). ``capped`` marks
+        one the day's ceiling will pass over when its turn comes.
+        """
+        now, moment = time.monotonic(), utcnow()
+        written, ceiling = self._written_today(), int(self.settings["analysis"]["daily_deep_limit"])
+        reserved = self._reserved_analyses()
+
+        def shown(symbol: str, job: dict[str, Any], state: str, **more: Any) -> dict[str, Any]:
+            return {
+                "symbol": symbol,
+                "state": state,
+                "trigger": wording.say(TRIGGERS.get(job["trigger"], job["trigger"])),
+                "note": job["note"],
+                "asked_at": job.get("asked_at"),
+                "failures": job.get("failures", 0),
+                "error": job.get("error", ""),
+                "hint": self._hint(job.get("error", "")),
+                **more,
+            }
+
+        def queued(symbol: str, **more: Any) -> dict[str, Any]:
+            job = self._queue[symbol]
+            capped = written + reserved >= ceiling and not job["uncapped"] and "owed" not in job
+            return shown(symbol, job, "waiting", capped=capped, **more)
+
+        rows = []
+        for symbol, job in self._running.items():
+            told = self._progress[symbol].view() if symbol in self._progress else {}
+            again = self._queue.get(symbol)  # asked for once more while this one runs
+            rows.append(
+                shown(
+                    symbol,
+                    job,
+                    "running",
+                    started_at=told.get("started_at"),
+                    doing=(told.get("steps") or [None])[-1],
+                    news_pending=bool(job.get("incoming_news")),
+                    news_added=len(job.get("absorbed_news", ())),
+                    again=again and wording.say(TRIGGERS.get(again["trigger"], again["trigger"])),
+                )
+            )
+        ready, free = self._lined_up(), self._at_once() - len(self._running)
+        for place, symbol in enumerate(ready):
+            ahead = 0 if place < free else place + len(self._running)
+            rows.append(queued(symbol, waits="turn" if self.llm.ready else "model", ahead=ahead))
+        later = [symbol for symbol in self._queue if symbol not in ready and symbol not in self._running]
+        for symbol in sorted(later, key=lambda symbol: self._ready_at(self._queue[symbol])):
+            job = self._queue[symbol]
+            its_own = "owed" not in job or job["due"] > self._retry_at
+            waits = "settling" if "owed" not in job else "retry" if its_own else "channel"
+            until = iso(moment + timedelta(seconds=max(self._ready_at(job) - now, 0.0)))
+            rows.append(queued(symbol, waits=waits, until=until))
+        rows += [
+            {"symbol": symbol, "state": "onboarding", "trigger": wording.say(TRIGGERS["initial"])}
+            for symbol in sorted(self._onboarding)
+            if symbol not in self._queue and symbol not in self._running
+        ]
+        return {
+            "rows": rows,
+            "at_once": self._at_once(),
+            "slowed": bool(self._outage),  # one at a time because the last analysis to finish failed
+            "today": {"written": written, "ceiling": ceiling},
+        }
+
+    def waiting(self, symbol: str) -> dict[str, Any] | None:
+        """Where the analysis asked for one stock stands, as ``queue`` words it; None when none is."""
+        return next((row for row in self.queue()["rows"] if row["symbol"] == symbol), None)
+
+    async def _analyse(self, symbol: str, job: dict[str, Any]) -> None:
+        with timing.measure(self.store, job) as attempt:
+            await self._analyse_job(symbol, job, attempt)
+
+    async def _analyse_job(self, symbol: str, job: dict[str, Any], attempt: timing.Attempt) -> None:
+        admitted = False
+        saved = False
+        try:
+            # An owed job already passed the news gate and owns its place in the daily allowance.
+            with timing.stage("admission"):
+                called_for = "owed" in job or await self._called_for(symbol, job)
+            if not called_for:
+                attempt.state = "skipped"
+                self.hub.publish("job", {"symbol": symbol, "state": "done"})
+                return
+            # No await between the final budget check and the reservation. After a successful
+            # write the persisted count takes over with no intervening await.
+            admitted = True
+            job["reserved"] = not job["uncapped"]
+            self.hub.publish("job", {"symbol": symbol, "state": "running"})
+            told = self._progress[symbol] = Progress(
+                lambda change: self.hub.publish("progress", {"symbol": symbol, **change})
+            )
+            watch = self.store.watch(symbol)
+            if watch is None:
+                attempt.state = "skipped"
+                return
+            with narrated(told.hear):
+                advisory = await self.analyst.analyse(
+                    watch,
+                    trigger=job["trigger"],
+                    news_ids=job["news_ids"],
+                    note=job["note"],
+                    web_research=self.settings["analysis"]["web_research"],
+                    availability=self.planner.availability(),
+                    risk_budget_pct=float(self.settings["plan"]["risk_budget_pct"]),
+                    position_max_pct=float(self.settings["plan"]["position_max_pct"]),
+                    portfolio_room_pct=self._portfolio_room(symbol),
+                    take_news=partial(self._take_news, symbol, job),
+                )
+                saved = True
+        except (LLMError, SourceError) as error:
+            attempt.state = timing.failed_state(error)
+            detail = str(error)
+            if isinstance(error, ReviewConflict):
+                self.store.cache_put(self._review_pause_key(symbol), True)
+                if error.draft is not None:
+                    # Kept for the reader to read, and for whoever looks into why it failed. It is not
+                    # an advisory: no plan, step or order is ever made from it. A saved analysis clears it.
+                    self.store.cache_put(
+                        self._rejected_key(symbol),
+                        {
+                            "at": iso(utcnow()),
+                            "trigger": job["trigger"],
+                            "data_mode": self.research.data_mode,
+                            "issues": [{"part": part, "problem": problem} for part, problem in error.issues],
+                            "draft": error.draft,
+                        },
+                    )
+                detail = wording.say(
+                    "{reason}。自动例行研判暂停一小时；有重要新闻或手动重新研判仍可立即处理。", reason=detail
+                )
+            self.store.log_error(
+                "analysis", wording.say("{symbol} 分析失败：{error}", symbol=symbol, error=detail)
+            )
+            self.hub.publish("job", {"symbol": symbol, "state": "failed", "error": detail})
+            if admitted and attempt.advisory_id is None and not isinstance(error, DraftRejected):
+                self._owe(symbol, job, str(error))
+                attempt.requeued = self._queue.get(symbol) is job
+                if attempt.requeued and attempt.state != "timeout":
+                    attempt.state = "retry"
+            return
+        except Exception as error:
+            attempt.state = timing.failed_state(error)
+            log.exception("analysis of %s crashed", symbol)
+            crashed = wording.say(
+                "{symbol} 分析异常：{kind}: {error}", symbol=symbol, kind=type(error).__name__, error=error
+            )
+            self.store.log_error("analysis", crashed)
+            self.hub.publish("job", {"symbol": symbol, "state": "failed", "error": str(error)})
+            return
+        except asyncio.CancelledError:
+            self.hub.publish("job", {"symbol": symbol, "state": "done"})
+            raise
+        finally:
+            self._running.pop(symbol, None)
+            if told := self._progress.pop(symbol, None):
+                told.close()
+            self._return_news(symbol, job, saved=saved or attempt.advisory_id is not None)
+        self.store.cache_drop(f"draft-review:{symbol}:")
+        timing.saved(self.store, advisory["id"])
+        general = bool(self._outage) and len(self._outage["stocks"]) > 1
+        self._outage, self._retry_at = None, 0.0
+        if general:  # the channel works again: what it kept waiting goes ahead, each on no clock but this
+            for owed in self._queue.values():
+                if "owed" in owed:
+                    owed["due"] = time.monotonic()
+        self.store.log(
+            "analysis",
+            wording.say(
+                "{symbol}：{stance}｜{headline}",
+                symbol=symbol,
+                stance=wording.say(STANCES[advisory["stance"]]),
+                headline=advisory["headline"],
+            ),
+        )
+        self.hub.publish(
+            "advisory",
+            {
+                "id": advisory["id"],
+                "symbol": symbol,
+                "stance": advisory["stance"],
+                "headline": advisory["headline"],
+            },
+        )
+        self.hub.publish("job", {"symbol": symbol, "state": "done"})
+        if self.planner.reviews:
+            self.reviews.changed()
+        if self.dossier.due(symbol):
+            self._spawn(self.consolidate(symbol))  # the advisory is out; the tidying need not hold it up
+        with timing.stage("alert"):
+            await self._alert_for_advisory(advisory, watch)
+
+    async def brief(self, symbol: str) -> dict[str, Any] | None:
+        """A quick read of one stock against its plan, for a reader who acts in person; kept nowhere."""
+        with self.following(f"brief:{symbol}"):
+            return await quick_read.brief(self, symbol)
+
+    async def team(self) -> dict[str, Any]:
+        """The service as a team of roles, with the one table of what sets each to work."""
+        return await roles.view(self)
+
+    async def consolidate(self, symbol: str) -> dict[str, Any]:
+        """Shorten a stock's background dossier; a failure leaves it exactly as it was."""
+        try:
+            with self.following(f"compaction:{symbol}"):
+                before, after = await self.dossier.consolidate(symbol)
+        except LLMError as error:
+            failed = wording.say("{symbol} 背景档案压缩失败：{error}", symbol=symbol, error=error)
+            self.store.log_error("background", failed)
+            return {"ok": False, "detail": str(error)}
+        if after < before:
+            self.store.log(
+                "background",
+                wording.say(
+                    "{symbol} 背景档案已压缩：{before} 条要点整理为 {after} 条",
+                    symbol=symbol,
+                    before=before,
+                    after=after,
+                ),
+            )
+        self.hub.publish("background", {"symbol": symbol})
+        return {"ok": True, "before": before, "after": after}
+
+    async def models(self) -> dict[str, Any]:
+        """Which model does what, and the state of the opencodex proxy behind them."""
+        since = utcnow() - timedelta(days=CONSULTED_DAYS)
+        return {
+            "channel": self.llm.status(),
+            "plan": await self.llm.plan(),
+            # Who may be asked and how readily, and how often the analyses on file did ask.
+            "advisors": await self.llm.counsel()
+            | {"when_choices": {key: wording.say(label) for key, (label, _) in CONSULT_WHEN.items()}}
+            | {"record": self.store.consulted(iso(since)) | {"days": CONSULTED_DAYS}},
+            "opencodex": await self.llm.proxy_status(),
+            "efforts": EFFORTS,
+            "modes": wording.labels(MODES),
+            "harnesses": wording.labels(HARNESSES),
+            "jev": self.decision_models(),
+        }
+
+    def decision_models(self) -> dict[str, Any]:
+        """The decision model in force, every provider the reader may choose, each use with a week's tally."""
+        since = iso(utcnow() - timedelta(days=JEV_DAYS))
+        jev = self.jev
+        stats = {row["use"]: row for row in self.store.jev_stats(since, jev.model_id)}
+        empty = dict.fromkeys(("total", *OUTCOMES), 0) | {"median_ms": None, "latest": None}
+
+        def recommended(use: str, model: str) -> str:
+            if use in ("plan_basis", "intraday"):
+                return "off"
+            if use == "event_source" and model != decision_cutoffs.JEV:
+                return "shadow"  # it can end in an order: another model reads beside it first, for the record
+            return "on" if decision_cutoffs.calibrated(use, model) else "shadow"
+
+        providers = []
+        for provider in DECISION_PROVIDERS.values():
+            models = []
+            for model in provider.models:
+                named = model_id(provider.key, model)
+                models.append(
+                    {
+                        "model": model,
+                        "id": named,
+                        "price": provider.prices.get(model),
+                        "calibrated": [use for use in decision_cutoffs.GATED if jev.calibrated(use, named)],
+                        "recommended": {use: recommended(use, named) for use in USES},
+                    }
+                )
+            providers.append(
+                {
+                    "key": provider.key,
+                    "label": provider.label,
+                    "has_key": jev.has_key(provider.key),
+                    "key_field": KEY_FIELDS[provider.key],
+                    "env": provider.env,
+                    "key_url": provider.key_url,
+                    "docs": provider.docs,
+                    "models": models,
+                }
+            )
+        return {
+            "enabled": jev.enabled,
+            "switched_on": self.settings["jev"]["enabled"] is True,
+            # Signed primary-document watches another model would end (``apply_settings``), said beforehand.
+            "watches": self.store.decision_watch_count()
+            if self.settings["trading"]["source_judge"] == "jev"
+            else 0,
+            # What each model did on this dashboard's own news when compared (``decision_benchmark.json``).
+            "benchmark": DECISION_BENCHMARK,
+            "provider": jev.provider,
+            "model": jev.model,
+            "model_id": jev.model_id,
+            "providers": providers,
+            "gated": list(decision_cutoffs.GATED),
+            "uses": [
+                {
+                    "use": use,
+                    "label": wording.say(JEV_LABELS[use]),
+                    "mode": jev.mode(use),
+                    "chosen": jev.chosen(use),
+                    "calibrated": jev.calibrated(use),
+                    "recommended": recommended(use, jev.model_id),
+                }
+                | {
+                    key: wording.say(value) if key in ("name", "does") else value
+                    for key, value in JEV_USES[use].items()
+                }
+                | stats.get(use, empty)
+                for use in USES
+            ],
+            "days": JEV_DAYS,
+        }
+
+    # --- news loop --------------------------------------------------------------------
+
+    def _consider(self, row: dict[str, Any]) -> None:
+        """Queue an analysis when a judged article is fresh, material and not yet covered."""
+        rules = self.settings["analysis"]
+        if row["status"] != "triaged" or (row["importance"] or 0) < rules["deep_threshold"]:
+            return
+        if row["published_at"] < iso(utcnow() - timedelta(hours=rules["fresh_hours"])):
+            return
+        if credibility.REHASH_FLAG in (row.get("flags") or []):
+            return
+        # A story already analysed, or already weighed against the plan, is not news a second time.
+        # Jev retellings are per stock even when one of the reports is already marked as weighed.
+        restated = self.store.restated_story_symbols(row["cluster_id"])
+        if any(
+            member["status"] == "analyzed" or (member["status"] == "weighed" and not restated)
+            for member in self.store.cluster(row["cluster_id"])
+        ):
+            return
+        for symbol in row["symbols"]:
+            if symbol not in restated and self.store.watch(symbol):
+                self.request_analysis(symbol, trigger="news", news_ids=[row["id"]])
+
+    async def _triage_cycle(self) -> float:
+        def finished(batch: list[dict[str, Any]]) -> None:
+            for row in batch:
+                self._consider(row)
+            self.hub.publish("news", {"count": len(batch)})
+
+        for _ in range(self.settings["tuning"]["triage_rounds"]):
+            if not await self.newsroom.triage(on_judged=finished):
+                break
+        return self.newsroom.next_triage(self.settings["tuning"]["triage_idle_seconds"])
+
+    def _news_arrived(self, stored: list[dict[str, Any]]) -> None:
+        if stored:
+            if self.planner.reviews:
+                self.reviews.arrived(stored)
+            for article in stored:
+                self._consider(article)
+            self.hub.publish("news", {"count": len(stored)})
+            if any(article["status"] == "new" for article in stored):
+                self._wakes["triage"].set()
+
+    async def _poll_news_source(self, name: str) -> float:
+        settings = self.settings["sources"]
+        interval = settings[f"{name}_poll_seconds"]
+        provider = FEED_POLLS.get(name)  # a market source's news, polled while it is connected
+        feed = self.newsroom.feed(provider) if provider else None
+        enabled = feed is not None if provider else settings[name]
+        if not enabled:
+            self._news_poll_started.pop(name, None)
+            return interval
+        started = time.monotonic()
+        if name in self._news_poll_started:
+            remaining = self._news_poll_started[name] + interval - started
+            if remaining > 0:  # an unrelated dashboard wake-up can arrive before the next poll
+                return remaining
+        watchlist = self.store.watchlist()
+        if not watchlist:
+            self._news_poll_started.pop(name, None)
+            return interval
+        self._news_poll_started[name] = started
+        if feed is not None:
+            articles = await self.newsroom.recent_feed_articles(
+                feed, [watch["symbol"] for watch in watchlist]
+            )
+            stored = None
+            if articles is not None and self.newsroom.feed(provider) is feed:  # type: ignore[arg-type]
+                stored = self.newsroom.ingest_watched(articles)
+        else:
+            stored = await self.newsroom.poll_public(name, watchlist)
+        if stored is not None:
+            self._news_arrived(stored)
+            error_key = provider or {"sec_filings": "sec"}.get(name, name)
+            if error_key not in self.newsroom.source_errors:
+                self._last_poll[name] = self._last_poll["news"] = time.time()
+                log.info(
+                    "%s poll completed for %d symbols, %d new articles in %.2fs",
+                    name.replace("_", " "),
+                    len(watchlist),
+                    len(stored),
+                    time.monotonic() - started,
+                )
+        return max(0.0, started + interval - time.monotonic())
+
+    async def _news_stream(self) -> None:
+        """Changing one news credential must leave all other connections alone."""
+        async with asyncio.TaskGroup() as tasks:
+            for job in NEWS_PUSH:
+                tasks.create_task(self._selected_stream(job, self._read_news))
+            for job in SHARED_PUSH:
+                tasks.create_task(self._selected_stream(job, self._read_shared))
+
+    async def _read_shared(self, channels: Any) -> None:
+        """A chart subscription grants no right to consume a news message and vice versa."""
+        source = channels.source
+
+        def watched() -> list[str]:
+            return [watch["symbol"] for watch in self.store.watchlist()]
+
+        stream = source.chart_wire.batches(
+            self._followed if channels.chart else lambda: (), news=watched if channels.news else None
+        )
+        async with contextlib.aclosing(stream):
+            async for batch in stream:
+                if channels is not self.connections.shared.get(source.name):
+                    return
+                if isinstance(batch, list):
+                    if channels.news and self.newsroom.feed(source.name) is source:
+                        self._news_arrived(self.newsroom.ingest_watched(batch))
+                        self._last_poll["news"] = time.time()
+                elif channels.chart and source is self.connections.chart_stream:
+                    self._draw(batch, provisional=True)
+
+    async def _read_news(self, feed: Any) -> None:
+        history: asyncio.Task[None] | None = None
+        since = utcnow() - POLL_LOOKBACK
+
+        def following() -> list[str]:
+            return [watch["symbol"] for watch in self.store.watchlist()]
+
+        async def catch_up(symbols: list[str]) -> None:
+            nonlocal since
+            started = utcnow()
+            try:
+                articles = await self.newsroom.recent_feed_articles(
+                    feed, symbols, max(since, started - POLL_LOOKBACK)
+                )
+                if (
+                    articles is None
+                    or history is not asyncio.current_task()
+                    or self.newsroom.feed(feed.name) is not feed
+                ):
+                    return
+                stored = self.newsroom.ingest_watched(articles)
+                since = started  # keep the previous overlap if the read failed
+                self._news_arrived(stored)
+                log.info("%s news recovered %d new articles after subscription", feed.name, len(stored))
+            except Exception as error:
+                if self.newsroom.feed(feed.name) is feed:
+                    self.store.log_error(
+                        f"{feed.name}_news",
+                        wording.say("补查历史新闻失败（{kind}）", kind=type(error).__name__),
+                    )
+
+        async with asyncio.TaskGroup() as tasks:
+
+            def subscribed(symbols: list[str]) -> None:
+                nonlocal history
+                if history is not None:
+                    history.cancel()
+                history = tasks.create_task(catch_up(symbols))
+
+            try:
+                async with contextlib.aclosing(
+                    feed.news_events(following, on_subscribed=subscribed)
+                ) as stream:
+                    async for articles in stream:
+                        if self.newsroom.feed(feed.name) is not feed:
+                            return
+                        stored = self.newsroom.ingest_watched(articles)
+                        self._last_poll["news"] = time.time()
+                        self._news_arrived(stored)
+                        log.info(
+                            "%s news received %d articles, %d new", feed.name, len(articles), len(stored)
+                        )
+            finally:
+                if history is not None:
+                    history.cancel()
+                    history = None
+
+    # --- market loop ------------------------------------------------------------------
+
+    async def _market_cycle(self) -> float:
+        symbols = [watch["symbol"] for watch in self.store.watchlist()]
+        interval = (
+            float(self.settings["sources"]["quote_poll_seconds"]) if is_market_open() else IDLE_QUOTE_SECONDS
+        )
+        await self.research.refresh_portfolio()  # positions are worth showing before anything is watched
+        if self.research.market is None or not symbols:
+            self.hub.publish("quotes", {"at": time.time()})  # an account may be connected before any prices
+            return interval
+        await self.research.refresh_quotes(symbols)
+        self._last_poll["market"] = time.time()
+        self.hub.publish("quotes", {"at": self._last_poll["market"]})
+        await self.planner.watch(symbols)  # fresh prices may have met a step of somebody's plan
+        self._replay_watch(symbols)
+        split = self.research.history is not self.research.market or (
+            self.research.options_provider is not None
+            and self.research.options_provider is not self.research.market
+        )
+        if split:
+            # A second vendor may serialize an entire watchlist behind its own
+            # rate limit. Never put it in the path of the next primary refresh.
+            if self._reviewing_market is None or self._reviewing_market.done():
+                self._reviewing_market = self._spawn(self._market_reviews(symbols))
+        else:
+            await self._market_reviews(symbols)
+        return interval
+
+    async def _market_reviews(self, symbols: list[str]) -> None:
+        evidence = self.research.evidence_sources
+        await self.research.warm(symbols)
+        if evidence != self.research.evidence_sources:
+            return
+        # Routine reviews are paced; a new market source is a new picture of every stock at once.
+        refreshed, reviews_left = (
+            0,
+            len(symbols) if self._resurvey else self.settings["tuning"]["review_per_cycle"],
+        )
+        self._resurvey = False
+        for watch in self.store.watchlist():
+            symbol = watch["symbol"]
+            market = await self.research.market_view(symbol)
+            if market is None:
+                continue
+            if is_market_open():
+                self._check_anomaly(symbol, market)
+            if refreshed < self.settings["tuning"]["option_per_cycle"] and self.research.options_stale(
+                symbol
+            ):
+                refreshed += 1
+                await self.research.options_view(
+                    symbol, market["price"], annual_volatility(market, prefer="hv20_pct"), fresh=True
+                )
+            if reviews_left and self._review_due(symbol):
+                reviews_left -= 1
+                latest = self.store.latest_advisory(symbol)
+                self.request_analysis(symbol, trigger="scheduled" if latest else "initial", delay=0)
+        self._keep_beside()
+
+    def _keep_beside(self) -> None:
+        """What the watchlist is compared with - the peers named, the sector funds, the market's - is
+        kept fetched off to one side, one run at a time and after the round's own work. It is there to
+        be read: no price a plan waits on, and no stop, waits for a peer's bars to come (a source that
+        answers one ticker at a time may take a while over a dozen of them)."""
+        if self._beside is None or self._beside.done():
+            self._beside = self._spawn(self.research.warm_beside(self.store.watchlist()))
+
+    async def _early_cycle(self) -> float:
+        """Before the open and after the close: the stocks with a line an order was confirmed for in
+        those hours too are read again from the market source, and those lines judged - where the
+        trade and the book agree (``Planner._price_steps``). A thin stock may trade once in minutes,
+        and a push that hears one trade never settles a line by itself."""
+        symbols = self.planner.early_symbols() if is_extended_hours() and self.research.market else []
+        if symbols:
+            await self.research.refresh_quotes(symbols)
+            await self.planner.watch(symbols)
+        else:
+            await self._night_round()
+        return EARLY_SECONDS
+
+    def _replay_watch(self, symbols: Iterable[str]) -> None:
+        market, at = self.research.market, utcnow()
+        for symbol in symbols:
+            if quote := self.research.quote(symbol):
+                try:
+                    self.replays.watch(market, symbol, quote, at, self._replay_alert)
+                except Exception:
+                    log.exception("observing a research opportunity failed for %s", symbol)
+
+    async def _replay_cycle(self) -> float:
+        market = self.research.market
+        option_source = self.research.options_provider
+        read_clock = getattr(self.research.broker, "clock", None) or getattr(market, "clock", None)
+        await self.replays.sample(
+            market,
+            utcnow(),
+            self._replay_alert,
+            lambda: self.research.market is market and self.research.options_provider is option_source,
+            option_source,
+            read_clock,
+        )
+        return 15.0
+
+    def _replay_alert(self, alert: dict[str, Any]) -> None:
+        if alert.get("symbol"):
+            self.position_reviews.prepare_context(alert["symbol"])
+        self.hub.publish("alert", alert)
+
+    async def _night_round(self, symbols: list[str] | None = None) -> None:
+        """In the night session, where the reader has orders confirmed in advance sent there too:
+        the night's own trade and book of the stocks with such a line are read (they are kept
+        apart from the quotes of the day) and those lines judged by them
+        (``Planner.watch_night``). ``symbols``: those and no others. Whether a night session is
+        on is the calendar's to say and the broker's clock's (``Planner.night_on``)."""
+        if self.research.market is None or await self.planner.night_on() is None:
+            return
+        symbols = self.planner.early_symbols() if symbols is None else symbols
+        if symbols:
+            unread = self.research.night_problem
+            await self.research.refresh_night(symbols)
+            if (problem := self.research.night_problem) and problem != unread:
+                # Said once for each reason: without the night's readings nothing is judged at night.
+                self.store.log(
+                    "market",
+                    wording.say("读不到夜盘的行情，夜盘里判断不了价位：{reason}", reason=problem),
+                    "warning",
+                )
+            await self.planner.watch_night(symbols)
+
+    def confirmed_in_advance(self, symbol: str) -> None:
+        """An order was just confirmed in advance for a line of this stock's plan. Where the price
+        already stands beyond the line, this is its moment: the line is judged now against a fresh
+        reading, as after any refresh, and not left for the next one."""
+
+        async def look() -> None:
+            try:
+                await self.research.refresh_quotes([symbol])
+                await self.planner.watch([symbol])
+                await self._night_round([symbol])
+            except Exception as error:  # the next refresh judges it all the same
+                log.exception("judging %s after an order was confirmed in advance failed", symbol)
+                failed = wording.say(
+                    "{symbol} 预授权后的检查失败（{kind}）", symbol=symbol, kind=type(error).__name__
+                )
+                self.store.log_error("market", failed)
+
+        self._spawn(look())
+
+    async def _plan_cycle(self) -> float:
+        """The clock's share of the plans: key dates falling due, and the reader's sessions coming up."""
+        await self.planner.tick()
+        if self._session_open != (now_open := is_market_open()):  # the bell: every open page shows it
+            self._session_open = now_open
+            self.hub.publish("quotes", {"at": time.time()})
+        return PLAN_TICK_SECONDS
+
+    # --- prices as they trade -----------------------------------------------------------
+
+    def _followed(self) -> list[str]:
+        """Whose trades to ask the stream for: what is held, what is watched, and the benchmark."""
+        watched = [watch["symbol"] for watch in self.store.watchlist()]
+        return list(dict.fromkeys([*self.research.holdings, *watched, BENCHMARK]))
+
+    def _listeners(self) -> dict[str, Any]:
+        """Share a trade socket across roles. A chart-only source has no path into the planner."""
+        market, chart = self.research.market, self.connections.chart_stream
+        priced = market if hasattr(market, "ticks") else None
+        # If the reader only wants Alpaca for the chart, its trade socket is still opened
+        # exactly once, even when they later switch the pricing role to that connection.
+        if priced is None and hasattr(chart, "ticks"):
+            priced = chart
+        broker = self.research.broker
+        return {
+            "price": priced,
+            "chart": chart
+            if chart is not priced and getattr(chart, "name", "") not in self.connections.shared
+            else None,
+            "rtpr": self._rtpr,
+            "broker": broker if self.connections.order_enabled and hasattr(broker, "order_events") else None,
+            **{job: self.newsroom.feed(name) for job, name in NEWS_PUSH.items()},
+            **{job: self.connections.shared.get(name) for job, name in SHARED_PUSH.items()},
+        }
+
+    async def _selected_stream(self, role: str, read: Callable) -> None:
+        """Retire a silent connection (including any auth or retry wait) before taking another."""
+        changed = self._stream_changes[role]
+        while True:
+            changed.clear()
+            source = self._listeners()[role]
+            if source is None:
+                await changed.wait()
+                continue
+            reader = asyncio.create_task(read(source))
+            switched = asyncio.create_task(changed.wait())
+            try:
+                await asyncio.wait((reader, switched), return_when=asyncio.FIRST_COMPLETED)
+                if reader.done():
+                    reader.result()
+            except Exception as error:
+                # Socket exceptions can contain URLs, API keys and remote close reasons.
+                self.store.log_error(
+                    role, wording.say("处理实时推送失败（{kind}）", kind=type(error).__name__)
+                )
+            finally:
+                reader.cancel()
+                switched.cancel()
+                await asyncio.gather(reader, switched, return_exceptions=True)
+            if not changed.is_set():
+                if (role == "rtpr" and source.state in ("refused", "busy")) or (
+                    role == "broker" and getattr(source, "order_stream_state", "") == "refused"
+                ):
+                    await changed.wait()
+                else:
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(
+                            changed.wait(), 60 if role in ("rtpr", "broker") else STREAM_IDLE_SECONDS
+                        )
+
+    async def _read_wire(self, source: Any) -> None:
+        def watched() -> set[str]:
+            return {watch["symbol"] for watch in self.store.watchlist()}
+
+        async with contextlib.aclosing(source.alerts(watched)) as stream:
+            async for _ in stream:
+                if source is not self._rtpr:
+                    return
+                self.hub.publish("rtpr", {})
+                if self.newsroom.feed("rtpr") is source:
+                    self._news_arrived(self.newsroom.ingest_watched(source.pushed(watched())))
+                    self._wakes["event_source"].set()
+                    self._last_poll["news"] = time.time()
+
+    def _chart_status(self) -> dict[str, Any] | None:
+        source = self.connections.chart_stream
+        if source is None:
+            return None
+        status = getattr(source, "streaming", None) or source.chart_wire.status
+        if status["state"] == "live" and not status.get("last"):
+            status = status | {"state": "subscribed" if status.get("symbols") else "connected"}
+        return {"provider": source.name, "label": source.label, **status}
+
+    def _draw(self, pushed: Any, *, provisional: bool = False) -> None:
+        try:
+            if redraw := self.live.take(pushed, provisional=provisional):
+                self.hub.publish("bars", redraw)
+        except Exception as error:
+            self.store.log_error(
+                "market", wording.say("用实时成交画 K 线失败（{kind}）", kind=type(error).__name__)
+            )
+
+    async def _read_chart(self, source: Any) -> None:
+        async with contextlib.aclosing(source.chart_wire.batches(self._followed)) as stream:
+            async for pushed in stream:
+                if source is not self.connections.chart_stream:
+                    return
+                self._draw(pushed, provisional=True)
+
+    async def _price_stream(self) -> None:
+        """Take the prices the market source pushes: every page showing a price moves with them,
+        and nothing is asked of the provider per price. A price that has stayed beyond a line of
+        somebody's plan has that line judged now, as after a refresh, and not at the next one."""
+
+        async def read(source: Any) -> None:
+            async with contextlib.aclosing(source.ticks(self._followed)) as stream:
+                async for pushed in stream:
+                    if source is not self._listeners()["price"]:
+                        return
+                    if source is self.connections.chart_stream or (
+                        not self.settings["sources"]["chart_stream"] and source is self.research.intraday
+                    ):
+                        self._draw(pushed, provisional=self._chart_policy("1m")["provisional"])
+                    if source is self.research.market:
+                        await heard(pushed)
+
+        async def heard(pushed: dict[str, tuple[float, str]]) -> None:
+            prices = dict(pushed)
+            if not prices:
+                return
+            if moved := self.research.tick(prices):
+                quotes = {symbol: [quote["price"], quote["change_pct"]] for symbol, quote in moved.items()}
+                self.hub.publish("tick", {"prices": quotes})
+            try:
+                crossed = self.planner.pushed(prices)
+            except Exception as error:  # whatever a plan holds, the stream keeps its connection
+                log.exception("weighing pushed prices against the plans failed")
+                self.store.log_error(
+                    "market", wording.say("用实时行情检查计划失败（{kind}）", kind=type(error).__name__)
+                )
+                return
+            # Judged apart from the stream, and each stock apart from the others: an order or an alert
+            # on its way may take seconds, and holds up neither the prices nor another stock's stop.
+            for symbol, lines in crossed.items():
+                self._spawn(self._lines_crossed(symbol, lines, self.research.pricing_session))
+            self._replay_watch(prices)
+
+        await self._selected_stream("price", read)
+
+    async def _lines_crossed(self, symbol: str, lines: set[tuple[int, str]], session: object) -> None:
+        """Have the lines of one stock that pushed prices stayed beyond judged; a failure is logged,
+        never fatal, and leaves them to the next refresh."""
+        if session is not self.research.pricing_session:
+            return
+        try:
+            await self.planner.watch([symbol], {symbol: lines})
+        except Exception as error:
+            log.exception("judging the lines of %s after pushed prices failed", symbol)
+            failed = wording.say(
+                "{symbol} 实时行情触及计划价位后的检查失败（{kind}）",
+                symbol=symbol,
+                kind=type(error).__name__,
+            )
+            self.store.log_error("market", failed)
+
+    async def _order_stream(self) -> None:
+        """Hear what happens to the account's orders, and fetch its new picture the moment it does:
+        a fill or a cancellation shows on every open page at once, not at the next refresh."""
+
+        async def heard(provider: Any, event: dict[str, Any]) -> None:
+            await self.research.refresh_portfolio()
+            if provider is not self._listeners()["broker"]:
+                return
+            order = event.get("order") or {}
+            symbol = order.get("symbol")
+            if symbol:
+                self.position_reviews.follow(symbol)
+            if order.get("client_order_id"):  # one sent in the reader's absence may just have ended
+                await self.planner.follow(order["client_order_id"])
+                if provider is not self._listeners()["broker"]:
+                    return
+            if self.planner.reviews and event.get("event") in {"fill", "partial_fill"}:
+                if symbol:
+                    self.reviews.facts.wake(symbol)
+                # A local observation, after reconciliation. It cannot delay or decide an order.
+                try:
+                    self.reviews.reader.remember_entry(event)
+                except Exception as error:
+                    self.store.log_error(
+                        "plan",
+                        wording.say("记录首次成交时的基金持仓失败（{kind}）", kind=type(error).__name__),
+                    )
+            self.hub.publish("orders", {"symbol": symbol, "event": event.get("event")})
+            self.hub.publish("quotes", {"at": time.time()})  # what is held, and what it is worth, changed
+
+        async def read(provider: Any) -> None:
+            async with contextlib.aclosing(provider.order_events()) as stream:
+                async for event in stream:
+                    if provider is not self._listeners()["broker"]:
+                        return
+                    if event:
+                        await heard(provider, event)
+
+        await self._selected_stream("broker", read)
+
+    # --- talking it over ----------------------------------------------------------------
+
+    def discuss(
+        self, symbol: str, kind: str, text: str, quote: str = "", thread: int = 0, how: str = "queue"
+    ) -> dict[str, Any]:
+        """Take down what the reader said and set the analyst to answering; returns that conversation
+        so far. ``thread`` 0 opens a new one, which begins with nothing of the others; ``how`` is
+        "queue" or "steer" (``Discussion.open``)."""
+        watch = self.store.watch(symbol)
+        if watch is None:
+            raise ValueError(wording.say("{symbol} 不在自选中", symbol=symbol))
+        answer_id, stopped = self.discussion.open(symbol, kind, text, quote, thread, how)
+        for stopped_id in stopped:
+            if task := self._discussing.get(stopped_id):
+                self._discussion_steered.add(stopped_id)
+                task.cancel()
+        answer = self.store.discussion_message(answer_id)
+        if answer["status"] == "pending":  # type: ignore[index]
+            self._discussing[answer_id] = self._spawn(self._answer(watch, answer_id))
+        return self.discussion.view(symbol, answer["thread"])  # type: ignore[index]
+
+    async def _answer(self, watch: dict[str, Any], answer_id: int) -> None:
+        """Fill in a pending answer, then start the next one waiting its turn in that conversation.
+        Stopped by a steer, it ends quietly: the steer has already said so on file."""
+        thread = self.store.discussion_message(answer_id)["thread"]  # type: ignore[index]
+        try:
+            with self.following(f"discussion:{answer_id}"):
+                await self.discussion.answer(watch, answer_id)
+        except asyncio.CancelledError:
+            if answer_id not in self._discussion_steered:
+                raise  # the service is stopping: what was pending is put right at the next start
+        except Exception as error:  # the reader is looking at a spinner: it has to end either way
+            if not isinstance(error, LLMError):
+                log.exception("answering the reader about %s crashed", watch["symbol"])
+            if (row := self.store.discussion_message(answer_id)) and row["status"] == "pending":
+                failed = wording.say("这次没能回答：{error}", error=error)
+                self.store.settle_discussion(answer_id, status="failed", text=failed)
+            self.store.log_error(
+                "discussion",
+                wording.say(
+                    "{symbol} 个股讨论答复失败（{kind}）", symbol=watch["symbol"], kind=type(error).__name__
+                ),
+            )
+        finally:
+            self._discussion_steered.discard(answer_id)
+            self._discussing.pop(answer_id, None)
+        self.hub.publish("discussion", {"symbol": watch["symbol"]})
+        rows = self.store.discussion(watch["symbol"], thread)
+        if any(row["status"] == "pending" for row in rows):
+            return
+        if waiting := next((row for row in rows if row["status"] == "queued"), None):
+            self.store.settle_discussion(waiting["id"], status="pending", text="")
+            self._discussing[waiting["id"]] = self._spawn(self._answer(watch, waiting["id"]))
+            self.hub.publish("discussion", {"symbol": watch["symbol"]})
+
+    def converse(
+        self,
+        text: str,
+        thread: int = 0,
+        pins: Sequence[dict[str, Any]] = (),
+        how: str = "queue",
+        study: Any = None,
+    ) -> dict[str, Any]:
+        """Take down what the reader said to the assistant and set it to answering; returns that
+        conversation so far. ``thread`` 0 opens a new one; ``pins`` are the conversations the reader
+        pinned to what they said; ``how`` is "queue" or "steer" (``Assistant.ask``)."""
+        answer_id = self.assistant.ask(text, thread, pins, how, study)
+        answer = self.store.assistant_message(answer_id)
+        if answer["status"] == "pending":  # type: ignore[index]
+            self.assistant.start(answer_id)
+        return self.assistant.view(answer["thread"])  # type: ignore[index]
+
+    def reanalyse_after(self, symbol: str, answer_id: int) -> None:
+        """The reader wants the advice redone in the light of a discussion: note their view, and redo it."""
+        note, said = self.discussion.grounds(symbol, answer_id)
+        self.store.add_background_notes(
+            symbol, [{"kind": "user", "text": note, "date": market_day().isoformat()}]
+        )
+        self.hub.publish("background", {"symbol": symbol})
+        self.request_analysis(symbol, trigger="discussion", note=said, delay=0)
+
+    def _review_pause_key(self, symbol: str) -> str:
+        return f"draft-review:{symbol}:{self.research.data_mode}:{timing.version()}"
+
+    @staticmethod
+    def _rejected_key(symbol: str) -> str:
+        return f"draft-review:{symbol}:rejected"
+
+    def _checked(self, symbol: str, stories: int, reason: str) -> None:
+        """Fresh news was looked at against the plan in force and changed nothing: when, and why."""
+        self.store.cache_put(
+            f"plan-check:{symbol}", {"at": iso(utcnow()), "stories": stories, "reason": reason}
+        )
+
+    def last_check(self, symbol: str) -> dict[str, Any] | None:
+        """The last time fresh news was found to change nothing, where that is after the latest advisory:
+        the plan shown has been looked at since it was written."""
+        checked = self.store.cache_get(f"plan-check:{symbol}")
+        latest = self.store.latest_advisory(symbol)
+        if not isinstance(checked, dict) or latest is None or checked.get("at", "") < latest["created_at"]:
+            return None
+        return checked
+
+    def rejected_draft(self, symbol: str) -> dict[str, Any] | None:
+        """The last draft that did not pass the review before publication, and what was still found in
+        it, where no analysis has been saved since: for reading only."""
+        kept = self.store.cache_get(self._rejected_key(symbol))
+        if not isinstance(kept, dict) or kept.get("data_mode") != self.research.data_mode:
+            return None
+        draft = kept.get("draft") or {}
+        plan = draft.get("plan") or {}
+        return {
+            "at": kept.get("at"),
+            "trigger": kept.get("trigger"),
+            "issues": kept.get("issues") or [],
+            "headline": draft.get("headline"),
+            "stance": draft.get("stance"),
+            "summary": draft.get("summary"),
+            "action": {k: (draft.get("action") or {}).get(k) for k in ("holders", "non_holders")},
+            "exit_condition": (draft.get("if_wrong") or {}).get("exit_condition"),
+            "plan_summary": plan.get("summary"),
+            "events": [
+                {
+                    "id": event.get("id"),
+                    "what": event.get("what"),
+                    "question": event.get("question"),
+                    "outcomes": [
+                        {k: outcome.get(k) for k in ("key", "label", "then")}
+                        for outcome in event.get("outcomes") or []
+                    ],
+                }
+                for event in plan.get("events") or []
+            ],
+        }
+
+    def _review_due(self, symbol: str) -> bool:
+        """No advisory yet, one written from another market source, or one past the review period."""
+        if symbol in self._queue or self.job_state(symbol) or not self.llm.ready:
+            return False
+        if self.store.cache_get(
+            self._review_pause_key(symbol), self.settings["tuning"]["review_pause_seconds"]
+        ):
+            return False
+        latest = self.store.latest_advisory(symbol)
+        if latest is None or latest["context"]["data_mode"] != self.research.data_mode:
+            return True
+        review_days = self.settings["analysis"]["review_days"]
+        return review_days > 0 and parse_iso(latest["created_at"]) < utcnow() - timedelta(days=review_days)
+
+    def _check_anomaly(self, symbol: str, market: dict[str, Any]) -> None:
+        """A large move or volume spike that no recent analysis explains deserves a look."""
+        rules, today = self.settings["analysis"], market_day().isoformat()
+        change, sigma = market["change_pct"] or 0.0, market["volatility"]["daily_sigma_pct"] or 0.0
+        volume_ratio = market["liquidity"]["volume_ratio"] or 0.0
+        big_move = abs(change) >= max(
+            rules["anomaly_move_pct"], self.settings["tuning"]["anomaly_sigma"] * sigma
+        )
+        heavy_volume = (
+            volume_ratio >= rules["anomaly_volume_ratio"]
+            and abs(change) >= self.settings["tuning"]["volume_min_move_pct"]
+        )
+        if not (big_move or heavy_volume) or self._anomalies.get(symbol) == today or self.job_state(symbol):
+            return
+        pause = self.settings["tuning"]["review_pause_seconds"]
+        if self.store.cache_get(self._review_pause_key(symbol), pause):
+            return  # a rejected report pauses every automatic review, including a move's
+        latest = self.store.latest_advisory(symbol)
+        if latest and parse_iso(latest["created_at"]) > utcnow() - timedelta(
+            hours=self.settings["tuning"]["anomaly_report_hours"]
+        ):
+            return
+        self._anomalies[symbol] = today
+        note = wording.say(
+            "当日涨跌 {change}%，成交量约为平时的 {ratio} 倍",
+            change=f"{change:+.1f}",
+            ratio=f"{volume_ratio:.1f}",
+        )
+        self.request_analysis(
+            symbol, trigger="anomaly", news_ids=self.material_news(symbol, days=1), note=note, delay=0
+        )
+
+    # --- alerts -----------------------------------------------------------------------
+
+    async def raise_alert(
+        self,
+        *,
+        level: str,
+        title: str,
+        body: str,
+        symbol: str = "",
+        advisory_id: int | None = None,
+        muted: bool = False,
+        plan_step: str | None = None,
+        prompt: bool = False,
+    ) -> dict[str, Any]:
+        """Record an alert, push it if the rules allow, and tell every open dashboard."""
+        now = utcnow()
+        alert_id = self.store.add_alert(
+            {
+                "created_at": iso(now),
+                "level": level,
+                "symbol": symbol or None,
+                "advisory_id": advisory_id,
+                "plan_step": plan_step,
+                "title": title,
+                "body": body,
+            }
+        )
+        return await self._deliver_alert(
+            alert_id=alert_id,
+            level=level,
+            title=title,
+            body=body,
+            symbol=symbol,
+            advisory_id=advisory_id,
+            muted=muted,
+            plan_step=plan_step,
+            prompt=prompt,
+        )
+
+    async def _deliver_alert(
+        self,
+        *,
+        alert_id: int,
+        level: str,
+        title: str,
+        body: str,
+        symbol: str,
+        advisory_id: int | None,
+        muted: bool = False,
+        plan_step: str | None = None,
+        prompt: bool = False,
+    ) -> dict[str, Any]:
+        """Push and publish an alert already committed to the local record."""
+        now = utcnow()
+        last = self.store.last_pushed_alert(symbol) if symbol else None
+        held = push_decision(
+            level,
+            rules=self.settings["alerts"] | {"plan_breaks_quiet": self.settings["plan"]["break_quiet_hours"]},
+            muted=muted,
+            moment=now,
+            last_push=parse_iso(last["created_at"]) if last else None,
+        )
+        # An open dashboard should not have to wait for an email or webhook to arrive.
+        # Only the planner can ask to interrupt. A link or a model's prose never does.
+        alert = {
+            "id": alert_id,
+            "level": level,
+            "title": title,
+            "body": body,
+            "symbol": symbol,
+            "advisory_id": advisory_id,
+            "plan_step": plan_step,
+            "prompt": prompt and held is None,
+            "deliveries": {"held": held} if held else {},
+        }
+        self.hub.publish("alert", alert)
+        timing.alert_visible(self.store, advisory_id)
+        if held is None:
+            link = (
+                f"{self.config.public_url}/#/stock/{symbol}?act=1&alert={alert_id}"
+                if symbol
+                else f"{self.config.public_url}/#/alerts"
+            )
+            pushed = Message(f"[{wording.say(LEVELS[level])}] {title}", body, link, level, symbol)
+            deliveries = await dispatch(self.settings["channels"], pushed)
+            for channel, result in deliveries.items():
+                if result != "ok":
+                    self.store.log_error(
+                        "notifications",
+                        wording.say(
+                            "通过 {channel} 发送提醒 #{id} 失败：{reason}",
+                            channel=channel,
+                            id=alert_id,
+                            reason=result,
+                        ),
+                    )
+        else:
+            deliveries = {"held": held}
+        self.store.set_alert_deliveries(alert_id, deliveries)
+        if deliveries and not held:
+            self.hub.publish("delivered", {"id": alert_id})
+        return alert | {"deliveries": deliveries}
+
+    async def _alert_for_advisory(self, advisory: dict[str, Any], watch: dict[str, Any]) -> None:
+        rules, analysis, context = self.settings["alerts"], advisory["analysis"], advisory["context"]
+        importance = advisory["importance"]
+        level = (
+            "urgent"
+            if importance >= rules["urgent_importance"]
+            else "notice"
+            if importance >= rules["min_importance"]
+            else "info"
+        )
+        title = wording.say(
+            "{symbol}｜{stance}（把握 {conviction}）",
+            symbol=advisory["symbol"],
+            stance=wording.say(STANCES[advisory["stance"]]),
+            conviction=advisory["conviction"],
+        )
+        if changed_from := analysis.get("stance_changed_from"):
+            title += wording.say("｜由“{stance}”调整", stance=wording.say(STANCES[changed_from]))
+        manipulation, holdability = analysis["manipulation"], context["holdability"]
+        action = analysis["action"]["holders" if context["position"] else "non_holders"]
+        analysis = cite.plain_all(analysis)  # a push message is plain text: no markers
+        lines = [
+            analysis["headline"],
+            wording.say("事件：{what}", what=analysis["event"]["what"][:90]),
+            wording.say(
+                "操纵风险 {level}（{risk}）｜可持有性 {grade}｜短期波动 ±{swing}%",
+                level=wording.say(manipulation["level"]),
+                risk=manipulation["risk"],
+                grade=holdability["grade"],
+                swing=f"{analysis['short_term']['range_pct']:.0f}",
+            ),
+            wording.say("建议：{action}", action=action),
+            *(
+                [wording.say("计划：{summary}", summary=analysis["plan"]["summary"])]
+                if (analysis.get("plan") or {}).get("summary")
+                else []
+            ),
+            *(
+                [wording.say("拟单：{order}", order=describe(context["ticket"], advisory["symbol"]))]
+                if context.get("ticket")
+                else []
+            ),
+            *analysis["guardrails"][:1],
+        ]
+        # What became of the orders confirmed in advance for the plan before this one.
+        events, loose = [], []
+        step_ids: dict[str, dict[str, list[str]]] = {}
+        target = None
+        if analysis.get("plan"):
+            events = self.planner.arrangements(only=advisory["symbol"])
+            loose = self.planner.unattended(only=advisory["symbol"], step_ids=step_ids)
+            if events:
+                target = events[0]["step"]
+                lines.insert(
+                    2,
+                    wording.say(
+                        "“{event}”已有应对计划。可提前确认订单，也可等触发后再决定。",
+                        event=events[0]["label"],
+                    ),
+                )
+            elif loose:
+                ids = step_ids[advisory["symbol"]]
+                target = next(iter(ids["arrange"] + ids["rest"] + ids["confirm"]), None)
+                if loose[0]["protect"]:
+                    target = "position"
+                lines.insert(2, wording.say("还有价格条件或持仓保护待安排。打开卡片核对下一步。"))
+        standing = context.get("standing") or {}
+        kept, void = standing.get("kept") or [], standing.get("void") or []
+        if kept:
+            lines.append(
+                wording.say("预授权：此前的 {count} 条对应的步骤没有变，继续有效。", count=len(kept))
+            )
+        if (context.get("consistency") or {}).get("conflicts"):
+            lines.append(
+                wording.say("系统发现结论与建议的方向不一致。建议暂缓新增操作，可在完整计划中重新研判。")
+            )
+        try:
+            await self.raise_alert(
+                level=level,
+                title=title,
+                body="\n".join(lines),
+                symbol=advisory["symbol"],
+                advisory_id=advisory["id"],
+                muted=bool(watch["muted"]),
+                plan_step=target,
+                prompt=bool(events or loose),
+            )
+        finally:
+            if ended := context.get("watches_voided"):
+                await self.raise_alert(
+                    level="urgent",
+                    title=wording.say("{symbol}｜公告狙击授权已作废", symbol=advisory["symbol"]),
+                    body=wording.say(
+                        "计划已更新。原计划的 {count} 份公告狙击授权及其尚未提交的订单已失效，"
+                        "需要时请按新计划重新确认。",
+                        count=ended,
+                    ),
+                    symbol=advisory["symbol"],
+                    advisory_id=advisory["id"],
+                )
+            if void:
+                # An order the reader counted on is out of service: that is theirs to hear at once,
+                # whatever the news was worth, at whatever hour, and on a stock they have muted too.
+                await self.raise_alert(
+                    level="urgent",
+                    title=wording.say(
+                        "{symbol}｜{count} 条预授权已作废：新计划改了它对应的步骤",
+                        symbol=advisory["symbol"],
+                        count=len(void),
+                    ),
+                    body="\n".join(
+                        [
+                            *(
+                                f"· {row['condition']} → {row['summary']}\n"
+                                + wording.say("  作废原因：{why}", why=row["why"])
+                                for row in void
+                            ),
+                            *(
+                                [wording.say("另外 {count} 条对应的步骤没有变，继续有效。", count=len(kept))]
+                                if kept
+                                else []
+                            ),
+                            wording.say(
+                                "作废的订单不会再自动提交。还需要的话，请打开这只股票的操作计划，按新计划重新预授权。"
+                            ),
+                        ]
+                    ),
+                    symbol=advisory["symbol"],
+                    advisory_id=advisory["id"],
+                )
+
+    # --- digest loop ------------------------------------------------------------------
+
+    async def _digest_cycle(self) -> float:
+        rules = self.settings["alerts"]
+        local = utcnow().astimezone(ZoneInfo(rules["timezone"]))
+        if local.weekday() < 5 and self.store.watchlist():
+            for slot in rules["digest_times"]:
+                key = f"{local:%Y-%m-%d} {slot}"
+                hour, minute = map(int, slot.split(":"))
+                late_by = (local - local.replace(hour=hour, minute=minute, second=0)).total_seconds()
+                due = (
+                    0 <= late_by < self.settings["tuning"]["digest_grace_minutes"] * 60
+                )  # a service started hours later stays quiet
+                if due and (self.store.cache_get("digest:last") or "") < key:
+                    self.store.cache_put("digest:last", key)
+                    await self._send_digest(slot)
+        return 30.0
+
+    async def _send_digest(self, slot: str) -> None:
+        last_at = self.store.cache_get("digest:since") or iso(
+            utcnow() - timedelta(hours=self.settings["tuning"]["digest_lookback_hours"])
+        )
+        self.store.cache_put("digest:since", iso(utcnow()))
+        movers = sorted(
+            (
+                (watch["symbol"], quote["change_pct"])
+                for watch in self.store.watchlist()
+                if (quote := self.research.quote(watch["symbol"])) and quote.get("change_pct") is not None
+            ),
+            key=lambda item: item[1],
+        )
+        lines = [wording.say("自选 {count} 只", count=len(self.store.watchlist()))]
+        if movers:
+            ups = sum(change > 0 for _, change in movers)
+            lines[0] += wording.say(
+                "｜{ups} 涨 {downs} 跌｜领涨 {best} {best_change}%｜领跌 {worst} {worst_change}%",
+                ups=ups,
+                downs=len(movers) - ups,
+                best=movers[-1][0],
+                best_change=f"{movers[-1][1]:+.1f}",
+                worst=movers[0][0],
+                worst_change=f"{movers[0][1]:+.1f}",
+            )
+        advisories = [
+            row
+            for row in self.store.advisories(limit=self.settings["tuning"]["digest_max_reports"])
+            if row["created_at"] >= last_at
+        ]
+        if advisories:
+            lines.append(wording.say("新建议 {count} 条：", count=len(advisories)))
+            lines += [
+                wording.say(
+                    "· {symbol} {stance}（把握 {conviction}）：{headline}",
+                    symbol=row["symbol"],
+                    stance=wording.say(STANCES[row["stance"]]),
+                    conviction=row["conviction"],
+                    headline=row["headline"],
+                )
+                for row in advisories[:6]
+            ]
+        news = sorted(
+            self.store.search_news(
+                since=last_at,
+                min_importance=self.settings["tuning"]["digest_min_importance"],
+                collapse=True,
+                limit=self.settings["tuning"]["digest_max_stories"],
+            ),
+            key=lambda row: -row["importance"],
+        )[:5]
+        if news:
+            # The one-line reading is the model's, in Chinese: a reader of another language gets the
+            # article's own headline instead.
+            chinese = wording.language() == wording.SOURCE
+            lines.append(wording.say("重要新闻："))
+            lines += [
+                wording.say(
+                    "· {symbols}：{headline}",
+                    symbols="/".join(row["symbols"]),
+                    headline=row["summary_zh"] if chinese and row["summary_zh"] else row["title"],
+                )
+                for row in news
+            ]
+        plans = self.planner.briefing()
+        if not advisories and not news and not plans:
+            lines.append(wording.say("这段时间没有需要你处理的事情。"))
+        lines += plans
+        await self.raise_alert(
+            level="digest", title=wording.say("自选股简报 {slot}", slot=slot), body="\n".join(lines)
+        )
+
+    # --- views for the API ------------------------------------------------------------
+
+    def advisory_card(self, advisory: dict[str, Any]) -> dict[str, Any]:
+        """The compact form of an advisory used in lists."""
+        analysis, context = advisory["analysis"], advisory["context"]
+        card = {
+            "id": advisory["id"],
+            "symbol": advisory["symbol"],
+            "created_at": advisory["created_at"],
+            "trigger": context.get("trigger_label") or TRIGGERS.get(advisory["trigger"], advisory["trigger"]),
+            "stance": advisory["stance"],
+            "conviction": advisory["conviction"],
+            "importance": advisory["importance"],
+            "headline": advisory["headline"],
+            "price": advisory["price"],
+            "manipulation": {key: analysis["manipulation"].get(key) for key in ("risk", "level")},
+            "holdability": {key: context["holdability"].get(key) for key in ("grade", "label", "score")},
+            "range_pct": analysis["short_term"]["range_pct"],
+            "stance_changed_from": analysis.get("stance_changed_from"),
+            "guarded": bool(analysis.get("guardrails")),
+        }
+        # An advisory keeps its fixed labels as they were written, in Chinese: what set it off, how
+        # high the risk, how well it holds. They are said in the language the reader has now.
+        for part, key in ((card, "trigger"), (card["manipulation"], "level"), (card["holdability"], "label")):
+            part[key] = part[key] and wording.say(part[key])
+        return card
+
+    def advisory_shown(self, advisory: dict[str, Any] | None) -> dict[str, Any] | None:
+        """An advisory in full, as its page shows it: the fixed labels it keeps in Chinese (what set it
+        off, how high the risk, how well it holds, what a mark on a data section points at) said in
+        the reader's language, as ``advisory_card`` does for a list."""
+        if advisory is None:
+            return None
+        analysis, context = advisory["analysis"], advisory["context"]
+        sections = {
+            ref: _said(source, "label", "origin")  # as cite.SECTIONS words them
+            for ref, source in (context.get("sources") or {}).items()
+            if source.get("kind") == "data"
+        }
+        context = _said(context, "trigger_label") | {
+            key: shown
+            for key, shown in (
+                ("holdability", _holdability_said(context.get("holdability"))),
+                ("signals", _said(context.get("signals"), "level")),
+            )
+            if shown
+        }
+        if sections:
+            context["sources"] = context["sources"] | sections
+        return advisory | {
+            "analysis": analysis | {"manipulation": _said(analysis["manipulation"], "level")},
+            "context": context,
+        }
+
+    async def overview(self) -> dict[str, Any]:
+        latest = self.store.latest_advisories()
+        day_ago = iso(utcnow() - timedelta(hours=24))
+        rows = []
+        for watch in self.store.watchlist():
+            symbol = watch["symbol"]
+            market = await self.research.market_view(symbol, overview=True)
+            advisory = latest.get(symbol)
+            # A quote may be all the subscription offers. Indicators need history, prices do not.
+            reading = self.research.quote(symbol) or market or {}
+            position = self.research.position(watch, reading.get("price"))
+            rows.append(
+                {
+                    "symbol": symbol,
+                    "name": watch["name"],
+                    "muted": bool(watch["muted"]),
+                    "price": reading.get("price"),
+                    "change_pct": reading.get("change_pct"),
+                    "volatility_gauge": market["volatility"]["gauge"] if market else None,
+                    "trend": wording.say(market["trend"]["label"]) if market else None,
+                    "sparkline": self.research.sparkline(symbol),
+                    "unrealised_pct": position["unrealised_pct"] if position else None,
+                    "cost_basis": position["cost_basis"]
+                    if position
+                    else None,  # so a pushed price can restate the gain
+                    "short": bool(position and position["shares"] < 0),
+                    "advisory": self.advisory_card(advisory) if advisory else None,
+                    "job": self.job_state(symbol),
+                }
+            )
+        benchmark = (
+            await self.research.market_view(BENCHMARK, overview=True) if self.research.market else None
+        )
+        index = self.research.quote(BENCHMARK) or benchmark
+        counts = self.store.news_counts(day_ago)
+        step_ids: dict[str, dict[str, list[str]]] = {}
+        unattended = self.planner.unattended(step_ids=step_ids)
+        progress: list[dict] = []
+        pending = self.planner.pending(progress=progress)
+        return {
+            "data_mode": self.research.data_mode,
+            "market_error": self.research.errors.get("quotes") or self.research.errors.get("bars"),
+            "account_error": self.research.errors.get("account") or self.connections.problems.get("broker"),
+            "portfolio": self.portfolio(),
+            "market_open": is_market_open(),
+            "stream": getattr(self.research.market, "streaming", None),
+            "benchmark": None
+            if index is None
+            else {
+                "symbol": BENCHMARK,
+                "price": index["price"],
+                "change_pct": index.get("change_pct"),
+                "trend": wording.say(benchmark["trend"]["label"]) if benchmark else None,
+                "volatility_gauge": benchmark["volatility"]["gauge"] if benchmark else None,
+            },
+            "watchlist": rows,
+            "advisories": [self.advisory_card(row) for row in self.store.advisories(limit=12)],
+            "plan": pending,
+            "review_progress": progress,
+            "arrangements": self.planner.arrangements(),
+            # The lines of the plans that nothing stands ready for: no order resting, none confirmed.
+            "unattended": unattended,
+            "unattended_steps": step_ids,
+            # The alerts that could not wait and have not been read: they head the page with the plan's steps.
+            "urgent": [
+                {key: alert[key] for key in ("id", "symbol", "title", "created_at")}
+                for alert in self.store.alerts(limit=50, unread_only=True)
+                if alert["level"] == "urgent"
+            ][:5],
+            "stats": {
+                "watching": len(rows),
+                "news_24h": counts["total"],
+                "material_24h": counts["material"],
+                "pending_triage": counts["pending"],
+                "advisories_24h": self.store.advisories_since(day_ago),
+                "unread_alerts": self.store.unread_alerts(),
+            },
+            "llm_ready": self.llm.ready,
+            "analysis_outage": self.outage(),
+            # Every analysis asked for and not yet written: where it stands and what it waits for.
+            "queue": self.queue(),
+        }
+
+    def action_card(self, watch: dict[str, Any]) -> dict[str, Any]:
+        """The plan and its evidence are already on file. Never queue a decision behind a fresh
+        chain, history or company search. Order status and ticket checks still go to the broker.
+        """
+        symbol = watch["symbol"]
+        quote = self.research.quote(symbol)
+        position = self.research.position(watch, (quote or {}).get("price"))
+        return {
+            "symbol": symbol,
+            "name": watch.get("name") or symbol,
+            "quote": quote,
+            "position": position,
+            "account": self.research.account,
+            "plan": self.planner.view(symbol, position),
+            "advisory": self.advisory_shown(self.store.latest_advisory(symbol)),
+            "job": self.job_state(symbol),
+        }
+
+    async def stock(self, symbol: str) -> dict[str, Any] | None:
+        watch = self.store.watch(symbol)
+        if watch is None:
+            return None
+        snapshot = await self.research.snapshot(watch)
+        advisory, quote = self.store.latest_advisory(symbol), self.research.quote(symbol)
+        written = self.store.advisories(symbol=symbol, limit=30)
+        policy = self.settings["tuning"]
+        since = iso(utcnow() - timedelta(days=policy["newsflow_days"]))
+        market = snapshot["market"]
+        return {
+            **snapshot,
+            # The snapshot is the analyst's material too, which stays Chinese: the page gets copies,
+            # with the labels it shows said in the reader's language.
+            "market": market and market | {"trend": _said(market["trend"], "label")},
+            "options": _said(snapshot["options"], "mood", "term_structure"),
+            "holdability": _holdability_said(snapshot["holdability"]),
+            "quote": quote,
+            "account": self.research.account,
+            "ticket": draft_order(
+                advisory,
+                quote=quote,
+                market=snapshot["market"],
+                account=self.research.account,
+                position=snapshot["position"],
+                settled=self.planner.settled(advisory),
+                plan=self.planner.table(advisory),
+                policy=policy,
+            ),
+            "plan": self.planner.view(symbol, snapshot["position"]),
+            "background": self.dossier.view(symbol),
+            "watch": {
+                key: watch[key]
+                for key in (
+                    *("shares", "cost_basis", "note", "muted", "added_at"),
+                    *("peers", "sector_etf", "theme_etf", "comparison_hint"),
+                )
+            },
+            "comparison": self._comparisons_shown(watch),
+            "moves": self.analyst.moves(watch, snapshot),
+            "setting": _setting_said(snapshot["setting"]),
+            "advisory": self.advisory_shown(advisory),
+            "history": [self.advisory_card(row) for row in written[:20]],
+            # The stock's news of the last weeks in figures: what a story is worth is the story's own to say.
+            "news_flow": newsflow.summary(
+                self.store.search_news(symbol=symbol, since=since, include_noise=True, limit=1000),
+                [row for row in written if row["created_at"] >= since],
+                policy["newsflow_days"],
+                importance=policy["newsflow_material"],
+                sentiment=policy["newsflow_lean"],
+            ),
+            "job": self.job_state(symbol),
+            "waiting": self.waiting(symbol),
+            "rejected_draft": self.rejected_draft(symbol),
+            "last_check": self.last_check(symbol),
+            "errors": {
+                key: value
+                for key, value in self.research.errors.items()
+                if ":" not in key or key.endswith(f":{symbol}")
+            },
+        }
+
+    async def story(self, news_id: int) -> dict[str, Any] | None:
+        """One article as its drawer shows it: who else told the story, the analyses it set off, and
+        how far it can be trusted by rule (``signals``) - as measured when it was analysed
+        (``signals_at``), or else as the market and the filings stand now."""
+        row = self.store.news(news_id)
+        if row is None:
+            return None
+        told = self.store.cluster(row["cluster_id"]) if row["cluster_id"] else []
+        related = [
+            advisory
+            for symbol in row["symbols"]
+            for advisory in self.store.advisories(symbol=symbol, limit=30)
+            if news_id in advisory["news_ids"]
+        ]
+        signals, measured = None, None
+        if related:
+            signals, measured = related[0]["context"].get("signals"), related[0]["created_at"]
+        elif watch := next((found for symbol in row["symbols"] if (found := self.store.watch(symbol))), None):
+            snapshot = await self.research.snapshot(watch, options=False)
+            signals = await self.analyst.signals(watch["symbol"], snapshot, [row], told or [row], "news")
+        return {
+            **credibility.flags_said(row),
+            "facts": [
+                fact
+                for symbol in row["symbols"]
+                for fact in self.store.news_facts(symbol, [news_id], revisions=True)
+            ],
+            "coverage": [credibility.flags_said(member) for member in told if member["id"] != news_id],
+            "advisories": [self.advisory_card(advisory) for advisory in related],
+            "signals": _said(signals, "level"),
+            "signals_at": measured,
+        }
+
+    def _portfolio_room(self, symbol: str) -> float | None:
+        """What the reader's budget for the whole account leaves for this stock's stop
+        (``riskbook.room_pct``; None: they set none). Should working it out fail, none is left: a
+        budget the reader set is not passed over because a figure could not be had, and the
+        advisory's ceiling says what it was held to."""
+        try:
+            return riskbook.room_pct(self.planner, self.research, self.store, self.settings, symbol)
+        except Exception:
+            log.exception("the account's stress could not be worked out for %s", symbol)
+            return 0.0
+
+    def stress(self) -> dict[str, Any] | None:
+        """The account under stress as things stand (``riskbook.account_stress``): what every stop
+        reached at once would cost, part by part, beside the reader's budgets. None where there is
+        nothing to put under it - no account and no position typed in."""
+        if self.research.account is None and not any(watch.get("shares") for watch in self.store.watchlist()):
+            return None
+        return riskbook.account_stress(self.planner, self.research, self.store, self.settings)
+
+    async def after_event(
+        self, symbol: str, budget_pct: float | None = None, *, budget_usd: float | None = None
+    ) -> dict[str, Any]:
+        """One stock the morning after its next event: the holding as it is, and the ways of being
+        there that risk the same money (``riskbook.after_event``). An estimate, shown and nothing more."""
+        return await riskbook.after_event(
+            self.planner,
+            self.research,
+            self.store,
+            self.settings,
+            symbol,
+            budget_pct=budget_pct,
+            budget_usd=budget_usd,
+        )
+
+    def portfolio(self) -> dict[str, Any] | None:
+        """The brokerage account as the dashboard shows it: balances, and positions largest first."""
+        account = self.research.account
+        if account is None:
+            return None
+        watched = {watch["symbol"] for watch in self.store.watchlist()}
+        equity = account["equity"] or 0
+        positions = sorted(self.research.holdings.values(), key=lambda held: -abs(held["market_value"] or 0))
+        return {
+            "account": account,
+            "simulated": self.research.account_mode == "simulated",  # the simulator's made-up holdings
+            "positions": [
+                {
+                    **held,
+                    "weight_pct": round(100 * (held["market_value"] or 0) / equity, 1) if equity else None,
+                    "watched": held["symbol"] in watched,
+                }
+                for held in positions
+            ],
+        }
+
+    def _chart_policy(self, interval: str) -> dict[str, Any]:
+        source, stream = self.research.chart_source(interval), self.connections.chart_stream
+        # Only Alpaca's own stream supplies corrections and definitive minutes on its own tape.
+        # For any other pair use a provisional current bucket, never the history source's
+        # volume plus trades from a different feed.
+        auto = not self.settings["sources"]["chart_stream"]
+        shared = source is stream or (auto and stream is None and source is self.research.intraday)
+        compatible = source is not None and shared and getattr(source, "matching_bars", stream is None)
+        return {
+            "source": getattr(source, "label", None),
+            "stream": getattr(stream, "label", None) if interval in INTRADAY or compatible else None,
+            "provisional": stream is not None and not compatible,
+            "price_only": getattr(stream, "chart_prices_only", False),
+            "overnight": getattr(stream, "chart_overnight", False),
+            "allow_day": compatible and source is self.research.market,
+            "allow_tick": compatible and source is self.research.market,
+        }
+
+    async def _live_bars(
+        self, symbol: str, interval: str, bars: list[list[Any]], extended: bool, closed: bool = True
+    ) -> tuple[list[list[Any]], int | None]:
+        """Bring the newest bars of an intraday chart up to the minutes the stream told of. Returns
+        the minutes of the bar under way and when that bar begins, (``[]``, None) when there is none.
+
+        The source's bars may be seconds old. Where the stream heard every trade since before a bar
+        began, the bar is its minutes with a price folded together, which is what the broker's own
+        becomes; a bar begun before that takes the source's minutes for the part the stream missed.
+        ``closed`` makes the bar just over too; without it, that one stays as the source gave it, to
+        be set beside what a page drew. The night session is left as the source gave it: the night
+        venue's trades are not streamed."""
+        covered = self.live.covered_since(symbol)
+        if covered is None:
+            return [], None
+        span, now = INTRADAY[interval][0] * 60, self.live.now()
+        policy = self._chart_policy(interval)
+        offset = int(bars[-1][0]) % span if bars else 0
+        current = int(now - offset) // span * span + offset
+        starts = (current - span, current) if closed and not policy["provisional"] else (current,)
+        windows = [
+            start for start in starts if not (extended and in_night(start, span) and not policy["overnight"])
+        ]
+        if not extended:
+            windows = [start for start in windows if regular_session([[start]], span // 60)]
+        if not windows:
+            return [], None
+        source: dict[int, list[Any]] = {}
+        if windows[0] < covered and not policy["provisional"]:
+            rows = await self.research.chart_bars(symbol, "1m", True)
+            source = {row[0]: [*row[:6], None] for row in rows if row[0] >= windows[0]}
+        heard = {row[0]: row for row in self.live.minutes(symbol, windows[0], now + 60)}
+        minutes = []
+        for minute in sorted(heard.keys() | source.keys()):
+            row = heard.get(minute)
+            whole = row is not None and (row[6] == FINAL or minute >= covered)
+            minutes.append(row if whole or minute not in source else source[minute])
+        where = {bar[0]: index for index, bar in enumerate(bars)}
+        for start in windows:
+            folded = fold_minutes(
+                [row for row in minutes if start <= row[0] < start + span], price_only=policy["price_only"]
+            )
+            if folded is None:
+                continue
+            if start in where:
+                bars[where[start]] = [start, *folded]
+            elif not bars or start > bars[-1][0]:
+                bars.append([start, *folded])
+                where[start] = len(bars) - 1
+        return [row for row in minutes if row[0] >= windows[-1]], windows[-1]
+
+    async def _live(
+        self, symbol: str, interval: str, bars: list[list[Any]], extended: bool, closed: bool = True
+    ) -> dict[str, Any]:
+        """Bring the newest bars of a chart up to what the stream told, and say what a page needs to
+        go on drawing them as it trades: the minutes of the bar under way (``minutes``) and when it
+        begins (``bucket``), the day so far as the broker sent it (``day``), the number of the last
+        thing the stream told of this stock (``n``: a page that sees one missing reads the chart
+        again), and whether the stream is hearing every trade of it (``streaming``).
+
+        A day, a week: the broker's day bar sets the day's open, widens the range and gives the
+        volume; the close stays the latest price, as the bars of the day always have it."""
+        minutes: list[list[Any]] = []
+        bucket = None
+        if interval in INTRADAY:
+            minutes, bucket = await self._live_bars(symbol, interval, bars, extended, closed)
+        daily = await self.research.bars(symbol) if interval == "1w" else bars
+        policy = self._chart_policy(interval)
+        day = self.live.day(symbol) if policy["allow_day"] else None
+        counted = None  # the newest week's share of the day under way: what a page adds the day's growth to
+        if interval == "1w" and bars and daily and _same_week(bars[-1][0], daily[-1][0]):
+            counted = [daily[-1][0], daily[-1][5]]
+        if day and bars and interval in ("1d", "1w"):
+            mine = next((bar for bar in reversed(daily[-3:]) if bar[0] == day[0]), None)
+            if interval == "1d":
+                at = next(
+                    (index for index in range(len(bars) - 1, -1, -1)[:3] if bars[index][0] == day[0]), None
+                )
+            else:
+                at = len(bars) - 1 if mine is not None and _same_week(bars[-1][0], day[0]) else None
+            if mine is not None and at is not None:  # a new bar in its place: the source's are shared
+                moment, opened, high, low, close, volume = bars[at]
+                if interval == "1d":
+                    opened, volume = day[1], day[5]
+                else:
+                    volume = (volume or 0) - (mine[5] or 0) + day[5]
+                    counted = [day[0], day[5]]
+                bars[at] = [moment, opened, max(high, day[2]), min(low, day[3]), close, volume]
+        covered = self.live.covered_since(symbol) if interval in INTRADAY or policy["allow_day"] else None
+        return {
+            **policy,
+            "minutes": minutes,
+            "bucket": bucket,
+            "day": day,
+            "counted": counted,
+            "n": self.live.seq(symbol),
+            "epoch": self.live.epoch,
+            "covered": covered,
+            "streaming": covered is not None,
+            "as_of": self.live.now(),
+        }
+
+    async def chart_tail(
+        self, symbol: str, interval: str, extended: bool, since: int, closed_by: float
+    ) -> dict[str, Any]:
+        """The newest bars of an intraday chart, from ``since`` on, read afresh from the market source
+        once ``closed_by`` (epoch seconds) is a moment past: what a page sets the bars it drew beside
+        when their time is over and the broker's own minutes have not settled them. The bars that are
+        over are the source's as they come; only the one under way is brought up to the stream."""
+        fresh_after = min(closed_by + TAIL_GRACE_SECONDS, time.time())
+        bars, live = await self._chart_data(symbol, interval, extended, fresh_after)
+        return {
+            "interval": interval,
+            "bars": [bar for bar in bars[-TAIL_BARS:] if bar[0] >= since],
+            "live": live,
+        }
+
+    async def _chart_data(
+        self, symbol: str, interval: str, extended: bool, fresh_after: float | None = None
+    ) -> tuple[list, dict]:
+        # A settings save can race a full read, a 1m repair or a weekly read. Never label
+        # the old reply with the new stream epoch, even if both keys are for the same vendor.
+        for _ in range(3):
+            generation = self.live
+            bars = list(await self.research.chart_bars(symbol, interval, extended, fresh_after=fresh_after))
+            if generation is self.live:
+                live = await self._live(symbol, interval, bars, extended, closed=fresh_after is None)
+                if generation is self.live:
+                    return bars, live
+        # Repeatedly changed during the read. Do not send data from a superseded source.
+        return [], {"epoch": self.live.epoch, "streaming": False}
+
+    async def chart(self, symbol: str, interval: str, span: str, extended: bool) -> dict[str, Any]:
+        """Bars at the chosen interval, where the chosen range starts, and what to pin on them."""
+        bars, live = await self._chart_data(symbol, interval, extended)
+
+        def session(bar: list[Any]) -> str:  # the trading day a bar belongs to: from 20:00, the next
+            if interval not in INTRADAY:
+                return bar[0]
+            return trade_day(datetime.fromtimestamp(bar[0], MARKET_TZ)).isoformat()
+
+        if not bars:
+            first_day = market_day().isoformat()
+        elif span == "ALL":
+            first_day = session(bars[0])
+        elif span in ("1D", "5D"):  # counted in sessions, so a weekend does not empty the view
+            sessions = sorted({session(bar) for bar in bars[-2500:]})
+            first_day = sessions[-min(CHART_RANGES[span], len(sessions))]
+        elif span == "YTD":
+            first_day = f"{market_day().year}-01-01"
+        else:
+            first_day = (market_day() - timedelta(days=CHART_RANGES[span])).isoformat()
+        return {
+            "interval": interval,
+            "range": span,
+            "bars": bars,
+            "visible_from": next((bar[0] for bar in bars if session(bar) >= first_day), None),
+            "prev_close": (self.research.quote(symbol) or {}).get("prev_close")
+            if self.research.chart_source(interval) is self.research.market
+            and getattr(self.research.market, "matching_bars", True)
+            else None,
+            "error": self.research.errors.get("bars" if interval in ("1d", "1w") else f"chart:{symbol}"),
+            "live": live,
+            "news": self.store.news_marks(symbol, first_day),
+            "advisories": [
+                {"at": row["created_at"], "stance": row["stance"], "id": row["id"]}
+                for row in self.store.advisories(symbol=symbol, limit=60)
+                if row["created_at"][:10] >= first_day
+            ][::-1],
+        }
+
+    async def scorecard(self) -> dict[str, Any]:
+        """How past advice has aged: against simply holding the benchmark to this day (``groups``),
+        and over the same number of sessions for every view taken (``views``, ``analytics/track.py``)."""
+        history, revision = self.research.history, self.research.market_revision
+        mode = self.research.data_mode
+        if mode == "none" and history is not None:
+            # Fixed horizons need only settled sessions. Do not turn the latest close into a quote.
+            mode = "simulated" if history.name == "demo" else "live"
+        benchmark_now = (self.research.quote(BENCHMARK) or {}).get("price")
+        scored = [
+            # Advice given on simulated prices is never scored against real ones.
+            row
+            for row in self.store.advisory_ledger(iso(utcnow() - timedelta(days=SCORECARD_DAYS)))
+            if row.pop("data_mode") == mode
+        ]
+        # Finished sessions of each stock advised on and of the benchmark, asked for together. A stock
+        # since taken off the watchlist is read as what is only compared with is (``reference_bars``):
+        # were it refused, that must not put off the watchlist's own bars.
+        series: dict[str, list[list[Any]]] = {}
+        if history is not None and scored:
+            series = await self.research.reference_bars([BENCHMARK, *(row["symbol"] for row in scored)])
+            if history is not self.research.history or revision != self.research.market_revision:
+                raise SourceChanged()
+        market = series.get(BENCHMARK, [])
+        rows, ledger = [], []
+        for row in scored:
+            symbol, direction = row["symbol"], BULLISHNESS[row["stance"]]
+            row |= {
+                "direction": direction,
+                "horizons": track.aged(series.get(symbol, []), market, parse_iso(row["created_at"])),
+            }
+            ledger.append(row)
+            now = (self.research.quote(symbol) or {}).get("price")
+            age_days = (utcnow() - parse_iso(row["created_at"])).days
+            if now is None or age_days < 1:
+                continue
+            gain = pct_change(now, row["price"])
+            market_gain = pct_change(benchmark_now, row["benchmark_price"])
+            excess = None if gain is None or market_gain is None else gain - market_gain
+            rows.append(
+                {
+                    **row,
+                    "age_days": age_days,
+                    "price_now": now,
+                    "return_pct": round(gain or 0, 1),
+                    "benchmark_pct": None if market_gain is None else round(market_gain, 1),
+                    "excess_pct": None if excess is None else round(excess, 1),
+                    "correct": None if excess is None or direction == 0 else (excess > 0) == (direction > 0),
+                }
+            )
+
+        def group(label: str, members: list[dict[str, Any]]) -> dict[str, Any]:
+            judged = [member for member in members if member["correct"] is not None]
+            return {
+                "label": wording.say(label),
+                "count": len(members),
+                "average_return_pct": round(sum(m["return_pct"] for m in members) / len(members), 1)
+                if members
+                else None,
+                "average_excess_pct": round(sum(m["excess_pct"] for m in judged) / len(judged), 1)
+                if judged
+                else None,
+                "hit_rate_pct": round(100 * sum(m["correct"] for m in judged) / len(judged))
+                if judged
+                else None,
+            }
+
+        began = track.calls(ledger)
+
+        def view(label: str, leans: Callable[[int], bool]) -> dict[str, Any]:
+            taken = [row for row in began if leans(row["direction"])]
+            return {
+                "label": wording.say(label),
+                "count": len(taken),
+                "advisories": sum(leans(row["direction"]) for row in ledger),
+                "horizons": {sessions: track.tally(taken, sessions) for sessions in track.HORIZONS},
+            }
+
+        return {
+            "benchmark": BENCHMARK,
+            "groups": [
+                group("看多建议（买入 / 逢低分批）", [r for r in rows if BULLISHNESS[r["stance"]] > 0]),
+                group("中性建议（持有 / 观望）", [r for r in rows if BULLISHNESS[r["stance"]] == 0]),
+                group("看空建议（减仓 / 回避）", [r for r in rows if BULLISHNESS[r["stance"]] < 0]),
+            ],
+            "rows": rows[::-1][:60],
+            # The same three kinds of advice, counted by the view taken (one for each run of advice on a
+            # stock that leaned the same way) and followed for the same number of sessions each.
+            "sessions": list(track.HORIZONS),
+            "views": [
+                view("看多建议（买入 / 逢低分批）", lambda direction: direction > 0),
+                view("中性建议（持有 / 观望）", lambda direction: direction == 0),
+                view("看空建议（减仓 / 回避）", lambda direction: direction < 0),
+            ],
+        }
+
+    def status(self) -> dict[str, Any]:
+        market, broker, account = self.research.market, self.research.broker, self.research.account
+        account_status = account and {"paper": account["paper"], "broker": account["broker"]}
+        if (
+            account_status
+            and broker
+            and broker.name in ("robinhood", *self.connections.oauth)
+            and account.get("number")
+        ):
+            account_status["number_tail"] = account["number"][-4:]
+        return {
+            "data_mode": self.research.data_mode,
+            "market": market and {"provider": market.name, "label": market.label, "feeds": market.feeds},
+            "routes": self.connections.routes(market, broker),
+            "source_checks": {key: source.label for key, source in checks(self).items()},
+            "chart_stream": self._chart_status(),
+            "order_stream": {"label": broker.label, "state": getattr(broker, "order_stream_state", "off")}
+            if self._listeners()["broker"]
+            else None,
+            "rtpr": self._rtpr and self._rtpr.state,
+            "stream": getattr(market, "streaming", None),
+            "live_bars": self.live.report(),
+            "news_streams": {
+                feed.name: feed.news_streaming
+                for feed in self.newsroom.feeds
+                if hasattr(feed, "news_streaming")
+            }
+            | {
+                name: channels.source.chart_wire.news_status
+                for name, channels in self.connections.shared.items()
+                if channels.news
+            },
+            "alpaca_news_stream": getattr(
+                self.newsroom.feed("alpaca"), "news_streaming", None
+            ),  # older clients
+            "broker": broker and {"provider": broker.name, "label": broker.label},
+            "account": account_status,
+            "robinhood": self.connections.robinhood.status(),
+            **{
+                name: {role: login.status() for role, login in logins.items()}
+                for name, logins in self.connections.oauth.items()
+            },
+            "llm": self.llm.status(),
+            "errors": {**self.research.errors, **self.newsroom.source_errors, **self.connections.problems},
+            "queue": [
+                {"symbol": symbol, "trigger": wording.say(TRIGGERS.get(job["trigger"], job["trigger"]))}
+                for symbol, job in self._queue.items()
+            ],
+            "running": sorted(self._running),
+            "last_poll": self._last_poll,
+            "market_open": is_market_open(),
+            "activity": self.store.activity(50),
+        }

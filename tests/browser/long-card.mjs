@@ -1,0 +1,429 @@
+// Start with uv run python tests/browser/long_card_demo.py 18172 in a separate terminal, then
+// node tests/browser/long-card.mjs 18172. The dashboard is disposable: the real API over a stand-in
+// broker, a fake model and temporary data. Each run needs a dashboard started fresh.
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const screenshots = process.env.SCREENSHOTS;
+if (screenshots) await mkdir(screenshots, { recursive: true });
+const base = "http://127.0.0.1:" + Number(process.argv[2] || 18172);
+const marker = await fetch(base + "/test-only/long-card", { redirect: "error" });
+assert.deepEqual(await marker.json(), { isolated: true });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
+const errors = [];
+const desk = async () => (await fetch(base + "/test-only/broker")).json();
+const post = async (path, body) => (await fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+const armed = async () => (await desk()).standing.filter((row) => row.status === "armed");
+
+async function open(width, lang = "zh", theme = "light") {
+  const user = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 } });
+  const page = await user.newPage();
+  page.setDefaultTimeout(10000);
+  assert.equal((await page.request.post(base + "/api/login", { data: { password: "demo" } })).status(), 200);
+  assert.equal((await page.request.put(base + "/api/settings", { data: { reader: { language: lang } } })).status(), 200);
+  page.on("pageerror", (error) => { console.error(error); errors.push(error.message); });
+  page.on("response", (response) => { if (response.status() >= 400) errors.push(response.url() + " " + response.status()); });
+  await page.addInitScript((chosen) => localStorage.setItem("qp.theme", chosen), theme);
+  return page;
+}
+async function check(page, name) {
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, name + ": the page is wider than the screen");
+  const card = page.locator(".long-card");
+  if (await card.count()) {
+    assert.equal(await card.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true, name + ": the card is wider than itself");
+    const box = await card.boundingBox(), view = page.viewportSize();
+    assert.ok(box.x >= 0 && box.x + box.width <= view.width + 1 && box.y >= 0 && box.y + box.height <= view.height + 1, name + ": the card leaves the screen");
+  }
+  if (screenshots) await page.screenshot({ path: resolve(screenshots, name + ".png"), animations: "disabled" });
+  console.log("OK", name);
+}
+const card = (page) => page.getByRole("dialog", { name: /NVDA|AAPL/ }).first();
+const item = (page, key) => page.locator(`.long-item[data-item="${key}"]`);
+const confirmSend = (page) => page.locator(".long-card").getByRole("button", { name: /^(确认提交|Confirm and send)$/ });
+const confirmAhead = (page) => page.locator(".long-card").getByRole("button", { name: /^(确认预授权|Confirm in advance)$/ });
+
+// Simulate the optional filing reader separately. The card must never start a model on arrival.
+async function disclosure(page, width) {
+  const endpoint = "**/api/stocks/NVDA/event-watch**";
+  const calls = [], spec = { form: "8-K", period: "", due: "2027-01-08" };
+  const view = /\/api\/stocks\/NVDA(?:\?card=true)?$/;
+  await page.route(view, async (route) => {
+    const data = await (await route.fetch()).json();
+    data.plan.graph.events[0].filing_form = spec.form;
+    return route.fulfill({ json: data });
+  });
+  await page.route(endpoint, async (route) => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.pathname.endsWith("/event-watch")) return route.fulfill({ json: { watches: [], cik: 1, blocked_reason: "" } });
+    if (url.pathname.endsWith("/draft")) {
+      assert.equal(url.searchParams.get("event_id"), "c1");
+      return route.fulfill({ json: { spec, days: 7, fresh_seconds: 180, orders: {
+        a: null, b: { side: "sell", sell_pct: 50, limit_price: 110 },
+      } } });
+    }
+    const body = request.postDataJSON();
+    calls.push(url.pathname.split("/").pop());
+    assert.equal(body.event_id, "c1");
+    assert.deepEqual(body.spec, spec);
+    if (url.pathname.endsWith("/checks")) return route.fulfill({ json: { checks_id: "trial", rehearsal: { outcome: "unknown" },
+      checks: { items: [{ id: "sales", ask: "收入高于指引吗？", where: ["收入"] }], table: [], beyond: [] } } });
+    assert.equal(body.checks_id, "trial");
+    assert.equal(body.orders.b.limit_price, 109);
+    assert.equal(body.orders.a, null);
+    return route.fulfill({ json: { paper: true, confirmation: "trial-order", watch: { spec, source: "sec_event",
+      what: "季度财报", question: "收入高于指引吗？", sessions: "regular", expires_at: "2027-01-08T20:00:00Z" },
+      orders: [{ key: "a", label: "是", criteria: "高于指引" }, { key: "b", label: "否", criteria: "未超过指引", summary: "限价 109 卖出可卖持仓的 50%" }] } });
+  });
+  await page.goto(base + "/");
+  await page.locator(".attention .feed-item").filter({ hasText: "提前安排" }).first().click();
+  const event = item(page, "e:c1");
+  await event.getByRole("button", { name: "演练并核对订单" }).waitFor();
+  assert.deepEqual(calls, []);
+  await check(page, "long-card-filing-" + width);
+  await event.getByRole("button", { name: "编辑草稿" }).click();
+  const price = event.getByLabel("最低卖价（美元）");
+  assert.equal(await price.inputValue(), "110");
+  await price.fill("109");
+  await event.getByRole("button", { name: "演练并核对订单" }).click();
+  const review = page.getByRole("dialog", { name: "核对公告狙击" });
+  await review.getByText("限价 109 卖出可卖持仓的 50%").waitFor();
+  await review.getByRole("button", { name: "返回修改" }).click();
+  assert.deepEqual(calls, ["checks", "confirmation"]);
+  await page.keyboard.press("Escape");
+  await page.unroute(view);
+  await page.unroute(endpoint);
+}
+
+try {
+  // --- desktop, Chinese: the whole way from an alert to an order, and on to the next step ---------------
+  let page = await open(1280);
+  await page.clock.install();  // time runs as it does, and can be moved on to where a check has grown old
+  await page.goto(base + "/");
+  const attention = page.locator(".attention");
+  await attention.getByText("第 1 批").waitFor();
+  await attention.getByText("提前安排").waitFor();  // the event ahead has an outcome whose order could be confirmed now
+  // Neither exploring closes nor searching for a stock should load the order or live chart modules.
+  await page.locator(".periods button").first().click();
+  await page.locator(".ticker-select select").selectOption("NVDA");
+  const point = page.getByRole("slider", { name: "逐日查看收盘价" });
+  await point.press("Home");
+  assert.equal(await point.inputValue(), "0");
+  await point.press("End");
+  assert.equal(await point.inputValue(), "4");
+  await page.keyboard.press("Control+k");
+  await page.locator('[aria-controls="jump-choices"]').fill("NVDA");
+  await page.locator('.jump-list a[href="#/stock/NVDA"]').waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".jump-list").waitFor({ state: "detached" });
+  assert.deepEqual(await page.evaluate(() => performance.getEntriesByType("resource")
+    .filter(({ name }) => /\/(?:lightweight-charts|longcard|ticket)\.js$/.test(name)).map((r) => r.name)), []);
+  assert.deepEqual((await desk()).sent, [], "nothing is sent before the reader confirms");
+  await attention.locator(".feed-item").first().click();
+  await card(page).waitFor();
+  assert.doesNotMatch(page.url(), /stock/, "the card opens over the overview; the reader is not taken elsewhere");
+  await card(page).locator(".long-context > summary").click();
+  await card(page).locator(".long-part").nth(2).waitFor();
+  assert.deepEqual(await card(page).locator(".long-part > h3").evaluateAll((heads) => heads.map((head) => head.textContent.replace(/^\d/, "").replace(/\d+ 件待处理|另跟踪 \d+ 个价位/, ""))),
+    ["现在要做什么", "消息与行情", "事件预期"]);
+  await card(page).getByText("计划里的价位到了").waitFor();  // the alert that told of it is what happened
+  await card(page).getByText("数据中心收入是否高于公司指引？").waitFor();  // the event ahead is what is expected
+  await card(page).locator(".long-context > summary").click();
+  // The step whose moment has come is open, its order filled in and already checked against the account.
+  const first = item(page, "s:b1");
+  assert.equal(await first.locator(".long-item-head").getAttribute("aria-expanded"), "true");
+  await confirmSend(page).waitFor();
+  await first.getByText(/买入 NVDA 3 股 限价/).waitFor();
+  assert.deepEqual((await desk()).sent, [], "a check sends nothing");
+  await check(page, "long-card-due-1280");
+
+  // A changed order cannot be confirmed until it has been checked again.
+  await first.getByRole("button", { name: "微调数量和价格" }).click();
+  await first.locator("input[type=number]").first().fill("2");
+  await first.getByText("你改了这张单，需要重新核对后才能确认。").waitFor();
+  assert.equal(await confirmSend(page).count(), 0);
+  await first.getByRole("button", { name: "重新核对" }).click();
+  await first.getByText(/买入 NVDA 2 股 限价/).waitFor();
+  // A check that has grown old cannot be confirmed either.
+  await page.clock.fastForward(181000);
+  await first.getByText("这次核对已经过了有效时间，需要重新核对后才能确认。").waitFor();
+  assert.equal(await confirmSend(page).count(), 0);
+  await first.getByRole("button", { name: "重新核对" }).click();
+  await confirmSend(page).click();
+  // One click, one order, exactly as checked; then the next step is said and opened.
+  await card(page).locator(".long-done").getByText("已提交到券商，成交以券商回执为准。").waitFor();
+  let sent = (await desk()).sent;
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0].symbol, sent[0].side, sent[0].qty, sent[0].type], ["NVDA", "buy", "2", "limit"]);
+  await card(page).locator(".long-done").getByText(/^下一步 · /).waitFor();
+  const second = card(page).locator(".long-item.open");
+  assert.equal(await second.count(), 1, "one thing is open at a time");
+  assert.equal(await first.count(), 0, "the step that was dealt with is no longer asked");
+  await confirmAhead(page).waitFor();  // the next line's order in advance is checked as it opens
+  assert.deepEqual(await armed(), [], "a check puts nothing on file");
+  await check(page, "long-card-next-1280");
+
+  // Leaving a line as a reminder moves on and changes nothing.
+  const nextKey = await second.getAttribute("data-item");
+  await second.getByRole("button", { name: "暂不授权，到价只提醒" }).click();
+  await page.waitForFunction((key) => document.querySelector(".long-item.open")?.dataset.item !== key, nextKey);
+  assert.deepEqual(await armed(), []);
+
+  // The stop: confirmed in advance with one click, listed as arranged, and taken back from there.
+  const stop = item(page, "s:s1");
+  if ((await stop.locator(".long-item-head").getAttribute("aria-expanded")) !== "true") await stop.locator(".long-item-head").click();
+  await stop.getByText(/什么时候：/).waitFor();
+  await confirmAhead(page).click();
+  await card(page).locator(".long-done").getByText("已预授权").waitFor();
+  let filed = await armed();
+  assert.deepEqual(filed.map((row) => [row.step_id, row.branch]), [["s1", "due"]]);
+  assert.equal((await desk()).sent.length, 1, "confirming in advance sends nothing now");
+  await card(page).locator(".long-arranged > summary").click();
+  await card(page).locator(".long-arranged").getByRole("button", { name: "撤销" }).click();
+  await stop.waitFor();
+  assert.deepEqual(await armed(), []);
+
+  // An event kept for the reader's own judgment is not asked about again: not here, not on the
+  // overview, not when the card is opened anew. Taking it up again is theirs to do.
+  const event = item(page, "e:c1");
+  const others = card(page).locator(".long-arranged");
+  const aside = card(page).locator(".long-aside-list");
+  await event.locator(".long-item-head").click();
+  await event.getByRole("button", { name: "暂不授权，到时再决定" }).click();
+  await event.waitFor({ state: "detached" });
+  await aside.getByText("季度财报").waitFor({ state: "attached" });
+  assert.deepEqual(await armed(), []);
+  await card(page).getByRole("button", { name: /稍后处理|完成/ }).click();
+  await attention.getByText("季度财报").waitFor();
+  assert.equal(await attention.getByText("提前安排").count(), 0, "the overview does not offer it again");
+  await attention.locator(".feed-item").filter({ hasText: "NVDA" }).first().click();
+  await card(page).locator(".long-part").first().waitFor();
+  assert.equal(await event.count(), 0, "nor does the card, opened anew");
+  await aside.locator("summary").click();
+  await aside.locator(".row").filter({ hasText: "季度财报" }).getByRole("button", { name: "重新安排" }).click();
+  await event.locator(".long-item-head[aria-expanded=true]").waitFor();
+
+  // Unavailable triggers explain the missing setting. No unusable confirmation is offered.
+  await event.getByText("为什么不能按公告触发").click();
+  await event.getByText("请在设置中开启公告狙击").waitFor();
+  await post("/test-only/trading", { standing_on_model: false });
+  await event.getByText(/模型的判断不能触发订单/).waitFor();
+  assert.equal(await confirmAhead(page).count(), 0);
+  await check(page, "long-card-announce-1280");
+  await post("/test-only/trading", { standing_on_model: true });
+  await confirmAhead(page).waitFor();
+  for (const width of [1280, 390]) {
+    const other = await open(width, "zh", width === 390 ? "dark" : "light");
+    await disclosure(other, width);
+    await other.context().close();
+  }
+  await page.bringToFront();
+
+  // An event already signed over to an announcement is arranged: it is listed as that, and not asked about.
+  const watch = await post("/test-only/watch", { event: "c1" });
+  await event.waitFor({ state: "detached" });
+  await others.locator(":scope > summary").click();
+  await others.getByRole("button", { name: "撤销公告狙击" }).waitFor();
+  await post("/test-only/watch", { end: watch.id });
+  await event.waitFor();
+
+  // An event ahead: the order one of its outcomes calls for, confirmed in advance for that outcome.
+  if ((await event.locator(".long-item-head").getAttribute("aria-expanded")) !== "true") await event.locator(".long-item-head").click();
+  await event.getByText("如果结果是").first().waitFor();
+  await confirmAhead(page).click();
+  await page.waitForFunction(async (url) => (await (await fetch(url)).json()).standing.some((row) => row.status === "armed" && row.step_id === "c1"), base + "/test-only/broker");
+  filed = await armed();
+  assert.deepEqual(filed.map((row) => [row.step_id, row.branch]), [["c1", "b"]]);
+  await event.waitFor({ state: "detached" });  // arranged: the event is not asked about again
+
+  // Several lines at once: the plan's own dialog opens over the card, and Escape closes it alone.
+  const batch = page.waitForRequest((r) => r.url().endsWith("/plan/standing/confirmation"));
+  await card(page).getByRole("button", { name: /核对这 \d 张单，一次预授权/ }).click();
+  const included = (await batch).postDataJSON();
+  assert.ok(included.advisory_id && included.items.length > 1);
+  assert.ok(!included.items.some((row) => "s:" + row.step === nextKey), "a reminder never enters the batch");
+  const together = page.getByRole("dialog", { name: /确认预授权这 \d 张单/ });
+  await together.getByRole("button", { name: "取消" }).waitFor();
+  await check(page, "long-card-together-1280");
+  await page.keyboard.press("Escape");
+  await together.waitFor({ state: "detached" });
+  await card(page).waitFor();
+  await page.keyboard.press("Escape");
+  await card(page).waitFor({ state: "detached" });
+  assert.equal((await armed()).length, 1, "a dialog closed is nothing confirmed");
+
+  // The reminder opens over the page the reader is on.
+  await page.goto(base + "/#/team");
+  await page.locator(".page-title").first().waitFor();
+  const stock = await page.request.get(base + "/api/stocks/NVDA");
+  const tranche = (await stock.json()).plan.entries.find((entry) => entry.id === "b2");
+  await post("/test-only/price", { price: tranche.price - 0.01 });
+  // An idle dashboard opens the exact step without requiring a click on a toast.
+  await card(page).waitFor();
+  assert.match(page.url(), /#\/team$/);
+  await item(page, "s:b2").getByText("到价了").waitFor();
+  await confirmSend(page).waitFor();
+  // Turned down: the step is skipped, nothing is sent, and the card moves on.
+  await item(page, "s:b2").getByRole("button", { name: "否决这一步" }).click();
+  await card(page).locator(".long-done").getByText("已否决这一步").waitFor();
+  assert.equal((await desk()).sent.length, 1);
+  await card(page).getByRole("button", { name: /稍后处理|完成/ }).click();
+
+  // The alerts page: a row opens the card on the alert it is.
+  await page.goto(base + "/#/alerts");
+  await page.locator(".feed-item").first().click();
+  await card(page).locator(".long-trigger").getByText("计划里的价位到了").waitFor();
+  assert.equal(await card(page).locator(".long-item.open").count(), 0);
+  await card(page).getByRole("button", { name: "关闭" }).click();
+
+  // A pushed alert's link: the stock's page opens with the card over it, and the address says it once.
+  await page.goto(base + "/#/stock/NVDA?act=1");
+  await card(page).waitFor();
+  assert.doesNotMatch(page.url(), /act=1/);
+  // The full ticket opens in place, with this step’s order already filled out.
+  const line = card(page).locator(".long-item").filter({ hasText: "回落到" }).first();
+  if ((await line.locator(".long-item-head").getAttribute("aria-expanded")) !== "true") await line.locator(".long-item-head").click();
+  const limit = (await line.locator(".long-item-head").innerText()).match(/回落到 ([\d.]+)/)[1];
+  await line.getByRole("button", { name: "现在手动拟单" }).click();
+  const ticket = page.getByRole("dialog", { name: /手动拟单/ });
+  await ticket.waitFor();
+  assert.ok((await ticket.locator("input").evaluateAll((inputs) => inputs.map((input) => Number(input.value)))).includes(Number(limit)));
+  await page.keyboard.press("Escape");
+  await ticket.waitFor({ state: "detached" });
+  await card(page).waitFor();
+  assert.equal((await desk()).sent.length, 1);
+
+  // The plan's own page is as it was: a line's order still gets its last look in a dialog, each way.
+  await page.goto(base + "/#/stock/AAPL?see=plan");
+  await page.locator("#plan .plan-pick").first().click();
+  const panel = page.locator("#plan .plan-detail");
+  await panel.getByRole("button", { name: "预授权：届时自动提交" }).click();
+  const ahead = page.getByRole("dialog", { name: "确认预授权" });
+  await ahead.getByText(/什么时候：/).waitFor();
+  await ahead.getByRole("button", { name: "取消" }).click();
+  await ahead.waitFor({ state: "detached" });
+  await panel.getByText("或者现在就挂到券商").click();
+  await panel.getByRole("button", { name: "挂到券商" }).click();
+  const now = page.getByRole("dialog", { name: "确认提交订单" });
+  await now.getByText(/买入 AAPL/).waitFor();
+  await now.getByRole("button", { name: "取消" }).click();
+  await now.waitFor({ state: "detached" });
+  assert.equal((await desk()).sent.length, 1);
+  assert.equal((await armed()).length, 1);
+
+  // The active decision is never replaced while the reader is editing it.
+  await page.locator(".stock-actions").getByRole("button", { name: "操作卡片" }).click();
+  await confirmAhead(page).waitFor();
+  await card(page).getByRole("button", { name: "调整这张单" }).click();
+  const editing = card(page).locator("input[type=number]").first();
+  await editing.fill("8");
+  const reminder = await post("/test-only/checkpoint", {});
+  const notice = page.locator(".toast").filter({ hasText: reminder.title });
+  await notice.waitFor();
+  assert.equal(await editing.inputValue(), "8");
+  await page.keyboard.press("Escape");
+  await notice.click();
+  await event.locator(".long-item-head[aria-expanded=true]").waitFor();
+  await event.getByText("请对照原报告中的收入和指引。").waitFor();
+  await check(page, "long-card-review-1280");
+  await event.getByRole("button", { name: "确认结果 · 否" }).click();
+  await card(page).locator(".long-done").getByText(/现在就该处理/).waitFor();
+  const sale = card(page).locator(".long-item.open");
+  await sale.getByText(/卖出 NVDA/).waitFor();
+  await confirmSend(page).waitFor();
+  assert.equal((await desk()).sent.length, 1, "choosing an outcome is not a submission");
+  assert.deepEqual(await armed(), [], "a manual answer voids the event's unused grant");
+  await check(page, "long-card-result-1280");
+  await page.keyboard.press("Escape");
+  await page.goto(base + "/#/stock/NVDA?act=1&alert=" + reminder.id);
+  await card(page).locator(".long-trigger").getByText(reminder.title).waitFor();
+  await sale.getByText(/卖出 NVDA/).waitFor();
+  const saleId = (await sale.getAttribute("data-item")).slice(2);
+
+  // A broker app approval leaves the step open and stops any further submissions.
+  let pending = false, attempts = 0;
+  const path = /\/api\/stocks\/NVDA\/orders(?:\?card=true)?$/;
+  await page.route(path, async (route) => {
+    if (route.request().method() === "POST") {
+      pending = true;
+      attempts++;
+      return route.fulfill({ json: { status: "awaiting_approval" } });
+    }
+    return route.fulfill({ json: { working: [], history: [], unsettled: pending
+      ? [{ status: "awaiting_approval", summary: "等待模拟审批", client_order_id: "pending-demo" }] : [], unreadable: !pending } });
+  });
+  await confirmSend(page).click();
+  await card(page).getByText("等待模拟审批").waitFor();
+  assert.equal(attempts, 1);
+  assert.equal(await confirmSend(page).count() + await confirmAhead(page).count(), 0);
+  const unchanged = (await (await page.request.get(base + "/api/stocks/NVDA")).json()).plan;
+  assert.equal(unchanged.sells.find((s) => s.id === saleId).status, "due");
+  pending = false;
+  await card(page).getByRole("button", { name: "重新核对订单" }).click();
+  await card(page).getByText(/读不到这只股票/).waitFor();
+  assert.equal(await confirmSend(page).count() + await confirmAhead(page).count(), 0);
+  await page.unroute(path);
+  await page.keyboard.press("Escape");
+
+  // A stale push cannot open a different order with the same short id.
+  await page.goto(base + "/#/stock/NVDA?act=1&alert=987654");
+  await card(page).getByText("原提醒或计划已失效").waitFor();
+  assert.equal(await card(page).locator(".long-item.open").count(), 0);
+  assert.equal(await confirmSend(page).count() + await confirmAhead(page).count(), 0);
+  await page.keyboard.press("Escape");
+  // Answering from the full plan leads to the same card. No order means no unrelated preselection.
+  await page.goto(base + "/#/stock/NVDA?see=plan");
+  await page.locator("#plan .pg-outcome.taken").click();
+  await page.getByRole("button", { name: "撤回这个结果" }).click();
+  await page.locator("#plan .pg-outcome.taken").waitFor({ state: "detached" });
+  await page.locator("#plan .pg-outcome").first().click();
+  await page.getByRole("button", { name: "结果就是这个" }).click();
+  await card(page).getByText("这次核对没有需要你继续确认的订单。").waitFor();
+  assert.equal(await card(page).locator(".long-item.open").count(), 0);
+  assert.equal((await desk()).sent.length, 1);
+  await page.keyboard.press("Escape");
+
+  // With orders switched off the card says so, and offers no button that would send one.
+  await post("/test-only/trading", { enabled: false });
+  await page.goto(base + "/#/stock/AAPL?act=1");
+  await card(page).locator(".long-item.open").waitFor();
+  assert.equal(await confirmSend(page).count() + await confirmAhead(page).count(), 0);
+  await card(page).getByRole("button", { name: "编辑或复制订单" }).first().waitFor();
+  await check(page, "long-card-off-1280");
+  await post("/test-only/trading", { enabled: true, standing: true });
+  await page.context().close();
+
+  // --- a phone: the card is a sheet from the bottom, nothing wider than the screen ----------------------
+  page = await open(390, "zh", "dark");
+  await page.goto(base + "/#/stock/NVDA?act=1");
+  await card(page).waitFor();
+  await card(page).locator(".long-item.open").waitFor();
+  await page.waitForFunction(() => !document.querySelector(".long-card .spinner"));
+  await check(page, "long-card-390-dark");
+  await card(page).locator(".long-item.open").scrollIntoViewIfNeeded();
+  await check(page, "long-card-390-dark-open");
+  await page.context().close();
+
+  // --- English: nothing of the card's own words is left in Chinese -------------------------------------
+  {
+    for (const width of [1280, 390]) {
+      page = await open(width, "en");
+      await page.goto(base + "/#/stock/NVDA?act=1");
+      await card(page).locator(".long-item.open").waitFor();
+      await page.waitForFunction(() => !document.querySelector(".long-card .spinner"));
+      const left = await card(page).evaluate((node) => {
+        const own = [...node.querySelectorAll("h3, button, summary, .long-group-head, .long-ways, .long-foot, .plan-status, .small.muted")];
+        return own.map((part) => part.textContent.trim()).filter((text) => /[\u3400-\u9fff]/.test(text) && !/NVDA|季度财报|数据中心|支撑位|逻辑失效|基准情景|指引|^Confirm outcome · [是否]$/.test(text));
+      });
+      assert.deepEqual(left, [], "the card's own words are in English");
+      await check(page, `long-card-${width}-en`);
+      await page.context().close();
+    }
+    await (await open(1280, "zh")).context().close();  // the dashboard is left in the language it started in
+  }
+  assert.deepEqual(errors, []);
+  console.log("Passed: alert to card, one confirmation per order, re-check after a change or a stale check, next step, in advance, events, refusal, hand-over, phone.");
+} finally {
+  await browser.close();
+}

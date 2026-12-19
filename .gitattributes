@@ -1,0 +1,9 @@
+# Keep local trading material out of source archives, even if added by force.
+docs/notes/daytrading_*.md export-ignore
+**/data/** export-ignore
+**/private-intraday/** export-ignore
+intraday-*.json export-ignore
+intraday-*.csv export-ignore
+*.sqlite3* export-ignore
+*.sqlite export-ignore
+*.db export-ignore

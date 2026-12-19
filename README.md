@@ -1,0 +1,129 @@
+# QuantPixie™ Advisor
+
+[中文](README.zh.md) · [Website](https://quantpixie.com/) · [Paper portfolio](https://quantpixie.com/demo/) · [Star on GitHub](https://github.com/QuantPixie/Advisor) · [Quick start](#quick-start) · [Guides](#guides)
+
+**Follow the news that can change what you do about a stock.** QuantPixie™ Advisor
+tracks the US stocks on your watchlist, checks news and filings against prices,
+options and fundamentals, and shows what changed, what to watch next and what
+action your plan calls for.
+
+Open a stock's news history to trace a claim back to its source and read later corrections. Before an event, compare shares and options for a dollar risk budget, check portfolio stress on the overview and choose whether an advance stop should wait for a sustained breach that day. The stock's Reasons tab shows recoveries and compares decisions using recorded quotes.
+
+![QuantPixie™ Advisor overview with simulated market data and holdings](docs/images/overview-en.png)
+
+*Dashboard in demo mode. Prices, option chains and holdings are simulated.*
+
+<details>
+<summary>See the stock page and mobile dashboard</summary>
+
+![Stock page with a sample plan, price chart and next decision](docs/images/stock-en.png)
+
+<img src="docs/images/phone-plan-en.png" width="390" alt="Long-term plan action card on a phone">
+
+</details>
+
+## What you can do
+
+- **Compare AI picks and size a position.** Ask for a shortlist from your watchlist and connected movers feed. In a stock’s plan, drag the slider or enter a share target. See the split across entries, the new spending estimate and the position’s market value before applying it.
+- **Read the evidence.** See the event, the sources behind the analysis, how it
+  changes the plan and what could invalidate the conclusion. Rules check the
+  analyst's draft and determine position limits.
+- **[Mix data sources by task](docs/sources.md).** Your primary quote also serves order checks.
+  Choose separate providers for daily history, intraday history, live charts, options research and movers.
+  Combine news and earnings feeds. Once enabled, RTPR releases are archived and analysed by default, and archiving can be switched off for personal reading only. Disclosure Sniper can combine an RTPR alert with an 8-K, or trigger on an RTPR headline alone behind a separate switch.
+- **Follow price and volume.** Overlay plan levels, cost basis and broker fills on views from one minute
+  to one month. Trades, aggregate bars or price updates can move the current intraday candle.
+  Price-only feeds leave volume blank. Finished candles are checked against your intraday history provider.
+  See the [chart guide](docs/dashboard.md#live-charts).
+- **Plan before you trade.** Review entries, exits and the outcomes that would
+  change the plan. Connect one brokerage account at a time: Alpaca, moomoo, Tradier,
+  Public.com, tastytrade, Charles Schwab, Webull (US), TradeStation or an eligible Robinhood Agentic account.
+  Supported instruments and order types depend on the broker.
+- **[Review a recommendation](docs/workflow.md).** Advisor looks for a release ahead of time and checks the issuer, quarter and evidence at the scheduled time. For missing earnings Q&A it can look up a third-party transcript with named speakers. The card leads with the finding and the proposed action. Gaps and the next check stay visible while research continues.
+- **[Decide on a partial sale](docs/workflow.md).** At a review price, Advisor checks holdings, open orders, options and prior fills. It proposes a sale size and the core holding to keep. Approving the split opens a preview. Sending the order requires separate confirmation. Existing advance approvals keep their terms.
+- **[Intraday desk (Beta)](docs/intraday.md).** Describe strategies, rerun previous rules by name or adjust them by hand. Compare groups within a registered history after signing in. Route tasks to rules, a decision model or Astra Fast by window and condition. Backtest up to eight strategies with shared simulated capital. Approve each parallel watch separately. Foreground approval is the default. Only separately approved rules-only watches can trade in the background. Set live limits without rerunning the replay.
+  **Local replay** separately tests overlapping positions and staged fills from a file in your browser. An optional **Portfolio monitor** shows private signals and replays behind dashboard login. Both views are read-only.
+- **Ask the assistant.** Look up news, research or holdings in the dashboard.
+  The assistant can draft changes for you to review. It has read-only tools.
+
+## Quick start
+
+The Rust desktop app uses your system WebView. Connect directly to a server or install the local Advisor runtime in the app. OpenCodex and Codex CLI are optional downloads. Download preview installers from
+[GitHub Releases](https://github.com/QuantPixie/Advisor/releases):
+macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz). Check the release's SHA-256 file before opening a package. The macOS
+preview is signed ad hoc and not notarized. The Windows preview has no
+publisher certificate. See [desktop setup](docs/desktop.md).
+
+To run from source with Python 3.12+ and [uv](https://docs.astral.sh/uv/), run these commands from
+the repository on macOS or Linux. On Windows, use `$env:ADVISOR_DEMO = "1"` in
+PowerShell before running `uv run advisor`.
+
+```sh
+uv sync --locked
+ADVISOR_DEMO=1 uv run advisor
+```
+
+Open [http://127.0.0.1:8600](http://127.0.0.1:8600). Demo mode needs no broker
+or model credentials. Open **Settings → Markets & news** to connect providers, save your choices and
+test each task. Connect your broker separately. Under **Models → Tasks & prompts**, each standard task can have a primary model
+and an optional [fallback from another provider](docs/models.md#fallback-models). Either can use an
+OpenCodex combo that switches to metered billing when its subscription runs out. The
+[connection guide](docs/connecting.md) lists the available providers and explains credentials, feeds and
+hosting the dashboard on another machine.
+
+## Order confirmation
+
+Order submission is off by default and requires a dashboard password. You
+can confirm an order as you place it, or turn on advance confirmation for
+supported steps and approve the exact conditions ahead of time. With the
+service running, an order confirmed in advance can be sent when those
+conditions are met. The order desk checks the broker again before sending.
+A stock's plan can draft Disclosure Sniper orders for a pending event. After reviewing the source,
+conditions and limit prices, you confirm the pre-authorization. See [Disclosure Sniper](docs/orders.md#disclosure-sniper) and [Source and verification limits](docs/limits.md#disclosure-sniper).
+
+## Guides
+
+| Guide | What it covers |
+| --- | --- |
+| [Desktop](docs/desktop.md) | Installers, local mode and server connections |
+| [From news to a plan](docs/workflow.md) | How evidence becomes a plan and where rules intervene |
+| [Intraday desk (Beta)](docs/intraday.md) | Build and compare workflows, budget model calls, approve a plan or recurring rules and review fills |
+| [Dashboard](docs/dashboard.md) | Overview, stock page, chart, alerts and settings |
+| [Choose providers by task](docs/sources.md) | Quotes, charts, streams, options, news, calendars and brokerage support |
+| [Market data and brokerage](docs/connecting.md) | Providers, feeds, credentials and access |
+| [Team](docs/team.md) | Research, planning, the assistant and who can act |
+| [Models and OpenCodex](docs/models.md) | Model routing, prompts, research and usage |
+| [Analysis evidence](docs/analysis-evidence.md) | The data the analyst sees and how to check it |
+| [Assistant](docs/assistant.md) | Questions, tools and proposals |
+| [Public paper portfolio](docs/paper-demo.md) | Model, position limits, receipts and the read-only viewer |
+| [Website](docs/website.md) | Brand assets, local preview and Cloudflare deployment |
+| [Orders](docs/orders.md) | Order previews, Disclosure Sniper and broker support |
+| [Limits and verification](docs/limits.md) | Data coverage, language boundaries and broker checks |
+| [Contributing](CONTRIBUTING.md) | Code layout, checks and how to report issues |
+| [Trademark policy](TRADEMARKS.md) | How to credit the project and identify independent forks |
+
+## Limits and license
+
+The dashboard and its built-in messages are available in Chinese and English.
+Models write analyses, discussions and the assistant's answers in the language you
+choose; the prompts are written in Chinese. What was written before you changed the
+language stays as written, and an event a new plan carries over unchanged keeps its
+wording, so an order confirmed for it stays valid.
+Coverage is focused on US-listed stocks. Filing and financial coverage depends
+on SEC reporting, and feed coverage and delay depend on your data plan. Model
+and provider calls still use the network in a local installation. An analysis
+may include position and account context sent to the configured model channel.
+
+QuantPixie™ Advisor is a research tool. Its analyses can be wrong and are
+provided for information only. Start with a paper account. Report security
+issues through the process in [SECURITY.md](SECURITY.md).
+
+You may use, modify and distribute the project code under the [MIT License](LICENSE).
+Bundled components keep their own terms, listed in [NOTICE](NOTICE) and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Trademarks
+
+You may credit QuantPixie™ as the source of a fork. Do not present a third-party
+fork as an official release or imply that the project endorses it. The
+[trademark policy](TRADEMARKS.md) adds no conditions to the code license.

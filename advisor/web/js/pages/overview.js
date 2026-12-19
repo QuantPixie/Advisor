@@ -1,0 +1,532 @@
+// Overview: what needs attention today, across the whole watchlist.
+
+import { api } from "../api.js";
+import { Suggestions } from "../allocation.js";
+import { AssistantEntry } from "../assistant.js";
+import { ago, dateTime, integer, pct, plain, price } from "../format.js";
+import { html, t } from "../i18n.js";
+import { useEffect, useRef, useState } from "../lib.js";
+import { gainAt, useTicks } from "../live.js";
+import { cardLink, itemKey, kept } from "../long-actions.js";
+import { brief, QueueCard } from "../queue.js";
+import { Stress } from "../risk.js";
+import {
+  Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, Segmented, Sparkline, StanceBadge, toast, useAsync, useClock, useLive, useView, ViewSwitch,
+  volatilityLabel, severity,
+} from "../ui.js";
+
+const STARTERS = ["NVDA", "AAPL", "MSFT", "TSLA", "AMZN", "GOOGL"];
+const JOB_LABEL = { onboarding: t("正在回补新闻"), queued: t("排队分析中"), running: t("正在分析") };
+// How prices reach the page: pushed as they trade, or asked for every few minutes when the push is not up.
+// The lines of a plan are judged the same way: within seconds of a touch, or at the next refresh.
+const STREAM = { live: t("行情实时推送"), connecting: t("正在接通实时行情"), off: t("实时行情待命"), busy: t("实时行情未接通"),
+  refused: t("实时行情未接通"), down: t("实时行情重连中") };
+
+/** Type-ahead box that adds a ticker to the watchlist. */
+export function AddSymbol({ onAdded, autofocus }) {
+  const [text, setText] = useState("");
+  const [matches, setMatches] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const box = useRef(null);
+  const request = useRef(0);
+  const [looking, setLooking] = useState(false);
+  const [index, highlight] = useState(-1);
+  const reset = (look) => {
+    request.current++;
+    setMatches([]);
+    highlight(-1);
+    setLooking(look);
+  };
+  useEffect(() => {
+    if (!looking || !text.trim()) return;
+    const id = ++request.current;
+    const show = (items) => { if (request.current === id) setMatches(items); };
+    const timer = setTimeout(() => api.get(`/symbols?q=${encodeURIComponent(text.trim())}`).then(show, () => show([])), 180);
+    return () => { clearTimeout(timer); request.current++; };
+  }, [text, looking]);
+  useEffect(() => {
+    if (!looking) return;
+    const close = (event) => { if (!box.current?.contains(event.target)) reset(false); };
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
+  }, [looking]);
+  const navigate = (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape" || event.key === "Tab") {
+      reset(false);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    setLooking(true);
+    if (!matches.length) return;
+    const next = event.key === "ArrowDown" ? (index + 1) % matches.length
+      : index > 0 ? index - 1 : matches.length - 1;
+    highlight(next);
+    box.current.querySelector(`#symbol-choice-${next}`)?.scrollIntoView({ block: "nearest" });
+  };
+  const add = async (symbol) => {
+    if (!symbol || busy) return;
+    reset(false);
+    setBusy(true);
+    try {
+      await api.post("/watchlist", { symbol });
+      toast({ title: t`${symbol.toUpperCase()} 已加入自选`, body: t("正在回补近期新闻并生成首份研判，通常需要一两分钟。"), icon: "check", tone: "good" });
+      setText("");
+      onAdded && onAdded(symbol.toUpperCase());
+    } catch (error) {
+      toast({ title: error.message, icon: "alert", tone: "serious" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return html`<form class="search add-symbol" ref=${box}
+    onSubmit=${(event) => { event.preventDefault(); add(matches[Math.max(0, index)]?.symbol || text.trim()); }}>
+    <${Icon} name="plus" size=${13} />
+    <input class="input" role="combobox" aria-label="添加股票" placeholder="代码或公司名" value=${text}
+      autocomplete="off" aria-autocomplete="list" aria-expanded=${Boolean(matches.length)}
+      aria-controls=${matches.length ? "symbol-matches" : null} aria-activedescendant=${index >= 0 ? `symbol-choice-${index}` : null}
+      autofocus=${autofocus} disabled=${busy} onKeyDown=${navigate} onFocus=${() => setLooking(true)}
+      onInput=${(event) => { reset(true); setText(event.target.value); }} />
+    ${matches.length > 0 && html`<div class="menu" role="listbox" id="symbol-matches" aria-label="匹配的股票">
+      ${matches.map((match, i) => html`<div key=${match.symbol} id=${`symbol-choice-${i}`} role="option"
+        aria-selected=${index === i} class=${index === i ? "menu-item on" : "menu-item"}
+        onClick=${() => add(match.symbol)}>
+        <span class="symbol" style="width:56px">${match.symbol}</span><span class="muted clip">${match.name}</span></div>`)}
+    </div>`}
+  </form>`;
+}
+
+function Kpi({ label, icon, value, note }) {
+  return html`<div class="card kpi">
+    <div class="kpi-label"><${Icon} name=${icon} size=${14} />${label}</div>
+    <div class="kpi-value">${value}</div>
+    <div class="kpi-note">${note}</div>
+  </div>`;
+}
+
+function WatchTable({ rows, fresh, full, queue }) {
+  // What a stock's analysis waits for, where the queue says: "排队" alone leaves the reader guessing.
+  const place = Object.fromEntries((queue?.rows || []).map((row) => [row.symbol, row]));
+  return html`<div class="table-wrap"><table class=${`watchlist-table ${full ? "full" : "compact"}`}>
+    ${!full && html`<colgroup><col class="col-stock" /><col class="col-price" /><col class="col-day" />
+      <col class="col-spark" /><col class="col-verdict" /><col class="col-note" /></colgroup>`}
+    <thead><tr>
+      <th>股票</th><th class="right">现价</th><th class="right">今日</th><th>近 60 日</th>
+      <th>建议</th>${full && html`<th>把握</th><th>操纵风险</th><th>可持有性</th><th class="hide-narrow">波动</th>`}<th>最新结论</th>
+    </tr></thead>
+    <tbody>${rows.map((row) => {
+      const advisory = row.advisory;
+      const tick = fresh(row.symbol);
+      const last = tick?.price ?? row.price;
+      const gain = tick && row.cost_basis ? gainAt(tick.price, row.cost_basis, row.short) : row.unrealised_pct;
+      return html`<tr class="watchlist-row" key=${row.symbol} onClick=${() => (location.hash = `#/stock/${row.symbol}`)}>
+        <td><div class="row" style="gap:8px"><a class="ticker-sym" href=${`#/stock/${row.symbol}`}>${row.symbol}</a>
+            ${row.muted && html`<span class="muted" title="已静音"><${Icon} name="mute" size=${13} /></span>`}</div>
+          <div class="ticker-name clip">${row.name}</div></td>
+        <td class="right num">
+          <div class="price-main"><${Moving} value=${last}>${price(last)}<//></div>
+          <div class="price-pnl nowrap">${gain == null ? t("未持仓") : html`${t("持仓", "one stock")} <${Delta} value=${gain} digits=${1} />`}</div></td>
+        <td class="right day-chg"><${Delta} value=${tick?.change_pct ?? row.change_pct} /></td>
+        <td><${Sparkline} values=${row.sparkline} /></td>
+        <td>${row.job ? html`<span class="row small muted" style="gap:6px"><span class="spinner"></span>${place[row.symbol] ? brief(place[row.symbol]) : JOB_LABEL[row.job]}</span>`
+          : html`<${StanceBadge} stance=${advisory?.stance} />`}</td>
+        ${full && html`<td>${advisory ? html`<${Meter} inline value=${advisory.conviction} label="把握" />` : "—"}</td>
+        <td>${advisory ? html`<${RiskMeter} inline score=${advisory.manipulation.risk} label="操纵风险" />` : "—"}</td>
+        <td>${advisory ? html`<span class="row nowrap" style="gap:8px" title=${advisory.holdability.label}>
+          <${Grade} grade=${advisory.holdability.grade} /><span class="small muted hide-narrow">${advisory.holdability.label}</span></span>` : "—"}</td>
+        <td class="hide-narrow">${row.volatility_gauge == null ? "—"
+          : html`<${Meter} inline value=${row.volatility_gauge} tone=${severity(row.volatility_gauge)} display=${volatilityLabel(row.volatility_gauge)} label="波动" />`}</td>`}
+        <td class="watch-note">${advisory
+          ? html`<div class="note-main clamp-2">${advisory.headline}</div><div class="note-time">${ago(advisory.created_at)} · ${advisory.trigger}</div>`
+          : html`<span class="note-empty">尚无研判</span>`}</td>
+      </tr>`;
+    })}</tbody>
+  </table></div>`;
+}
+
+/** The brokerage account the reader connected: balances, and what it holds. Read-only. */
+function Portfolio({ portfolio, onChanged, fresh, full }) {
+  const { account } = portfolio;
+  const positions = portfolio.positions.map((row) => {
+    const tick = fresh(row.symbol);
+    return !tick ? row : { ...row, price: tick.price, market_value: tick.price * row.shares, day_change_pct: tick.change_pct,
+      unrealised_pl: (tick.price - row.cost_basis) * row.shares, unrealised_pct: gainAt(tick.price, row.cost_basis, row.shares < 0) };
+  });
+  // What the positions have gained or lost since the broker last reported is the account's gain or loss too.
+  const equity = account.equity + positions.reduce((moved, row, index) => moved + row.market_value - portfolio.positions[index].market_value, 0);
+  const today = account.last_equity ? (equity / account.last_equity - 1) * 100 : null;
+  const watch = (symbol) => (event) => {
+    event.stopPropagation();
+    api.post("/watchlist", { symbol }).then(onChanged, (error) => toast({ title: error.message, icon: "alert", tone: "serious" }));
+  };
+  const offerWatch = positions.some((row) => !row.watched);
+  return html`<${Card} flush title="持仓" icon="wallet" class="portfolio-card"
+    sub=${portfolio.simulated ? t("模拟持仓")
+      : t`来自你的 ${account.broker} ${account.paper ? t("模拟盘") : t("实盘")}账户，只读取，不下单`}>
+    <div class=${`portfolio-body ${full ? "full" : "compact"}`}>
+      <div class="minis">
+        <div class="mini"><span>账户净值</span><b class="num"><${Moving} value=${equity}>${price(equity)}<//></b>${today != null && html`<${Delta} value=${today} />`}</div>
+        <div class="mini"><span>现金</span><b class="num">${price(account.cash)}</b></div>
+        <div class="mini"><span>购买力</span><b class="num">${price(account.buying_power)}</b></div>
+        <div class="mini" title="盘前、盘后和夜盘的买单按这个金额核对"><span>隔夜购买力</span><b class="num">${price(account.overnight_buying_power)}</b>${account.overnight_buying_power == null && html`<small class="muted">券商未提供</small>`}</div>
+      </div>
+      ${positions.length === 0 ? html`<${Empty} icon="wallet" title="账户里没有股票持仓" />` : html`<div class="table-wrap"><table class="holdings-table">
+        <thead><tr><th>股票</th><th class="right">数量</th><th class="right">成本</th><th class="right">现价</th><th class="right">市值</th>
+          <th class="right">浮动盈亏</th><th class="right">占净值</th><th class="right">今日</th>${offerWatch && html`<th></th>`}</tr></thead>
+        <tbody>${positions.map((row) => html`<tr key=${row.symbol} class=${row.watched ? "link" : ""}
+          onClick=${() => row.watched && (location.hash = `#/stock/${row.symbol}`)}>
+          <td>${row.watched ? html`<a class="symbol" href=${`#/stock/${row.symbol}`}>${row.symbol}</a>` : html`<span class="symbol">${row.symbol}</span>`}${row.shares < 0 ? html` <span class="small muted">做空</span>` : ""}</td>
+          <td class="right num" data-caption=${t("数量")}>${integer(Math.abs(row.shares))}</td>
+          <td class="right num" data-caption=${t("成本")}>${price(row.cost_basis)}</td>
+          <td class="right num" data-caption=${t("现价")}><${Moving} value=${row.price}>${price(row.price)}<//></td>
+          <td class="right num" data-caption=${t("市值")}>${price(row.market_value)}</td>
+          <td class="right num" data-caption=${t("浮动盈亏")}>${row.unrealised_pl == null
+            ? html`<${Delta} value=${row.unrealised_pct} digits=${1} />`
+            : html`<${Delta} value=${row.unrealised_pl} suffix=${row.unrealised_pct == null ? "" : ` (${pct(row.unrealised_pct, 1)})`} dollars />`}</td>
+          <td class="right num" data-caption=${t("占净值")}>${plain(equity ? (100 * row.market_value) / equity : row.weight_pct, 1, "%")}</td>
+          <td class="right" data-caption=${t("今日")}><${Delta} value=${row.day_change_pct} /></td>
+          ${offerWatch && html`<td class="right">${row.watched ? html`<span class="small muted">已在自选</span>`
+            : html`<button class="btn small" onClick=${watch(row.symbol)}><${Icon} name="plus" size=${13} />加入自选</button>`}</td>`}
+        </tr>`)}</tbody>
+      </table></div>`}
+    </div>
+  <//>`;
+}
+
+/**
+ * What waits for the reader, before anything else on the page: the steps of a plan whose moment has
+ * come, each one click from its order; the alerts that could not wait; then what is coming up this week.
+ * Each opens the stock's action card over this page (`longcard.js`), on the step or event it is about.
+ * `arrangements`: the awaited events an outcome of which calls for an order that could be confirmed
+ * now. One the week ahead already lists is offered there; the others (later, or without a date) are
+ * listed after it, each once.
+ */
+function Attention({ plan, urgent, unattended, stepIds, arrangements, plans, trading, progress }) {
+  const due = plan.filter((item) => item.status === "due"), ahead = plan.filter((item) => item.status !== "due");
+  const count = due.length + urgent.length;
+  const same = (left, right) => left.symbol === right.symbol && left.step === right.step;
+  // An event the reader kept for their own judgment under the plan in force is not offered again (`kept`).
+  const [, retold] = useState(0);
+  useLive(["kept"], () => retold((count) => count + 1), 0);
+  const asked = (item) => !kept(item.symbol, plans[item.symbol]).has(itemKey(item.kind, item.step));
+  const early = arrangements.filter((item, index) => arrangements.findIndex((row) => same(row, item)) === index && !due.some((row) => same(row, item)) && asked(item));
+  const beyond = early.filter((item) => !ahead.some((row) => same(row, item)));
+  const toCard = (item) => cardLink({ symbol: item.symbol, planId: plans[item.symbol], focus: itemKey(item.kind, item.step) });
+  // The lines nothing stands ready for; their price coming would only tell the reader. Where orders may
+  // be confirmed in advance, that is what every one of them is offered: such an order also goes out
+  // before the open and after the close, and waits for days. Where they may not, the lines that can
+  // rest at the broker are offered that. `protect`: protection the analyst would buy with options and
+  // the holding does not have - the stop's equal, and an order to look at now. `decide`: the steps the
+  // analyst advised a use of options for, where which way they are carried out is the reader's to say;
+  // `arrange`: the steps they chose options for that have no order yet.
+  const loose = unattended.map((row) => {
+    const ids = stepIds?.[row.symbol] || {};
+    const left = kept(row.symbol, plans[row.symbol]);
+    const include = (kind, index) => !left.has(itemKey("step", ids[kind]?.[index]));
+    const visible = (kind) => (row[kind] || []).filter((_, i) => include(kind, i));
+    const first = ["arrange", "rest", ...(trading?.standing ? ["confirm"] : [])]
+      .flatMap((group) => (ids[group] || []).filter((_, i) => include(group, i)))[0];
+    return { ...row, decide: row.decide || [], rest: visible("rest"), confirm: visible("confirm"), arrange: visible("arrange"),
+      focus: first && !row.decide?.length ? itemKey(first === "position" ? "way" : "step", first) : undefined };
+  })
+    .map((row) => (trading?.standing ? { ...row, rest: [], confirm: [...row.rest, ...row.confirm] } : { ...row, confirm: [] }))
+    .filter((row) => row.rest.length + row.confirm.length + row.protect.length + row.decide.length + row.arrange.length > 0);
+  const lines = loose.reduce((total, row) => total + row.rest.length + row.confirm.length, 0);
+  const cover = loose.reduce((total, row) => total + row.protect.length, 0);
+  const ways = loose.reduce((total, row) => total + row.decide.length + row.arrange.length, 0);
+  const quiet = early.length ? t("可提前安排的事件") : ahead.length ? t("未来一周") : t("暂无待办");
+  const unset = t("未挂单或预授权，到价只提醒。");
+  const optionsAhead = Boolean(trading?.standing && trading?.options);
+  return html`<${Card} flush class=${`attention${count + lines + cover + ways + ahead.length + beyond.length ? "" : " calm-card"}`} icon=${count || lines || cover || ways || beyond.length ? "target" : "check"}
+    title=${count ? t("待处理") : ways ? t`${ways} 步待安排` : lines ? t("待安排的价位线") : cover ? t("待核对的期权保护") : quiet}
+    sub=${!count && !ways && lines ? unset : null}
+    actions=${count > 0 ? html`<span class="plan-status due">${count} 件</span>` : lines > 0 && html`<span class="plan-status loose">${lines} 条只提醒</span>`}>
+    ${count + lines + cover + ways + ahead.length + beyond.length + progress.length > 0 && html`<div class="feed">
+      ${due.map((item) => html`<a class="feed-item" key=${`${item.symbol}-${item.step}`} href=${`#/stock/${item.symbol}?see=plan`} onClick=${toCard(item)}>
+        <div class="row between wrap" style="gap: 8px 12px">
+          <div class="attention-decision"><b>${item.symbol}</b> · ${item.label}
+            ${item.advice && html`<div class="small">${item.advice}</div>`}
+          </div>
+          <span class="btn small primary">${item.kind === "position" ? t("查看分仓") : item.advice != null ? t("审批建议") : t("去处理")}<${Icon} name="chevron" size=${13} /></span>
+        </div>
+      </a>`)}
+      ${urgent.map((row) => html`<a class="feed-item" key=${`urgent-${row.id}`} href=${row.symbol ? `#/stock/${row.symbol}?act=1&alert=${row.id}` : "#/alerts"}
+        onClick=${row.symbol ? cardLink({ symbol: row.symbol, alertId: row.id }) : null}>
+        <div class="row between wrap" style="gap: 6px 12px">
+          <span><b>紧急</b> · ${row.title}</span>
+          <span class="btn small">查看<${Icon} name="chevron" size=${13} /></span>
+        </div></a>`)}
+      ${loose.map((row) => html`<a class="feed-item" key=${`loose-${row.symbol}`} href=${`#/stock/${row.symbol}?see=plan`} onClick=${cardLink({ symbol: row.symbol, planId: plans[row.symbol], focus: row.focus })}
+        title=${[...row.decide, ...row.arrange, ...row.rest, ...row.confirm, ...row.protect].join("\n")}>
+        <div class="row between wrap" style="gap: 6px 12px">
+          <span><b>${row.symbol}</b> · ${[row.decide.length && t`${row.decide.length} 步待选正股或期权`, row.arrange.length && t`${row.arrange.length} 笔期权订单待安排`,
+            row.rest.length && t`${row.rest.length} 条可挂单`, row.confirm.length && t`${row.confirm.length} 条可预授权`,
+            row.protect.length && (optionsAhead ? t`未买入保护（${row.protect.join(t("、"))}）可下单或预授权`
+              : t`未买入保护（${row.protect.join(t("、"))}）`)].filter(Boolean).join(t("，"))}</span>
+          <span class="btn small">去安排<${Icon} name="chevron" size=${13} /></span>
+        </div></a>`)}
+      ${progress.length > 0 && html`<details class="review-progress">
+        <summary>${t`系统跟进中 · ${progress.length} 项`}<span class="small muted">无需操作</span></summary>
+        ${progress.map((item) => html`<a class="feed-item" key=${`reading-${item.symbol}-${item.step}`}
+          href=${`#/stock/${item.symbol}?see=plan`} onClick=${toCard(item)}>
+          <div class="row between wrap" style="gap:4px 8px"><span><b>${item.symbol}</b> · ${item.label}</span>
+            ${item.next && html`<span class="small muted">${t`下次检查 ${dateTime(item.next)}`}</span>`}</div>
+          ${item.detail && html`<div class="small muted">${item.detail}</div>`}
+        </a>`)}
+      </details>`}
+      ${ahead.map((item) => html`<a class="feed-item" key=${`${item.symbol}-${item.step}`} href=${`#/stock/${item.symbol}?see=plan`} onClick=${toCard(item)}>
+        <div class="row between wrap" style="gap: 6px 12px">
+          <span class="muted"><b style="color: var(--ink)">${item.symbol}</b> · ${item.label}</span>
+          ${!item.label.includes(dateTime(item.due)) && html`<span class="small muted nowrap">${dateTime(item.due)}</span>`}
+          ${early.some((row) => same(row, item)) && html`<span class="btn small long-open">提前安排<${Icon} name="chevron" size=${13} /></span>`}
+        </div></a>`)}
+      ${beyond.map((item) => html`<a class="feed-item" key=${`early-${item.symbol}-${item.step}`} href=${`#/stock/${item.symbol}?see=plan`} onClick=${toCard(item)}>
+        <div class="row between wrap" style="gap: 6px 12px">
+          <span class="muted"><b style="color: var(--ink)">${item.symbol}</b> · ${item.label}</span>
+          <span class="btn small long-open">提前安排<${Icon} name="chevron" size=${13} /></span>
+        </div></a>`)}
+    </div>`}
+  <//>`;
+}
+
+export function AdvisoryItem({ advisory, onClick }) {
+  return html`<a class="feed-item" href=${`#/stock/${advisory.symbol}`} onClick=${onClick}>
+    <div class="stack tight">
+      <div class="row wrap" style="gap:8px">
+        <span class="symbol">${advisory.symbol}</span><${StanceBadge} stance=${advisory.stance} />
+        ${advisory.stance_changed_from && html`<${Chip} icon="refresh">观点变化<//>`}
+        ${advisory.guarded && html`<${Chip} icon="shield" title="模型的建议被风控规则下调">规则已干预<//>`}
+        <span class="grow"></span><span class="small muted">${ago(advisory.created_at)}</span>
+      </div>
+      <div class="headline">${advisory.headline}</div>
+      <div class="meta">
+        <span>${advisory.trigger}</span><span class="sep"></span>
+        <span>把握 ${advisory.conviction}</span><span class="sep"></span>
+        <span>操纵风险 ${advisory.manipulation.level}</span><span class="sep"></span>
+        <span>可持有性 ${advisory.holdability.grade}</span><span class="sep"></span>
+        <span>短期 ±${Number(advisory.range_pct).toFixed(0)}%</span>
+      </div>
+    </div>
+  </a>`;
+}
+
+function Scorecard() {
+  const { data } = useAsync(() => api.get("/scorecard"), []);
+  if (!data) return null;
+  const judged = data.groups.reduce((total, group) => total + group.count, 0);
+  const taken = (data.views || []).reduce((total, view) => total + view.count, 0);
+  return html`<${Card} title="建议复盘" icon="scale" sub=${t`过去 180 天的建议放到今天看对了多少，对照同期持有 ${data.benchmark}`}>
+    ${judged === 0 ? html`<div class="muted">建议发出满一个交易日后开始统计。样本少时结论不可靠，这里会如实显示样本数。</div>` : html`
+      <table class="data" style="margin: 0 -20px; width: calc(100% + 40px)">
+        <thead><tr><th>类别</th><th class="right">样本</th><th class="right">平均涨跌</th><th class="right">相对大盘</th><th class="right">方向正确</th></tr></thead>
+        <tbody>${data.groups.map((group) => html`<tr>
+          <td>${group.label}</td><td class="right num">${group.count}</td>
+          <td class="right"><${Delta} value=${group.average_return_pct} digits=${1} /></td>
+          <td class="right"><${Delta} value=${group.average_excess_pct} digits=${1} /></td>
+          <td class="right num">${group.hit_rate_pct == null ? "—" : `${group.hit_rate_pct}%`}</td></tr>`)}</tbody>
+      </table>
+      ${judged < 20 && html`<div class="small muted" style="margin-top: 12px">目前只有 ${judged} 条样本，不足以评价建议质量，仅供参考。</div>`}`}
+    ${taken > 0 && html`<div class="stack" style="margin-top: 18px">
+      <div class="stack tight">
+        <div class="label">走过同样长的时间之后</div>
+        <div class="small muted" style="line-height: 1.7">上表拿今天的价格去比，建议越早、行情越涨就越好看。这里每一段看法只算一次（同一只股票上方向相同的连续建议算一段），都从建议写出后的第一个收盘价起算，走满同样多的交易日，看它比同期的 ${data.benchmark} 多涨或少涨了多少。</div>
+      </div>
+      ${data.views.filter((view) => view.count > 0).map((view) => html`<div class="stack tight" key=${view.label}>
+        <div class="row between wrap"><span>${view.label}</span><span class="small muted">${view.count} 段看法，共 ${view.advisories} 份建议</span></div>
+        <div class="minis">${data.sessions.map((sessions) => html`<div class="mini" key=${sessions}>
+          <span>${sessions} 个交易日后</span><${Aged} span=${view.horizons[sessions]} /></div>`)}</div>
+      </div>`)}
+      ${taken < 20 && html`<div class="small muted">独立的看法目前只有 ${taken} 段，谈不上统计意义：这里只是把账记下来。</div>`}
+    </div>`}
+  <//>`;
+}
+
+/** What a set of views came to over one span: the average over the benchmark, and what it rests on. */
+function Aged({ span }) {
+  if (!span.count) return html`<b class="num">—</b><span class="small muted">${span.pending ? t`${span.pending} 段未到期` : ""}</span>`;
+  const basis = [t`${span.count} 段`, span.leaned ? t`方向对了 ${span.right}/${span.leaned}` : null, span.pending ? t`${span.pending} 段未到期` : null];
+  return html`<${Delta} value=${span.average_excess_pct} digits=${1} />
+    <span class="small muted">${basis.filter(Boolean).join(t("，"))}</span>`;
+}
+
+function Watchlist({ rows, fresh, full, queue }) {
+  const [held, setHeld] = useState(false);
+  const [sort, setSort] = useState("");
+  const filtered = held ? rows.filter((row) => row.unrealised_pct != null || row.cost_basis != null) : [...rows];
+  if (sort) {
+    // Rank on the same tick as the displayed change. Missing readings always come last.
+    const move = (row) => fresh(row.symbol)?.change_pct ?? row.change_pct;
+    const direction = sort === "gainers" ? -1 : 1;
+    filtered.sort((a, b) => {
+      const one = move(a), other = move(b);
+      return one == null || other == null ? Number(one == null) - Number(other == null) : direction * (one - other);
+    });
+  }
+  const tools = html`<div class="row wrap watch-tools">
+    <${Segmented} options=${[["all", t("全部")], ["held", t("已持仓")]]} value=${held ? "held" : "all"}
+      onChange=${(key) => setHeld(key === "held")} name=${t("筛选自选股")} />
+    <select class="select" aria-label="自选股排序" value=${sort} onChange=${(event) => setSort(event.target.value)}>
+      <option value="">默认排序</option><option value="gainers">涨幅优先</option><option value="losers">跌幅优先</option>
+    </select>
+  </div>`;
+  return html`<${Card} flush title=${t`自选股 · ${filtered.length}`} icon="layers" class="watchlist-card" actions=${tools}>
+    ${filtered.length ? html`<${WatchTable} rows=${filtered} fresh=${fresh} full=${full} queue=${queue} />`
+      : html`<${Empty} icon="wallet" title="自选股中暂无持仓"><button class="btn" onClick=${() => setHeld(false)}>查看全部</button><//>`}
+  <//>`;
+}
+
+/** Inspect the observed closes behind a watchlist sparkline, without loading a stock or a new feed. */
+function ClosingPrices({ rows }) {
+  const [symbol, choose] = useState("");
+  const [span, setSpan] = useState(60);
+  const [point, setPoint] = useState(null);
+  const names = rows.filter(({ sparkline: prices }) => prices?.length > 1 && prices.every((x) => Number.isFinite(x) && x > 0));
+  if (!names.length) return null;
+  const row = names.find((r) => r.symbol === symbol) || names[0];
+  const values = row.sparkline.slice(-span);
+  const last = values.length - 1;
+  const at = point == null ? last : Math.min(last, point);
+  const low = Math.min(...values), high = Math.max(...values);
+  const y = (v) => high === low ? 58 : 102 - 88 * (v - low) / (high - low);
+  const line = values.map((v, i) => `${(i * 500 / last).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const label = at === last ? t("最近收盘") : t`前 ${last - at} 个交易日`;
+  const gain = (values[at] / values[0] - 1) * 100;
+  return html`<section class="closes" aria-label="自选股收盘走势">
+    <div class="row between">
+      <div class="row ticker-select">
+        <select aria-label="切换自选股" value=${row.symbol} onChange=${(e) => { choose(e.target.value); setPoint(null); }}>
+          ${names.map((r) => html`<option key=${r.symbol} value=${r.symbol}>${r.symbol}</option>`)}
+        </select>
+        <${Icon} name="chevron" rotate=${90} size=${14} />
+      </div>
+      <div class="row periods" role="group" aria-label="交易日">
+        ${[5, 20, 60].map((n) => html`<button key=${n} aria-pressed=${span === n}
+          disabled=${n !== 60 && row.sparkline.length < n} onClick=${() => { setSpan(n); setPoint(null); }}>${t`${n} 日`}</button>`)}
+      </div>
+    </div>
+    <div class="close-price num">
+      <strong>${price(values[at])}</strong>
+      <div><div>${label}</div><span title="相对区间首个收盘价">${pct(gain)}</span></div>
+    </div>
+    <div class="close-chart">
+      <svg width="100%" height="100%" viewBox="0 0 500 120" preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id="price-wash" x1="0" x2="0" y1="0" y2="1">
+          <stop stop-color="#637eff" stop-opacity=".52"/><stop offset="1" stop-color="#495cff" stop-opacity=".02" />
+        </linearGradient></defs>
+        <polygon points=${`0,120 ${line} 500,120`} fill="url(#price-wash)" />
+        <polyline points=${line} stroke="#a4b6ff" stroke-width="1.9" vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none"/>
+      </svg>
+      <div class="probe" style=${`left:${at/last*100}%;--y:${y(values[at])/1.2}%`}></div>
+      <input type="range" aria-label="逐日查看收盘价" min="0" max=${last} value=${at}
+        aria-valuetext=${`${label} · ${price(values[at])}`}
+        onInput=${(e) => setPoint(Number(e.currentTarget.value))}
+        onPointerMove=${(e) => {
+          if (e.pointerType !== "mouse") return;
+          const r = e.currentTarget.getBoundingClientRect();
+          setPoint(Math.max(0, Math.min(last, Math.round((e.clientX - r.left) / r.width * last))));
+        }}
+        onPointerLeave=${(e) => { if (e.pointerType === "mouse" && !e.currentTarget.matches(":focus-visible")) setPoint(null); }}
+        onBlur=${() => setPoint(null)} />
+    </div>
+    <div class="row between close-foot">
+      <span>${t`${values.length} 个收盘价 · 涨跌相对首日`}</span>
+      <a href=${`#/stock/${row.symbol}`}>查看个股 <${Icon} name="chevron" size=${13} /></a>
+    </div>
+  </section>`;
+}
+
+export function OverviewPage() {
+  const { data, error, reload, at } = useAsync(() => api.get("/overview"), []);
+  useLive(["quotes", "advisory", "news", "job", "alert", "alerts-read", "settings", "plan", "acted", "orders", "reconnected"], reload);
+  useClock();  // "三分钟前" keeps counting while nothing else changes
+  const ticks = useTicks();
+  const [view] = useView();
+  if (error && !data) return html`<${Empty} icon="alert" title=${error.message}><button class="btn" onClick=${reload}>重试</button><//>`;
+  if (!data) return html`<div class="empty"><span class="spinner"></span></div>`;
+  const { stats, watchlist, stream } = data;
+  const fresh = (symbol) => ticks(symbol, at);  // a price pushed since this page's data arrived
+  const index = data.benchmark && fresh(data.benchmark.symbol);
+  const benchmark = data.benchmark && (index ? { ...data.benchmark, price: index.price, change_pct: index.change_pct } : data.benchmark);
+
+  return html`<div class="overview-page">
+    <div class="top-bar">
+      <div class="title-group">
+        <h1 class="page-title">今日概览</h1>
+        <div class="market-status">
+          <span class=${`status-dot${data.market_open ? "" : " closed"}`}></span>${data.market_open ? t("美股交易中") : t("美股休市")}
+          ${benchmark && html`<span>标普 500 ETF</span><span class="market-price"><${Moving} value=${benchmark.price}>${price(benchmark.price)}<//></span>
+            <${Delta} value=${benchmark.change_pct} />${benchmark.trend && html`<span>${benchmark.trend}</span>`}`}
+          ${data.data_mode === "simulated" && html`<span class="demo-tag">演示数据</span>`}
+          ${stream && html`<span class="status-line small" title=${stream.detail || (stream.state === "live" ? t`价格随成交推送，不用等刷新；计划里的价位线也按推送的价格判断，越线几秒内就有反应（${stream.feed}）` : "")}>
+            <span class=${`dot ${stream.state === "live" ? "live" : stream.state === "connecting" || stream.state === "off" ? "" : "warn"}`}></span>${STREAM[stream.state] || stream.state}</span>`}
+        </div>
+        ${stream && ["busy", "refused", "down"].includes(stream.state) && html`<div class="small muted" style="margin-top: 6px; max-width: 720px">
+          ${stream.detail}。在那之前价格仍按设置里的间隔定时刷新，计划里的价位线是否到价也按这个间隔判断。</div>`}
+      </div>
+      <div class="top-controls"><${ViewSwitch} /><${Suggestions} onAdded=${reload} /><${AddSymbol} onAdded=${reload} /></div>
+    </div>
+    <div class="banners">
+    ${error && html`<div class="banner" role="alert"><${Icon} name="alert" />
+      <div class="grow"><b>概览未更新</b> ${error.message}</div>
+      <button class="btn small" onClick=${reload}>重试</button></div>`}
+    ${data.data_mode === "simulated" && html`<div class="banner demo"><${Icon} name="alert" />
+      <div class="grow"><b>演示模式：</b>行情、期权和持仓为模拟数据，新闻和财报为真实资料。请勿据此投资。</div>
+      <a class="btn small" href="#/settings">接入行情数据</a></div>`}
+    ${data.data_mode === "none" && html`<div class="banner"><${Icon} name="alert" />
+      <div class="grow"><b>尚未接入行情：</b>新闻与财报照常工作，但没有价格、走势图和期权分析。</div>
+      <a class="btn small" href="#/settings">接入行情数据</a></div>`}
+    ${data.market_error && html`<div class="banner"><${Icon} name="alert" />
+      <div class="grow"><b>行情连接失败：</b>${data.market_error}</div>
+      <a class="btn small" href="#/settings">检查行情数据的设置</a></div>`}
+    ${data.account_error && html`<div class="banner"><${Icon} name="alert" />
+      <div class="grow"><b>券商账户读取失败：</b>${data.account_error}</div>
+      <a class="btn small" href="#/settings?group=broker">检查券商账户</a></div>`}
+    ${data.analysis_outage && html`<div class="banner model"><${Icon} name="alert" />
+      <div class="grow"><b>研判中断：</b>${data.analysis_outage.hint || t("模型调用接连失败。")}
+        <div class="small muted">已连续失败 ${data.analysis_outage.failures} 次，第一次在${ago(data.analysis_outage.since)}：${data.analysis_outage.error}</div>
+        <div class="small muted">恢复后会补齐队列中的研判。点“重新研判”可立即重试。</div></div>
+      <a class="btn small" href="#/models?group=channel">查看模型通道</a></div>`}
+    ${!data.llm_ready && html`<div class="banner model"><${Icon} name="alert" />
+      <div class="grow"><b>尚未配置模型通道：</b>新闻会照常采集，但无法初筛与研判。</div>
+      <a class="btn small" href="#/models?group=channel">配置模型</a></div>`}
+    </div>
+
+    <div class="daily-board">
+      <${Attention} plan=${data.plan || []} urgent=${data.urgent || []} unattended=${data.unattended || []} stepIds=${data.unattended_steps} arrangements=${data.arrangements || []}
+      plans=${Object.fromEntries(watchlist.map((row) => [row.symbol, row.advisory?.id]))} trading=${data.trading} progress=${data.review_progress || []} />
+      <${ClosingPrices} rows=${watchlist} />
+    </div>
+
+    ${view === "full" && html`<div class="grid kpis section-gap">
+      <${Kpi} label="自选股" icon="layers" value=${stats.watching} note=${t`${watchlist.filter((row) => row.advisory).length} 只已有研判`} />
+      <${Kpi} label="24 小时新闻" icon="news" value=${stats.news_24h}
+        note=${t`${stats.material_24h} 条值得关注${stats.pending_triage ? t` · ${stats.pending_triage} 条待初筛` : ""}`} />
+      <${Kpi} label="24 小时新研判" icon="spark" value=${stats.advisories_24h} note="由重要新闻、异动或定期复评触发" />
+      <${Kpi} label="未读提醒" icon="bell" value=${stats.unread_alerts}
+        note=${stats.unread_alerts ? html`<a href="#/alerts">去查看</a>` : t("没有待处理的提醒")} />
+    </div>`}
+
+    ${watchlist.length ? html`<${Watchlist} rows=${watchlist} fresh=${fresh} full=${view === "full"} queue=${data.queue} />`
+      : html`<${Card} flush title="自选股" icon="layers" class="watchlist-card"><${Empty} icon="plus" title="先添加你关心的股票">
+        <div class="stack" style="align-items:center">
+          <div>输入股票代码，或从下方选择。</div>
+          <div class="row wrap" style="justify-content:center">${STARTERS.map((symbol) => html`
+            <button class="btn small" onClick=${() => api.post("/watchlist", { symbol }).then(reload, (error) => toast({ title: error.message, icon: "alert", tone: "serious" }))}>
+              <${Icon} name="plus" size=${13} />${symbol}</button>`)}</div>
+        </div><//><//>`}
+
+    ${data.portfolio && html`<${Portfolio} full=${view === "full"} portfolio=${data.portfolio} onChanged=${reload} fresh=${fresh} />`}
+    <${Stress} stamp=${data} />
+    <${QueueCard} queue=${data.queue} at=${at} />
+
+    <${AssistantEntry} />
+    <div class="grid two">
+      <${Card} flush title="最新研判" icon="spark">
+        ${data.advisories.length ? html`<div class="feed">${data.advisories.map((advisory) => html`<${AdvisoryItem} key=${advisory.id} advisory=${advisory} />`)}</div>`
+          : html`<${Empty} icon="spark" title="还没有研判">添加自选股并配置模型后，可查看首份研判。<//>`}
+      <//>
+      <${Scorecard} />
+    </div>
+  </div>`;
+}

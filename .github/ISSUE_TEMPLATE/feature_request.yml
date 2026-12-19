@@ -1,0 +1,23 @@
+name: Feature request / 功能建议
+description: Describe a task you want Advisor to handle differently
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: 中文或 English 都可以。Share the use case and what happens today.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do? / 你想完成什么？
+      description: Describe where you get stuck in the current workflow.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should it work? / 你希望怎样操作？
+      description: Include an example, if you have one.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: How do you do this today? / 目前怎么做？

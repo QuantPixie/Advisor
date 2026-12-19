@@ -1,0 +1,45 @@
+name: Bug report / 问题报告
+description: Report a problem with the dashboard, desktop app, analysis, alert or order
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        中文或 English 都可以。Remove credentials, account details and order IDs from logs and screenshots.
+        Report security issues privately using [SECURITY.md](https://github.com/QuantPixie/Advisor/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / 发生了什么？
+      description: Include the steps to reproduce, what you expected, and what happened instead. Use demo mode if possible.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit / 版本或提交号
+      placeholder: "Example: 1.0.0 or output of git rev-parse --short HEAD"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How you run Advisor / 运行方式
+      options:
+        - Browser dashboard
+        - Desktop app (local mode)
+        - Desktop app (server mode)
+        - Other / not relevant
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment / 运行环境
+      description: As relevant, include OS and CPU (for desktop), browser, market data source and feed, broker, model task, and New York time of the problem.
+      placeholder: "Example: macOS (Apple silicon), Alpaca SIP, 10:15 ET"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots / 日志或截图
+      description: Share the relevant part of the service log, browser console, or a screenshot made in demo mode. Remove personal and account details first.

@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Local runtime state and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+data/
+.pre-main-*/
+private-intraday/
+intraday-*.json
+intraday-*.csv
+*.sqlite3*
+*.sqlite
+*.db
+
+# Editor / agent tooling
+.claude
+.codex/
+.cursor/
+.vscode/
+.idea/
+.DS_Store
+
+# Hypothesis: the examples it keeps to try first next time
+.hypothesis/

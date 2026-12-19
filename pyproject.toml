@@ -1,0 +1,105 @@
+[project]
+name = "quantpixie-advisor"
+version = "1.0.0"
+description = "AI research desk for investors who cannot watch the news all day: collects news, weighs it against price action, options and fundamentals, and alerts a human instead of trading."
+readme = "README.md"
+requires-python = ">=3.12"
+# The code is MIT. A built package also carries what the pages are made with, unmodified: Lightweight
+# Charts and htm (Apache-2.0; the charts include parts of tslib under 0BSD), Preact (MIT) and Inter (OFL-1.1).
+license = "MIT AND Apache-2.0 AND 0BSD AND OFL-1.1"
+license-files = ["LICENSE", "LICENSES/Apache-2.0.txt", "LICENSES/OFL-1.1.txt", "NOTICE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "The QuantPixie Advisor authors" }]
+keywords = ["investing", "stocks", "news", "research", "alerts", "options", "llm", "agent"]
+classifiers = [
+  "Environment :: Web Environment",
+  "Framework :: FastAPI",
+  "Intended Audience :: End Users/Desktop",
+  "Natural Language :: Chinese (Simplified)",
+  "Natural Language :: English",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Office/Business :: Financial :: Investment",
+]
+dependencies = [
+  "anthropic>=1.0,<2",
+  "cryptography>=44,<60",
+  "fastapi>=0.115,<1",
+  "httpx>=0.28,<1",
+  "numpy>=2.0,<3",
+  "openai-codex>=0.175.0",
+  "pydantic>=2.10,<3",
+  "python-dotenv>=1.0,<2",
+  "tzdata>=2025.1 ; sys_platform == 'win32'",
+  "uvicorn[standard]>=0.34,<1",
+  "websockets>=15,<18",
+]
+
+[project.scripts]
+advisor = "advisor.__main__:main"
+
+[dependency-groups]
+dev = [
+  "hypothesis>=6.170.29",
+  "pytest>=8,<10",
+  "pytest-asyncio>=1.0,<2",
+  "ruff>=0.12,<1",
+]
+
+[build-system]
+requires = ["hatchling>=1.26"]  # the first to read `license-files` as the list of patterns it now is
+build-backend = "hatchling.build"
+
+# Apply to the desktop wheel as well as source releases. Do not rely on Git
+# ignores being available on a build host or when building from an archive.
+[tool.hatch.build]
+exclude = [
+  "/docs/notes/daytrading_*.md",
+  "data/",
+  "private-intraday/",
+  "intraday-*.json",
+  "intraday-*.csv",
+  "*.sqlite3*",
+  "*.sqlite",
+  "*.db",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["advisor"]
+
+# What a source distribution carries is named outright. Left to `.gitignore`, a local `.env`, the default
+# `data/` directory (its database holds the credentials entered on the Settings page) and an agent's local
+# settings are all that keeps them out - and hatchling sets that file aside altogether when the path of
+# the checkout itself matches one of its patterns, as a worktree under `.claude/` does.
+[tool.hatch.build.targets.sdist]
+include = [
+  "/advisor",
+  "/tests",
+  "/paper_demo",
+  "/docs",
+  "/.env.example",
+  "/AGENTS.md",
+  "/CODE_OF_CONDUCT.md",
+  "/CONTRIBUTING.md",
+  "/CONTRIBUTING.zh.md",
+  "/README.zh.md",
+  "/SECURITY.md",
+  "/TRADEMARKS.md",
+  "/TRADEMARKS.zh.md",
+  "/uv.lock",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["advisor/web/vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # Chinese punctuation in user-facing text is intentional

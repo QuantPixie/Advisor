@@ -1,0 +1,22 @@
+QuantPixie Advisor
+Copyright 2026 The QuantPixie Advisor authors
+
+Licensed under the MIT License (see LICENSE).
+
+This product includes third-party software, distributed under its own terms:
+
+  TradingView Lightweight Charts(TM)
+  Copyright (c) 2025 TradingView, Inc. https://www.tradingview.com/
+
+  htm
+  Copyright 2018 Google Inc.
+
+  Preact
+  Copyright (c) 2015-present Jason Miller
+
+  Inter (Latin and Latin Extended webfonts)
+  Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+
+Their licenses and notices are reproduced in THIRD_PARTY_NOTICES.md. The Apache License 2.0, under
+which the first two are distributed, is in LICENSES/Apache-2.0.txt. The SIL Open Font License 1.1, under which
+Inter is distributed, is in LICENSES/OFL-1.1.txt.

@@ -1,0 +1,166 @@
+name: Desktop packages
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Preview platform
+        type: choice
+        default: all
+        options: [all, linux-x64, windows-x64, mac-arm64, mac-x64]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.event_name }}-${{ github.ref }}-${{ inputs.platform || 'all' }}
+  cancel-in-progress: true
+
+jobs:
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - id: select
+        name: Choose preview platforms or build every release installer
+        env:
+          PLATFORM: ${{ github.event_name == 'push' && 'all' || inputs.platform }}
+        run: |
+          matrix=$(jq -cne --arg platform "$PLATFORM" '
+            [
+              {platform: "linux-x64",   runner: "ubuntu-22.04"},
+              {platform: "windows-x64", runner: "windows-2025"},
+              {platform: "mac-arm64",   runner: "macos-15"},
+              {platform: "mac-x64",     runner: "macos-15-intel"}
+            ]
+            | map(select($platform == "all" or .platform == $platform))
+            | select(length > 0) | {include: .}
+          ')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: targets
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install system WebView headers and tray libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev build-essential libssl-dev
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+      - run: npm ci --ignore-scripts
+        working-directory: desktop/ocx
+      - run: npm run prepare-runtime
+        working-directory: desktop
+      - run: npm run package-runtime
+        working-directory: desktop
+      - run: npm test -- --release
+        working-directory: desktop
+      - run: npm run dist
+        working-directory: desktop
+      - run: node checksums.mjs dist --include-runtime
+        working-directory: desktop
+      - name: Check the macOS disk image and install its matching local runtime
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: desktop
+        run: |
+          mount="$RUNNER_TEMP/quantpixie-dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" dist/QuantPixie-Advisor-mac-*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/QuantPixie Advisor.app"
+          codesign --verify --deep --strict "$app"
+          binary=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
+          npm run smoke -- --executable "$app/Contents/MacOS/$binary"
+      - name: Check the Windows installer and install its matching local runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP "QuantPixieInstall"
+          $package = Resolve-Path dist/QuantPixie-Advisor-windows-x64.exe
+          $install = Start-Process -FilePath $package -ArgumentList '/S', "/D=$path" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exited with $($install.ExitCode)" }
+          npm run smoke -- --executable "$path/quantpixie-advisor.exe"
+      - name: Compare the Linux packages and install all three local components
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: desktop
+        run: |
+          archive=dist/QuantPixie-Advisor-linux-x64.tar.gz
+          deb=dist/QuantPixie-Advisor-linux-amd64.deb
+          test "$(tar -tzf "$archive")" = quantpixie-advisor
+          dpkg-deb -f "$deb" Depends | grep -F libwebkit2gtk-4.1
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          binary="$RUNNER_TEMP/deb/usr/bin/quantpixie-advisor"
+          cmp "$binary" "$RUNNER_TEMP/quantpixie-advisor"
+          npm run smoke -- --executable "$binary"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuantPixie-Advisor-${{ matrix.platform }}
+          path: |
+            desktop/dist/QuantPixie-Advisor-*.dmg
+            desktop/dist/QuantPixie-Advisor-*.exe
+            desktop/dist/QuantPixie-Advisor-linux-x64.tar.gz
+            desktop/dist/QuantPixie-Advisor-*.deb
+            desktop/dist/QuantPixie-Advisor-Runtime-*.tar.gz
+            desktop/dist/QuantPixie-Advisor-OpenCodex-*.tar.gz
+            desktop/dist/QuantPixie-Advisor-Codex-*.tar.gz
+            desktop/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && '7' || '0' }}
+          compression-level: 0
+
+  draft-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: package
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: QuantPixie-Advisor-*
+      - name: Collect installers and runtimes for the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          test "$TAG" = "desktop-v$(node -p "require('./desktop/package.json').version")"
+          mkdir installers
+          find artifacts -type f -name 'QuantPixie-Advisor-*' -exec mv -t installers {} +
+          test "$(find installers -type f -name 'QuantPixie-Advisor-Runtime-*.tar.gz' | wc -l)" -eq 4
+          test "$(find installers -type f -name 'QuantPixie-Advisor-OpenCodex-*.tar.gz' | wc -l)" -eq 4
+          test "$(find installers -type f -name 'QuantPixie-Advisor-Codex-*.tar.gz' | wc -l)" -eq 4
+          test "$(find installers -type f | wc -l)" -eq 17
+          node desktop/checksums.mjs installers
+          test "$(wc -l < installers/SHA256SUMS.txt)" -eq 17
+          (cd installers && sha256sum --check SHA256SUMS.txt)
+          docs="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main"
+          gh release create "$TAG" installers/* --verify-tag --draft --generate-notes \
+            --title "QuantPixie™ Advisor ${TAG#desktop-v}" \
+            --notes "[MIT code license]($docs/LICENSE) · [QuantPixie™ trademark policy]($docs/TRADEMARKS.md)"

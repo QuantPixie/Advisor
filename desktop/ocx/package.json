@@ -1,0 +1,7 @@
+{
+  "name": "quantpixie-desktop-opencodex",
+  "private": true,
+  "dependencies": {
+    "@bitkyc08/opencodex": "2.100.27"
+  }
+}

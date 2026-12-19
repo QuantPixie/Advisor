@@ -1,0 +1,490 @@
+"""Identify timed observations and recurring questions in existing plans.
+
+A daily check is different from a dated yes/no question. Missing the line today does not
+settle it for the rest of the plan. Even a positive match is a proposal for the reader.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+
+from .. import wording
+from ..util import MARKET_TZ, finite, is_market_open, market_day, parse_iso
+from . import checkpoints
+
+_PRICE = re.compile(
+    r"(?P<term>收盘价?|成交价|报价|现价|股价)(?:均)?(?:首次)?(?:严格)?"
+    r"(?P<op>低于或等于|小于或等于|高于或等于|大于或等于|达到或超过|不高于|不低于|低于|高于|≤|≥|<|>)"
+    r"[$＄]?(?P<value>\d{1,6}(?:\.\d{1,4})?)(?:美元|美金)?(?![\d.%％])"
+)
+_OPS = {
+    "低于": "<",
+    "高于": ">",
+    "达到或超过": "≥",
+    "大于或等于": "≥",
+    "高于或等于": "≥",
+    "不低于": "≥",
+    "不高于": "≤",
+    "低于或等于": "≤",
+    "小于或等于": "≤",
+}
+_EXTRA = re.compile(
+    r"开盘价|前收盘|开在|跳空开|成交量|均线|非农|就业|基金结构|已成交|买入成交|试仓成交|"
+    r"成交后|减仓完成|确认启用|回落|站稳|持续\d|未触发(?!则)|未确认|仅当|必须同时|前提|换手|净申购|"
+    r"净申赎|报告期|财报|业绩|公告|指引|高点以来|昨日|上一交易日|(?:\d|[一二三])分钟"
+)
+
+
+@dataclass(frozen=True)
+class AfterResults:
+    """A relative clock starts on the actual release day, never the estimated date."""
+
+    days: int
+    quarter: str
+    clock: str
+    average: int
+    floor: str
+
+    def matches(self, period: str) -> bool:
+        return bool(period and (not self.quarter or period.endswith(self.quarter)))
+
+    def compare(self, price: float, dates: list[str], bars: list) -> dict | None:
+        """Match every previous session. For the current session use only the named minute."""
+        if not (self.average >= 2 and len(dates) == len(set(dates)) == self.average - 1):
+            return None
+        values = {}
+        for bar in bars:
+            if not isinstance(bar, (tuple, list)) or len(bar) < 5 or bar[0] not in dates:
+                continue
+            value = finite(bar[4])
+            if bar[0] in values or not value or value <= 0 or isinstance(bar[4], bool):
+                return None
+            values[bar[0]] = Decimal(str(value))
+        if len(values) != len(dates):
+            return None
+        current = Decimal(str(price))
+        total = sum(values.values()) + current
+        return {
+            "sessions": self.average,
+            "from": dates[0],
+            "through": dates[-1],
+            "average": float(total / self.average),
+            "floor": float(self.floor),
+            "at_or_below_average": current * self.average <= total,
+            "at_or_below_floor": current <= Decimal(self.floor),
+        }
+
+
+def after_results(point: dict) -> AfterResults | None:
+    """Recognise a post-release calendar delay. Only a strict disjunction can settle on price."""
+    if (
+        any(point.get(k) for k in ("at", "check", "review_at", "source", "slower"))
+        or checkpoints.kind(point) != "earnings"
+    ):
+        return None
+    when = re.sub(r"\s+", "", point.get("when") or "").replace("：", ":")
+    delay = re.search(
+        r"(?:财报|业绩)(?:实际)?(?:公布|发布|披露)(?:日|日期)?(?:为起点[，,]?|后)?满(\d{1,2})个?自然日(?:当天|当日)?(?:或之后)?的?首个交易日美东(?:时间)?",
+        when,
+    )
+    if not delay or not 1 <= int(delay[1]) <= 60 or re.search(r"北京时间|西部|UTC", when):
+        return None
+    clocks = {
+        f"{int(m[1]):02}:{m[2]}"
+        for m in checkpoints.CLOCK.finditer(checkpoints.criteria(point).replace("：", ":"))
+    }
+    if len(clocks) != 1:
+        return None
+    clock = clocks.pop()
+    if not "09:30" <= clock < "16:00":
+        return None
+    quarter = ""
+    if match := re.search(checkpoints.QUARTER + r"(?:财报|业绩)", when):
+        quarter = f"Q{checkpoints.ORDINAL.index(match[1] or match[2]) % 4 + 1}"
+    outcomes = point.get("outcomes") or []
+    if len(outcomes) == 2:
+        a, b = [re.sub(r"\s+", "", o.get("evidence") or "").replace("：", ":") for o in outcomes]
+        first = re.match(
+            rf"美东{clock}股价(?:等于或低于|不高于)(?:当时的)?(\d{{1,3}})日均线[，,]?或股价(?:等于或低于|不高于)(\d+(?:\.\d+)?)美元(?:[。.]?$|[，,]?或)",
+            a,
+        )
+        if (
+            first
+            and 2 <= int(first[1]) <= 200
+            and 0 < float(first[2]) <= 1_000_000
+            and re.match(rf"美东{clock}股价同时高于(?:当时的)?{first[1]}日均线和{re.escape(first[2])}美元", b)
+            and not re.search(r"并且(?:以上|上述)|同时(?:还|须)|无论|除非|前提|仅当", a)
+        ):
+            return AfterResults(int(delay[1]), quarter, clock, int(first[1]), first[2])
+    return AfterResults(int(delay[1]), quarter, clock, 0, "")
+
+
+def timely(stamp: str | None, now: datetime, seconds: int = 90) -> bool:
+    """Bound both the age and permissible clock skew of a reported observation."""
+    try:
+        return bool(stamp and -3 <= (now - parse_iso(stamp)).total_seconds() <= seconds)
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        return False
+
+
+@dataclass(frozen=True)
+class Rule:
+    op: str
+    value: float
+    basis: str
+    clock: str = ""
+    pair: bool = False
+    band: float | None = None
+    through: float | None = None
+    unless: tuple[str, ...] = ()
+    next_session: bool = False
+    requires: str = ""
+    prior_price: float | None = None
+    buy_prices: tuple[float, ...] = ()
+
+    def met(self, price: float) -> bool:
+        return {
+            "<": price < self.value,
+            "≤": price <= self.value,
+            ">": price > self.value,
+            "≥": price >= self.value,
+        }[self.op]
+
+    def outcome(self, point: dict, price: float, previous: float | None = None) -> str | None:
+        outcomes = point["outcomes"]
+        if self.basis == "open" and (previous is None or self.met(previous)):
+            return None  # only a crossing at the open settles a recurring gap question
+        if self.pair and (previous is None or not self.met(previous)):
+            return None
+        if self.met(price):
+            return outcomes[0]["key"]
+        if self.basis == "minute":
+            return outcomes[1 if self.band is None or price < self.band else 2]["key"]
+        if self.pair or (self.band and price < self.band) or (self.through and price <= self.through):
+            return outcomes[1]["key"]
+        return None
+
+    def label(self) -> str:
+        if self.basis == "minute":
+            return wording.say("按指定日期 {time} ET 的成交价核对", time=self.clock)
+        if self.basis == "deadline":
+            return wording.say("收盘后逐笔核对原买单回执")
+        if self.basis == "open":
+            return wording.say("对照上次正式收盘和当日开盘")
+        if self.basis == "fill":
+            return wording.say("跟踪计划买单回执和可卖股数")
+        if self.requires == "payroll":
+            return wording.say("收盘触线后查美国就业报告")
+        if self.requires == "active":
+            return wording.say("批准启用后持续核价")
+        if self.requires in {"bought", "pending_buy"}:
+            return (
+                wording.say("首笔成交后核对正式收盘")
+                if self.basis == "close"
+                else wording.say("首笔成交后持续核价")
+            )
+        if self.requires == "sold":
+            return wording.say("首档卖出成交后核对下一档")
+        if self.requires == "guarded":
+            return wording.say("每个交易日 {time} ET 核对持仓、退出条件和报价", time=self.clock)
+        if self.pair:
+            return wording.say("连续两个交易日的正式收盘")
+        if self.basis == "close":
+            return wording.say("每日正式收盘")
+        if self.clock:
+            return wording.say("每个交易日 {time} ET 核价", time=self.clock)
+        return wording.say("常规时段持续核价")
+
+    def accepts(self, quote: dict, now: datetime, written: str) -> bool:
+        stamp = quote.get("as_of")
+        if not timely(stamp, now, 30) or not is_market_open(now):
+            return False
+        trade = parse_iso(stamp)
+        if not is_market_open(trade) or trade < parse_iso(written) or market_day(trade) != market_day(now):
+            return False
+        if self.next_session and market_day(trade) <= market_day(parse_iso(written)):
+            return False
+        if self.clock:
+            return all(t.astimezone(MARKET_TZ).strftime("%H:%M") == self.clock for t in (trade, now))
+        return True
+
+    def valid(self, table: dict, states: dict, reviews: dict) -> bool:
+        """The plan can retire a price zone before the user sees the recommendation."""
+        for ref in self.unless:
+            sid, _, key = ref.partition(".")
+            gate = next((row for row in table["checkpoints"] if row["id"] == sid), None)
+            if not gate or key not in {o["key"] for o in gate["outcomes"]}:
+                return False
+            state = states.get(sid) or {}
+            verdict = state.get("verdict") or {}
+            if verdict.get("answer") in {key, "unclear"} or verdict.get("held"):
+                return False
+            if not verdict.get("answer") and (
+                state.get("status", "waiting") != "waiting"
+                or (reviews.get(sid) or {}).get("status") not in (None, "waiting")
+            ):
+                return False
+        return True
+
+
+def _zone(point: dict, symbol: str, text: str) -> Rule | None:
+    """A scheduled upper trigger with a lower price floor. Both endpoints must agree in both
+    outcomes. A quote above the trigger is not a negative outcome for the rest of the plan.
+    """
+    if len(point["outcomes"]) != 2 or "每个交易日" not in text or "美东" not in text:
+        return None
+    times = {f"{int(m[1]):02}:{m[2]}" for m in checkpoints.CLOCK.finditer(text)}
+    if len(times) != 1 or re.search(r"收盘|开盘|成交后|北京时间|公告|涨幅|跌幅", text):
+        return None
+    a, b = [re.sub(r"\s+", "", o.get("evidence") or "") for o in point["outcomes"]]
+    guard, _, first = a.rpartition("；")
+    other, _, second = b.rpartition("；")
+    if guard != other or (guard and not re.fullmatch(r"第[一二三四五六\d]+档仍有效，未触发[^；。]+", guard)):
+        return None
+    blocked = tuple("c" + ref for ref in re.findall(r"[ce](\d+\.[abc])", point.get("when") or ""))
+    if (guard or "未触发" in text) and not blocked:
+        return None
+    clock = next(iter(times))
+    lead = rf"首次在美东{clock}看到(?:{re.escape(symbol)})?报价不高于(\d+(?:\.\d+)?)美元时，报价"
+    low = re.fullmatch(lead + r"严格低于(\d+(?:\.\d+)?)美元。?", first)
+    inside = re.fullmatch(lead + r"大于或等于(\d+(?:\.\d+)?)美元且小于或等于(\d+(?:\.\d+)?)美元。?", second)
+    if not low or not inside or low[1] != inside[1] or low[1] != inside[3] or low[2] != inside[2]:
+        return None
+    if not 0 < float(low[2]) < float(low[1]) or any(bound not in text for bound in low.groups()):
+        return None
+    return Rule(
+        "<",
+        float(low[2]),
+        "touch",
+        clock,
+        through=float(low[1]),
+        unless=blocked,
+        next_session="下一交易日" in text,
+    )
+
+
+def _composite(point: dict, symbol: str, text: str) -> Rule | None:
+    """Identify the next observation, not an answer. Additional facts are compulsory.
+
+    Match the plan's question against its positive outcome. Never turn a requirement on
+    fills, the open, a time window or a macro release into a price-only predicate.
+    """
+    if len(point["outcomes"]) != 2:
+        return None
+    first, second = [re.sub(r"\s+", "", o.get("evidence") or "") for o in point["outcomes"]]
+    question = re.sub(r"\s+", "", point.get("question") or "")
+    if not first:
+        return None
+    if re.fullmatch(r"本计划是否已有正股实际成交并形成持仓[？?]?", question) and re.fullmatch(
+        rf"本计划[\d.、或和美元]+限价买单中至少一笔已有实际成交回报，且账户持有可卖出的{re.escape(symbol)}正股。?",
+        first,
+    ):
+        return Rule(">", 0, "fill", requires="bought")
+    number = r"(\d{1,6}(?:\.\d{1,4})?)"
+    gap = re.fullmatch(
+        rf"(?:交易所行情显示)?前一交易日收盘价不低于{number}美元，且当日(?:正常|常规)交易时段开盘价低于{number}美元。?",
+        re.split("[；;]", first)[0],
+    )
+    if (
+        gap
+        and 0 < float(gap[1]) == float(gap[2])
+        and "跳空" in question
+        and gap[1] in question
+        and not re.search(r"财报|仅当|周线|成交量|连续|另外满足", text)
+    ):
+        return Rule("<", float(gap[1]), "open", requires="unfilled" if "尚未全部成交" in text else "")
+    price = re.search(rf"收盘价?低于{number}美元", first)
+    if price and price[1] in question and "非农" in question and "就业报告" in first and float(price[1]) > 0:
+        return Rule("<", float(price[1]), "close", requires="payroll")
+    if re.search(r"连续|回落|前收盘|上一个交易日|成交量|放量|均线高于|北京时间|低点以来", text + first):
+        return None
+    if point.get("after") and "读者确认启用" in text and "仍有效" in first:
+        m = re.fullmatch(
+            rf"[^；]+已由读者确认启用且仍有效，此后盘中成交价首次低于或等于{number}美元(?:，包含跳空跌破)?(?:；启用前触及该价不算)?。?",
+            first,
+        )
+        if m and m[1] in question and float(m[1]) > 0 and "跌破" in question:
+            return Rule("≤", float(m[1]), "touch", requires="active")
+    m = re.fullmatch(
+        rf"(?:首笔|首批)(?:试仓|正股|买入)成交后，(?:任一交易日)?(?:{re.escape(symbol)})?正式收盘价小于或等于{number}美元。?",
+        first,
+    )
+    if m and m[1] in question and float(m[1]) > 0:
+        return Rule("≤", float(m[1]), "close", requires="bought")
+    m = re.fullmatch(
+        rf"至少一批正股已成交，此后(?:常规|正常)交易时段成交价首次达到或超过{number}美元。?", first
+    )
+    if m and m[1] in question and float(m[1]) > 0:
+        return Rule(
+            "≥", float(m[1]), "touch", requires="pending_buy" if "仍有未成交买单" in text else "bought"
+        )
+    m = re.fullmatch(
+        rf"第一笔{number}美元减仓已经成交，随后{re.escape(symbol)}盘中可交易价格达到或超过{number}美元(?:，包括跳空越过该价位)?。?",
+        first,
+    )
+    if m and m[2] in question and 0 < float(m[1]) < float(m[2]):
+        return Rule("≥", float(m[2]), "touch", requires="sold", prior_price=float(m[1]))
+    m = re.fullmatch(
+        rf"已有{re.escape(symbol)}持仓、尚未执行首次止盈，且本次美东(\d\d:\d\d)(?:人工)?复核未确认[ec](\d+\.[abc])，当时报价大于或等于{number}美元。?",
+        first.replace("：", ":"),
+    )
+    if m and m[3] in question and float(m[3]) > 0 and m[1] in text and "严格低于" in second:
+        return Rule("≥", float(m[3]), "touch", m[1], requires="guarded", unless=("c" + m[2],))
+    return None
+
+
+def observation(point: dict, symbol: str) -> Rule | None:
+    """Recognise dated price partitions and fill deadlines only with unambiguous evidence.
+
+    A price in the action is never a condition. The guard for a parent decision comes
+    from the plan graph. All branches must describe the same instrument, date and minute.
+    """
+    if not point.get("at"):
+        return recurring(point, symbol)
+    if (
+        any(point.get(k) for k in ("check", "source", "slower"))
+        or checkpoints.issuer(point, symbol) != symbol
+    ):
+        return None
+    outcomes = point.get("outcomes", [])
+    if len(outcomes) not in (2, 3):
+        return None
+    try:
+        day = datetime.fromisoformat(point["at"])
+    except (ValueError, TypeError):
+        return None
+    rows = [re.sub(r"\s+", "", o.get("evidence") or "").replace("：", ":").rstrip("。") for o in outcomes]
+    text = re.sub(r"\s+", "", checkpoints.subject(point)).replace("：", ":")
+    date = rf"(?:{day.year}年)?0?{day.month}月0?{day.day}日"
+    number = r"(\d{1,6}(?:\.\d{1,4})?)美元"
+    if "收盘" in text and "买单" in text and len(rows) == 2:
+        pair = re.fullmatch(rf"(?:账户)?成交记录显示[，,]{number}或{number}的买单至少成交了?一笔", rows[0])
+        if (
+            pair
+            and all(f"{x}美元" in text for x in pair.groups())
+            and min(map(float, pair.groups())) > 0
+            and float(pair[1]) != float(pair[2])
+            and re.fullmatch(rf"到{date}收盘[，,]两笔买单都没有成交", rows[1])
+        ):
+            return Rule(">", 0, "deadline", buy_prices=tuple(map(float, pair.groups())))
+        return None
+    if re.search(r"收盘|均线|成交量|北京时间|美西|UTC|连续|盘前|盘后|涨幅|跌幅|成交后", text):
+        return None
+    times = {f"{int(m[1]):02}:{m[2]}" for m in checkpoints.CLOCK.finditer(text + " " + point["at"])}
+    if len(times) != 1:
+        return None
+    clock = next(iter(times))
+    if not "09:30" <= clock < "16:00":
+        return None
+    lead = rf"{date}美东(?:时间)?{clock}{re.escape(symbol)}(?:股价|价格|成交价)"
+    high = re.fullmatch(lead + "(?:大于或等于|不低于|≥)" + number, rows[0])
+    low = re.fullmatch(lead + "(?:低于|<)" + number, rows[1])
+    if not high or not low or not all(f"{n}美元" in text for n in (high[1], low[1])):
+        return None
+    upper, lower = float(high[1]), float(low[1])
+    if len(rows) == 2 and upper == lower > 0:
+        return Rule("≥", upper, "minute", clock)
+    if len(rows) == 3 and 0 < lower < upper:
+        middle = re.fullmatch(lead + "(?:大于或等于|不低于|≥)" + number + "且(?:低于|<)" + number, rows[2])
+        if middle and tuple(map(float, middle.groups())) == (lower, upper):
+            return Rule("≥", upper, "minute", clock, band=lower)
+    return None
+
+
+def recurring(point: dict, symbol: str) -> Rule | None:
+    """Only the active plan's own instrument and an unambiguous first-outcome test."""
+    if point.get("at") or point.get("review_at") or point.get("source") or point.get("slower"):
+        return None
+    if checkpoints.issuer(point, symbol) != symbol:
+        return None
+    outcomes = point.get("outcomes", [])
+    if len(outcomes) not in (2, 3):
+        return None
+    text = re.sub(r"\s+", "", checkpoints.subject(point)).replace("：", ":")
+
+    def intraday(op: str, value: float) -> Rule | None:
+        if len(outcomes) != 2 or "收盘" in text or "连续" in text or _EXTRA.search(text):
+            return None
+        times = {f"{int(m[1]):02}:{m[2]}" for m in checkpoints.CLOCK.finditer(text)}
+        if times and (
+            len(times) != 1 or not re.search(r"美东|ET", text) or re.search(r"北京时间|西部|UTC", text)
+        ):
+            return None
+        if not times and not re.search(r"盘中|常规交易|正常交易|触及", text):
+            return None
+        return Rule(op, value, "touch", next(iter(times), ""))
+
+    check = point.get("check")
+    if check:
+        value = finite(check.get("value"))
+        if (
+            len(outcomes) == 2
+            and check.get("metric") == "price"
+            and value
+            and value > 0
+            and check.get("op") in ("above", "below")
+            and not re.search(r"连续|开盘价|前收盘|上一交易日|昨日|且|同时满足|以及|或者", text)
+        ):
+            op = ">" if check["op"] == "above" else "<"
+            return Rule(op, value, "close") if checkpoints.closing(point) else intraday(op, value)
+        return None
+    first = re.sub(r"\s+", "", outcomes[0].get("evidence") or "")
+    if composite := _composite(point, symbol, text):
+        return composite
+    if "区间" in text and (zone := _zone(point, symbol, text)):
+        return zone
+    # A gap over a normal-session line is a touch. A question about the exact open is separate.
+    first = first.replace("，包括直接开在该价上方", "")
+    if not first or _EXTRA.search(text + first):
+        return None
+    matches = list(_PRICE.finditer(first))
+    if len(matches) != 1 or re.search(
+        r"且|并且|并满足|同时满足|以及|或者|除非|[a-z]\d+\.[a-z]", re.split("；|。", first)[0]
+    ):
+        return None
+    level = matches[0]
+    value = float(level["value"])
+    if value <= 0 or level["value"] not in text:
+        return None
+    op = _OPS.get(level["op"], level["op"])
+    if "收盘" in level["term"]:
+        if not checkpoints.closing(point):
+            return None
+        pair = bool(re.search(r"连续(?:两|2|二)个?交易日", text))
+        if "连续" in text and not pair:
+            return None
+        band = None
+        if len(outcomes) == 3:
+            # Two ordered exit thresholds, followed by an outcome which just keeps watching.
+            second = re.sub(r"\s+", "", outcomes[1].get("evidence") or "")
+            upper = re.search(r"收盘价?高于(\d+(?:\.\d+)?)美元且低于(\d+(?:\.\d+)?)美元[。.]?$", second)
+            if not upper or op != "≤" or pair or float(upper[1]) != value or float(upper[2]) <= value:
+                return None
+            band = float(upper[2])
+        if pair:
+            # Recover only when the second test describes the exact complement. A different
+            # threshold, or an additional condition, needs more than this pair of observations.
+            recovery = re.sub(r"\s+", "", outcomes[1].get("evidence") or "")
+            next_day = re.split(r"次日|下一交易日", recovery)
+            opposite = {
+                "<": ("大于或等于", "不低于", "≥", "回到"),
+                "≤": ("高于", ">"),
+                ">": ("小于或等于", "不高于", "≤"),
+                "≥": ("低于", "<"),
+            }[op]
+            if len(next_day) != 2 or not (
+                rebound := re.fullmatch(
+                    r"(?:正式)?收盘价?(?:重新)?("
+                    + "|".join(opposite)
+                    + r")(\d+(?:\.\d+)?)(?:美元)?(及以上)?[。.]?",
+                    next_day[-1],
+                )
+            ):
+                return None
+            if float(rebound[2]) != value or bool(rebound[3]) != (rebound[1] == "回到"):
+                return None
+        return Rule(op, value, "close", pair=pair, band=band)
+    return intraday(op, value)

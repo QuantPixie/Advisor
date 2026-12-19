@@ -1,0 +1,823 @@
+{
+  "data": {
+    "columns": [
+      "Source",
+      "Main quote",
+      "Daily bars",
+      "Intraday bars",
+      "Live chart",
+      "News & filings",
+      "Earnings",
+      "Options data",
+      "Movers",
+      "Clock",
+      "Order checks"
+    ],
+    "rows": [
+      [
+        "Alpaca",
+        "SIP for checks",
+        "Yes",
+        "Yes",
+        "Trades + minutes",
+        "Stream + backfill",
+        "—",
+        "Yes",
+        "Gainers, losers, active",
+        "Yes",
+        "Live SIP"
+      ],
+      [
+        "moomoo",
+        "Reference",
+        "Yes",
+        "Yes",
+        "Minutes",
+        "Poll",
+        "Live plan",
+        "Yes",
+        "Gainers, losers",
+        "Yes",
+        "—"
+      ],
+      [
+        "Tradier",
+        "Live for checks",
+        "Yes",
+        "Yes",
+        "Live trades",
+        "—",
+        "—",
+        "Yes",
+        "—",
+        "Yes",
+        "Live account"
+      ],
+      [
+        "Tiingo",
+        "Reference",
+        "Yes",
+        "Yes",
+        "Price only",
+        "Poll on Power",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "Alpha Vantage",
+        "Reference",
+        "Yes",
+        "Paid",
+        "—",
+        "Paid, on demand",
+        "Yes",
+        "≥600/min",
+        "Gainers, losers, active · Free after close",
+        "—",
+        "—"
+      ],
+      [
+        "Twelve Data",
+        "Reference",
+        "Yes",
+        "Yes",
+        "Price only",
+        "—",
+        "Next · Grow / Venture",
+        "—",
+        "Gainers, losers · Pro / Venture",
+        "—",
+        "—"
+      ],
+      [
+        "Financial Modeling Prep",
+        "Reference",
+        "Yes",
+        "Paid by interval",
+        "Approved Ultimate trades",
+        "Paid, poll",
+        "Yes",
+        "—",
+        "Gainers, losers, active",
+        "—",
+        "—"
+      ],
+      [
+        "EODHD",
+        "Reference",
+        "Yes",
+        "By plan",
+        "Minutes",
+        "Poll",
+        "Yes",
+        "End of day",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "Public.com",
+        "Reference",
+        "Yes",
+        "Yes",
+        "—",
+        "—",
+        "—",
+        "Yes",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "Massive (Polygon.io)",
+        "Reference",
+        "Yes",
+        "Yes",
+        "Seconds on Advanced",
+        "Poll",
+        "—",
+        "By plan",
+        "Gainers, losers · Starter+",
+        "—",
+        "—"
+      ],
+      [
+        "Finnhub",
+        "Reference",
+        "Paid",
+        "Paid",
+        "Trades",
+        "Poll, Premium stream",
+        "Yes",
+        "—",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "Charles Schwab",
+        "Reference",
+        "Yes",
+        "Yes",
+        "—",
+        "—",
+        "—",
+        "Yes",
+        "—",
+        "Yes",
+        "—"
+      ],
+      [
+        "TradeStation",
+        "Reference",
+        "Yes",
+        "Yes",
+        "HTTP minutes",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "Intrinio",
+        "Reference",
+        "Yes",
+        "By plan",
+        "IEX or Nasdaq Basic trades",
+        "Poll",
+        "—",
+        "By plan",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "Marketstack",
+        "Reference",
+        "Yes",
+        "Basic or higher",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "tastytrade",
+        "Live account",
+        "—",
+        "—",
+        "Live dxFeed minutes",
+        "—",
+        "—",
+        "—",
+        "—",
+        "Yes",
+        "—"
+      ],
+      [
+        "ORATS",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "Yes",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "RTPR Wire",
+        "—",
+        "—",
+        "—",
+        "—",
+        "Pro personal links and alerts",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "Robinhood",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "Sign in",
+        "—",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "Google News",
+        "—",
+        "—",
+        "—",
+        "—",
+        "RSS",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—"
+      ],
+      [
+        "SEC EDGAR",
+        "—",
+        "—",
+        "—",
+        "—",
+        "Filings",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—"
+      ]
+    ],
+    "docs": {
+      "Alpaca": "https://docs.alpaca.markets/us/docs/about-market-data-api",
+      "moomoo": "https://open.moomoo.com/api/quote/push/data-format",
+      "Tradier": "https://docs.tradier.com/brokerage-api/streaming/websocket-market-data-streaming",
+      "Tiingo": "https://www.tiingo.com/documentation/websockets/equity-realtime-stock-data",
+      "Alpha Vantage": "https://www.alphavantage.co/documentation/",
+      "Twelve Data": "https://twelvedata.com/docs/websocket/websocket-getting-started",
+      "Financial Modeling Prep": "https://site.financialmodelingprep.com/developer/docs/stable/stock-news",
+      "EODHD": "https://eodhd.com/financial-apis/new-real-time-data-api-websockets",
+      "Public.com": "https://public.com/api/docs/resources/market-data/get-bars-v2",
+      "Massive (Polygon.io)": "https://www.massive.com/docs/websocket/stocks/aggregates-per-second",
+      "Finnhub": "https://finnhub.io/docs/api",
+      "Charles Schwab": "https://developer.schwab.com/products/trader-api--individual",
+      "TradeStation": "https://api.tradestation.com/docs/specification/",
+      "Intrinio": "https://docs.intrinio.com/documentation/web_api/get_security_interval_prices_v2",
+      "Marketstack": "https://docs.apilayer.com/marketstack/docs/marketstack-api-v2-v-2-0-0",
+      "tastytrade": "https://developer.tastytrade.com/docs/guides/stream-market-data/",
+      "ORATS": "https://orats.com/docs",
+      "RTPR Wire": "https://rtpr.io/docs",
+      "Robinhood": "https://robinhood.com/us/en/support/articles/agentic-trading-overview/",
+      "Google News": "https://news.google.com/",
+      "SEC EDGAR": "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+    }
+  },
+  "accounts": {
+    "columns": [
+      "Broker",
+      "Account",
+      "Options held",
+      "Options orders",
+      "Reprice",
+      "Chart fills",
+      "Order updates",
+      "Daily equity",
+      "Extended hours",
+      "Overnight",
+      "Order limits"
+    ],
+    "rows": [
+      [
+        "Alpaca",
+        "Paper and live",
+        "Yes",
+        "1 or 2 legs",
+        "Yes",
+        "Yes",
+        "On by default",
+        "Yes",
+        "Limit",
+        "Opt in",
+        "Bracket and OCO support"
+      ],
+      [
+        "moomoo",
+        "Live",
+        "—",
+        "—",
+        "—",
+        "Yes",
+        "Optional",
+        "—",
+        "Limit",
+        "—",
+        "Single stock orders"
+      ],
+      [
+        "Tradier",
+        "Sandbox and live",
+        "Yes",
+        "—",
+        "—",
+        "—",
+        "Optional beta",
+        "Yes",
+        "Day limit in session",
+        "—",
+        "Same-day receipt lookup by tag"
+      ],
+      [
+        "Public.com",
+        "Live",
+        "—",
+        "—",
+        "Regular session",
+        "Last 30 days",
+        "Optional",
+        "—",
+        "Day limit",
+        "—",
+        "Day only. Primary source supplies clock"
+      ],
+      [
+        "tastytrade",
+        "Sandbox and live",
+        "Yes",
+        "—",
+        "—",
+        "Last 30 days",
+        "Optional",
+        "Yes",
+        "Limit",
+        "—",
+        "Whole shares with preflight"
+      ],
+      [
+        "Charles Schwab",
+        "Live",
+        "Yes",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "Limit",
+        "—",
+        "Whole shares. Verify missing receipts at broker"
+      ],
+      [
+        "Webull US",
+        "Live",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "Day limit",
+        "—",
+        "Whole shares. App verification may apply"
+      ],
+      [
+        "TradeStation",
+        "SIM and live",
+        "Yes",
+        "—",
+        "—",
+        "—",
+        "Optional HTTP",
+        "—",
+        "—",
+        "—",
+        "Whole shares, regular session. Primary source supplies clock"
+      ],
+      [
+        "Robinhood",
+        "Eligible Agentic account",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "—",
+        "Limit",
+        "—",
+        "Official MCP. App approval may apply"
+      ]
+    ],
+    "docs": {
+      "Alpaca": "https://docs.alpaca.markets/us/reference/getallordersforaccount",
+      "moomoo": "https://open.moomoo.com/api/trading/trade_event_push/overview",
+      "Tradier": "https://docs.tradier.com/brokerage-api/streaming/websocket-account-data-streaming",
+      "Public.com": "https://public.com/api/docs/streaming/order-updates",
+      "tastytrade": "https://developer.tastytrade.com/docs/guides/stream-account-updates/",
+      "Charles Schwab": "https://developer.schwab.com/products/trader-api--individual",
+      "Webull US": "https://developer.webull.com/apis/docs/trade-api/faq/",
+      "TradeStation": "https://api.tradestation.com/docs/fundamentals/http-streaming/",
+      "Robinhood": "https://robinhood.com/us/en/support/articles/agentic-trading-overview/"
+    }
+  },
+  "accountNote": "Connect one broker at a time. All listed brokers support account, position and working order reads, eligible stock orders and cancellations. An update triggers a fresh check. Only the broker receipt establishes a fill. Chart markers require execution history. Public.com and tastytrade show executions from orders in a 30-day window. Daily equity means broker-provided history. Other accounts use the last local reading on each recorded day.",
+  "notes": [
+    "Live chart feeds only update the chart. With different sources, the provisional candle covers the stream since connection. Intraday history replaces it once published. Volumes from different feeds are never added together. Price-only streams leave volume blank.",
+    "FMP trade streaming uses the legacy socket and requires approval on Ultimate. Intrinio trades require real-time IEX or Nasdaq Basic access.",
+    "Earnings and movers can have separate costs. Twelve Data charges 20 credits per symbol for the next report and 200 for both rankings. Alpha Vantage updates its free rankings after the close. Massive rankings may be delayed by plan.",
+    "The main quote supplies the displayed price and order checks. Stock orders requiring a price need live Alpaca SIP or consolidated live Tradier data. Options checks also need OPRA or live Tradier contract quotes. Reference, delayed and single-venue prices cannot check or trigger orders.",
+    "News and filings can come from several sources. EDGAR also supplies financials, registration data and fund filings. Robinhood supports authorised assistant lookups and earnings dates through its official MCP server. Webull US is brokerage-only here due to market data display restrictions.",
+    "RTPR Wire supplies watchlist press releases with optional alerts. Once enabled, releases are archived and assessed by default, and you can switch archiving off for private reading. Whether a use is within RTPR's terms is yours to confirm. Headlines arrive only with alerts. A new stream disconnects any existing client using the same key."
+  ],
+  "trials": {
+    "name": "Which connections returned real data?",
+    "rows": [
+      [
+        "Quotes and bars",
+        "AAPL sample on 15 December, New York time. Alpaca, Tiingo, Twelve Data, Massive, FMP, EODHD, Alpha Vantage and Marketstack returned quotes and daily bars. The first four also returned minute bars. Finnhub returned a quote and denied candle access."
+      ],
+      [
+        "News and research",
+        "Alpaca, Finnhub, EODHD and Massive returned company news. RTPR returned release links. Finnhub, FMP and Alpha Vantage returned earnings dates. FMP supplied three rankings. Alpha Vantage returned overnight trading volume with prices reset to zero. Alpaca returned OPRA contracts."
+      ],
+      [
+        "Chart streams",
+        "After the open on 16 December, Finnhub supplied trades and volume for three of five symbols in a short sample. Twelve Data accepted one symbol, returned prices without volume and declined four. A provisional AAPL candle drawn from Finnhub trades was replaced with the completed Twelve Data minute, matching all five values. Tiingo supplied prices and EODHD's public demo supplied minute bars. FMP declined the free streaming login. Other new streams used documentation and simulated responses."
+      ],
+      [
+        "Brokers",
+        "Earlier checks covered paired exits with Alpaca paper orders, moomoo quotes and news, and Robinhood sign-in and account selection. Other broker connections mainly rely on documentation and simulated responses. This read-only check placed no orders."
+      ],
+      [
+        "A working combination",
+        "With no broker connected, the dashboard received a Finnhub quote, Tiingo daily bars, Twelve Data 15-minute bars and three FMP mover lists. The Google News, EDGAR and RTPR checks also returned data."
+      ]
+    ]
+  },
+  "groups": [
+    {
+      "name": "Accounts and order restrictions",
+      "columns": [
+        "Provider",
+        "Market data and news",
+        "Brokerage account",
+        "Price changes",
+        "Target and stop",
+        "Options",
+        "Extended hours",
+        "Overnight",
+        "Paper account",
+        "Verification"
+      ],
+      "rows": [
+        [
+          "Alpaca",
+          "Trades, live minute bars, history, option chains and Benzinga news. Order checks require real-time SIP.",
+          "Equity, positions (options included), executions, orders, cancellations",
+          "Yes",
+          "A holding's target and stop as one order (OCO); exits attached to a buy",
+          "Reads chains and positions; option orders from the dashboard",
+          "Yes",
+          "Yes",
+          "Yes",
+          "Holding OCO tested in a paper account: placed, repriced, filled, cancelled"
+        ],
+        [
+          "moomoo",
+          "Reference quotes, historical bars, streaming minute bars, option chains and watchlist news for research.",
+          "Funds, positions, executions, orders, cancellations; live accounts only",
+          "No",
+          "No",
+          "Reads chains; no option orders from the dashboard",
+          "Yes",
+          "No",
+          "No",
+          "Quotes and news tested with real credentials; orders untested"
+        ],
+        [
+          "Robinhood",
+          "Earnings dates and authorized assistant lookups of quotes, fundamentals and news via the official MCP server.",
+          "One Agentic account authorized for trading; whole shares of stocks and ETFs",
+          "No",
+          "No",
+          "No option orders from the dashboard",
+          "Limit orders only",
+          "No",
+          "No",
+          "Real sign-in checked tools and account selection; no orders placed"
+        ],
+        [
+          "Tradier",
+          "Quotes, daily and monthly bars, 1/5/15-minute bars, option chains with greeks; no news. Sandbox token is 15 minutes late",
+          "Balances, positions (options included), today's orders, orders, cancellations",
+          "No",
+          "No",
+          "Reads chains and positions; no option orders from the dashboard",
+          "Day limit orders during that session only; cannot be confirmed ahead for later sending",
+          "No",
+          "Yes (sandbox)",
+          "Based on documentation, without account testing"
+        ],
+        [
+          "Public.com",
+          "Stock and option quotes, bars, option chains with greeks; research only, never used to check an order",
+          "Balances, stock positions, open orders, orders, cancellations",
+          "Regular-hours orders",
+          "No",
+          "Options held not read; no option orders",
+          "Yes (day orders)",
+          "No",
+          "No",
+          "Based on documentation, without account testing; day orders only"
+        ],
+        [
+          "Charles Schwab",
+          "Quotes, intraday, daily and monthly bars, option chains; research only. Real-time access depends on the account",
+          "Balances, stock and option positions, open orders, submission and cancellation on a live account",
+          "No",
+          "No",
+          "Reads chains; no option orders from the dashboard",
+          "Limit orders only",
+          "No",
+          "No",
+          "Based on documentation, without account testing; sign in again at least every 7 days"
+        ],
+        [
+          "tastytrade",
+          "A live account supplies reference quotes, dxFeed minute bars and a market clock.",
+          "Balances, positions (options included), working orders, orders, cancellations; each order passes tastytrade's own dry run first",
+          "No",
+          "No",
+          "Reads positions; no option orders from the dashboard",
+          "Limit orders only",
+          "No",
+          "Yes (sandbox)",
+          "Based on documentation, without account testing"
+        ],
+        [
+          "Webull (US)",
+          "Not offered here: its API quotes are licensed for non-display use only",
+          "Balances, positions, open orders, orders, cancellations; needs at least $100 in the account",
+          "No",
+          "No",
+          "No option orders from the dashboard",
+          "Limit orders only",
+          "No",
+          "No",
+          "Based on documentation, without account testing"
+        ],
+        [
+          "TradeStation",
+          "Reference quotes, daily, weekly, monthly and intraday history, and live minute bars over HTTP.",
+          "Balances, positions (options it can verify), working and past orders, orders, cancellations; each order is previewed with TradeStation first; the API needs a $10,000 funded account",
+          "No",
+          "No",
+          "Reads positions; no option orders from the dashboard",
+          "No",
+          "No",
+          "Yes (SIM)",
+          "Based on documentation, without account testing"
+        ]
+      ],
+      "note": "Orders start disabled and require your confirmation. The broker provides trading hours, or the main quote provider if the broker has no clock. Extended-hours support does not guarantee advance approval. Overnight trading and the intraday desk’s replay and execution still require specific Alpaca interfaces."
+    },
+    {
+      "columns": [
+        "Provider",
+        "What it gives",
+        "Free plan",
+        "Paid plans add",
+        "News",
+        "Options",
+        "Status"
+      ],
+      "rows": [
+        [
+          "Massive (formerly Polygon.io)",
+          "Snapshots, bars, chains, news and movers",
+          "Basic: end of day, two years of history, company news, 5 requests a minute",
+          "Movers from Starter. Starter and Developer have a 15-minute delay. Advanced adds live snapshots and second bars.",
+          "Off until switched on; hourly",
+          "With a separate Options plan",
+          "Free key sample Quotes, daily and minute bars, and news. Streams, movers and options checked against the docs."
+        ],
+        [
+          "Tiingo",
+          "Reference quotes, daily and monthly charts, intraday bars and streamed prices",
+          "Starter: 50 requests an hour, 1,000 a day",
+          "Power: watchlist news",
+          "Power plan; off until switched on, every 15 minutes",
+          "No",
+          "Free key sample Quotes, daily and minute bars, and streamed prices. Paid news untested."
+        ],
+        [
+          "Alpha Vantage",
+          "Quotes, daily and monthly bars, earnings calendar and rankings",
+          "Closing quotes and rankings, earnings calendar and up to 100 daily bars. 25 requests a day.",
+          "Real-time batch quotes, intraday bars and news; option chains on the 600 and 1,200 requests-a-minute plans",
+          "Paid plans; on demand, off until switched on",
+          "Higher paid plans",
+          "Free key sample Quotes, daily bars, earnings dates and active stocks. Overnight prices were zero and both mover lists empty."
+        ],
+        [
+          "Twelve Data",
+          "Regular-session quotes and bars, price streaming, earnings dates and movers",
+          "Basic: 8 credits a minute, 800 a day; licensed for personal non-display use",
+          "Grow adds the next earnings date. Pro adds movers. Business use requires Venture or higher. Check display rights.",
+          "No",
+          "No",
+          "Free key sample Quotes, daily bars and minutes. Streaming accepted one of five symbols. Earnings and movers tested with fixtures."
+        ],
+        [
+          "Financial Modeling Prep",
+          "Quotes, bars, news, earnings calendar and rankings",
+          "250 requests a day; quotes and daily bars for selected stocks",
+          "Starter: 5-minute to 4-hour bars and news; Premium: 1-minute bars. Approved Ultimate plans can stream trades.",
+          "Paid plans; off until switched on, every 5 minutes",
+          "No",
+          "Free key sample Quotes, daily bars, earnings and three rankings. Intraday bars, news and streaming were denied."
+        ],
+        [
+          "EODHD",
+          "Delayed quotes, bars, minute updates, news, earnings calendar and end-of-day options",
+          "20 requests a day; one year of daily bars; news costs 5 requests a stock",
+          "Intraday history; end-of-day option chains as a separate add-on",
+          "Off until switched on; every 15 minutes",
+          "End of day (add-on)",
+          "Free key sample Quotes, daily bars and news. Only the public demo streamed minutes. Earnings, minute history and options denied."
+        ],
+        [
+          "Finnhub",
+          "Quotes, streamed trades, bars, North American company news and earnings dates",
+          "Quotes, company news and the earnings calendar",
+          "Historical bars and Premium news streaming",
+          "Off by default. Optional Premium stream.",
+          "No",
+          "Free key sample Quotes, streamed trades, news and earnings dates. Historical candles and news streaming denied."
+        ],
+        [
+          "Intrinio",
+          "Quotes from the feed you subscribe to (IEX, delayed SIP, Nasdaq Basic and others), daily and intraday bars, option chains, company news",
+          "Paid; each feed is its own subscription",
+          "Real-time, delayed or end-of-day option chains by subscription. IEX and Nasdaq Basic can stream trades.",
+          "Off until switched on; every 15 minutes",
+          "By subscription",
+          "Untested Built from the docs"
+        ],
+        [
+          "Marketstack",
+          "End-of-day quotes and bars; intraday bars and last trade on higher plans",
+          "100 requests a month; end of day, refreshed once per trading day",
+          "Basic: bars from 15 minutes; Professional and Business: last trade, 1- and 5-minute bars",
+          "No",
+          "No",
+          "Free key sample Closing quotes and daily bars. Paid intraday bars and latest trades untested."
+        ],
+        [
+          "ORATS",
+          "Options only: chain snapshots with bids, asks, implied volatility and greeks; stock prices still come from your market source",
+          "Paid",
+          "Delayed or live data",
+          "No",
+          "Select under Options research",
+          "Untested Built from the docs"
+        ],
+        [
+          "RTPR Wire",
+          "Personal release links and optional rule alerts",
+          "Wire website delayed 5 minutes. No API.",
+          "Pro API key for symbol lookup and alerts",
+          "Enable lookup and alerts separately. Private reading only.",
+          "No",
+          "Verified links. Streaming tested with fixtures."
+        ]
+      ],
+      "name": "Research plans, allowances and paid features",
+      "note": "Base plans checked 11 December 2026, additional endpoints checked 16 December. A free API response does not establish display or redistribution rights. Check current terms for coverage, quotas and permissions."
+    },
+    {
+      "name": "Considered but not connected, and why",
+      "columns": [
+        "Provider",
+        "Kind",
+        "Status",
+        "Reason"
+      ],
+      "rows": [
+        [
+          "Interactive Brokers",
+          "Broker, market data",
+          "Not now",
+          "Direct OAuth for individuals is not open, so TWS or the Client Portal Gateway must run locally; its separate entry for autonomous AI trading conflicts with this project's rule that you confirm every order"
+        ],
+        [
+          "E*TRADE",
+          "Broker, market data",
+          "Not now",
+          "OAuth 1.0a with a sign-in every day; our own order id is capped at 20 characters; finding an order again on a later day is unconfirmed"
+        ],
+        [
+          "Tiger Brokers",
+          "Broker, market data",
+          "To be checked",
+          "Which entity serves US users, and whether an order id can be set in advance, are both unverified"
+        ],
+        [
+          "Lightspeed, Cobra",
+          "Broker",
+          "Not now",
+          "Not self-service; access goes through sales"
+        ],
+        [
+          "Fidelity, Firstrade, SoFi, Merrill",
+          "Broker",
+          "Not possible",
+          "No trading API for individual customers"
+        ],
+        [
+          "IEX Cloud",
+          "Market data",
+          "Not possible",
+          "Shut down on August 31, 2024"
+        ],
+        [
+          "Databento",
+          "Market data",
+          "Not now",
+          "Usage-based billing: a dashboard that polls could run up charges, and current prices need a separate live client"
+        ],
+        [
+          "Nasdaq Data Link, Cboe DataShop",
+          "Datasets",
+          "Not now",
+          "Bulk files and datasets rather than current quotes"
+        ],
+        [
+          "Benzinga, Unusual Whales, Financial Datasets",
+          "News or specialist data",
+          "Not now",
+          "Benzinga news already arrives through Alpaca; the others are paid specialist feeds with no place in the dashboard yet"
+        ]
+      ],
+      "note": "These services are not integrated in this version. The notes below reflect our review on 11 December 2026."
+    }
+  ],
+  "tips": {
+    "all": "Scroll sideways to compare all features. A dash means Advisor does not support that connection.",
+    "quote": "One provider supplies the displayed price and order checks. Reference prices are for research only.",
+    "daily": "Choose one source for daily bars, weekly and monthly views, and indicators.",
+    "intraday": "Defaults to the daily source. This feed corrects live bars after each interval ends.",
+    "live": "Streams update charts only. Price-only feeds leave live volume blank.",
+    "news": "Combine multiple sources. RTPR releases are archived and assessed by default once enabled. Signed links stay private to the reader.",
+    "earnings": "Combine earnings calendars. Some services charge per symbol.",
+    "options": "Options research has its own feed. Quotes for order checks still come from your primary source.",
+    "movers": "Choose one source. Trading sessions and update times depend on your plan.",
+    "clock": "Advisor checks the broker’s clock first, then the primary quote source when needed.",
+    "checks": "Stock order checks require eligible real-time consolidated data. Delayed or single-venue quotes cannot trigger advance orders.",
+    "account": "Connect one brokerage account and choose market data separately.",
+    "holdings": "Reading options positions and submitting options orders are separate capabilities.",
+    "contracts": "Options trading must be enabled and eligible live contract quotes available.",
+    "fills": "Display broker-reported fills on charts. Available history varies by broker.",
+    "orders": "Updates prompt a fresh broker lookup. The receipt determines whether an order filled.",
+    "equity": "These brokers supply daily equity. Other accounts use the last local reading for each day.",
+    "extended": "Extended-hours limit orders and advance authorization have separate requirements.",
+    "night": "Overnight trading requires separate approval, eligibility checks, a session clock and overnight quotes."
+  }
+}

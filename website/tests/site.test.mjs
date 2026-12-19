@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
+import test from "node:test";
+import worker from "../worker.mjs";
+
+const base = "https://quantpixie.com";
+const read = (file) => readFileSync("dist" + file, "utf8");
+const fetchSite = (path, init) =>
+  worker.fetch(new Request(base + path, init), {
+    ASSETS: { fetch: (request) => new Response(new URL(request.url).pathname) },
+  });
+
+test("retired pages are gone, including old deep links", async () => {
+  for (const prefix of ["/", "/zh/"]) {
+    for (const page of ["community", "pricing", "cloud"]) {
+      const path = prefix + page;
+      assert.equal(existsSync("dist" + path), false);
+      for (const suffix of ["", "/", "/?lang=zh&post=example", "/index.html"]) {
+        const response = await fetchSite(path + suffix);
+        assert.equal(response.status, 410);
+        assert.equal(response.headers.has("Location"), false);
+      }
+      assert.equal((await fetchSite(path, {method: "POST"})).status, 405);
+    }
+  }
+});
+
+test("production enforces HTTPS without interfering with local preview", async () => {
+  // The asset binding would serve plain HTTP directly if /assets were excluded.
+  assert.match(readFileSync("wrangler.jsonc", "utf8"), /"run_worker_first"\s*:\s*true/);
+  for (const path of ["/zh/?a=b", "/assets/mark.svg", "/assets/site.js?v=1", "/community?lang=zh"]) {
+    const response = await worker.fetch(new Request("http://quantpixie.com" + path));
+    assert.equal(response.status, 308);
+    assert.equal(response.headers.get("location"), base + path);
+  }
+  const local = await worker.fetch(new Request("http://localhost:8794/"), {
+    ASSETS: { fetch: () => new Response("ok") },
+  });
+  assert.equal(local.status, 200);
+});
+
+test("both languages have working internal links, assets, canonical and sharing metadata", () => {
+  const urls = [...read("/sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]));
+  assert.equal(urls.length, 14);
+  assert.equal(new Set(urls.map((url) => url.href)).size, urls.length);
+  for (const { origin, pathname: path } of urls) {
+    assert.equal(origin, base);
+    const html = read(path + "index.html");
+    const zh = path.startsWith("/zh/");
+    assert.ok(html.includes(`<html lang="${zh ? "zh-Hans" : "en"}"`));
+    assert.ok(html.includes(`rel="canonical" href="${base + path}"`));
+    assert.ok(
+      html.includes(
+        `hreflang="${zh ? "en" : "zh-Hans"}" href="${base + (zh ? path.slice(3) : "/zh" + path)}"`,
+      ),
+    );
+    assert.equal(html.match(/<h1[ >]/g)?.length, 1);
+    assert.ok(!html.includes("chatgpt.site"));
+    assert.ok(html.includes('href="https://github.com/QuantPixie/Advisor" class="repo-link"'));
+    assert.doesNotMatch(html, /href="[^"]*\/(?:community|pricing|cloud)\//);
+    assert.ok(html.includes('property="og:image"'));
+    for (const [, value] of html.matchAll(/(?:src|href|property="og:image" content)="([^"]+)"/g)) {
+      const url = new URL(value, base + path);
+      if (url.origin !== base) {
+        if (path.endsWith("/sources/")) {
+          const { data, accounts } = JSON.parse(readFileSync(`scripts/sources.${zh ? "zh" : "en"}.json`));
+          const documents = [...Object.values(data.docs), ...Object.values(accounts.docs), "https://rtpr.io/terms"];
+          if (url.protocol === "https:" && documents.some((href) => new URL(href).href === url.href)) continue;
+        }
+        assert.equal(url.origin, "https://github.com");
+        continue;
+      }
+      let target = url.pathname;
+      if (target.endsWith("/")) target += "index.html";
+      assert.ok(existsSync("dist" + target), path + " -> " + target);
+      if (url.hash) assert.ok(read(target).includes('id="' + url.hash.slice(1) + '"'), path + " -> " + value);
+    }
+  }
+  for (const path of ["/", "/zh/"]) {
+    assert.match(read(path + "404.html"), /noindex/);
+    assert.equal(read(path + "sources/index.html").match(/<details>/g)?.length, 29);
+    const html = read(path + "index.html");
+    for (const id of ["features", "views", "safety", "sources", "get-started", "top"])
+      assert.ok(html.includes('id="' + id + '"'));
+  }
+});
+
+test("HTML disallows external scripts and proxy injection", () => {
+  const headers = read("/_headers");
+  assert.match(headers, /default-src 'self'/);
+  assert.match(headers, /Cache-Control: public, no-cache, no-transform/);
+});
+
+test("the public directory excludes code, keys, deployment state and private data", () => {
+  for (const file of readdirSync("dist", { recursive: true, withFileTypes: true })) {
+    if (!file.isFile()) continue;
+    assert.match(
+      file.name,
+      /^(?:index\.html|404\.html|_headers|licenses\.txt|robots\.txt|sitemap\.xml|(?:theme|site|sources|demo)\.js|(?:style|sources|demo)\.css|[a-z0-9-]+\.(?:png|svg|woff2|webp))$/,
+    );
+  }
+});
+
+test("English and Chinese feature tables cover the same sources and capabilities", () => {
+  const sources = ["en", "zh"].map((lang) => JSON.parse(readFileSync(`scripts/sources.${lang}.json`)));
+  for (const [key, expected] of [
+    ["data", [21, 16, 15, 15, 12, 12, 7, 10, 6, 5, 2]],
+    ["accounts", [9, 9, 5, 1, 2, 4, 6, 3, 8, 1, 9]],
+  ]) {
+    const maps = sources.map((source) => {
+      const { columns, docs, rows } = source[key];
+      assert.deepEqual(columns.map((_, i) => rows.filter((r) => r[i] !== "—").length), expected);
+      assert.equal(Object.keys(docs).length, rows.length);
+      return rows.map((row) => {
+        assert.equal(row.length, columns.length);
+        assert.ok(row.every((v) => typeof v === "string" && v.trim().length));
+        const link = new URL(docs[row[0]]);
+        assert.equal(link.protocol, "https:");
+        return [link.href, ...row.slice(1).map((v) => v !== "—")];
+      });
+    });
+    assert.deepEqual(maps[0], maps[1]);
+  }
+  for (const page of ["/sources/", "/zh/sources/"]) {
+    const html = read(page + "index.html");
+    assert.match(html, /id="table-data"/);
+    assert.match(html, /id="table-accounts"/);
+    assert.match(html, /RTPR Wire/);
+    assert.match(html, /https:\/\/rtpr.io\/terms/);
+    assert.doesNotMatch(html, /Alpaca、moomoo 或 Tradier|Alpaca, moomoo or Tradier/);
+  }
+});
+
+test("product views are vector drawings with readable text and no screenshot or bitmap", () => {
+  for (const file of readdirSync("dist", { recursive: true })) {
+    if (!file.endsWith(".html")) continue;
+    const html = read("/" + file);
+    assert.doesNotMatch(html, /docs\/images|\.webp|data:image/);
+    for (const [, name] of html.matchAll(/(?:src|srcset)="\/assets\/([^"]+\.png)"/g))
+      assert.match(name, /^icon-\d+\.png$/);
+  }
+  assert.deepEqual(readdirSync("dist/assets").filter((name) => /\.(webp|jpe?g|gif)$/.test(name)), []);
+  for (const path of ["/", "/zh/"]) {
+    const drawings = [...read(path + "index.html").matchAll(/(?:src|srcset)="(\/assets\/(?:overview|stock|phone)-[^"]+\.svg)"/g)];
+    assert.equal(drawings.length, 10);
+    for (const [, drawing] of drawings) {
+      const svg = read(drawing);
+      assert.doesNotMatch(svg, /<image|data:|href=|<foreignObject/);
+      assert.match(svg, path === "/" ? /Illustration · simulated data/ : /示意图 · 模拟数据/);
+      assert.match(svg, /NVDA|AMZN/);
+      const sizes = [...svg.matchAll(/font-size="([\d.]+)"/g)].map(([, size]) => Number(size));
+      const width = Number(svg.match(/viewBox="0 0 (\d+)/)[1]);
+      // On a 390 pixel screen the compact drawings fill a 342 pixel column. The phone is shown at its own size.
+      assert.ok(sizes.length > 8 && Math.min(...sizes) * (width === 720 ? 342 / 720 : 1) >= 9, drawing);
+    }
+  }
+});
+
+test("desktop downloads match the release names and disclose signing status", () => {
+  for (const path of ["/", "/zh/"]) {
+    const page = read(path + "open-source/index.html");
+    assert.match(page, /Advisor\/archive\/refs\/heads\/main.zip/);
+    assert.match(page, /not notarized|未经 Apple 公证/);
+    assert.match(page, /no publisher signature|没有发行者签名/);
+    const published = process.env.DESKTOP_PREVIEW === "desktop-v1.0.0";
+    assert.equal(page.match(/\/releases\/download\/desktop-v1.0.0\/QuantPixie-Advisor-/g)?.length ?? 0, published ? 5 : 0);
+    assert.equal(page.includes("/SHA256SUMS.txt"), published);
+  }
+});

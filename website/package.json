@@ -1,0 +1,25 @@
+{
+  "name": "quantpixie-website",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "social": "node scripts/social.mjs",
+    "dev": "npm run build && wrangler dev --local --port 8794",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "deploy": "npm test && wrangler deploy"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@phosphor-icons/core": "2.1.1",
+    "axe-core": "4.14.1",
+    "playwright": "1.66.0",
+    "sharp": "0.35.6",
+    "wrangler": "4.173.1"
+  }
+}

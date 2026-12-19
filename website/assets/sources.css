@@ -1,0 +1,31 @@
+.article section[id] { scroll-margin-top: 7rem; }
+.source-jump { gap: 0.8rem 1.5rem; }
+.coverage-tools:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin: 0 0 1rem; }
+.coverage-tools select { max-width: 100%; min-height: 2.75rem; border: 1px solid var(--quiet); border-radius: 0.5rem; padding: 0.45rem 1.5rem 0.45rem 0.75rem; font: inherit; color: var(--ink); background-color: var(--surface); }
+.coverage-tools output { margin-left: auto; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.article p.coverage-tip { margin: 0 0 1rem; font-size: 0.94rem; }
+.coverage-view { border-block: 1px solid var(--line); overflow: auto; max-height: min(65svh, 36rem); scroll-padding-top: 4rem; }
+.coverage-view:focus-visible, .coverage-tools select:focus-visible { outline: 2px solid var(--highlight); outline-offset: 3px; }
+.coverage table { border-collapse: separate; border-spacing: 0; width: 100%; text-align: left; line-height: 1.45; overflow-wrap: anywhere; }
+.coverage .filtered { table-layout: fixed; }
+.coverage .filtered tr > :first-child { width: 41%; }
+.coverage table:not(.filtered) tr > * { min-width: 8.75rem; }
+.coverage table:not(.filtered) tr > :first-child { min-width: clamp(7rem, 37vw, 12rem); }
+.coverage th, .coverage td { font-weight: 400; background: var(--bg); border-bottom: 1px solid var(--line); padding: 0.8rem 0.85rem; vertical-align: middle; }
+.coverage tbody tr:last-child > * { border-bottom: none; }
+.coverage th { position: sticky; font-weight: 550; }
+.coverage thead th { top: 0; z-index: 2; background: var(--surface); }
+.coverage tr th:first-child { left: 0; border-right: 1px solid var(--line); }
+.coverage thead th:first-child { z-index: 3; }
+.coverage tbody tr:is(:hover, :focus-within) > * { background-color: var(--tile); }
+.coverage [data-absent] { color: var(--quiet); }
+.coverage-notes { color: var(--mid); line-height: 1.65; padding-left: 1.2rem; }
+.coverage-notes li { margin-block: 0.8rem; }
+.coverage-notes li::marker { color: var(--highlight); }
+.provider dd { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 38rem) {
+  .coverage th, .coverage td { padding: 0.7rem 0.55rem; font-size: 0.9375rem; }
+  .coverage-tools label { width: 100%; }
+  .coverage-tools select { min-width: 0; width: 62%; flex-grow: 1; padding-right: 0; }
+  .coverage-tools output { font-size: var(--tiny); }
+}

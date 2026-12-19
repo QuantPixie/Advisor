@@ -1,0 +1,58 @@
+# Desktop installation
+
+[中文](zh/desktop.md) · [GitHub Releases](https://github.com/QuantPixie/Advisor/releases)
+
+Download the installer for your operating system and processor from a published release. Preview packages are available as GitHub Actions artifacts to repository members. Download `SHA256SUMS.txt` from the same release or build if you want to verify the file.
+
+The Rust desktop app uses Tauri 2 and the system WebView to display your dashboard. To connect to an existing server, install just the app. To run Advisor locally, add the runtime when prompted.
+
+| System | Package | Install |
+| --- | --- | --- |
+| macOS 14 or later, Apple silicon | `QuantPixie-Advisor-mac-arm64.dmg` | Open the DMG and drag **QuantPixie Advisor** into Applications. |
+| macOS 14 or later, Intel | `QuantPixie-Advisor-mac-x64.dmg` | Use the Intel DMG and drag the app into Applications. |
+| Windows, x64 | `QuantPixie-Advisor-windows-x64.exe` | Run the NSIS installer and open **QuantPixie Advisor** from Start. |
+| Debian or Ubuntu, x64 | `QuantPixie-Advisor-linux-amd64.deb` | Run `sudo apt install ./QuantPixie-Advisor-linux-amd64.deb` to install the app and its dependencies. |
+| Linux, x64, standalone binary | `QuantPixie-Advisor-linux-x64.tar.gz` | Extract with `tar -xzf QuantPixie-Advisor-linux-x64.tar.gz` and run `./quantpixie-advisor`. |
+
+macOS uses the system WKWebView. Preview builds have an ad hoc signature and are not notarized. If macOS blocks the app, verify the download first, then use **System Settings → Privacy & Security → Open Anyway** for this app. Windows uses WebView2 101.0.1210.32 or later. The installer needs internet access to install or update WebView2 if necessary. Windows preview packages have no publisher signature and may show a SmartScreen prompt.
+
+The Linux archive contains only the executable. It requires GTK 3, WebKitGTK 4.1 and Ayatana AppIndicator on the host. The corresponding Debian or Ubuntu packages are `libgtk-3-0`, `libwebkit2gtk-4.1-0` and `libayatana-appindicator3-1`. The app ships without a browser engine.
+
+To compare checksums, use `shasum -a 256 FILENAME` on macOS, `Get-FileHash -Algorithm SHA256 FILENAME` in PowerShell, or `sha256sum FILENAME` on Linux. The printed hash should match the corresponding line in `SHA256SUMS.txt`.
+
+## Choose where Advisor runs
+
+- **Run on this computer** starts Advisor on a loopback address. Choose **Continue** to download the matching runtime the first time it is needed. Advisor verifies the archive before installing it and reuses it afterward. If the download fails, try again or select **Use runtime archive…** and choose the `QuantPixie-Advisor-Runtime-*.tar.gz` file for your platform from the same build. This also works with a GitHub Actions preview or a private release whose assets you downloaded after signing in. The desktop app does not ask for your GitHub credentials. You do not need to install Python or run a separate server.
+- **Connect to a server** opens the dashboard at the address you supply without downloading local components. Enter its HTTPS origin, for example `https://advisor.example.com`. Plain HTTP is accepted on local loopback only. Sign in as you would in a browser. The server owns your connections, data, alerts and orders in this mode.
+
+Local Advisor starts without either optional model tool. In the connection window, select **Run on this computer** and expand **Optional local tools** to install OpenCodex for Advisor’s standalone OpenCodex connection or Codex CLI for the Codex SDK harness. They download separately. The matching `QuantPixie-Advisor-OpenCodex-*.tar.gz` and `QuantPixie-Advisor-Codex-*.tar.gz` files can also be selected in their install dialogs. If local Advisor is running, quit and reopen it when you are ready to use the new tool. Your model and account choices are unchanged. Keep using your existing OpenCodex installation in shared mode if that is how you connect. Connect market data and model services in Settings. Those services still need their own access credentials and network connections. See [Data and broker connections](connecting.md) and [Models](models.md).
+
+Switch with **QuantPixie Advisor → Change connection…**. Local and remote mode keep separate browser sessions. You may need to sign in again after an upgrade. Local Advisor keeps using `advisor-data` in the same per-user configuration folder. By default this is `%APPDATA%\QuantPixie Advisor` on Windows, `~/Library/Application Support/QuantPixie Advisor` on macOS and `$XDG_CONFIG_HOME/QuantPixie Advisor` on Linux, with `~/.config` as the fallback. The desktop app creates its own data directory and does not take over a separate Advisor server's database.
+
+Closing the dashboard keeps local Advisor running. Reopen it from its dock, taskbar or tray icon. **Quit Advisor** stops the local service. On exit, scheduled alerts and checks for orders you confirmed in advance stop. Orders already at the broker remain there. Sleep and shutdown also interrupt the local service. If you need monitoring while your computer is off, host Advisor on a machine that stays on and choose **Connect to a server**.
+
+## Build on a supported system
+
+Use Node.js 24, uv and stable Rust on a host matching the target architecture. Install the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform, including Xcode Command Line Tools on macOS or Microsoft C++ Build Tools and WebView2 on Windows. The workflow builds on macOS 15, Windows Server 2025 and Ubuntu 22.04. On Ubuntu, install the build libraries with `sudo apt install build-essential libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`.
+
+Run these commands from the repository root.
+
+```sh
+cd desktop
+npm ci --ignore-scripts
+npm ci --prefix ocx --ignore-scripts
+npm run prepare-runtime
+npm run package-runtime
+npm test -- --release
+npm run dist
+node checksums.mjs dist --include-runtime
+npm run smoke
+```
+
+Use `npm start` to open the desktop app from source. The build verifies the CPython archive, installs locked dependencies and builds the current Advisor wheel. `package-runtime` archives the local runtime, OpenCodex and Codex CLI separately. The desktop build embeds their version, platform, size and SHA-256 from `runtime-manifest.json`. Rebuild the app after changing any component. For offline installation, use the files listed in `SHA256SUMS.txt` from the same `dist` directory.
+
+`npm run smoke` installs and verifies all three components in a temporary directory, starts a local demo service and checks the dashboard and service status. Add `-- --executable PATH` to test an installed binary. Linux CI also compares the executables from the DEB and the tarball byte for byte.
+
+Pushes to `main` and `dev` run CI without building installers. For a preview, open **Actions → Desktop packages → Run workflow** and choose the branch and platform. Choose one platform to save storage, or keep `all` for all four. Preview artifacts expire after seven days.
+
+Pushing a tag such as `desktop-v1.0.0` builds all four platforms. Once all packages pass their checks and the tag matches the desktop version, the workflow creates a draft release.

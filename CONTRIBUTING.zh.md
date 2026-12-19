@@ -1,0 +1,101 @@
+# 参与贡献
+
+语言：[English](CONTRIBUTING.md) | [中文](CONTRIBUTING.zh.md)
+
+谢谢你愿意花时间。这是一个承诺很窄的小产品：替人盯自选股的新闻，把每件事和实测的证据放在一起掂量，告诉人这意味着
+什么；人没有确认的订单，一张也不会发出去。欢迎一切让这个承诺保持简单的改动；issue 和 pull request 用中文或英文都可以。
+
+## 动手之前
+
+- **先读 [AGENTS.md](AGENTS.md)。** 里面的不变量不是编码习惯，而是对出钱的那个人的承诺，其中好几条有测试守着。
+  “Where things go”一表写明了每类改动该落在哪个模块。
+- **大的改动先商量**，会放松某条不变量的改动更要先商量：写代码之前先开一个 issue，把要解决的问题说清楚。
+- **安全问题不要开 issue。** 请按 [SECURITY.md](SECURITY.md) 私下报告。
+
+## 环境
+
+需要 Python 3.12 或更新的版本，以及 [uv](https://docs.astral.sh/uv/)。前端没有构建步骤。
+
+```bash
+uv sync --locked
+ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600，模拟行情，不需要任何密钥
+```
+
+演示模式模拟行情、期权链和一个小持仓，新闻和财报仍然是真实采集的。只有写研判才需要模型通道，可选的通道见
+[模型与 OpenCodex](docs/zh/models.md)。运行 Python 一律用 `uv run python`，不要直接用 `python`。
+
+## 检查
+
+```bash
+uv run pytest
+uv run ruff check advisor tests
+uv run ruff format --check advisor tests
+```
+
+CI 在 Python 3.12 和 3.13 上跑同样的三项，pull request 需要它们全部通过。
+
+改动财报复核时，运行 `uv run pytest tests/test_stockanalysis.py tests/test_call_source.py tests/test_checkpoint_reviews.py tests/test_closing_stop.py`。用虚构实录和模拟 HTTP，在隔离看板上用 `tests/browser/agent-checks.mjs` 核对回答与发言人的对应关系，以及单独显示的收盘止损依据。测试样本不得收录第三方实录。
+
+改动[日内交易台](docs/zh/intraday.md)时，运行 `uv run pytest tests/test_intraday.py`。使用带时间的行情、新闻版本、替身模型和模拟券商原始回执，核对历史回放与盯盘看到的证据一致，且退出只涉及授权新增的股数。在隔离演示环境用中英文试用模板导入、回测、盯盘和暂停。用券商替身验证回测、预览和导入都不会授权，重启后只处理新窗口，暂停会撤销后台入场授权并继续核对已提交的订单。
+
+改动组合观察时，运行 `tests/test_intraday_portfolio.py` 核验登录要求、记录完整性和只读边界。信号程序、私有配置和组合记录都不进发行包。
+
+改动并行策略时，加跑 `uv run pytest tests/test_parallel_portfolios.py`。使用隔离的券商替身核验独立授权、同股优先级、共享购买力、部分成交、回执不明、重启和一次余股退出。用桌面和手机尺寸检查中英文授权预览。私有信号源不能自行授予交易权限。
+
+改动本地模拟时，按照 `tests/browser/allocation.mjs` 配置 Playwright，运行 `node tests/browser/local-replay.mjs`。加 `--engine-only` 可单独检查计算。使用虚构快照，确保模拟和交易台的在线功能完全分开，包括前台盯盘回执。
+
+只用通用示例和演示截图。私人研究和改过文件名的导出文件放在仓库之外或 `private-intraday/` 目录。发布前核对 Git 归档、源码包和 wheel，排查私人导出、数据库和策略细节。桌面端直接从源目录构建 wheel，也要单独检查。
+
+## 一个改动需要什么
+
+**测试。** 行为变了要有测试；规则变了要有一个点名这条规则的测试。测试不碰网络、不碰真实模型、不碰真实账户：数据源用
+`httpx.MockTransport` 对着官方文档里的应答来测，模型调用用 `tests/conftest.py` 里的 `FakeLLM`，下单用
+`tests/test_service.py` 里的替身 `Broker`。
+
+改到下单路径（`advisor/trading.py`、`advisor/store.py` 里的订单表、planner 报告某一步到期的逻辑）的改动，还要过
+`tests/test_order_sequences.py`：它随机组合操作顺序，每一步之后核对 invariant 1。CI 每次跑的是同一批序列；自己多跑
+一些用 `ORDER_SEQUENCES=deep uv run pytest tests/test_order_sequences.py`，再用
+`uv run python tests/order_defects.py` 确认植入缺陷后这些检查仍然会变红。
+
+**放对地方。** 数字出自 `advisor/analytics/`，作为证据交给模型；绝不让模型去算指标。所有 SQL 都在 `advisor/store.py`。
+只有 `advisor/trading.py` 能提交或撤销订单，而且只在读者确认之后。新的一类模型工作，是 `llm.TASKS` 里的一个任务，
+外加 `prompts.SYSTEM` 里的一段提示词。
+
+**提示词就是行为。** 改了提示词或结构字段的说明，产品的表现就变了，而单元测试看不出来。请拿真实模型验证，并在
+pull request 里写明你跑了什么、结果如何。提示词只能提要求，不能作保证：必须成立的事，一律在模型作答之后由规则强制
+（结构校验、护栏、`analytics/` 里的规则）。
+
+**看板。** 后端改出了读者该看到的东西，看板上没显示就不算完成。前端是不经构建的 ES 模块（Preact + htm，已随仓库
+提供）；颜色是 `advisor/web/styles.css` 里的角色变量。请在演示模式下看一遍你的改动：浅色、深色两套主题，以及手机
+宽度；截图只用演示数据，绝不用真实账户。
+
+**文字。** 页面上的字和看板说的话都用中文写，英文按中文原文去查：页面的在 `advisor/web/i18n/en.json`，看板的在
+`advisor/wording.en.json`。在页面上新增或改动一句话（凡有字的模块都从 `i18n.js` 取 `html`，新写的模块也一样），要把表里对应的
+那一条也补上或改掉；交给 `wording.say` 的每一句也一样，看板替读者写下的话（提醒、简报、计划的每一步）都经过它。
+缺了哪条、多了哪条，`tests/test_wording.py` 会点名。改过的页面请用两种语言各看一遍。具体规则见
+[AGENTS.md](AGENTS.md#front-end)。
+
+**数据源与券商。** 只用官方接口（用户自己的密钥）、SEC EDGAR、公开的订阅源，以及模型厂商自带的联网搜索。不写伪装
+浏览器的爬虫，不绕过明确拒绝访问的网站。新增一家数据源或券商，是 `advisor/sources/` 里的一个适配器，加上
+`connections.PROVIDERS` 里的一项。只声明实际支持的用途。凭证隔离、套餐限制、只读检查和委托核价要求见
+[接入尚未列出的来源](docs/zh/sources.md#接入尚未列出的来源)。
+
+**文档。** `README.md` 与 `README.zh.md`、`docs/` 与 `docs/zh/` 下的各篇说明，用两种语言陈述同样的事实：新增数据源、
+通知渠道、设置项或局限时，在同一个改动里把两边都更新。`AGENTS.md` 保持英文。README 里的截图（`docs/images/`）取自
+演示模式：浅色主题 1440 宽，深色主题 390 宽；你的改动让图里的页面变了样，就按同样的办法重新截，图里不要出现涉及
+具体个人的消息。
+
+**风格。** 排版交给 `ruff`（每行 110 列）。命名说清数据是什么；注释写为什么，不写做了什么。能小改就不大改；
+没有写进 pull request 的理由，就不要新增依赖：这个服务有意只是一个进程、一个 SQLite 文件。
+
+## Pull request
+
+- 一个 pull request 只做一件事，并说明：对使用看板的人来说什么变了，你怎么验证的（测试、演示实例、真实模型），
+  以及哪些地方没能验证。
+- 代码、测试、日志和截图里都不要出现密钥、账户号、订单号或真实账户的数字。
+- 贡献按本项目的许可证 [MIT](LICENSE) 接受：提交 pull request 即表示你同意你的贡献以该许可证授权。
+
+## 报告缺陷
+
+请写明你做了什么、预期什么、实际发生了什么，并附上版本或提交号、模型通道（opencodex、API 或命令行）和数据来源
+（Alpaca、moomoo、Tradier、Public.com、Robinhood 或演示模式）。日志很有帮助；贴之前请先去掉密钥和账户信息。

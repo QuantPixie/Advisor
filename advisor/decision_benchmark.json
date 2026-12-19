@@ -1,0 +1,45 @@
+{
+  "date": "2026-12-10",
+  "report": "docs/zh/models.md",
+  "models": {
+    "typesafe/jev-latest": {
+      "screen_p50_ms": 80,
+      "screen_p90_ms": 121,
+      "answered": 1005,
+      "asked": 1005,
+      "screen_important": 255,
+      "screen_missed": 0,
+      "screen_set_aside": 192,
+      "screen_unimportant": 430,
+      "same_story_agreed": 61,
+      "same_story_pairs": 76,
+      "input_tokens_mean": 1264
+    },
+    "liquid/d1.3-ultra": {
+      "screen_p50_ms": 204,
+      "screen_p90_ms": 324,
+      "answered": 1001,
+      "asked": 1005,
+      "screen_important": 255,
+      "screen_missed": 0,
+      "screen_set_aside": 197,
+      "screen_unimportant": 430,
+      "same_story_agreed": 54,
+      "same_story_pairs": 76,
+      "input_tokens_mean": 850
+    },
+    "openai/gpt-6-luna": {
+      "screen_p50_ms": 183,
+      "screen_p90_ms": 260,
+      "answered": 1005,
+      "asked": 1005,
+      "screen_important": 255,
+      "screen_missed": 1,
+      "screen_set_aside": 70,
+      "screen_unimportant": 430,
+      "same_story_agreed": 54,
+      "same_story_pairs": 76,
+      "input_tokens_mean": 1182
+    }
+  }
+}

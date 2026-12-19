@@ -1,0 +1,169 @@
+/* The action card of a long-term plan (js/longcard.js): what happened, what is expected, what to do now. */
+
+/* Centred without a transform: a confirmation opened inside the card is placed against the screen. */
+.long-card {
+  position: fixed; z-index: 41; inset: 0; margin: auto; width: min(680px, calc(100vw - 32px)); height: fit-content;
+  max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 16px; padding: 20px 22px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow);
+  outline: none; overflow-wrap: anywhere;
+}
+.long-card > * { flex: none; }  /* the card scrolls; its parts keep their height */
+.long-card .empty { min-height: 160px; justify-content: center; }
+.long-head { display: flex; align-items: center; gap: 10px; }
+.long-head > .grow { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.long-symbol { font-size: 18px; font-weight: 650; }
+.long-head .btn.small.ghost { gap: 2px; }
+
+.long-part { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+.long-part > h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 650; color: var(--ink); }
+.long-n {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--ink); color: var(--surface); font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.long-aside { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+
+.long-news { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--r-box); background: var(--surface-2); line-height: 1.5; }
+.long-news .ticket-link { align-self: flex-start; }
+.long-body { color: var(--ink-2); font-size: 13px; line-height: 1.6; }
+.long-body.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.long-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px 14px; font-size: 13px; }
+.long-facts:empty { display: none; }
+.long-facts > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.long-facts > div > span { color: var(--ink-3); font-size: 12px; }
+.long-facts b { font-weight: 600; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+
+.long-event { display: flex; flex-direction: column; gap: 5px; line-height: 1.5; }
+.long-event + .long-event { padding-top: 10px; border-top: 1px dashed var(--line); }
+.long-outcomes { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.long-outcomes li { display: grid; grid-template-columns: minmax(3.2em, auto) 3em minmax(0, 1fr); gap: 8px; align-items: baseline; color: var(--ink-2); }
+.long-outcomes li b { color: var(--ink); font-weight: 600; }
+.long-outcomes li .muted { font-variant-numeric: tabular-nums; }
+
+.long-group { display: flex; flex-direction: column; gap: 6px; }
+.long-group + .long-group { margin-top: 6px; }
+.long-group-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; min-height: 30px; font-size: 12px; color: var(--ink-3); }
+.long-actions { display: flex; flex-direction: column; gap: 14px; }
+.long-trigger {
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.55;
+  background: var(--surface-2); border-radius: var(--r-box); color: var(--ink-2);
+}
+.long-trigger summary { color: var(--ink-2); cursor: pointer; }
+.long-trigger svg { flex: none; margin-top: 2px; }
+.long-trigger + .long-actions > .long-part { padding-top: 0; border-top: 0; }
+.long-context > summary { cursor: pointer; color: var(--ink-2); font-size: 13px; padding: 5px 0; }
+.long-context .long-part { margin-top: 10px; }
+.long-item { border-radius: var(--r-card); box-shadow: inset 0 0 0 1px var(--line); }
+.long-item.open { box-shadow: inset 0 0 0 1px var(--line-2); overflow-wrap: anywhere; }
+.long-item.open .long-item-head { font-size: 15px; padding-block: 12px; }
+.long-item-body .segmented { display: flex; flex-wrap: wrap; }
+.long-item-body .segmented button { white-space: normal; height: auto; min-height: 34px; }
+.long-item-body > .stack > .row.wrap:has(.btn.small) { gap: 8px; }
+.long-item-head {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; background: none; color: inherit;
+  font: inherit; font-size: 13.5px; line-height: 1.45; text-align: left; cursor: pointer; border-radius: var(--r-card);
+}
+.long-item-head:hover { background: var(--surface-2); }
+.long-item.open > .long-item-head { font-weight: 600; }
+.long-item-head .plan-status { flex: none; }
+.long-item-head svg { flex: none; color: var(--ink-3); }
+.long-item-body { display: flex; flex-direction: column; gap: 10px; padding: 2px 12px 12px; }
+.long-later { gap: 4px 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.long-later .ticket-link { gap: 4px; }
+
+/* The order as the server checked it, and the one button that confirms it. */
+.long-inline { padding: 10px; border-radius: var(--r-box); box-shadow: inset 0 0 0 1px var(--line-2); }
+.advance .long-inline { padding: 0; box-shadow: none; }
+.long-confirm { gap: 6px 12px; }
+.long-after { display: flex; flex-wrap: wrap; gap: 0 0.5em; line-height: 1.6; }
+.long-confirm .btn.primary { min-height: 38px; height: auto; padding: 6px 16px; }
+
+.long-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 9px 12px; border-radius: var(--r-box); background: var(--surface-2); line-height: 1.5; }
+.long-choice > .grow { flex: 1 1 220px; min-width: 0; }
+.long-branch { display: flex; flex-direction: column; gap: 8px; border-radius: var(--r-box); background: var(--surface-2); }
+.long-branch.on { padding-bottom: 10px; }
+.long-branch.on > .stack { padding: 0 10px; }
+.long-branch-head {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; width: 100%; padding: 9px 12px;
+  border: 0; background: none; color: inherit; font: inherit; font-size: 13px; line-height: 1.5; text-align: left; cursor: pointer; border-radius: var(--r-box);
+}
+.long-branch .advance { background: var(--surface); }
+
+.long-done, .long-calm { display: flex; gap: 10px; padding: 10px 12px; border-radius: var(--r-box); line-height: 1.5; }
+.long-done { background: color-mix(in oklab, var(--good) 12%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--good) 40%, var(--line)); }
+.long-done svg, .long-calm svg { flex: none; margin-top: 3px; color: var(--good); }
+.long-done .small { color: var(--ink-2); }
+.long-calm { background: var(--surface-2); }
+.long-ready > summary { cursor: pointer; font-size: 12.5px; color: var(--ink-2); padding: 4px 0; }
+.long-ready > .stack { margin-top: 8px; }
+
+/* The stock page's card for an order that goes out on an announcement, drawn inside an item of this one. */
+.long-watch.event-watch { min-width: 0; margin: 0; }
+.long-watch.event-watch form { margin: 0; }
+.long-aside-list .ticket-link { flex: none; }
+
+.long-foot { display: flex; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* The door to the card where a page lists what waits for the reader. */
+.long-open { display: inline-flex; align-items: center; gap: 2px; }
+
+@media (max-width: 600px) {
+  .long-card { width: 100vw; max-width: 100vw; margin: auto 0 0; max-height: calc(100dvh - 24px); padding: 16px 14px calc(14px + env(safe-area-inset-bottom));
+    border-radius: 16px 16px 0 0; border-width: 1px 0 0; gap: 14px; }
+  .long-card :is(input, select, textarea) { font-size: 16px; }  /* no zoom on focus */
+  .long-head .long-symbol + .clip { display: none; }
+  .long-item-head { padding: 8px 10px; gap: 8px; }
+  .long-item-body { padding: 2px 10px 12px; }
+  .long-item.open .long-item-head { font-size: 14px; }
+  .long-confirm .ticket-link { min-height: 36px; padding-inline: 4px; }
+  .long-later :is(.btn, .ticket-link), .long-choice .btn { min-height: 40px; }
+  .long-choice .btn { width: 100%; justify-content: center; }
+  .long-confirm .btn.primary { flex: 1 1 100%; justify-content: center; min-height: 44px; }
+  .long-outcomes li { grid-template-columns: minmax(2.6em, auto) 2.8em minmax(0, 1fr); }
+  .long-foot { flex-wrap: wrap; }
+  .long-foot .btn { flex: 1 1 100%; justify-content: center; min-height: 42px; }
+}
+
+/* A finding or an allocation, shared by the plan and the immediate decision card. */
+.review-list, .review-panel {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px;
+  min-width: 0; line-height: 1.55; overflow-wrap: anywhere;
+}
+.review-list { gap: 10px; }
+.review-panel { background: var(--surface-2); border-radius: var(--r-box); padding: 12px 14px; }
+.review-panel.actionable { background: var(--surface); border: 1px solid var(--line-2); }
+.long-item-body .review-panel.actionable { padding: 0; border: 0; background: transparent; }
+.review-finding { color: var(--ink); font-weight: 600; font-size: 15px; }
+.review-transcript { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; line-height: 1.6; }
+.review-transcript .ticket-link { font-size: inherit; }
+.closing-proof { padding: 3px 0 3px 10px; border-inline-start: 3px solid var(--line-2); line-height: 1.6; }
+.closing-proof[data-caution="yes"] { border-inline-start-color: var(--warning); }
+.closing-proof b { color: var(--ink); }
+.review-line, .review-action { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.review-line { padding: 8px 10px; border-radius: var(--r-box); font-size: 13px; background: var(--surface-2); }
+.review-line b { font-variant-numeric: tabular-nums; }
+.review-line .muted { margin-left: auto; }
+.review-action .btn { height: auto; min-height: 36px; padding-block: 7px; white-space: normal; text-wrap: balance; }
+.review-panel .ticket-basis, .review-action .ticket-link { font-size: 12px; }
+.review-quarters { display: grid; gap: 8px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.review-company { display: grid; gap: 8px; padding-block: 6px; border-top: 1px solid var(--line); }
+.review-company .stack.tight { gap: 2px; }
+.review-split { display: grid; gap: 7px; padding-block: 4px; }
+.review-bar { height: 6px; border-radius: 4px; overflow: hidden; display: flex; gap: 2px; }
+.review-amounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; font-size: 12px; }
+.review-amounts b { display: block; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.review-amounts span::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 2px;
+}
+.review-bar > :first-child, .review-amounts > :first-child span::before { background: var(--accent-mark); }
+.review-bar > :nth-child(2), .review-amounts > :nth-child(2) span::before {
+  background: repeating-linear-gradient(120deg, var(--ink-3) 0 2px, var(--line) 2px 4px);
+}
+.review-bar > :last-child, .review-amounts > :last-child span::before { background: var(--ink); }
+@media (max-width: 560px) {
+  .review-action .btn.primary { flex: 1 1 100%; min-height: 42px; }
+  .review-action .btn.small, .review-action .ticket-link { min-height: 38px; }
+  .review-line .muted { margin-left: 0; }
+  .review-panel { padding: 10px; }
+  .review-amounts b { font-size: 18px; }
+}
