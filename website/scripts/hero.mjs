@@ -1,6 +1,5 @@
-// A stylised price path drawn as a ridge. Each contour below it is the same path, smoothed
-// and lowered a little further, and ends where it meets the ridge. It is an illustration
-// and never a price feed. The pins in the stylesheet sit on three of these points.
+// A fictional price path shared by the candles, particles and moving point.
+// The same coordinates locate the three interactive examples in the stylesheet.
 const path = [
   [0, 727], [220, 747], [340, 705], [496, 744], [560, 665], [621, 691], [710, 611], [763, 544],
   [793, 554], [810, 422], [834, 439], [866, 471], [919, 426], [978, 521], [1016, 426], [1062, 299],
@@ -11,7 +10,6 @@ function ridge(x) {
   const [left, y] = path[i - 1], [right, y2] = path[i];
   return y + ((Math.min(1450, Math.max(0, x)) - left) / (right - left)) * (y2 - y);
 }
-const trace = "M" + path.map((p) => p.join(" ")).join("L");
 export function contours() {
   let lines = "";
   for (let k = 1; k <= 20; k++) {
@@ -27,18 +25,41 @@ export function contours() {
   }
   return lines;
 }
-export function field() {
+// Batch each side of the candle bodies into a single path. The wicks run
+// underneath, so the hollow body can be read even on the brightest peaks.
+export function candles() {
+  let wicks = "", rising = "", falling = "", previous = ridge(0);
+  for (let x = 4; x < 1440; x += 9) {
+    const close = Math.round(ridge(x) + 13 * Math.cos(x * 0.54));
+    const open = Math.round(previous + 4 * Math.sin(x));
+    const y = Math.min(open, close), h = Math.max(3, Math.abs(close - open));
+    const tick = Math.round(8 + Math.sin(11 * x) * 6);
+    wicks += `M${x} ${y - tick}v${h + tick * 2 + 4}`;
+    const body = `M${x - 2.5} ${y}h5v${h}h-5Z`;
+    if (close >= open) falling += body;
+    else rising += body;
+    previous = close;
+  }
   const grid = Array.from({ length: 8 }, (_, i) => `M${730 + i * 100} 128V812`).join("");
-  return `<svg class="field" aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" fill="none">
-    <linearGradient id="depth" x1="0" y1="0" x2="0" y2="1"><stop offset=".2" stop-color="currentColor" stop-opacity=".3"/><stop offset=".95" stop-color="currentColor" stop-opacity="0"/></linearGradient>
-    <clipPath id="below"><path d="${trace}V900H0Z"/></clipPath>
-    <path fill="url(#depth)" d="${trace}V900H0Z"/>
+  return `<svg class="candles" aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" stroke="currentColor">
     <path class="grid" stroke-dasharray="2 7" d="${grid}"/>
-    <g class="contours" clip-path="url(#below)">${contours()}</g>
-    <path class="trace" d="${trace}"/></svg>`;
+    <path d="${wicks}"/><path class="rise" d="${rising}"/><path class="fall" d="${falling}"/>
+  </svg>`;
 }
-// A gold point walks the ridge. The build appends these keyframes to the stylesheet. They move
-// a layer by transform and opacity alone, so the walk costs the main thread nothing.
+
+// Three small drifting layers avoid a per-frame canvas redraw on mobile.
+export function particles() {
+  const dots = ["", "", ""];
+  for (let i = 0; i < 480; i++) {
+    const x = 600 + (i * 317) % 840;
+    const y = Math.round(ridge(x) - 25 + 74 * Math.sin(i * 52.1));
+    dots[i % 3] += `M${x} ${y}h.1`;
+  }
+  return `<svg class="particles" aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none"
+    stroke="currentColor" stroke-linecap="round">${dots.map((d) => `<path d="${d}"/>`).join("")}</svg>`;
+}
+
+// The price cursor follows the same path at constant speed.
 export function travel() {
   let total = 0;
   const lengths = path.map(([x, y], i) => (total += i ? Math.hypot(x - path[i - 1][0], y - path[i - 1][1]) : 0));
@@ -52,7 +73,11 @@ export function travel() {
 export function hero({ t, icon, action, stocks, home }) {
   return `<section class="hero" aria-labelledby="headline">
   <div class="scene">
-    ${field()}<span class="glint"></span>
+    <picture>
+      <source media="(max-width: 840px)" srcset="/assets/range-sm.webp">
+      <img alt="" width="2880" height="1800" fetchpriority="high" src="/assets/range.webp">
+    </picture>
+    ${candles()}${particles()}<span class="glint"></span>
     ${stocks
       .map(
         ([ticker, change, topic], i) =>
@@ -63,10 +88,10 @@ export function hero({ t, icon, action, stocks, home }) {
   </div>
   <div class="wrap hero-inner">
     <div class="intro">
-      <p class="overline">${t("AI investment research", "AI 投资研究")}</p>
+      <p class="overline"><span class="signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>${t("AI investment research", "AI 投资研究")}</p>
       <h1 id="headline">${t("See what the<br>market misses.", "看见市场<br>忽略的线索。")}</h1>
-      <p class="lede">${t("QuantPixie gives individual investors an AI research desk. Track market news, check it against filings and prices, and see when to rethink your plan.", "QuantPixie 为个人投资者打造 AI 研究台。追踪自选股动态，对照公告与行情，发现信息差，判断何时该调整投资计划。")}</p>
-      <div class="entry">${action}<a class="text-link" href="${home}open-source/">${t("Run it locally", "本地运行")}</a></div>
+      <p class="lede">${t("QuantPixie gives individual investors an AI research desk. Check the news against filings and prices, spot what changed, and decide when to revisit your plan.", "QuantPixie 为个人投资者打造 AI 研究台。追踪自选股消息，对照公告和行情，发现信息差，判断何时该调整计划。")}</p>
+      <div class="entry">${action}<a class="text-link" href="${home}open-source/">${t("Run locally", "本地部署")}${icon("arrow-up-right")}</a></div>
     </div>
     <div class="legend"><a href="#features" class="scroll-cue">${icon("mouse-simple")}${t("Scroll to explore", "向下探索")}</a>
       <div><span>${t("Simulated market data", "模拟行情")}</span><button class="motion icon-btn" aria-label="${t("Pause motion", "暂停动效")}" data-on="${t("Play motion", "播放动效")}" data-off="${t("Pause motion", "暂停动效")}">${icon("pause", "fill")}${icon("play", "fill")}</button></div>

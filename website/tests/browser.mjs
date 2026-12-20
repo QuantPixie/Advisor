@@ -60,9 +60,16 @@ async function check(width, height, lang, light) {
   await page.evaluate(() => document.fonts.ready);
   await fit();
   assert.equal(await at("html").getAttribute("data-theme"), light ? "light" : "dark");
+  assert.equal(await at('meta[name="theme-color"]').getAttribute("content"), light ? "#ffffff" : "#000000");
+  const image = await at(".scene img").evaluate(async (el) => { await el.decode(); return el.currentSrc; });
+  assert.ok(image.endsWith(width <= 840 ? "/range-sm.webp" : "/range.webp"));
+  const logo = await at(".mast .brand path").evaluateAll((paths) => paths.map(p => getComputedStyle(p).fill));
+  assert.deepEqual(logo, Array(2).fill(light ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)"));
   assert.ok(await at(".motion").evaluate((node) => node.hasAttribute("data-paused")));
   await at(".motion").click();
   assert.ok(!(await at(".motion").evaluate((node) => node.hasAttribute("data-paused"))));
+  await at("body.moving").waitFor();
+  assert.equal(await at(".particles path").first().evaluate((p) => getComputedStyle(p).animationPlayState), "running");
   await at(".motion").click();
   await page.mouse.move(0, 0);
   assert.ok(await at(".repo-link").isVisible());
@@ -77,6 +84,12 @@ async function check(width, height, lang, light) {
     assert.ok(page.url().endsWith("#features"));
     assert.equal(await at("[data-case]").nth(i).getAttribute("aria-pressed"), "true");
     assert.ok(await at(".case").nth(i).isVisible());
+    const branch = at(".case").nth(i).locator(".branch");
+    await branch.locator("button").first().click();
+    assert.ok(await branch.locator("[data-result]").first().isVisible());
+    await page.keyboard.press("ArrowRight");
+    assert.ok(await branch.locator("[data-result]").last().isVisible());
+    assert.equal(await branch.locator("[data-result]:visible").count(), 1);
     await fit();
   }
   await at("[data-case]").nth(1).click();
@@ -195,6 +208,11 @@ try {
       const title = document.querySelector("h1");
       if (title.clientHeight / parseFloat(getComputedStyle(title).lineHeight) > 2.2)
         issues.push("headline wraps");
+      // A scene that starts above the buttons must not cover their lower edges.
+      for (const link of document.querySelectorAll(".entry a")) {
+        const r = link.getBoundingClientRect();
+        if (!link.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 4))) issues.push("blocked action");
+      }
       for (const flag of document.querySelectorAll(".flag")) {
         const { left, top, right, bottom } = flag.getBoundingClientRect();
         if (left < 0 || right > innerWidth) issues.push("clipped label");
@@ -205,10 +223,30 @@ try {
     });
     if (failures.length) errors.add(width + " " + failures.join(", "));
   }
+  // Make sure the fixed header and other event flags leave every question readable.
+  await page.setViewportSize({width: 941, height: 720});
+  for (const flag of await page.locator(".flag").all()) {
+    await flag.hover();
+    await page.locator(".pin:hover .ask").waitFor();
+    const clear = await page.evaluate(() => {
+      const r = document.querySelector(".pin:hover .ask").getBoundingClientRect();
+      const overlap = [...document.querySelectorAll(".mast, .pin:not(:hover) .flag")].some((node) => {
+        const b = node.getBoundingClientRect();
+        return b.x < r.right && b.right > r.x && b.top < r.bottom && b.bottom > r.top;
+      });
+      return !overlap && r.left >= 0 && r.right <= innerWidth;
+    });
+    assert.ok(clear, await flag.textContent());
+  }
+  await page.setViewportSize({width: 1440, height: 900});
   await page.locator(".scroll-cue").click();
   await page.waitForFunction(
     () => scrollY > 500 && !document.querySelector("#features").classList.contains("staged"),
   );
+  await page.evaluate(() => scrollTo({top: document.body.scrollHeight, behavior: "instant"}));
+  await page.waitForSelector("body:not(.moving)");
+  await page.evaluate(() => scrollTo({top: 0, behavior: "instant"}));
+  await page.waitForSelector("body.moving");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForSelector(".motion[data-paused]");
   await page.close();

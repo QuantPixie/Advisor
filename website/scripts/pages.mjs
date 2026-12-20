@@ -47,8 +47,8 @@ function homepage(ctx) {
         [
           home + "demo/",
           "chart-line",
-          t("Watch the paper portfolio", "查看模拟盘"),
-          t("See the agent’s decisions, holdings and fills.", "查看 Agent 的选股、持仓和模拟成交。"),
+          t("Explore the read-only dashboard", "浏览只读研究台"),
+          t("Inspect charts and research, then review the agent’s paper holdings, decisions and fills.", "对照行情和研判，查看 Agent 的模拟持仓、决策与成交。"),
         ],
       ]
         .map(
@@ -189,7 +189,7 @@ export function pageList(ctx) {
       homepage,
     ],
     demo: [
-      t("Agent paper portfolio", "Agent 模拟盘"),
+      t("Read-only demo and paper portfolio", "只读演示与 Agent 模拟盘"),
       t("Explore Advisor with saved stock research and the agent’s Alpaca paper portfolio.", "在 Advisor 中查看精选股票的存档研判，以及 Agent 的模拟持仓、成交和收益。"),
     ],
     brand: [

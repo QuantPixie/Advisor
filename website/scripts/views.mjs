@@ -5,8 +5,8 @@ import { cases } from "./product.mjs";
 import { symbol } from "./brand.mjs";
 
 const tones = {
-  dark: { panel: "#10131b", tile: "#1a1e2a", line: "#2c3240", ink: "#f4f1ea", mid: "#b9bcc6", quiet: "#9297a3", blue: "#4f6bff", gold: "#ffc533", spark: "#ffc533" },
-  light: { panel: "#fbfaf6", tile: "#efebe1", line: "#dcd7cb", ink: "#0b0e14", mid: "#3c4250", quiet: "#5b6170", blue: "#2a3fd6", gold: "#7d5200", spark: "#f0a800" },
+  dark: { panel: "#111111", tile: "#1b1c1f", line: "#36383e", ink: "#ffffff", mid: "#c4c6cc", quiet: "#9c9faa", blue: "#558bff", highlight: "#91bcff", spark: "#91bcff" },
+  light: { panel: "#ffffff", tile: "#f4f5f8", line: "#d8dce4", ink: "#000000", mid: "#383c45", quiet: "#565e6b", blue: "#285bf0", highlight: "#174bcb", spark: "#285bf0" },
 };
 const escape = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 const text = (x, y, s, size, fill, more = "") =>
@@ -45,7 +45,7 @@ const sparkline = (c, x, y, w, h, seed, width = 2) => {
   const [ex, ey] = points.at(-1);
   return `<path d="${d}" fill="none" stroke="${c.blue}" stroke-width="${width}" stroke-linejoin="round"/><circle cx="${ex}" cy="${ey}" r="${width * 2}" fill="${c.spark}"/>`;
 };
-// The larger chart repeats the homepage motif: a ridge, its contours and one gold point.
+// The larger chart repeats the homepage motif: a ridge, its contours and a highlighted event.
 function chart(c, x, y, w, h, seed, label, size) {
   const { points, d } = curve(x, y, w, h * 0.7, seed, 48);
   const [bx, by] = points[34];
@@ -64,7 +64,7 @@ const frame = (w, h, c, body, rx = 18) =>
 <rect x=".5" y=".5" width="${w - 1}" height="${h - 1}" rx="${rx}" fill="${c.panel}" stroke="${c.line}"/>${body}</svg>`;
 const badge = (c, right, y, s, size) => {
   const w = measure(s, size) + size * 1.6;
-  return `<rect x="${right - w}" y="${y}" width="${w}" height="${size * 2.1}" rx="${size * 1.05}" fill="none" stroke="${c.spark}"/>${text(right - w / 2, y + size * 1.42, s, size, c.gold, 'text-anchor="middle"')}`;
+  return `<rect x="${right - w}" y="${y}" width="${w}" height="${size * 2.1}" rx="${size * 1.05}" fill="none" stroke="${c.spark}"/>${text(right - w / 2, y + size * 1.42, s, size, c.highlight, 'text-anchor="middle"')}`;
 };
 
 export const sizes = { wide: [1200, 720], compact: [720, 960], phone: [390, 844] };
@@ -80,7 +80,7 @@ export function views(t, zh) {
       t("Assistant", "助理"), t("Team", "团队"), t("Models", "模型"), t("Logs", "日志"), t("Settings", "设置"),
     ];
     files[`overview-${tone}`] = frame(...sizes.wide, c, `
-      <path d="M210 1V719" stroke="${c.line}"/><g transform="translate(28 30) scale(.7)" fill="${c.ink}">${symbol(c.spark)}</g>
+      <path d="M210 1V719" stroke="${c.line}"/><g transform="translate(28 30) scale(.7)" fill="${c.ink}">${symbol()}</g>
       ${text(66, 50, "QuantPixie", 20, c.ink, 'font-weight="650" letter-spacing="-1"')}
       <rect x="16" y="88" width="178" height="38" rx="8" fill="${c.tile}"/>
       ${menu.map((name, i) => text(34, 113 + i * 40 + (i > 5 ? 24 : 0), name, 15, i ? c.mid : c.ink, i ? "" : bold)).join("")}
@@ -90,7 +90,7 @@ export function views(t, zh) {
       ${stocks.map(([ticker, change, topic, , , , metrics], i) => {
         const top = 138 + i * 186;
         return `<path d="M250 ${top}H1160" stroke="${c.line}"/>${text(250, top + 52, ticker, 26, c.ink, bold)}
-          ${text(420, top + 52, change, 21, c.gold, bold)}${sparkline(c, 540, top + 24, 170, 46, i * 2.1 + 1)}
+          ${text(420, top + 52, change, 21, c.highlight, bold)}${sparkline(c, 540, top + 24, 170, 46, i * 2.1 + 1)}
           ${text(760, top + 46, topic, 19, c.ink, bold)}
           ${[0, 2].map((j) => text(760, top + 84 + j * 15, metrics[j], 15, c.quiet) + text(1160, top + 84 + j * 15, metrics[j + 1], 15, c.ink, 'text-anchor="end" ' + bold)).join("")}
           <path d="M760 ${top + 96}H1160" stroke="${c.line}" stroke-dasharray="2 5"/>`;
@@ -101,7 +101,7 @@ export function views(t, zh) {
         const top = 180 + i * 256;
         const [question, end] = paragraph(56, top + 134, topic, 608, 28, c.ink, zh, bold);
         return `<rect x="24" y="${top}" width="672" height="236" rx="18" fill="${c.tile}"/>${text(56, top + 68, ticker, 40, c.ink, bold)}
-          ${text(196, top + 68, change, 32, c.gold, bold)}${sparkline(c, 440, top + 28, 220, 50, i * 2.1 + 1, 3)}${question}
+          ${text(196, top + 68, change, 32, c.highlight, bold)}${sparkline(c, 440, top + 28, 220, 50, i * 2.1 + 1, 3)}${question}
           ${text(56, end + 12, metrics[2], 23, c.quiet)}${text(664, end + 12, metrics[3], 23, c.ink, 'text-anchor="end" ' + bold)}`;
       }).join("")}`);
 
@@ -109,7 +109,7 @@ export function views(t, zh) {
     const [ticker, change, topic, news, evidence, next, metrics] = stocks[1];
     let y = 170, body = "";
     [news, evidence, next].forEach((sentence, j) => {
-      body += text(788, y, "0" + (j + 1), 13, c.gold, 'letter-spacing="1"') + text(822, y, steps[j], 18, c.ink, bold);
+      body += text(788, y, "0" + (j + 1), 13, c.highlight, 'letter-spacing="1"') + text(822, y, steps[j], 18, c.ink, bold);
       const [rows, end] = paragraph(788, y + 30, sentence, 364, 15, c.mid, zh);
       body += rows;
       y = end + 24;
@@ -117,7 +117,7 @@ export function views(t, zh) {
     const figures = (x, right, top, size, gap, metrics = stocks[1][6]) => [0, 2].map((j, i) => `<path d="M${x} ${top + i * gap - size * 1.5}H${right}" stroke="${c.line}"/>` +
       text(x, top + i * gap, metrics[j], size, c.quiet) + text(right, top + i * gap, metrics[j + 1], size, c.ink, 'text-anchor="end" ' + bold)).join("");
     files[`stock-${tone}`] = frame(...sizes.wide, c, `
-      ${text(48, 74, ticker, 34, c.ink, bold + ' letter-spacing="-1"')}${text(150, 74, change, 26, c.gold, bold)}${badge(c, 1152, 44, note, 13)}
+      ${text(48, 74, ticker, 34, c.ink, bold + ' letter-spacing="-1"')}${text(150, 74, change, 26, c.highlight, bold)}${badge(c, 1152, 44, note, 13)}
       ${text(48, 112, topic, 21, c.mid)}
       <rect x="48" y="140" width="700" height="540" rx="14" fill="${c.tile}"/>
       ${chart(c, 72, 300, 652, 330, 2.4, metrics[0] + " " + metrics[1], 15)}
@@ -126,7 +126,7 @@ export function views(t, zh) {
     const [question, after] = paragraph(40, 152, topic, 640, 30, c.mid, zh);
     const [check, done] = paragraph(40, after + 470, next, 640, 26, c.mid, zh);
     files[`stock-${tone}-compact`] = frame(...sizes.compact, c, `
-      ${text(40, 92, ticker, 48, c.ink, bold + ' letter-spacing="-1.5"')}${text(184, 92, change, 36, c.gold, bold)}${question}
+      ${text(40, 92, ticker, 48, c.ink, bold + ' letter-spacing="-1.5"')}${text(184, 92, change, 36, c.highlight, bold)}${question}
       <rect x="24" y="${after}" width="672" height="370" rx="18" fill="${c.tile}"/>
       ${chart(c, 44, after + 150, 632, 200, 2.4, metrics[0] + " " + metrics[1], 24)}
       ${text(40, after + 426, steps[2], 30, c.ink, bold)}${badge(c, 680, after + 392, note, 20)}${check}
@@ -137,7 +137,7 @@ export function views(t, zh) {
     const [title, below] = paragraph(28, 136, ask, 334, 21, c.ink, zh, bold);
     let at = below + 128, plan = "";
     story.slice(0, 3).forEach((sentence, j) => {
-      plan += `<circle cx="40" cy="${at - 5}" r="11" fill="none" stroke="${c.spark}"/>` + text(40, at, String(j + 1), 13, c.gold, 'text-anchor="middle" ' + bold) + text(62, at, steps[j], 15, c.ink, bold);
+      plan += `<circle cx="40" cy="${at - 5}" r="11" fill="none" stroke="${c.spark}"/>` + text(40, at, String(j + 1), 13, c.highlight, 'text-anchor="middle" ' + bold) + text(62, at, steps[j], 15, c.ink, bold);
       const [rows, end] = paragraph(62, at + 24, sentence, 296, 13.5, c.mid, zh);
       plan += rows;
       at = end + 16;
@@ -147,7 +147,7 @@ export function views(t, zh) {
       text(195, at + 135 + i * 40, story[4][j], 13.5, c.ink, 'text-anchor="middle"')).join("");
     files[`phone-${tone}`] = frame(...sizes.phone, c, `
       <rect x="150" y="14" width="90" height="6" rx="3" fill="${c.line}"/>
-      ${badge(c, 362, 34, note, 12)}${text(28, 96, symbolName, 26, c.ink, bold + ' letter-spacing="-.8"')}${text(110, 96, move, 20, c.gold, bold)}${title}
+      ${badge(c, 362, 34, note, 12)}${text(28, 96, symbolName, 26, c.ink, bold + ' letter-spacing="-.8"')}${text(110, 96, move, 20, c.highlight, bold)}${title}
       <rect x="20" y="${below - 8}" width="350" height="104" rx="14" fill="${c.tile}"/>${sparkline(c, 40, below + 10, 310, 68, 5.2, 2.5)}
       ${plan}${figures(28, 362, at + 18, 13.5, 34, story[3])}
       ${text(28, at + 100, t("What would change your mind?", "什么结果会改变你的判断？"), 14, c.ink, bold)}${choices}`, 40);

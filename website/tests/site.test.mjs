@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import test from "node:test";
+import sharp from "sharp";
 import { relative, join } from "node:path";
 import worker from "../worker.mjs";
 
@@ -144,15 +145,50 @@ test("English and Chinese feature tables cover the same sources and capabilities
   }
 });
 
+test("both share cards and the responsive, generated ridge have bounded dimensions", async () => {
+  for (const [asset, width, height, budget] of [
+    ["social.png", 1200, 630, 450],
+    ["social-zh.png", 1200, 630, 450],
+    ["range.webp", 2880, 1800, 650],
+    ["range-sm.webp", 1440, 900, 180],
+  ]) {
+    const file = readFileSync("dist/assets/" + asset);
+    const info = await sharp(file).metadata();
+    assert.deepEqual([info.width, info.height], [width, height], asset);
+    assert.ok(file.length < budget * 1024, asset);
+  }
+  for (const path of ["/", "/zh/"]) {
+    const html = read(path + "index.html");
+    assert.match(html, /<source media="\(max-width: 840px\)" srcset="\/assets\/range-sm.webp">/);
+    assert.match(html, /fetchpriority="high" src="\/assets\/range.webp"/);
+    assert.equal(html.match(/data-stock=/g).length, 3);
+    assert.equal(html.match(/data-result\b/g).length, 6);
+  }
+});
+
+test("the Q and spark share the same ink in the downloadable marks and icons", async () => {
+  for (const [tone, ink] of [["dark", "#ffffff"], ["light", "#000000"]]) {
+    const logo = read("/assets/quantpixie-" + tone + ".svg");
+    assert.deepEqual([...logo.matchAll(/fill="([^"]+)"/g)].map((m) => m[1]), [ink, ink]);
+  }
+  for (const n of [32, 180, 512]) {
+    const rgb = await sharp("dist/assets/icon-" + n + ".png").removeAlpha().raw().toBuffer();
+    for (let i = 0; i < rgb.length; i += 3)
+      assert.ok(rgb[i] === rgb[i+1] && rgb[i+1] === rgb[i+2]);
+  }
+});
+
 test("product views are vector drawings with readable text and no screenshot or bitmap", () => {
   for (const file of readdirSync("dist", { recursive: true })) {
     if (!file.endsWith(".html")) continue;
     const html = read("/" + file);
-    assert.doesNotMatch(html, /docs\/images|\.webp|data:image/);
+    // Only the two procedural background sizes are allowed in homepage content.
+    const page = /^(?:zh\/)?index\.html$/.test(file) ? html.replace(/\/assets\/range(?:-sm)?\.webp/g, "") : html;
+    assert.doesNotMatch(page, /docs\/images|\.webp|data:image/);
     for (const [, name] of html.matchAll(/(?:src|srcset)="\/assets\/([^"]+\.png)"/g))
       assert.match(name, /^icon-\d+\.png$/);
   }
-  assert.deepEqual(readdirSync("dist/assets").filter((name) => /\.(webp|jpe?g|gif)$/.test(name)), []);
+  assert.deepEqual(readdirSync("dist/assets").filter((name) => /\.(webp|jpe?g|gif)$/.test(name)).sort(), ["range-sm.webp", "range.webp"]);
   for (const path of ["/", "/zh/"]) {
     const drawings = [...read(path + "index.html").matchAll(/(?:src|srcset)="(\/assets\/(?:overview|stock|phone)-[^"]+\.svg)"/g)];
     assert.equal(drawings.length, 10);
