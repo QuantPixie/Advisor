@@ -90,7 +90,7 @@ export function hero({ t, icon, action, stocks, home }) {
     <div class="intro">
       <p class="overline"><span class="signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>${t("AI investment research", "AI 投资研究")}</p>
       <h1 id="headline">${t("See what the<br>market misses.", "看见市场<br>忽略的线索。")}</h1>
-      <p class="lede">${t("QuantPixie gives individual investors an AI research desk. Check the news against filings and prices, spot what changed, and decide when to revisit your plan.", "QuantPixie 为个人投资者打造 AI 研究台。追踪自选股消息，对照公告和行情，发现信息差，判断何时该调整计划。")}</p>
+      <p class="lede">${t("QuantPixie gives individual investors an AI research desk. Check the news against filings and prices, spot what changed, and decide when to revisit your plan.", "QuantPixie 是个人投资者的 AI 投研台。它追踪自选股新闻，核对公告与行情，帮你发现信息差，判断何时调整计划。")}</p>
       <div class="entry">${action}<a class="text-link" href="${home}open-source/">${t("Run locally", "本地部署")}${icon("arrow-up-right")}</a></div>
     </div>
     <div class="legend"><a href="#features" class="scroll-cue">${icon("mouse-simple")}${t("Scroll to explore", "向下探索")}</a>

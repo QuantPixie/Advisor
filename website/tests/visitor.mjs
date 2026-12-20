@@ -73,7 +73,9 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.equal(await at("html").getAttribute("lang"), home === "/" ? "en" : "zh-CN");
   assert.equal(await at(".sidebar .repo-link").getAttribute("href"),"https://github.com/QuantPixie/Advisor");
   assert.equal(await at(".sidebar .nav-link").count(), 10);
-  const indicator = at(width < 800 ? ".mobile-bar .demo-tag" : ".sidebar .brand-sub");
+  assert.equal(await at(".sidebar .public-home").getAttribute("href"), home);
+  assert.equal(await at(".sidebar .brand").getAttribute("href"), "#/");
+  const indicator = at(width <= 760 ? ".mobile-bar .demo-tag" : ".sidebar .brand-sub");
   assert.ok(await indicator.isVisible());
   assert.match(await indicator.innerText(), home === "/" ? /Read only/ : /只读演示/);
   assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL","NVDA","TSLA"]);
@@ -114,7 +116,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     await dialog.waitFor({state:"hidden"});
   }
   for (const target of [".suggest-btn", ".add-symbol input", ".ask input", ".ask button",
-    width < 800 ? ".quick-nav button" : ".sidebar button.nav-link"]) await restricted(target);
+    width <= 760 ? ".quick-nav button" : ".sidebar button.nav-link"]) await restricted(target);
   // The simple view puts attention and the list ahead of the chart, in keyboard
   // order too. The full view keeps its large chart, all metrics and the same state.
   const chart = at(".closes select");
@@ -127,18 +129,20 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     assert.ok(await at(".watchlist-row").last().evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
   }
   await chart.selectOption("NVDA");
-  await periods.nth(1).click();
+  // A short published history may have only the 5-day interval available.
+  const selectedPeriod = (local || await periods.nth(1).isEnabled()) ? periods.nth(1) : periods.first();
+  await selectedPeriod.click();
   await sort.selectOption("gainers");
   await at(".view-switch button").nth(1).click();
   await at(".daily-board.full .closes ~ .watchlist-card .watchlist-table.full").waitFor();
   assert.equal(await chart.inputValue(), "NVDA");
-  assert.equal(await periods.nth(1).getAttribute("aria-pressed"), "true");
+  assert.equal(await selectedPeriod.getAttribute("aria-pressed"), "true");
   assert.equal(await sort.inputValue(), "gainers");
   await fit();
   await at(".view-switch button").first().click();
   await simpleRows.waitFor();
   assert.equal(await chart.inputValue(), "NVDA");
-  assert.equal(await periods.nth(1).getAttribute("aria-pressed"), "true");
+  assert.equal(await selectedPeriod.getAttribute("aria-pressed"), "true");
   assert.equal(await sort.inputValue(), "gainers");
   await at(".watch-tools [role=tab]").nth(1).click();
   if (local) assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL"]);
@@ -241,6 +245,12 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     await at(".main-band h1").first().waitFor();
     await fit();
   }
+  if (await at(".mobile-menu-btn").isVisible()) await at(".mobile-menu-btn").click();
+  await at(".sidebar .public-home").click();
+  await page.waitForURL(base + home);
+  await at(".hero .start").click();
+  await page.waitForURL(url);
+  await at(".watchlist-row").first().waitFor();
   await page.goto(url + "#/stock/NVDA?act=1");
   await restricted();
   await page.goto(url+"#/");
@@ -270,10 +280,22 @@ export async function checkRefresh(browser, base, widths) {
   await page.goto(base + "/demo/");
   await at(".watchlist-row").first().waitFor();
   assert.equal(await at("html").getAttribute("data-theme"), "light");
+  const toolbar = at('meta[name="theme-color"]');
+  assert.equal(await toolbar.getAttribute("content"), "#ffffff");
   for (const width of widths) {
     await page.setViewportSize({width,height:width < 768 ? 780 : 900});
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
     assert.equal(overflow, false, "demo width " + width);
+    if (width > 760 && width <= 1024) {
+      const wrapped = await at(".sidebar .nav-link").evaluateAll(links => links
+        .filter(link => [...link.childNodes].some(node => {
+          if (node.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) return false;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().height > 24;
+        })).map(link => link.innerText));
+      assert.deepEqual(wrapped, [], "wrapped navigation at " + width);
+    }
   }
   await page.keyboard.press("Control+k");
   await at("#jump-choices").waitFor();
@@ -287,6 +309,7 @@ export async function checkRefresh(browser, base, widths) {
   assert.equal(await at("html").getAttribute("lang"),"zh-CN");
   await at(".sidebar .pref-row button[aria-label]").last().click();
   assert.equal(await at("html").getAttribute("data-theme"),"dark");
+  assert.equal(await toolbar.getAttribute("content"), "#000000");
   await at(".back-link").click();
   await at(".overview-page #status").waitFor();
   if (local) {
@@ -335,5 +358,10 @@ export async function checkRefresh(browser, base, widths) {
     assert.equal(await at(".public-waiting .public-source").getAttribute("href"), "/zh/open-source/");
   }
   reads(requests);
+  if (local) {
+    await at(".public-waiting .btn:not(.primary)").click();
+    await page.waitForURL(base + "/zh/#features");
+    await at("#features [data-case]").first().waitFor();
+  }
   await page.close();
 }

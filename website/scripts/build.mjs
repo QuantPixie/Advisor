@@ -53,7 +53,7 @@ emit(
 const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <rect width="1024" height="1024" fill="#000000"/><g transform="translate(152,152) scale(18)" fill="#ffffff">${symbol()}</g></svg>`;
 emit("assets/juice-mark.svg", favicon);
-// Static relief stays visible without JavaScript or motion. Only the homepage requests it.
+// Static relief stays visible without JavaScript or motion. The waiting page reuses the small image.
 const range = await terrain();
 await Promise.all([
   range.clone().webp({ quality: 88 }).toFile("dist/assets/range.webp"),

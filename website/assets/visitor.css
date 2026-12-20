@@ -8,6 +8,25 @@
   padding-inline: 7px;
 }
 .sidebar .mode-dot { background: var(--accent); }
+.public-home {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: -8px 0 -8px auto;
+  font-size: 12px;
+}
+@media (min-width: 366px) and (max-width: 760px) {
+  .mobile-menu-btn { gap: 5px; color: var(--ink-strong); letter-spacing: -.05em; font-weight: 700; }
+  .mobile-menu-btn > svg { order: -1; margin-right: 3px; }
+  .mobile-menu-btn::before {
+    content: "";
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    background: currentColor;
+    mask: url("/assets/mark.svg") center / contain no-repeat;
+  }
+}
 .sidebar .public-download { border-radius: 18px; color: var(--accent); background: var(--accent-blue-soft); }
 .public-explainer { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.65; }
 .modal .public-download { height: 42px; border-radius: 22px; }

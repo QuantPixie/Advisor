@@ -338,7 +338,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 .brand img { flex-shrink: 0; }
-@media (min-width: 961px) and (max-height: 820px) {
+@media (min-width: 761px) and (max-width: 1024px) {
+  .sidebar:lang(en) .nav-link { font-size: 13px; padding-inline: 7px; gap: 7px; }
+}
+@media (min-width: 761px) and (max-height: 820px) {
   .app-shell .sidebar { padding-block: 14px; }
   .sidebar .brand, .sidebar .jump-key { margin-bottom: 12px; }
   .sidebar .nav-link { height: 35px; }

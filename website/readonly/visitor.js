@@ -7,6 +7,13 @@ import { home, names, tr } from "./market.js";
 import { Icon, Modal } from "./ui.js";
 import * as overview from "./public-overview.js";
 
+// The viewer has its own theme switch and can follow the system preference.
+function syncBrowserColor() {
+  const { theme, systemTheme } = document.documentElement.dataset;
+  document.querySelector('meta[name="theme-color"]').content = (theme || systemTheme) === "light" ? "#ffffff" : "#000000";
+}
+syncBrowserColor();
+window.addEventListener("qp:theme", syncBrowserColor);
 
 const label = tr("Read only", "只读演示");
 const brand = tr("Advisor · Read only", "Advisor · 只读演示");
@@ -66,7 +73,9 @@ function Review() {
 }
 
 function Footer() {
-  return html`<div class="mode-indicator"><span class="mode-dot"></span>Alpaca Paper · ${label}</div>
+  return html`<div class="mode-indicator"><span class="mode-dot"></span>Alpaca Paper
+      <a class="public-home" href=${home}>${tr("Main site", "返回官网")}<${Icon} name="chevron" size=${12}/></a>
+    </div>
     <a class="btn small public-download" href=${home + "open-source/"}>${download}<${Icon} name="chevron" size=${13} /></a>`;
 }
 
