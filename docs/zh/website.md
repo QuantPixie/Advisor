@@ -2,7 +2,7 @@
 
 [English](../website.md) · [返回项目首页](../../README.zh.md)
 
-[英文首页](https://quantpixie.com/)和[中文首页](https://quantpixie.com/zh/)使用同一套模板。首页的研究案例采用模拟数据，在浏览器中运行，不读取本地 Advisor。[公开模拟盘](paper-demo.md)只读展示由 Agent 管理的独立账户。
+[英文首页](https://quantpixie.com/)和[中文首页](https://quantpixie.com/zh/)使用同一套模板。首页的研究案例采用模拟数据，在浏览器中运行，不读取本地 Advisor。[公开模拟盘](paper-demo.md)沿用 Advisor 看板，展示精选研判和 Agent 管理的独立账户。
 
 ## 修改与预览
 
@@ -33,6 +33,7 @@ npm run test:browser
 也可以将 `CHROMIUM` 设为已有的 Chrome 可执行文件路径。将 `BROWSER` 设为 `webkit` 或 `firefox` 可验证已安装的其他 Playwright 浏览器引擎。设置 `SCREENSHOTS` 时请指定 `dist/` 以外的目录。
 
 - `scripts/build.mjs` 生成双语页面、网页元数据和站点地图。两种语言的文案放在 `scripts/hero.mjs`、`scripts/product.mjs` 和 `scripts/pages.mjs`。保留原站的功能、产品界面、下单确认、数据源和使用指南锚点。
+- `scripts/demo.mjs` 从相邻的 `advisor/web/` 构建只读演示。页面、字体和样式与正式产品共用。演示专用的会话、数据读取和展示组件位于 `readonly/`，不连接正式 API。本地浏览器测试注入虚构快照，线上检查读取已发布的快照。
 - `scripts/sources.en.json` 和 `scripts/sources.zh.json` 保存原站的服务商对照资料。核验结果变化时，同步更新两份资料与核验日期。
 - `scripts/views.mjs` 以首页的虚构案例绘制产品 SVG。概览和个股图在窄屏上分块排列，截图只供文档使用。发布目录中不得放入账户数据、凭据、Advisor 数据库或私有项目文件。
 - [品牌资源页](https://quantpixie.com/zh/brand/)提供 SVG 标志和分享图。`assets/mark.svg` 和已转曲的 `assets/wordmark.svg` 组成完整标志。字体、颜色和动效定义在 `assets/style.css`。构建时 `scripts/hero.mjs` 生成内联 SVG 等高线、`contours.svg` 和动画关键帧。浏览器只移动光点。修改主视觉后，在有中文字体的环境中运行 `npm run social` 重新生成两张分享图，再构建并检查。
@@ -49,8 +50,8 @@ npm run deploy
 SITE_URL=https://quantpixie.com npm run test:browser
 ```
 
-检查中英文首页、移动导航、跳转、静态文件、404 页面和模拟盘。中英文旧社区、定价和云服务地址都返回 410。逐一点击模拟盘的六项功能，确认只弹出本地试用提示。
+检查中英文首页、移动导航、跳转、静态文件、404 页面和模拟盘。中英文旧社区、定价和云服务地址都返回 410。核实导航、个股详情、切换语言和视图，确认受限操作仅弹出下载入口，并实际点击验证。
 
-Worker 将 `STORE` 绑定到 SQLite Durable Object `DemoSnapshot`，通过 `VERIFY_KEY` 读取 Base64 编码的 Ed25519 验签公钥。用不纳入版本控制的部署配置或命令行传入，每次更新都要保留。未配置公钥时无法提交快照。用 `npm test` 核对数据边界。签名私钥只保存在运行 Agent 的主机上。详见[模拟盘运维说明](paper-demo.md)。
+Worker 将 `STORE` 绑定到 SQLite Durable Object `DemoSnapshot`，模拟盘和研究各用单独的实例。两份快照的 Ed25519 验签公钥分别是 `VERIFY_KEY` 和 `VERIFY_RESEARCH`。在仓库外通过部署配置或命令行传入 Base64 编码的公钥，每次更新都要保留。缺少某个公钥时，对应快照无法提交。用 `npm test` 核对数据边界。两把私钥分别留在各自的发布进程中。详见[模拟盘运维说明](paper-demo.md)。
 
 桌面版单独发布。确认公开版本和校验值都可以下载后，在构建和部署时设置 `DESKTOP_PREVIEW=desktop-v1.0.0`，页面才会显示各平台直接下载链接。未设置时提供源码 ZIP 和启动说明。首次创建 Durable Object 时需要迁移。之后回退站点版本请保留对象和绑定，并重新验证。Worker 版本与路由、DNS 分开管理。

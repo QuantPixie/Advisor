@@ -81,7 +81,7 @@ ADVISOR_DEMO=1 uv run advisor
 | [模型与 OpenCodex](docs/zh/models.md) | 模型路由、提示词、联网查证与用量 |
 | [研判材料](docs/zh/analysis-evidence.md) | 分析师看到了什么，如何核对 |
 | [助理](docs/zh/assistant.md) | 可以问什么、可以用哪些工具、怎样提出改动 |
-| [公开模拟盘](docs/zh/paper-demo.md) | 模型、仓位上限、成交核对与只读展示 |
+| [公开模拟盘](docs/zh/paper-demo.md) | 只读版 Advisor、精选研判、模拟仓位与成交核对 |
 | [官网](docs/zh/website.md) | 品牌资源、本地预览与 Cloudflare 部署 |
 | [下单](docs/zh/orders.md) | 订单预览、公告狙击与券商支持范围 |
 | [局限与验证](docs/zh/limits.md) | 数据覆盖、语言范围和券商验证记录 |

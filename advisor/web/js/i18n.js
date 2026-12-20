@@ -28,21 +28,13 @@
 // `tests/pagetext.py` reads the pages the same way, so that a test can say which texts a page has
 // and hold the table to them: change how a text is found or keyed here, and change it there.
 
+import { readSession } from "./session.js";
 import { html as markup } from "../vendor/preact-htm.module.js";
 
 const SOURCE = "zh";  // the language the pages are written in: it has no table
 const HOLE = "\ufffc";  // stands for a value while the static text of a template is read
 // Chinese as a reader meets it: the characters, and the punctuation only Chinese text is set with.
 const CHINESE = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
-
-/** Read the reader's language and the page build before rendering anything. */
-async function readSession() {
-  try {
-    return await (await fetch("/api/session", { credentials: "same-origin" })).json();
-  } catch {
-    return null;  // nobody answered: the page as it is written
-  }
-}
 
 async function wordsOf(name) {
   try {

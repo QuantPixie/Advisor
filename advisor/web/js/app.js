@@ -1,5 +1,6 @@
 // Application shell: session, navigation, routing, and the live-alert plumbing.
 
+import { visitor } from "./visitor.js";
 import { useAppearance } from "./appearance.js";
 import { api, connectLive, getSession, watchBuild } from "./api.js";
 import { AssistantDock, openAssistant } from "./assistant.js";
@@ -14,6 +15,7 @@ const SYSTEM_NAV = [["team", t("团队"), "layers"], ["models", t("模型"), "sp
 // A URL is only ever a lookup key. Only the pages named here become imports.
 const routes = Object.create(null);
 for (const [path] of [...WORK, ...SYSTEM_NAV, ["stock"], ["calibration"]]) {
+  if (visitor && !visitor.pages.includes(path)) continue;
   const id = path || "overview";
   routes[path] = onDemand(() => import(`./pages/${id}.js`), id[0].toUpperCase() + id.slice(1) + "Page");
 }
@@ -78,7 +80,7 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
   const navLink = ([path, label, icon]) => html`
     <a class=${`nav-link ${current === path ? "active" : ""}`} key=${path} href=${`#/${path}`}
       aria-current=${current === path ? "page" : null} onClick=${onClose}
-      onPointerEnter=${routes[path].warm} onFocus=${routes[path].warm}>
+      onPointerEnter=${routes[path]?.warm} onFocus=${routes[path]?.warm}>
       <${Icon} name=${icon} size=${14} width=${1.75} />${label}
       ${path === "intraday" && html`<span class="day-beta">Beta</span>`}
       ${path === "alerts" && unread > 0 && html`<span class="count">${unread > 99 ? "99+" : unread}</span>`}
@@ -106,6 +108,7 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
       </a>
     </div>
     <div class="sidebar-footer">
+      ${visitor && html`<${visitor.Footer} />`}
       ${dataMode === "simulated" && html`<div class="mode-indicator"><span class="mode-dot"></span>演示模式（模拟行情）</div>`}
       <div class="pref-row">
         <${LanguageSwitch} compact />
@@ -120,7 +123,7 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
           <span class=${`palette-swatch ${key}`} aria-hidden="true"><i class="swatch-dot"></i><i class="swatch-dot"></i></span>${label}`])}
           value=${palette} onChange=${(value) => choose("palette", value)} name=${t("涨跌配色")} />
       </div>
-      <p class="disclaimer">每笔订单须当场确认或预授权。内容仅供参考，不构成投资建议。</p>
+      <p class="disclaimer">${visitor ? visitor.disclaimer : t("每笔订单须当场确认或预授权。内容仅供参考，不构成投资建议。")}</p>
     </div>
   </aside>`;
 }
@@ -144,7 +147,8 @@ function Jump({ close, isolated }) {
     if (event.isComposing || !choices[at]) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      location.hash = "#/" + choices[at][0];
+      if (visitor) document.getElementById("jump-" + at)?.click();
+      else location.hash = "#/" + choices[at][0];
       close();
     } else if (["ArrowUp", "ArrowDown"].includes(event.key)) {
       event.preventDefault();
@@ -168,7 +172,8 @@ function Jump({ close, isolated }) {
 
 function App() {
   const route = useRoute();
-  const [section = "", argument] = route.path;
+  const restricted = visitor && !visitor.allows(route);
+  const [section = "", argument] = restricted ? [] : route.path;
   const [session, setSession] = useState(initialSession);
   const [meta, setMeta] = useState(null);
   const [unread, setUnread] = useState(0);
@@ -284,6 +289,7 @@ function App() {
     <div class="mobile-bar">
       <button class="mobile-menu-btn" type="button" aria-label=${`QuantPixie · ${t("打开导航菜单")}`} aria-controls="sidebar"
         aria-expanded=${navOpen} onClick=${() => setNavOpen(!navOpen)}><${Icon} name="menu" size=${14} width=${1.75} />QuantPixie</button>
+      ${visitor && html`<span class="demo-tag">${visitor.label}</span>`}
       ${meta.data_mode === "simulated" && html`<span class="demo-tag">演示数据</span>`}
       <nav class="quick-nav" aria-label="常用功能">
         <a class="repo-star" href=${PROJECT} aria-label=${STAR} title=${STAR} target="_blank" rel="noopener noreferrer"><${Icon} name="star" size=${19} /></a>
@@ -299,8 +305,7 @@ function App() {
         newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} />
       <main class="main-band"><div class=${`sheet ${section === "stock" ? "stock-sheet" : ""}`}><${Page} ...${props} /></div></main>
     </div>
-    <${AssistantDock} />
-    <${LongCardHost} />
+    ${visitor ? html`<${visitor.Host} blocked=${restricted} />` : html`<${AssistantDock} /><${LongCardHost} />`}
     ${jump && html`<${Jump} isolated=${section === "intraday" && ["local", "portfolio"].includes(params.tab)} close=${() => setJump(false)} />`}
   <//>`;
 }

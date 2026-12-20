@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import test from "node:test";
+import { relative, join } from "node:path";
 import worker from "../worker.mjs";
 
 const base = "https://quantpixie.com";
@@ -91,12 +92,24 @@ test("HTML disallows external scripts and proxy injection", () => {
   assert.match(headers, /Cache-Control: public, no-cache, no-transform/);
 });
 
-test("the public directory excludes code, keys, deployment state and private data", () => {
+test("the public directory includes only approved site and dashboard assets", () => {
   for (const file of readdirSync("dist", { recursive: true, withFileTypes: true })) {
     if (!file.isFile()) continue;
+    const asset = relative("dist/static", join(file.parentPath, file.name)).replaceAll("\\", "/");
+    if (!asset.startsWith("..")) {
+      if (asset === "boot.js") {
+        assert.ok(readFileSync("../advisor/web/index.html", "utf8").includes(read("/static/" + asset)));
+        continue;
+      }
+      assert.match(asset, /^(?:i18n\/en\.json|(?:styles|intraday|longcard)\.css|(?:mark|relief)\.svg|vendor\/(?:fonts\/Inter-latin(?:-ext)?\.woff2|preact-htm\.module\.js|lightweight-charts\.js)|js\/(?:[a-z0-9-]+|pages\/(?:overview|stock|news|activity|alerts))\.js)$/);
+      const src = /^js\/(?:api|session|visitor|market|public-overview|public-stock)\.js$/.test(asset)
+        ? "readonly/" + asset.slice(3) : "../advisor/web/" + asset;
+      assert.deepEqual(readFileSync("dist/static/" + asset), readFileSync(src), asset);
+      continue;
+    }
     assert.match(
       file.name,
-      /^(?:index\.html|404\.html|_headers|licenses\.txt|robots\.txt|sitemap\.xml|(?:theme|site|sources|demo)\.js|(?:style|sources|demo)\.css|[a-z0-9-]+\.(?:png|svg|woff2|webp))$/,
+      /^(?:index\.html|404\.html|_headers|licenses\.txt|robots\.txt|sitemap\.xml|(?:theme|site|sources)\.js|(?:style|sources)\.css|[a-z0-9-]+\.(?:png|svg|woff2|webp))$/,
     );
   }
 });
@@ -166,4 +179,26 @@ test("desktop downloads match the release names and disclose signing status", ()
     assert.equal(page.match(/\/releases\/download\/desktop-v1.0.0\/QuantPixie-Advisor-/g)?.length ?? 0, published ? 5 : 0);
     assert.equal(page.includes("/SHA256SUMS.txt"), published);
   }
+});
+
+
+test("the demo runs Advisor's shell, pages and styles with an isolated transport", async () => {
+  for (const path of ["/demo/", "/zh/demo/"]) {
+    const html = read(path + "index.html");
+    assert.match(html, /<div id="app"><\/div>/);
+    assert.match(html, /src="\/static\/js\/app\.js"/);
+    assert.match(html, /href="\/static\/styles\.css"/);
+    assert.doesNotMatch(html, /<script>|\/assets\/(site|style|demo)\./);
+    assert.match((await fetchSite(path)).headers.get("Content-Security-Policy"), /script-src 'self';/);
+  }
+  for (const file of ["app", "pages/overview", "pages/stock", "pages/news", "pages/activity", "pages/alerts"]) {
+    assert.equal(read("/static/js/" + file + ".js"), readFileSync("../advisor/web/js/" + file + ".js", "utf8"));
+  }
+  const js = readdirSync("dist/static/js", { recursive: true }).filter(f => f.endsWith(".js"));
+  const modules = js.map(file => read("/static/js/" + file));
+  assert.doesNotMatch(modules.join("\n"), /new (?:EventSource|WebSocket|XMLHttpRequest)|sendBeacon\(|\/api\/session/);
+  assert.deepEqual(js.filter((_, i) => /\bfetch\(/.test(modules[i])).sort(), ["api.js", "i18n.js"]);
+  const api = read("/static/js/api.js");
+  assert.match(api, /credentials: "omit"/);
+  assert.deepEqual([...api.matchAll(/"\/api\/([a-z]+)"/g)].map(m=>m[1]), ["demo", "research"]);
 });

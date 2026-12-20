@@ -1,5 +1,6 @@
 // News archive: every article ever collected, filterable, with the model's reading of each.
 
+import { visitor } from "../visitor.js";
 import { api, query } from "../api.js";
 import { Sources } from "../cite.js";
 import { ago, dateTime } from "../format.js";
@@ -43,7 +44,8 @@ export function NewsRow({ item, onOpen, showSymbols = true }) {
           ${showSymbols && item.symbols.map((symbol) => html`<span class="symbol" style="color: var(--ink-2)">${symbol}</span>`)}
           ${item.source === "rtpr" && html`<${Chip} outline>RTPR<//>`}
           <span title=${meta.tiers[item.tier]} class="row" style="gap:4px"><${Icon} name=${TIER_ICON[item.tier]} size=${12} />${byline(item) || meta.tiers[item.tier]}</span>
-          <span class="sep"></span><span title=${dateTime(item.published_at)}>${ago(item.published_at)}</span>
+          <span class="sep"></span>${visitor ? html`<span>${item.published_at}</span>`
+            : html`<span title=${dateTime(item.published_at)}>${ago(item.published_at)}</span>`}
           ${item.event_type && html`<span class="sep"></span><span>${meta.event_types[item.event_type] || item.event_type}</span>`}
           ${item.coverage > 0 && html`<span class="sep"></span><span>另有 ${item.coverage} 篇同题报道</span>`}
           ${(item.flags || []).map((flag) => html`<${Chip} icon="alert">${flag}<//>`)}
@@ -234,7 +236,7 @@ export function NewsPage({ params }) {
   // Forget signed links immediately on a key or watchlist change, including a change in another tab.
   useLive(["rtpr"], (detail) => { if (detail.reset) resetWire((n) => n + 1); }, 0);
   const [open, setOpen] = useState(params.id ? Number(params.id) : null);
-  const { data: overview } = useAsync(() => api.get("/overview"), []);
+  const { data: overview, reload: refreshOverview } = useAsync(() => api.get("/overview"), []);
   const set = (key) => (value) => setFilters((current) => ({ ...current, [key]: value?.target ? value.target.value : value }));
 
   const load = async (offset) => {
@@ -259,17 +261,20 @@ export function NewsPage({ params }) {
     const timer = setTimeout(() => load(0), filters.q ? 250 : 0);
     return () => { clearTimeout(timer); ticket.current += 1; };
   }, [JSON.stringify(filters)]);
+  useLive(["public-refresh"], () => {
+    if (visitor) { setOpen(null); refreshOverview(); load(0); }
+  });
   useLive(["news"], (detail) => setFresh((count) => count + (detail.count || 1)), 0);
 
   return html`<div class="news-page">
     <div class="page-head">
-      <h1 class="page-title">新闻库</h1>
+      <h1 class="page-title">新闻库</h1>${visitor && html`<span class="small muted">${visitor.newsLabel}</span>`}
     </div>
     ${meta.rtpr && !meta.rtpr_pipeline && html`<${PersonalWire} key=${wire} />`}
     <${Card} flush>
       <div class="row wrap news-tools">
         <div class="search" style="flex: 1 1 220px"><${Icon} name="search" />
-          <input class="input" type="search" aria-label="搜索标题或解读" placeholder="搜索标题或解读" value=${filters.q} onInput=${set("q")} /></div>
+          <input class="input" type="search" aria-label=${visitor?.search || t("搜索标题或解读")} placeholder=${visitor?.search || t("搜索标题或解读")} value=${filters.q} onInput=${set("q")} /></div>
         <select class="select" style="width:auto" value=${filters.symbol} onChange=${set("symbol")} aria-label="股票">
           <option value="">全部股票</option>
           ${(overview?.watchlist || []).map((row) => html`<option value=${row.symbol}>${row.symbol}</option>`)}
@@ -279,7 +284,7 @@ export function NewsPage({ params }) {
         ${Object.values(filters).some(Boolean) && html`<button class="btn ghost" onClick=${() => setFilters(defaults)}>重置</button>`}
       </div>
       <div class="row wrap news-tools" id="news-filters" hidden=${!expanded}>
-        <select class="select" style="width:auto" value=${filters.source} onChange=${set("source")} aria-label="来源">
+        ${visitor ? html`<${visitor.NewsFilters} value=${filters.days} onChange=${set("days")} />` : html`<select class="select" style="width:auto" value=${filters.source} onChange=${set("source")} aria-label="来源">
           <option value="">全部来源</option>
           ${sources.map((row) => html`<option value=${row.source}>${sourceLabel(row.source, meta)}${t`（${row.count}）`}</option>`)}
         </select>
@@ -292,7 +297,7 @@ export function NewsPage({ params }) {
           <option value="30">近 30 天</option><option value="90">近 90 天</option>
         </select>
         <${Segmented} options=${[["", t("全部")], ["positive", t("利好")], ["negative", t("利空")]]} value=${filters.sentiment} onChange=${set("sentiment")} />
-        <label class="row small muted" style="gap:8px"><${Switch} checked=${filters.include_noise} onChange=${set("include_noise")} label="显示已过滤的噪音" />含噪音</label>
+        <label class="row small muted" style="gap:8px"><${Switch} checked=${filters.include_noise} onChange=${set("include_noise")} label="显示已过滤的噪音" />含噪音</label>`}
       </div>
       <${ReadError} error=${error} retry=${() => load(0)} />
       ${fresh > 0 && html`<button class="btn ghost" style="width:100%; border-radius:0; border-bottom:1px solid var(--line)" onClick=${() => load(0)}>
@@ -305,6 +310,7 @@ export function NewsPage({ params }) {
       ${!error && more && html`<div style="padding: 14px 20px; border-top: 1px solid var(--line); text-align:center">
         <button class="btn" disabled=${busy} onClick=${() => load(items.length)}>加载更多</button></div>`}
     <//>
-    ${open && html`<${NewsDrawer} id=${open} onClose=${() => setOpen(null)} />`}
+    ${open && (visitor ? html`<${visitor.NewsDetail} item=${items.find(row => row.id === open)} close=${() => setOpen(null)} />`
+      : html`<${NewsDrawer} id=${open} onClose=${() => setOpen(null)} />`)}
   </div>`;
 }

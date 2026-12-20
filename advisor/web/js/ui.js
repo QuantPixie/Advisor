@@ -68,8 +68,8 @@ export function Icon({ name, size = 16, rotate = 0, width = 1.8 }) {
 
 // ---------- semantics shared with the server ----------
 
-const STANCE_TONE = { buy: "up", accumulate: "up", hold: "flat", watch: "flat", reduce: "down", avoid: "down" };
-const STANCE_ANGLE = { buy: -90, accumulate: -45, hold: 0, reduce: 45, avoid: 90 };
+const STANCE_TONE = { up: "up", down: "down", buy: "up", accumulate: "up", hold: "flat", watch: "flat", reduce: "down", avoid: "down" };
+const STANCE_ANGLE = { up: -90, down: 90, sideways: 0, buy: -90, accumulate: -45, hold: 0, reduce: 45, avoid: 90 };
 
 export const stanceTone = (stance) => STANCE_TONE[stance] || "flat";
 
@@ -87,7 +87,7 @@ export function StanceBadge({ stance, large }) {
   const meta = useMeta();
   if (!stance) return html`<span class="chip outline">待分析</span>`;
   return html`<span class=${`stance tone-${stanceTone(stance)} ${large ? "large" : ""}`}>
-    ${stance === "watch"
+    ${stance === "watch" || stance === "volatile"
       ? html`<${Icon} name="eye" size=${large ? 18 : 14} />`
       : html`<${Icon} name="arrow" size=${large ? 18 : 14} rotate=${STANCE_ANGLE[stance]} width=${2.2} />`}
     ${meta.stances[stance]}
@@ -270,8 +270,8 @@ export const LANGUAGE = "语言 · Language";
  */
 export function LanguageSwitch({ compact = false }) {
   const meta = useMeta();
-  const choose = (chosen) => chosen !== language && api.put("/settings", { reader: { language: chosen } })
-    .then(() => location.reload(), (failure) => toast({ title: failure.message, icon: "alert", tone: "serious" }));
+  const choose = api.chooseLanguage || ((chosen) => chosen !== language && api.put("/settings", { reader: { language: chosen } })
+    .then(() => location.reload(), (failure) => toast({ title: failure.message, icon: "alert", tone: "serious" })));
   return html`<${Segmented} options=${compact ? [["zh", meta.languages.zh], ["en", "EN"]] : Object.entries(meta.languages)} value=${language} onChange=${choose} name=${LANGUAGE} />`;
 }
 

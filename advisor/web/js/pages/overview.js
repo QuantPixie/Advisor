@@ -1,5 +1,6 @@
 // Overview: what needs attention today, across the whole watchlist.
 
+import { visitor } from "../visitor.js";
 import { api } from "../api.js";
 import { Suggestions } from "../allocation.js";
 import { AssistantEntry } from "../assistant.js";
@@ -83,7 +84,7 @@ export function AddSymbol({ onAdded, autofocus }) {
   return html`<form class="search add-symbol" ref=${box}
     onSubmit=${(event) => { event.preventDefault(); add(matches[Math.max(0, index)]?.symbol || text.trim()); }}>
     <${Icon} name="plus" size=${13} />
-    <input class="input" role="combobox" aria-label="添加股票" placeholder="代码或公司名" value=${text}
+    <input class="input" role="combobox" aria-label="添加股票" placeholder="代码或公司名" readOnly=${api.readOnly} value=${text}
       autocomplete="off" aria-autocomplete="list" aria-expanded=${Boolean(matches.length)}
       aria-controls=${matches.length ? "symbol-matches" : null} aria-activedescendant=${index >= 0 ? `symbol-choice-${index}` : null}
       autofocus=${autofocus} disabled=${busy} onKeyDown=${navigate} onFocus=${() => setLooking(true)}
@@ -112,8 +113,8 @@ function WatchTable({ rows, fresh, full, queue }) {
     ${!full && html`<colgroup><col class="col-stock" /><col class="col-price" /><col class="col-day" />
       <col class="col-spark" /><col class="col-verdict" /><col class="col-note" /></colgroup>`}
     <thead><tr>
-      <th>股票</th><th class="right">现价</th><th class="right">今日</th><th>近 60 日</th>
-      <th>建议</th>${full && html`<th>把握</th><th>操纵风险</th><th>可持有性</th><th class="hide-narrow">波动</th>`}<th>最新结论</th>
+      <th>股票</th>${visitor ? html`<${visitor.Headings} />` : html`
+      <th class="right">现价</th><th class="right">今日</th><th>近 60 日</th><th>建议</th>`}${full && html`<th>把握</th><th>操纵风险</th><th>可持有性</th><th class="hide-narrow">${visitor ? visitor.potential : t("波动")}</th>`}<th>最新结论</th>
     </tr></thead>
     <tbody>${rows.map((row) => {
       const advisory = row.advisory;
@@ -124,10 +125,10 @@ function WatchTable({ rows, fresh, full, queue }) {
         <td><div class="row" style="gap:8px"><a class="ticker-sym" href=${`#/stock/${row.symbol}`}>${row.symbol}</a>
             ${row.muted && html`<span class="muted" title="已静音"><${Icon} name="mute" size=${13} /></span>`}</div>
           <div class="ticker-name clip">${row.name}</div></td>
-        <td class="right num">
+        ${visitor ? html`<${visitor.Metrics} row=${row} />` : html`<td class="right num">
           <div class="price-main"><${Moving} value=${last}>${price(last)}<//></div>
           <div class="price-pnl nowrap">${gain == null ? t("未持仓") : html`${t("持仓", "one stock")} <${Delta} value=${gain} digits=${1} />`}</div></td>
-        <td class="right day-chg"><${Delta} value=${tick?.change_pct ?? row.change_pct} /></td>
+        <td class="right day-chg"><${Delta} value=${tick?.change_pct ?? row.change_pct} /></td>`}
         <td><${Sparkline} values=${row.sparkline} /></td>
         <td>${row.job ? html`<span class="row small muted" style="gap:6px"><span class="spinner"></span>${place[row.symbol] ? brief(place[row.symbol]) : JOB_LABEL[row.job]}</span>`
           : html`<${StanceBadge} stance=${advisory?.stance} />`}</td>
@@ -135,10 +136,10 @@ function WatchTable({ rows, fresh, full, queue }) {
         <td>${advisory ? html`<${RiskMeter} inline score=${advisory.manipulation.risk} label="操纵风险" />` : "—"}</td>
         <td>${advisory ? html`<span class="row nowrap" style="gap:8px" title=${advisory.holdability.label}>
           <${Grade} grade=${advisory.holdability.grade} /><span class="small muted hide-narrow">${advisory.holdability.label}</span></span>` : "—"}</td>
-        <td class="hide-narrow">${row.volatility_gauge == null ? "—"
+        <td class="hide-narrow">${visitor ? advisory.analysis.long_term.potential : row.volatility_gauge == null ? "—"
           : html`<${Meter} inline value=${row.volatility_gauge} tone=${severity(row.volatility_gauge)} display=${volatilityLabel(row.volatility_gauge)} label="波动" />`}</td>`}
         <td class="watch-note">${advisory
-          ? html`<div class="note-main clamp-2">${advisory.headline}</div><div class="note-time">${ago(advisory.created_at)} · ${advisory.trigger}</div>`
+          ? html`<div class="note-main clamp-2">${advisory.headline}</div><div class="note-time">${visitor ? advisory.created_at : ago(advisory.created_at)} · ${advisory.trigger}</div>`
           : html`<span class="note-empty">尚无研判</span>`}</td>
       </tr>`;
     })}</tbody>
@@ -297,7 +298,7 @@ export function AdvisoryItem({ advisory, onClick }) {
         <span class="symbol">${advisory.symbol}</span><${StanceBadge} stance=${advisory.stance} />
         ${advisory.stance_changed_from && html`<${Chip} icon="refresh">观点变化<//>`}
         ${advisory.guarded && html`<${Chip} icon="shield" title="模型的建议被风控规则下调">规则已干预<//>`}
-        <span class="grow"></span><span class="small muted">${ago(advisory.created_at)}</span>
+        <span class="grow"></span><span class="small muted">${visitor ? advisory.created_at : ago(advisory.created_at)}</span>
       </div>
       <div class="headline">${advisory.headline}</div>
       <div class="meta">
@@ -305,7 +306,7 @@ export function AdvisoryItem({ advisory, onClick }) {
         <span>把握 ${advisory.conviction}</span><span class="sep"></span>
         <span>操纵风险 ${advisory.manipulation.level}</span><span class="sep"></span>
         <span>可持有性 ${advisory.holdability.grade}</span><span class="sep"></span>
-        <span>短期 ±${Number(advisory.range_pct).toFixed(0)}%</span>
+        <span>短期 ±${visitor ? advisory.range_pct : Number(advisory.range_pct).toFixed(0)}%</span>
       </div>
     </div>
   </a>`;
@@ -353,11 +354,11 @@ function Aged({ span }) {
 function Watchlist({ rows, fresh, full, queue }) {
   const [held, setHeld] = useState(false);
   const [sort, setSort] = useState("");
-  const filtered = held ? rows.filter((row) => row.unrealised_pct != null || row.cost_basis != null) : [...rows];
+  const filtered = held ? rows.filter((row) => visitor ? row.paperHolding : row.unrealised_pct != null || row.cost_basis != null) : [...rows];
   if (sort) {
     // Rank on the same tick as the displayed change. Missing readings always come last.
-    const move = (row) => fresh(row.symbol)?.change_pct ?? row.change_pct;
-    const direction = sort === "gainers" ? -1 : 1;
+    const move = visitor ? visitor.sort(sort) : (row) => fresh(row.symbol)?.change_pct ?? row.change_pct;
+    const direction = visitor || sort === "gainers" ? -1 : 1;
     filtered.sort((a, b) => {
       const one = move(a), other = move(b);
       return one == null || other == null ? Number(one == null) - Number(other == null) : direction * (one - other);
@@ -367,7 +368,7 @@ function Watchlist({ rows, fresh, full, queue }) {
     <${Segmented} options=${[["all", t("全部")], ["held", t("已持仓")]]} value=${held ? "held" : "all"}
       onChange=${(key) => setHeld(key === "held")} name=${t("筛选自选股")} />
     <select class="select" aria-label="自选股排序" value=${sort} onChange=${(event) => setSort(event.target.value)}>
-      <option value="">默认排序</option><option value="gainers">涨幅优先</option><option value="losers">跌幅优先</option>
+      <option value="">默认排序</option>${visitor ? html`<${visitor.SortOptions} />` : html`<option value="gainers">涨幅优先</option><option value="losers">跌幅优先</option>`}
     </select>
   </div>`;
   return html`<${Card} flush title=${t`自选股 · ${filtered.length}`} icon="layers" class="watchlist-card" actions=${tools}>
@@ -387,9 +388,6 @@ function ClosingPrices({ rows }) {
   const values = row.sparkline.slice(-span);
   const last = values.length - 1;
   const at = point == null ? last : Math.min(last, point);
-  const low = Math.min(...values), high = Math.max(...values);
-  const y = (v) => high === low ? 58 : 102 - 88 * (v - low) / (high - low);
-  const line = values.map((v, i) => `${(i * 500 / last).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   const label = at === last ? t("最近收盘") : t`前 ${last - at} 个交易日`;
   const gain = (values[at] / values[0] - 1) * 100;
   return html`<section class="closes" aria-label="自选股收盘走势">
@@ -409,7 +407,21 @@ function ClosingPrices({ rows }) {
       <strong>${price(values[at])}</strong>
       <div><div>${label}</div><span title="相对区间首个收盘价">${pct(gain)}</span></div>
     </div>
-    <div class="close-chart">
+    <${TrendPlot} values=${values} at=${at} setPoint=${setPoint} label=${t("逐日查看收盘价")} text=${`${label} · ${price(values[at])}`} />
+    <div class="row between close-foot">
+      <span>${t`${values.length} 个收盘价 · 涨跌相对首日`}</span>
+      <a href=${`#/stock/${row.symbol}`}>查看个股 <${Icon} name="chevron" size=${13} /></a>
+    </div>
+  </section>`;
+}
+
+/** The overview's interactive plot, also used for public series without quotes. */
+export function TrendPlot({ values, at, setPoint, label, text }) {
+  const last = values.length - 1;
+  const low = Math.min(...values), high = Math.max(...values);
+  const y = (v) => high === low ? 58 : 102 - 88 * (v - low) / (high - low);
+  const line = values.map((v, i) => `${(i * 500 / last).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  return html`<div class="close-chart">
       <svg width="100%" height="100%" viewBox="0 0 500 120" preserveAspectRatio="none" aria-hidden="true">
         <defs><linearGradient id="price-wash" x1="0" x2="0" y1="0" y2="1">
           <stop stop-color="#637eff" stop-opacity=".52"/><stop offset="1" stop-color="#495cff" stop-opacity=".02" />
@@ -418,8 +430,8 @@ function ClosingPrices({ rows }) {
         <polyline points=${line} stroke="#a4b6ff" stroke-width="1.9" vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none"/>
       </svg>
       <div class="probe" style=${`left:${at/last*100}%;--y:${y(values[at])/1.2}%`}></div>
-      <input type="range" aria-label="逐日查看收盘价" min="0" max=${last} value=${at}
-        aria-valuetext=${`${label} · ${price(values[at])}`}
+      <input type="range" aria-label=${label} min="0" max=${last} value=${at}
+        aria-valuetext=${text}
         onInput=${(e) => setPoint(Number(e.currentTarget.value))}
         onPointerMove=${(e) => {
           if (e.pointerType !== "mouse") return;
@@ -428,12 +440,7 @@ function ClosingPrices({ rows }) {
         }}
         onPointerLeave=${(e) => { if (e.pointerType === "mouse" && !e.currentTarget.matches(":focus-visible")) setPoint(null); }}
         onBlur=${() => setPoint(null)} />
-    </div>
-    <div class="row between close-foot">
-      <span>${t`${values.length} 个收盘价 · 涨跌相对首日`}</span>
-      <a href=${`#/stock/${row.symbol}`}>查看个股 <${Icon} name="chevron" size=${13} /></a>
-    </div>
-  </section>`;
+    </div>`;
 }
 
 export function OverviewPage() {
@@ -454,7 +461,7 @@ export function OverviewPage() {
       <div class="title-group">
         <h1 class="page-title">今日概览</h1>
         <div class="market-status">
-          <span class=${`status-dot${data.market_open ? "" : " closed"}`}></span>${data.market_open ? t("美股交易中") : t("美股休市")}
+          ${visitor ? html`<${visitor.Status} data=${data} />` : html`<span class=${`status-dot${data.market_open ? "" : " closed"}`}></span>${data.market_open ? t("美股交易中") : t("美股休市")}`}
           ${benchmark && html`<span>标普 500 ETF</span><span class="market-price"><${Moving} value=${benchmark.price}>${price(benchmark.price)}<//></span>
             <${Delta} value=${benchmark.change_pct} />${benchmark.trend && html`<span>${benchmark.trend}</span>`}`}
           ${data.data_mode === "simulated" && html`<span class="demo-tag">演示数据</span>`}
@@ -467,6 +474,7 @@ export function OverviewPage() {
       <div class="top-controls"><${ViewSwitch} /><${Suggestions} onAdded=${reload} /><${AddSymbol} onAdded=${reload} /></div>
     </div>
     <div class="banners">
+    ${visitor && html`<${visitor.Banner} data=${data} />`}
     ${error && html`<div class="banner" role="alert"><${Icon} name="alert" />
       <div class="grow"><b>概览未更新</b> ${error.message}</div>
       <button class="btn small" onClick=${reload}>重试</button></div>`}
@@ -493,22 +501,22 @@ export function OverviewPage() {
     </div>
 
     <div class="daily-board">
-      <${Attention} plan=${data.plan || []} urgent=${data.urgent || []} unattended=${data.unattended || []} stepIds=${data.unattended_steps} arrangements=${data.arrangements || []}
+      ${visitor ? html`<${visitor.Board} data=${data} Plot=${TrendPlot} />` : html`<${Attention} plan=${data.plan || []} urgent=${data.urgent || []} unattended=${data.unattended || []} stepIds=${data.unattended_steps} arrangements=${data.arrangements || []}
       plans=${Object.fromEntries(watchlist.map((row) => [row.symbol, row.advisory?.id]))} trading=${data.trading} progress=${data.review_progress || []} />
-      <${ClosingPrices} rows=${watchlist} />
+      <${ClosingPrices} rows=${watchlist} />`}
     </div>
 
-    ${view === "full" && html`<div class="grid kpis section-gap">
+    ${view === "full" && (visitor ? html`<${visitor.Stats} data=${data} Kpi=${Kpi} />` : html`<div class="grid kpis section-gap">
       <${Kpi} label="自选股" icon="layers" value=${stats.watching} note=${t`${watchlist.filter((row) => row.advisory).length} 只已有研判`} />
       <${Kpi} label="24 小时新闻" icon="news" value=${stats.news_24h}
         note=${t`${stats.material_24h} 条值得关注${stats.pending_triage ? t` · ${stats.pending_triage} 条待初筛` : ""}`} />
       <${Kpi} label="24 小时新研判" icon="spark" value=${stats.advisories_24h} note="由重要新闻、异动或定期复评触发" />
       <${Kpi} label="未读提醒" icon="bell" value=${stats.unread_alerts}
         note=${stats.unread_alerts ? html`<a href="#/alerts">去查看</a>` : t("没有待处理的提醒")} />
-    </div>`}
+    </div>`)}
 
     ${watchlist.length ? html`<${Watchlist} rows=${watchlist} fresh=${fresh} full=${view === "full"} queue=${data.queue} />`
-      : html`<${Card} flush title="自选股" icon="layers" class="watchlist-card"><${Empty} icon="plus" title="先添加你关心的股票">
+      : visitor ? html`<${visitor.NoResearch} />` : html`<${Card} flush title="自选股" icon="layers" class="watchlist-card"><${Empty} icon="plus" title="先添加你关心的股票">
         <div class="stack" style="align-items:center">
           <div>输入股票代码，或从下方选择。</div>
           <div class="row wrap" style="justify-content:center">${STARTERS.map((symbol) => html`
@@ -516,17 +524,18 @@ export function OverviewPage() {
               <${Icon} name="plus" size=${13} />${symbol}</button>`)}</div>
         </div><//><//>`}
 
+    ${visitor ? html`<${visitor.Portfolio} data=${data} full=${view === "full"} />` : html`
     ${data.portfolio && html`<${Portfolio} full=${view === "full"} portfolio=${data.portfolio} onChanged=${reload} fresh=${fresh} />`}
     <${Stress} stamp=${data} />
-    <${QueueCard} queue=${data.queue} at=${at} />
+    <${QueueCard} queue=${data.queue} at=${at} />`}
 
     <${AssistantEntry} />
     <div class="grid two">
       <${Card} flush title="最新研判" icon="spark">
         ${data.advisories.length ? html`<div class="feed">${data.advisories.map((advisory) => html`<${AdvisoryItem} key=${advisory.id} advisory=${advisory} />`)}</div>`
-          : html`<${Empty} icon="spark" title="还没有研判">添加自选股并配置模型后，可查看首份研判。<//>`}
+          : visitor ? html`<${visitor.NoResearch} />` : html`<${Empty} icon="spark" title="还没有研判">添加自选股并配置模型后，可查看首份研判。<//>`}
       <//>
-      <${Scorecard} />
+      ${visitor ? html`<${visitor.Records} data=${data} />` : html`<${Scorecard} />`}
     </div>
   </div>`;
 }

@@ -1,56 +1,47 @@
-// Public reader. Navigation and display preferences stay local. There is no
-// dashboard script, account session or operation handler on this page.
-export function paperPortfolio({ t, home, icon }) {
-  const control = (name, label) => `<button class="try" type="button" data-try aria-haspopup="dialog">${icon(name)}${label}</button>`;
-  const panel = (title, id, button, headings) => `<section class="demo-panel">
-    <div class="panel-head"><h2>${title}</h2>${button}</div>
-    <table aria-label="${title}" hidden><thead><tr>${headings.map(text => `<th scope="col">${text}</th>`).join("")}</tr></thead><tbody id="${id}"></tbody></table>
-    <p class="empty">${t("Waiting for a verified update.", "等待已验证的模拟盘数据。")}</p>
-  </section>`;
-  const stock = t("Stock", "股票");
-  const when = t("Time · ET", "美东时间");
-  const target = t("Target weight", "目标仓位");
-  return `<div class="wrap demo">
-  <div class="demo-header">
-    <div><p class="overline">QuantPixie Advisor · ${t("Read only", "只读演示")}</p>
-    <h1>${t("Agent paper portfolio", "Agent 模拟盘")}</h1></div>
-    <div class="demo-tools">
-      ${control("robot", t("Assistant", "助理"))}
-      ${control("gear", t("Settings", "设置"))}
-      <a class="button small" href="${home}open-source/">${icon("download-simple")}${t("Download & try", "下载并尝试")}</a>
-    </div>
-  </div>
-  <div class="demo-feed"><strong id="status" role="status">${t("Connecting", "正在连接")}</strong><span id="asof">Alpaca Paper</span></div>
-  <div class="demo-grid">
-    <section class="demo-panel performance">
-      <h2>${t("Return since launch", "启用以来的模拟收益率")}</h2>
-      <div class="performance-stats">
-        <strong id="gain">—</strong>
-        <dl><dt>${t("Cash", "现金占比")}</dt><dd id="cash">—</dd></dl>
-        <dl><dt>${t("Positions", "持仓数")}</dt><dd id="count">—</dd></dl>
-      </div>
-      <div class="chart">
-        <svg viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true">
-          <path class="zero" d="M0,50H600"></path><polyline id="curve" points=""></polyline>
-        </svg>
-        <span id="chart-label"></span>
-      </div>
-      <p id="start">${t("Only activity after launch is included.", "只统计启用后的模拟盘记录。")}</p>
-    </section>
-    ${panel(t("Agent shortlist", "Agent 选股"), "picks", control("arrow-clockwise", t("Reanalyse", "重新分析")), [t("Rank", "顺位"), stock, target])}
-    ${panel(t("Holdings", "当前持仓"), "holdings", control("plus", t("Add stock", "添加股票")), [stock, t("Shares", "股数"), t("Weight", "仓位"), t("Open P&L", "浮动收益率")])}
-    ${panel(t("Paper fills", "模拟成交"), "fills", control("arrows-left-right", t("Trade", "下单")), [when, stock, t("Side", "方向"), t("Shares", "股数")])}
-  </div>
-  ${panel(t("Decision log", "决策记录"), "decisions", control("chart-line", t("Adjust plan", "调整计划")), [when, t("Action", "行动"), target, t("Reason", "原因")])}
-  <aside><h2>${t("How it works", "模拟盘如何运作")}</h2>
-    <p>${t("A local model retrains on 120 completed trading sessions. It ranks 16 US stocks and funds and selects up to three, with a 10% cap per target. A 0% target means watch only. Only regular-session, cash-funded limit orders are allowed. The agent can also hold cash. The shortlist is a plan, and only broker-confirmed fills appear in the ledger.", "Agent 用最近 120 个完整交易日的数据在本地训练模型，从 16 只美股和基金中选出至多 3 只。每只目标仓位不超过 10%，0% 表示只观察。仅在常规交易时段以现金提交限价模拟单。选股列表显示目标，成交记录以券商回报为准。")}</p>
-    <p>${t("This is a read-only snapshot of a separate Alpaca paper account. Returns compare paper equity with its value at launch. Simulated fills and returns can differ from real trading. Figures may be delayed.", "这里展示独立 Alpaca 模拟账户的只读快照。收益率以启用时的模拟净值为基准。模拟成交和收益可能与实盘不同，数据可能延迟。")}</p>
-  </aside>
-  <dialog aria-labelledby="try-title">
-    <button class="icon-btn" type="button" aria-label="${t("Close", "关闭")}">${icon("x")}</button>
-    <h2 id="try-title">${t("Try it in your own Advisor", "在自己的 Advisor 中试用")}</h2>
-    <p>${t("This portfolio is read only. Download Advisor to analyse stocks, ask the assistant or adjust a plan.", "这里仅供查看。下载 Advisor 后，就能自己选股、向助理提问和调整计划。")}</p>
-    <a class="button" href="${home}open-source/">${icon("download-simple")}${t("Download & try", "下载并尝试")}</a>
-  </dialog>
-  </div>`;
+// Compile the same Preact application as the installed product. The public build
+// has no session transport, no dashboard API and no configuration pages.
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, posix } from "node:path";
+
+const shared = "../advisor/web/";
+const publicModules = new Set(["api", "session", "visitor", "market", "public-overview", "public-stock"]);
+const pages = ["overview", "stock", "news", "alerts", "activity"];
+const source = file => {
+  const path = publicModules.has(file.slice(3, -3)) && file.startsWith("js/") && file.endsWith(".js")
+    ? "readonly/" + file.slice(3) : shared + file;
+  if (!lstatSync(path).isFile()) throw new Error("Not a regular asset: " + path);
+  return path;
+};
+
+export function buildViewer() {
+  const assets = new Set(["js/app.js", ...pages.map(p => "js/pages/" + p + ".js"),
+    "i18n/en.json", "mark.svg", "relief.svg", "styles.css", "intraday.css", "longcard.css",
+    "vendor/fonts/Inter-latin.woff2", "vendor/fonts/Inter-latin-ext.woff2"]);
+  // Follow static module imports, never recursively copy a workspace or data directory.
+  for (const file of assets) {
+    const path = source(file);
+    if (file.endsWith(".js") && !file.startsWith("vendor/")) {
+      for (const [, spec] of readFileSync(path, "utf8").matchAll(/(?:from|import)\s+["'](\.{1,2}\/[^"']+\.js)["']/g)) {
+        const dep = posix.join(posix.dirname(file), spec);
+        if (!/^(?:js\/(?:pages\/)?[a-z0-9-]+|vendor\/(?:lightweight-charts|preact-htm\.module))\.js$/.test(dep))
+          throw new Error("Unexpected module: " + dep);
+        assets.add(dep);
+      }
+    }
+    const out = "dist/static/" + file;
+    mkdirSync(dirname(out), { recursive: true });
+    copyFileSync(path, out);
+  }
+  const template = readFileSync(source("index.html"), "utf8");
+  const [, boot] = template.match(/<script>([\s\S]+?)<\/script>/);
+  writeFileSync("dist/static/boot.js", boot);
+  return (head, t, repo) => template
+    .replace('<html lang="zh-CN">', `<html lang="${t("en", "zh-Hans")}">`)
+    .replace("<title>QuantPixie Advisor</title>", head)
+    .replace(/<script>[\s\S]+?<\/script>/, '<script src="/static/boot.js"></script>')
+    .replace('<div id="app"></div>', `<div id="app"></div>
+      <noscript><h1>QuantPixie Advisor</h1>
+        <p>${t("Turn on JavaScript to open the read-only dashboard.", "启用 JavaScript 即可打开只读看板。")}</p>
+        <a href="${repo}" class="repo-link">${t("Star on GitHub", "在 GitHub 上点星")}</a>
+      </noscript>`);
 }

@@ -9,6 +9,8 @@ Languages: [English](limits.md) | [中文](zh/limits.md)　·　[Back to the REA
 - Acceptance does not establish a fill. If a connection fails or a receipt is unclear, reconcile the original order before taking further action. Extended hours, overnight orders, brackets and options depend on the broker and account. See [orders](orders.md).
 - The local example uses fictional data. The separate public paper account simulates execution. Its fills, funding constraints and returns can differ from live trading. Intraday replay depends on contemporaneous quotes and event times. It cannot establish future performance.
 
+Research on the public dashboard is a dated selection from completed analyses. Daily news counts can include duplicate coverage. Days without collected items do not establish an absence of news. Only the independent paper portfolio contributes to its holdings or returns.
+
 ## Preview verification
 
 On 19 December 2026, isolated model and broker doubles exercised suggestions, share targets, advance approvals and receipts. Browser checks covered English and Chinese, light and dark themes, desktop and phone widths. Read-only checks against a dedicated paper account covered account state, the clock, the trading calendar and prices. No test order was placed with a broker. No live account or physical phone was used for these checks.

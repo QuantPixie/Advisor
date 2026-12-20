@@ -14,7 +14,7 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") {
       // The operator can only deliver a signed, redacted snapshot. This is never
       // forwarded to a dashboard. Reject browser writes before reading a body.
-      if (url.pathname === "/_publish/demo" && request.method === "PUT" && url.protocol === "https:" &&
+      if (["/_publish/demo", "/_publish/research"].includes(url.pathname) && request.method === "PUT" && url.protocol === "https:" &&
           url.hostname === "quantpixie.com" && !url.search && env.STORE &&
           !request.headers.has("Origin") && /^[A-Za-z0-9+/]{86}==$/.test(request.headers.get("X-Demo-Signature") || "")) {
         return feed.fetch(request, env);
@@ -30,10 +30,10 @@ export default {
     if (/^\/(?:zh\/)?(?:community|cloud|pricing)(?:\/|$)/i.test(url.pathname)) {
       return new Response(null, { status: 410, headers: privateHeaders });
     }
-    if (url.pathname === "/api/demo" && !url.search) {
+    if (["/api/demo", "/api/research"].includes(url.pathname) && !url.search) {
       let value = null;
       try {
-        const response = await feed.fetch(new Request("https://feed/"), env);
+        const response = await feed.fetch(new Request("https://feed" + url.pathname), env);
         if (response?.ok) value = await response.json();
       } catch { /* The viewer will explicitly indicate a lost connection. */ }
       return new Response(request.method === "HEAD" ? null : JSON.stringify(value), {
@@ -43,6 +43,14 @@ export default {
     if (/^\/(?:api|_publish|mcp|ws)(?:\/|$)/.test(url.pathname)) {
       return new Response(null, { status: 404, headers: privateHeaders });
     }
-    return env.ASSETS.fetch(request);
+    const asset = await env.ASSETS.fetch(request);
+    if (asset.status === 200 && /^\/(?:zh\/)?demo\/$/.test(url.pathname)) {
+      // Advisor uses inline styles for live charts and meters, but no inline script.
+      const page = new Response(asset.body, asset);
+      page.headers.set("Content-Security-Policy",
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'");
+      return page;
+    }
+    return asset;
   },
 };

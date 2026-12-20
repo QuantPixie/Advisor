@@ -4,7 +4,7 @@
 
 The public site runs on [quantpixie.com](https://quantpixie.com/) in English and at
 [/zh/](https://quantpixie.com/zh/) in simplified Chinese. The homepage starts with an interactive,
-simulated research case. It never reads from a running Advisor. The [read-only paper portfolio](paper-demo.md) shows the agent’s independent account.
+simulated research case. It never reads from a running Advisor. The [read-only paper portfolio](paper-demo.md) uses the Advisor dashboard to show selected research alongside the agent’s independent account.
 
 ## Edit the site
 
@@ -44,6 +44,10 @@ outside `dist/` to record previews.
 - `scripts/build.mjs` writes paired pages, metadata and a sitemap. `scripts/hero.mjs`,
   `scripts/product.mjs` and `scripts/pages.mjs` keep both languages together. Maintain the original
   anchors for features, views, safety, sources and setup.
+- `scripts/demo.mjs` builds the public viewer from the adjacent `advisor/web/` directory. It copies
+  the shared pages, fonts and styles and substitutes the session, transport and public panels
+  from `readonly/`. The public build has no path to the private API. Local browser tests inject
+  fictional snapshots. On a public URL, tests read the deployed snapshots.
 - `scripts/sources.en.json` and `scripts/sources.zh.json` preserve the former site's provider
   comparison. Update both and the verification date when the underlying checks change.
 - `scripts/views.mjs` draws the product previews as SVG using the demo cases. The overview and stock
@@ -73,8 +77,8 @@ npm run deploy
 SITE_URL=https://quantpixie.com npm run test:browser
 ```
 
-Verify both homepages, mobile navigation, redirects, static files, 404s and the paper portfolio. The retired community, pricing and cloud routes return 410 in both languages. Check that all six demonstration actions open only the local trial dialog.
+Verify both homepages, mobile navigation, redirects, static files, 404s and the paper portfolio. The retired community, pricing and cloud routes return 410 in both languages. Check navigation, stock details, languages, both views and the download link. Restricted actions should only offer the download.
 
-The Worker binds `STORE` to the SQLite Durable Object `DemoSnapshot` and accepts a base64 Ed25519 public verification key as `VERIFY_KEY`. Preserve this binding on every deployment. Configure it through an untracked deployment configuration or the CLI. An absent key disables publication. Test the data boundary with `npm test`. The signing key stays on the operator host. See [paper operations](paper-demo.md).
+The Worker binds `STORE` to the SQLite Durable Object `DemoSnapshot` with separate instances for paper and research. It accepts independent Base64 Ed25519 public keys in `VERIFY_KEY` and `VERIFY_RESEARCH` respectively. Preserve both bindings on every deployment. Configure it through an untracked deployment configuration or the CLI. An absent key disables its own feed. Test the data boundary with `npm test`. Each private key stays with its own publisher. See [paper operations](paper-demo.md).
 
 After verifying the public desktop release and all checksums, set `DESKTOP_PREVIEW=desktop-v1.0.0` for the build and deployment to enable direct downloads. Without it the site offers the source ZIP and setup guide. Publish the software separately. A deployment creating a Durable Object requires an initial migration. For a later rollback retain the object and its binding, then repeat the checks. DNS and routes are independent of Worker versions.

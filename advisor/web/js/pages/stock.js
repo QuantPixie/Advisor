@@ -1,6 +1,7 @@
 import "../../vendor/lightweight-charts.js";
 // One stock: the verdict first, then every piece of evidence behind it.
 
+import { visitor } from "../visitor.js";
 import { api, query } from "../api.js";
 import { AttemptTimes } from "../analysis-timing.js";
 import { OptionLadder, ProbabilityBar, QuarterBars, ScenarioRanges, scenarioName } from "../charts.js";
@@ -26,7 +27,7 @@ import {
 } from "../ui.js";
 import { Around, Moves, Reactions, Trends } from "../wider.js";
 import { CompanyFacts, NewsDrawer, NewsRow, SentimentMark } from "./news.js";
-import { AdvisoryItem } from "./overview.js";
+import { AdvisoryItem, TrendPlot } from "./overview.js";
 
 const JOB_LABEL = { requesting: t("正在请求分析…"), onboarding: t("正在回补新闻…"), queued: t("已排队，即将开始分析…"), running: t("正在分析，通常需要一分钟左右…") };
 const HORIZON = { days: t("短线（数日）"), weeks: t("波段（数周）"), months: t("长期（数月以上）") };
@@ -96,8 +97,9 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
         模型原建议：${meta.stances[analysis.original_stance]}<//>`}
       ${analysis.stance_changed_from && html`<${Chip} icon="refresh">此前为“${meta.stances[analysis.stance_changed_from]}”<//>`}
       ${context.data_mode === "simulated" && html`<span class="demo-tag" title="这份研判使用的价格与期权数据是模拟的"><${Icon} name="alert" size=${10} />基于模拟行情</span>`}
+      ${visitor ? html`<span class="small muted">${context.trigger_label} · ${advisory.created_at}</span>` : html`
       <span class="small muted" title=${dateTime(advisory.created_at)}>${context.trigger_label} · ${ago(advisory.created_at)}
-        ${view === "full" && html` · ${dateTime(advisory.created_at)}`}</span>
+        ${view === "full" && html` · ${dateTime(advisory.created_at)}`}</span>`}
       ${view === "full" && model}
     </div>
     ${review}
@@ -135,7 +137,7 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
     <${RiskMeter} label="消息操纵风险" score=${analysis.manipulation.risk} level=${analysis.manipulation.level} />
     <div class="meter"><div class="meter-head"><span>可持有性（判断错了能否拿住）</span>
       <b class="row" style="gap:8px">${context.holdability.label}<${Grade} grade=${context.holdability.grade} /></b></div></div>
-    <${Kv} rows=${[
+    ${visitor ? html`<${visitor.Parameters} advisory=${advisory} />` : html`<${Kv} rows=${[
       [t("适用周期"), HORIZON[analysis.horizon]],
       [t("分批买入区间"), zone, t("模型认为值得分批买入的价格区间")],
       [t("失效位"), analysis.action.invalidation_price ? price(analysis.action.invalidation_price) : null, t("跌破后原判断不再成立")],
@@ -145,7 +147,10 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
       [t("研判时股价"), price(advisory.price)],
     ]} />
     ${capFormula && html`<div class="small muted">${capFormula}${capBudget || ""}${capRoom || ""}</div>`}
-    <div class="small muted"><${Cited} text=${analysis.caveats} /></div>`;
+    <div class="small muted"><${Cited} text=${analysis.caveats} /></div>`}`;
+  if (visitor && view === "full") return html`<div class="grid two">
+    <div class="verdict">${lead}<div>${evidence}</div></div><div class="stack">${figures}</div>
+  </div>`;
   if (view === "full") {
     return html`<div class="grid two">
       <div class="verdict">${lead}${advisers}<div class="grid pairs">${cases.map(advice)}</div>${before}<div>${evidence}</div></div>
@@ -161,12 +166,12 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
       <${Chip} title="判断错了、买入后下跌，能不能长期拿着等它回来">可持有性 ${context.holdability.grade} · ${context.holdability.label}<//>
       ${evidence}
     </div>
-    <details class="plan-more"><summary>${advisers ? t("参数、持仓建议与顾问意见") : t("参数与持仓建议")}</summary>
+    ${!visitor && html`<details class="plan-more"><summary>${advisers ? t("参数、持仓建议与顾问意见") : t("参数与持仓建议")}</summary>
       <div class="row wrap small muted">${dateTime(advisory.created_at)} ${model}</div>
       <div class="grid two" style="margin-top: 10px">
         <div class="stack">${cases.map(advice)}${advisers}${before}</div>
         <div class="stack">${figures}</div>
-      </div></details>
+      </div></details>`}
   </div>`;
 }
 
@@ -192,10 +197,10 @@ function Outlook({ advisory, options, market }) {
       ${analysis && html`<div class="stack">
         <div class="label">未来一到三个月的三种情景</div>
         <${ProbabilityBar} scenarios=${analysis.scenarios} />
-        <${ScenarioRanges} scenarios=${analysis.scenarios} price=${market?.price} expectedMove=${move} />
+        ${!visitor && html`<${ScenarioRanges} scenarios=${analysis.scenarios} price=${market?.price} expectedMove=${move} />
         <div class="stack tight">${analysis.scenarios.map((scenario) => html`<div class="small" style="line-height:1.6">
           <b>${scenarioName(scenario.name)}（${scenario.probability}%）</b> <${Cited} text=${scenario.narrative} />
-          <span class="muted"> 信号：<${Cited} text=${scenario.trigger} /></span></div>`)}</div>
+          <span class="muted"> 信号：<${Cited} text=${scenario.trigger} /></span></div>`)}</div>`}
       </div>`}
     </div>
   <//>`;
@@ -670,7 +675,7 @@ export function StockPage({ symbol }) {
   // Looking at a stock's page is reading what the alerts about it said: the advisory, the plan, the price.
   const markRead = () => api.post("/alerts/read", { symbol }).then(() => window.dispatchEvent(new Event("qp:alerts-read")), () => {});
   useEffect(() => {
-    if (data && !/[?&]act=1\b/.test(location.hash)) markRead();
+    if (!visitor && data && !/[?&]act=1\b/.test(location.hash)) markRead();
   }, [symbol, Boolean(data), data?.advisory?.id]);
   useLive(["alert"], (detail) => detail.symbol === symbol && markRead(), 2000);
   // New sizing refreshes the default ticket and any draft for the same live step. A market refresh
@@ -748,7 +753,7 @@ export function StockPage({ symbol }) {
   // out on an announcement (`?watch=c1`). It is done once, and the address says it no longer.
   const arrive = useRef(() => {});
   useEffect(() => {
-    if (!data) return undefined;
+    if (!data || visitor) return undefined;
     const read = () => {
       const params = new URLSearchParams(location.hash.split("?")[1] || "");
       const asked = { act: params.get("act"), alertId: Number(params.get("alert")), draft: params.get("draft"), watch: params.get("watch") };
@@ -927,7 +932,7 @@ export function StockPage({ symbol }) {
     ${data.rejected_draft && html`<div class="following-line"><${RejectedDraft} draft=${data.rejected_draft} /></div>`}`;
 
   return html`<${Sources.Provider} value=${cited}><div data-discuss class="stock-page">
-    <${SelectionBar} onPick=${(kind, quote) => setTalk({ open: true, seed: { kind, quote } })} />
+    ${!visitor && html`<${SelectionBar} onPick=${(kind, quote) => setTalk({ open: true, seed: { kind, quote } })} />`}
     ${talk.open && html`<${DiscussionPanel} symbol=${symbol} seed=${talk.seed} onSeedUsed=${() => setTalk((current) => ({ ...current, seed: null }))}
       onClose=${() => setTalk({ open: false, seed: null })} onReanalysed=${reload} />`}
     <a class="back-link" href="#/"><${Icon} name="chevron" size=${13} rotate=${180} />返回概览</a>
@@ -937,8 +942,8 @@ export function StockPage({ symbol }) {
           ${meta.data_mode === "simulated" && html`<span class="demo-tag">演示数据</span>`}
           ${watch.muted ? html`<${Chip} icon="mute">已静音<//>` : null}</div>
         <div class="hero">
-          <span class="hero-price"><${Moving} value=${last}>${price(last)}<//></span>
-          <span class="hero-change"><${Delta} value=${reading?.change_pct} /></span>
+          ${visitor ? html`<${visitor.Hero} advisory=${advisory} />` : html`<span class="hero-price"><${Moving} value=${last}>${price(last)}<//></span>
+          <span class="hero-change"><${Delta} value=${reading?.change_pct} /></span>`}
           ${data.position && html`<span class="pos-inline"
             title=${data.position.source === "broker" ? t`来自你的 ${data.account?.broker || t("券商", "brokerage")} 账户` : t("手动填写")}><${Icon} name="wallet" size=${13} />
             <span>${data.position.shares < 0 ? t`做空 ${integer(Math.abs(data.position.shares))} 股`
@@ -952,7 +957,7 @@ export function StockPage({ symbol }) {
         </div>
       </div>
       <div class="row wrap stock-actions">
-        ${data.plan && html`<button class="btn" onClick=${() => openLongCard({ symbol })}><${Icon} name="target" />操作卡片</button>`}
+        ${(visitor || data.plan) && html`<button class="btn" onClick=${() => openLongCard({ symbol })}><${Icon} name="target" />操作卡片</button>`}
         <${AnalyseButton} job=${job} told=${progress} onStart=${analyze} waits=${waits} />
         <button class="btn" onClick=${() => setTalk((current) => ({ ...current, open: !current.open }))}
           title="划选研判里的任何一段文字，也可以直接让分析师解释或提问"><${Icon} name="scale" />问分析师</button>
@@ -973,7 +978,9 @@ export function StockPage({ symbol }) {
     <div class="stock-tabs"><${Segmented} options=${TABS} value=${tab} onChange=${chooseTab} name=${t("个股页内容")} />
       ${tab === "why" && html`<${ViewSwitch} />`}</div>
     <div class="stock-layout">
-      <div class="stock-main">
+      ${visitor ? html`<${visitor.Panels} data=${data} tab=${tab} onWhy=${toWhy} Verdict=${Verdict}
+        Outlook=${Outlook} Plot=${TrendPlot} AdvisoryItem=${AdvisoryItem} NewsRow=${NewsRow} />`
+        : html`<div class="stock-main">
         ${tab === "plan" && html`
           <${Card}>
             ${advisory ? html`<${Verdict} advisory=${advisory} position=${data.position} onEvidence=${() => setPast(advisory.id)} onAnalyse=${analyze} job=${job} />`
@@ -1030,7 +1037,7 @@ export function StockPage({ symbol }) {
         <${ActionCard} symbol=${symbol} data=${data} working=${working} last=${last} gain=${gain} job=${job}
           onAnalyse=${analyze} onWhy=${toWhy} />
         ${ticketCard}
-      </aside>
+      </aside>`}
     </div>
 
     ${data.plan && !flash && !draft.independent ? html`<button type="button" class="ticket-dock" onClick=${() => openLongCard({ symbol })}>

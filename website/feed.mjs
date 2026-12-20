@@ -32,26 +32,53 @@ export function isPublic(data, now) {
     decisions.every(([, act, sym]) => (act === "hold") === (sym === null));
 }
 
+// A separate key, storage object and schema for the optional Advisor research.
+// Only one summary per UTC day, with fixed categories and bounded numbers. No
+// arbitrary stock names, prices, position-dependent actions, text or IDs.
+const researchSymbols = new Set(["NVDA", "AAPL", "TSLA"]);
+const events = new Set(["earnings", "guidance", "mna", "product", "contract", "regulatory", "legal",
+  "management", "financing", "analyst", "macro", "market_move", "opinion", "other"]);
+const score = n => int(n, 0, 100);
+const ordered = rows => rows.every(([day], i) => !i || day < rows[i-1][0]);
+
+export function isResearch(data, now) {
+  if (!data || Object.keys(data).sort().join(",") !== "asof,stocks,v" ||
+      data.v !== 1 || !int(data.asof, now - 120, now + 30)) return false;
+  const end = data.asof - data.asof % 86400;
+  const date = x => int(x, end - 29 * 86400, end) && x % 86400 === 0;
+  const reports = rows => table(rows, 30, date, x => ["up", "down", "sideways", "volatile"].includes(x),
+    score, score, x => ["A","B","C","D","E"].includes(x), score, n => int(n, 1, 1000), n => int(n, 1, 30),
+    score, x => ["not_yet", "partly", "mostly", "unclear"].includes(x), score, score, score) &&
+    rows.length > 0 && ordered(rows) && rows.every(r => r[10] + r[11] + r[12] === 100);
+  const news = rows => table(rows, 30, date, n => int(n, 1, 100000), n => int(n, 0, 100000),
+    x => x === null || events.has(x)) && ordered(rows) &&
+    rows.every(([,total, tagged, label]) => tagged <= total && (tagged === 0) === (label === null));
+  return table(data.stocks, 3, x => researchSymbols.has(x), reports, news) &&
+    new Set(data.stocks.map(row => row[0])).size === data.stocks.length;
+}
+
 const reply = status => new Response(null, { status });
 const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
 export default {
   async fetch(request, env) {
+    const research = new URL(request.url).pathname.endsWith("/research");
+    const verify = research ? env.VERIFY_RESEARCH : env.VERIFY_KEY;
     const read = request.method === "GET";
     if (!read) {
-      if (request.method !== "PUT" || !env.VERIFY_KEY) return reply(405);
+      if (request.method !== "PUT" || !verify) return reply(405);
       const length = Number(request.headers.get("content-length"));
       if (!int(length, 1, 16384)) return reply(413);
       try {
         const bytes = await request.arrayBuffer();
-        const key = await crypto.subtle.importKey("raw", decode(env.VERIFY_KEY), "Ed25519", false, ["verify"]);
+        const key = await crypto.subtle.importKey("raw", decode(verify), "Ed25519", false, ["verify"]);
         const signature = decode(request.headers.get("X-Demo-Signature") || "");
         if (bytes.byteLength !== length || !await crypto.subtle.verify("Ed25519", key, signature, bytes)) return reply(403);
         const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-        if (!isPublic(value, Math.floor(Date.now() / 1000))) return reply(422);
+        if (!(research ? isResearch : isPublic)(value, Math.floor(Date.now() / 1000))) return reply(422);
         request = new Request("https://store/", { method: "PUT", body: JSON.stringify(value) });
       } catch { return reply(400); }
     }
-    return env.STORE.get(env.STORE.idFromName("paper-v1")).fetch(request);
+    return env.STORE.get(env.STORE.idFromName(research ? "research-v1" : "paper-v1")).fetch(request);
   },
 };
 
@@ -59,7 +86,10 @@ export class DemoSnapshot {
   constructor(ctx) { this.storage = ctx.storage; }
   async fetch(request) {
     if (request.method === "GET") {
-      return Response.json((await this.storage.get("latest")) ?? null);
+      const value = await this.storage.get("latest");
+      // Expire even if the publisher can no longer send a withdrawal.
+      if (value?.stocks && value.asof < Date.now() / 1000 - 900) return Response.json(null);
+      return Response.json(value ?? null);
     }
     if (request.method !== "PUT") return reply(405);
     const value = await request.json();

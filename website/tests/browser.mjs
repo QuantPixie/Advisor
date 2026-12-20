@@ -1,3 +1,4 @@
+import { checkViewer, checkRefresh } from "./visitor.mjs";
 import { chromium, webkit, firefox } from "playwright";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -21,7 +22,7 @@ async function audit(page, key) {
 async function check(width, height, lang, light) {
   const home = lang === "zh" ? "/zh/" : "/";
   const label = width + " " + lang + " " + (light ? "light" : "dark");
-  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce", colorScheme: light ? "light" : "dark" });
   await page.addInitScript({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
   page.setDefaultTimeout(12000);
   page.on("pageerror", (err) => errors.add(label + " " + err.message));
@@ -146,8 +147,9 @@ async function check(width, height, lang, light) {
     await at("#nav a").nth(1).click();
     assert.equal(page.url(), base + home + "demo/");
   }
+  const local = ["localhost","127.0.0.1"].includes(new URL(base).hostname);
+  await checkViewer({page, home, width, fit, snap, base, label, audit, local});
   for (const path of [
-    "demo/",
     "brand/",
     "open-source/",
     "privacy/",
@@ -167,36 +169,6 @@ async function check(width, height, lang, light) {
     }
     assert.equal(await at("html").getAttribute("lang"), lang === "zh" ? "zh-Hans" : "en");
     await fit();
-    if (path === "demo/") {
-      await at("#status[data-state]").waitFor();
-      await snap("portfolio");
-      const requests = [];
-      const record = req => requests.push(req.method() + " " + new URL(req.url()).pathname);
-      page.on("request", record);
-      assert.equal(await at("[data-try]").count(), 6);
-      for (const button of await at("[data-try]").all()) {
-        await button.click();
-        await at("dialog[open]").waitFor();
-        assert.equal(await at("dialog a").getAttribute("href"), home + "open-source/");
-        assert.equal(await at("dialog a").count(), 1);
-        await page.keyboard.press("Escape");
-      }
-      page.off("request", record);
-      assert.deepEqual(requests.filter(r => r !== "GET /api/demo"), []);
-      await fit();
-      // Check real navigation. A bubbling click can cancel even a correct href.
-      await at("[data-try]").nth(2).click();
-      const prompt = at("dialog[open]");
-      await prompt.waitFor();
-      assert.ok((await prompt.boundingBox()).height < height * 0.8);
-      await snap("download-prompt");
-      await prompt.locator("a").click();
-      await page.waitForURL(base + home + "open-source/");
-      await at('a[href$="/archive/refs/heads/main.zip"]').waitFor();
-      await fit();
-      await page.goto(base + home + path);
-      await at("#status[data-state]").waitFor();
-    }
     if (width === 390 && lang === "en" && !light) await audit(page, path);
   }
   await page.close();
@@ -240,6 +212,7 @@ try {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForSelector(".motion[data-paused]");
   await page.close();
+  await checkRefresh(browser, base, widths);
   const result = await browser.newPage();
   for (const path of ["/community?lang=zh&post=example", "/zh/pricing/", "/cloud/"]) {
     const response = await result.request.get(base + path, { maxRedirects: 0 });

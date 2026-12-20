@@ -33,10 +33,10 @@ jobs:
         run: uv sync --locked
 
       - name: Lint
-        run: uv run ruff check advisor paper_demo tests
+        run: uv run ruff check advisor paper_demo public_research tests
 
       - name: Formatting
-        run: uv run ruff format --check advisor paper_demo tests
+        run: uv run ruff format --check advisor paper_demo public_research tests
 
       # No network, no model and no account: every source is a stand-in (see CONTRIBUTING.md).
       - name: Tests

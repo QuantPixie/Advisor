@@ -1335,6 +1335,13 @@ not in `preferences.CATALOGUE`.
     on discrepancies, and publish only the fields accepted by `website/feed.mjs`.
     See [paper portfolio](docs/paper-demo.md).
 
+25. **Public research is opt-in and one-way.** The site reuses the Advisor UI with a separate
+    session and transport. Never connect a visitor to a live Advisor. Only the offline projection
+    in `public_research/` may read the chosen watchlist symbols, daily news counts and bounded
+    metrics from saved research. No private text, stance, actions, quotes, orders or holdings.
+    Validate before signing with a key distinct from the paper operator's. Expire research after
+    fifteen minutes. A visitor must never trigger a model, a fresh analysis or a broker call.
+
 ## Where things go
 
 | Change | Place |

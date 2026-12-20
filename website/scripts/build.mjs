@@ -13,6 +13,7 @@ import { pageList, escapeText, repo } from "./pages.mjs";
 import { lockup, symbol } from "./brand.mjs";
 import { cases } from "./product.mjs";
 import { contours, travel } from "./hero.mjs";
+import { buildViewer } from "./demo.mjs";
 import { views } from "./views.mjs";
 
 const origin = "https://quantpixie.com";
@@ -36,13 +37,16 @@ mkdirSync("dist", { recursive: true });
 if (lstatSync("dist").isSymbolicLink()) throw new Error("The website build needs a local dist directory.");
 for (const entry of readdirSync("dist")) rmSync("dist/" + entry, { recursive: true, force: true });
 mkdirSync("dist/assets", { recursive: true });
-for (const name of ["demo.js", "demo.css", "sources.css", "sources.js", "mark.svg", "theme.js", "site.js", "social.png", "social-zh.png"])
+const viewer = buildViewer();
+for (const name of ["sources.css", "sources.js", "mark.svg", "theme.js", "site.js", "social.png", "social-zh.png"])
   asset("assets/" + name, name);
 asset("node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2", "geist.woff2");
 emit(
   "assets/licenses.txt",
   ["@fontsource-variable/geist", "@phosphor-icons/core"]
     .map((d) => read("node_modules/" + d + "/LICENSE"))
+    .concat(["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "LICENSES/Apache-2.0.txt", "LICENSES/OFL-1.1.txt"]
+      .map(file => read("../" + file)))
     .join("\n\n"),
 );
 const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
@@ -87,12 +91,7 @@ for (const lang of ["en", "zh"]) {
       .join("");
     const heading = key ? title : "";
     const seoTitle = title + " | QuantPixie";
-    const html = `<!DOCTYPE html>
-<html lang="${t("en", "zh-Hans")}" data-theme="dark">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${seoTitle}</title>
+    const metadata = `<title>${seoTitle}</title>
 <meta name="description" content="${escapeText(description)}">
 <meta name="theme-color" content="#0a0c12">
 ${
@@ -111,7 +110,18 @@ ${
 <meta property="og:image" content="${origin}/assets/social${t("", "-zh")}.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:card" content="summary_large_image">`;
+    mkdirSync("dist" + url, { recursive: true });
+    if (key === "demo") {
+      emit(url.slice(1) + "index.html", viewer(metadata, t, repo));
+      continue;
+    }
+    const html = `<!DOCTYPE html>
+<html lang="${t("en", "zh-Hans")}" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+${metadata}
 <link rel="icon" href="/assets/juice-mark.svg" type="image/svg+xml">
 <link rel="icon" href="/assets/icon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
@@ -120,9 +130,7 @@ ${
 <link rel="stylesheet" href="/assets/style.css">
 <script defer src="/assets/site.js"></script>${key === "sources" ? `
 <link rel="stylesheet" href="/assets/sources.css">
-<script defer src="/assets/sources.js"></script>` : key === "demo" ? `
-<link rel="stylesheet" href="/assets/demo.css">
-<script defer src="/assets/demo.js"></script>` : ""}
+<script defer src="/assets/sources.js"></script>` : ""}
 </head>
 <body id="top">
 <a class="skip" href="#main">${t("Skip to content", "跳至正文")}</a>
@@ -138,14 +146,13 @@ ${
     </div>
   </div>
 </header>
-<main id="main"${key ? ' class="inner"' : ""}>${key === "demo" ? body(ctx) : key ? `<article class="article wrap"><p class="overline">QuantPixie${missing ? " · 404" : ""}</p><h1>${heading}</h1>${body(ctx)}</article>` : body(ctx)}</main>
+<main id="main"${key ? ' class="inner"' : ""}>${key ? `<article class="article wrap"><p class="overline">QuantPixie${missing ? " · 404" : ""}</p><h1>${heading}</h1>${body(ctx)}</article>` : body(ctx)}</main>
 <footer class="wrap">
   <div class="foot-links">${brand}<nav aria-label="${t("Footer", "页尾")}">${nav}<a href="${home}sources/">${t("Data sources", "数据源")}</a><a href="${home}brand/">${t("Brand", "品牌资源")}</a></nav></div>
   <div class="fine"><span>© 2026 QuantPixie™</span><span>${t("For research only. AI can make mistakes.", "仅供研究参考。AI 可能出错，不构成投资建议。")}</span>
     <a href="${home}privacy/">${t("Privacy", "隐私")}</a><a href="${home}terms/">${t("Terms", "使用说明")}</a></div>
 </footer>
 </body></html>`;
-    mkdirSync("dist" + url, { recursive: true });
     emit(url.slice(1) + (missing ? "404" : "index") + ".html", html);
   }
 }

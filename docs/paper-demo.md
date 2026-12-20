@@ -2,9 +2,24 @@
 
 [中文](zh/paper-demo.md) · [Back to the README](../README.md) · [Open the portfolio](https://quantpixie.com/demo/)
 
-Anyone can view the shortlist, targets, positions, returns, decisions and fills. An empty account can be a deliberate choice. A 0% target is a name under observation. The page only reads a public snapshot. Assistant, reanalysis and account controls open a link to download Advisor. You do not need an account to view it.
+Anyone can view the shortlist, targets, positions, returns, decisions and fills. An empty account can be a deliberate choice. A 0% target is a name under observation. The page reads only two public snapshots. Assistant, reanalysis and account controls open a link to download Advisor. You do not need an account to view it.
 
 The regular Advisor service, the fictional local demo started with `ADVISOR_DEMO=1` and this operator are separate programs. Neither a branch checkout nor a visit to the site enables trading. Only the isolated operator in `paper_demo/` can approve its own simulated tickets. It is excluded from the desktop wheel. Live Advisor orders still require the reader’s confirmation.
+
+## Research without additional model calls
+
+The website runs the same Advisor interface as the local application. The read-only build replaces the transport and session. You can open stock details, sort the list, inspect the daily news counts and read prior analyses. The chart labels distinguish news volumes and paper returns from market prices. Use the dates on the cards to see when a view was formed. Reloads and clicks never start model work.
+
+With the operator’s permission, a local process reads saved analyses for NVDA, AAPL and TSLA. Symbols are fixed independently of account activity. Removing a stock from the watchlist removes it from the next snapshot. Nothing fills its place. For each of the last 30 UTC days the viewer can show one saved research summary per stock. It includes the short-term outlook and range, conviction, growth, holdability, manipulation risk, price response category and scenario probabilities. The accompanying news data contains daily counts and a leading category. No article text, raw notes, model answers, account-specific recommendations, position limits or actual holdings leave the source. The paper agent selects its own targets and never takes orders from this feed.
+
+The optional publisher is off by default. Only after approval, use a separate private state directory and a different Ed25519 key pair. Set the Worker’s `VERIFY_RESEARCH` to this public key. For your own deployment, set the endpoint in `public_research/publish.py` to the site you control. Run the following pair once per update in isolated processes. Give the first process read-only access to the Advisor SQLite database, WAL and shared-memory files, with networking disabled. Give only the publisher access to its own key in `$RESEARCH_STATE/publish.key` (mode 0600) and the network. Keep the database, dashboard environment and paper keys outside the publisher’s filesystem.
+
+```sh
+uv run --offline --no-sync python -m public_research.projection --db "$ADVISOR_DB" |
+  uv run --offline --no-sync python -m public_research.publish --state "$RESEARCH_STATE"
+```
+
+The host updates every five minutes independently of visitors. The Worker verifies the signature and schema of each update and keeps only the latest public copy. A `PAUSE` file in the research state directory asks the publisher to send an empty list. After 15 minutes without an update, the Worker stops serving the research. This is separate from the paper account's stop switch. Information already seen by visitors cannot be recalled.
 
 ## What the agent does
 

@@ -66,7 +66,7 @@ export function AssistantEntry() {
     <form class="ask-row" onSubmit=${(event) => { event.preventDefault(); ask(text); }}
       onKeyDown=${(event) => { if (event.key !== "Enter" || event.target.tagName !== "INPUT") return; event.preventDefault(); if (sendKey(event)) ask(text); }}>
       <span class="ask-mark"><${Icon} name="chat" size=${18} /></span>
-      <input class="input" value=${text} onInput=${(event) => setText(event.target.value)} aria-label=${t("问助理")}
+      <input class="input" readOnly=${api.readOnly} value=${text} onInput=${(event) => setText(event.target.value)} aria-label=${t("问助理")}
         placeholder=${t("问助理：选股、查账户、让它改提示词或设置，或者任何关于这台看板的事")} title=${t`${sendKeys.queue} 提问`} />
       <button class="btn primary" title=${sendKeys.queue}><${Icon} name="arrow" size=${14} />${text.trim() ? t("提问") : t("打开对话")}</button>
     </form>

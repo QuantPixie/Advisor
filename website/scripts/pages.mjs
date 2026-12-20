@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { paperPortfolio } from "./demo.mjs";
 import { brandPage } from "./brand.mjs";
 import { hero } from "./hero.mjs";
 import { research, gallery, questions } from "./product.mjs";
@@ -191,8 +190,7 @@ export function pageList(ctx) {
     ],
     demo: [
       t("Agent paper portfolio", "Agent 模拟盘"),
-      t("Follow the agent’s stock selection, position sizes and paper fills in a read-only portfolio.", "只读查看 Agent 的选股、仓位、模拟成交和收益走势。"),
-      paperPortfolio,
+      t("Explore Advisor with saved stock research and the agent’s Alpaca paper portfolio.", "在 Advisor 中查看精选股票的存档研判，以及 Agent 的模拟持仓、成交和收益。"),
     ],
     brand: [
       t("Brand assets", "品牌资源"),
@@ -227,7 +225,7 @@ export function pageList(ctx) {
       () => `
       <p>${t("This site is served by Cloudflare. Your browser sends ordinary web request information, including your IP address, to load the pages. We store your theme preference in your browser. Clear site data to remove it.", "本站由 Cloudflare 提供访问服务。浏览器会发送加载网页所需的常规请求信息，包括你的 IP 地址。主题偏好保存在本机浏览器，可通过清除网站数据删除。")}</p>
       <p>${t("The example uses simulated data in your browser. It does not ask for an account or brokerage credentials. This website includes no advertising pixels or analytics scripts.", "示例使用浏览器中的模拟数据，无需账号或券商凭据。网站不含广告跟踪或访问分析脚本。")}</p>
-      <p>${t("The paper portfolio only displays a public summary. GitHub and the data or model providers you choose handle information under their own policies. In Advisor, review what is sent to your selected model and what you export before sharing.", "模拟盘只展示脱敏后的公开摘要。GitHub 及你选择的数据或模型服务商按各自的规则处理信息。在 Advisor 中，请核对发给模型和导出分享的内容。")}</p>`,
+      <p>${t("The read-only dashboard shows selected research summaries and a separate paper portfolio. Searches and display preferences stay in your browser. GitHub and the data or model providers you choose handle information under their own policies. In Advisor, review what is sent to your selected model and what you export before sharing.", "只读演示仅展示精选股票的研判指标、新闻计数和独立模拟账户摘要。搜索内容和显示偏好留在本机浏览器。GitHub 及你选择的数据或模型服务商按各自的规则处理信息。在 Advisor 中，请核对发给模型和导出分享的内容。")}</p>`,
     ],
     terms: [
       t("Terms of use", "使用说明"),
@@ -238,7 +236,7 @@ export function pageList(ctx) {
       () => `
       <p>${t("QuantPixie is a research tool. Examples are simulated. AI analysis can contain mistakes, and feeds can be delayed. Check original sources before making investment decisions. Nothing on this site is investment advice.", "QuantPixie 是研究工具。网站案例使用模拟数据。AI 分析可能出错，行情可能延迟。作出投资决策前请核对原始资料。本站内容不构成投资建议。")}</p>
       <p>${t("The MIT License covers the project code. It does not grant trademark rights to the QuantPixie name or logo. Independent releases must identify themselves as such.", "项目代码采用 MIT 许可，不包含 QuantPixie 名称与标志的商标权。第三方发行版应说明其独立身份。")}</p>
-      <p><a href="/assets/licenses.txt">${t("Website font and icon licenses", "网站字体及图标许可")}</a></p>`,
+      <p><a href="/assets/licenses.txt">${t("Website and dashboard licenses", "官网与看板许可声明")}</a></p>`,
     ],
     404: [
       t("Page not found", "页面未找到"),

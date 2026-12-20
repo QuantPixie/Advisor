@@ -76,6 +76,7 @@ include = [
   "/advisor",
   "/tests",
   "/paper_demo",
+  "/public_research",
   "/docs",
   "/.env.example",
   "/AGENTS.md",
