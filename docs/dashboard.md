@@ -39,6 +39,10 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   options and a whole lot of it has none yet, the card says that the protection the analyst advises
   has not been bought, one click from the option order to check - and to confirm now, or in advance,
   for the dashboard to send after the open (once it is confirmed in advance, it is listed no longer).
+  - **Closing prices.** Simple view puts the watchlist above the closing price chart. Full view shows
+    the larger chart and summary counts above the list. Switching views preserves the selected stock,
+    the range of 5, 20 or 60 trading days and the list order. Drag across the chart or focus it and use the arrow
+    keys to inspect a close. The change is relative to the first close shown.
   - **Watchlist** can show all stocks or only those you hold. Sort by the day’s gains or losses. Type a ticker or company name,
     use the arrow keys to select a match, then press Enter to add or Escape to dismiss. Simple view shows prices, changes,
     charts, stances and conclusions. Full view adds conviction, manipulation risk, holdability, volatility and daily counts.

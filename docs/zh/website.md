@@ -36,7 +36,8 @@ npm run test:browser
 - `scripts/demo.mjs` 从相邻的 `advisor/web/` 构建只读演示。页面、字体和样式与正式产品共用。演示专用的会话、数据读取和展示组件位于 `readonly/`，不连接正式 API。本地浏览器测试注入虚构快照，线上检查读取已发布的快照。
 - `scripts/sources.en.json` 和 `scripts/sources.zh.json` 保存原站的服务商对照资料。核验结果变化时，同步更新两份资料与核验日期。
 - `scripts/views.mjs` 以首页的虚构案例绘制产品 SVG。概览和个股图在窄屏上分块排列，截图只供文档使用。发布目录中不得放入账户数据、凭据、Advisor 数据库或私有项目文件。
-- [品牌资源页](https://quantpixie.com/zh/brand/)提供 SVG 标志和分享图。`assets/mark.svg` 和已转曲的 `assets/wordmark.svg` 组成完整标志。字体、颜色和动效定义在 `assets/style.css`。构建时 `scripts/hero.mjs` 生成内联 SVG 等高线、`contours.svg` 和动画关键帧。浏览器只移动光点。修改主视觉后，在有中文字体的环境中运行 `npm run social` 重新生成两张分享图，再构建并检查。
+- [品牌资源页](https://quantpixie.com/zh/brand/)提供 SVG 标志和分享图。`assets/mark.svg` 中的 Q、星芒与已转曲的 `assets/wordmark.svg` 同为黑色或白色。看板、桌面连接页和应用图标需同步更新标志。主要操作和链接用蓝色。字体、颜色和动效定义在 `assets/style.css`。
+- 构建时，`scripts/terrain.mjs` 生成两种宽度的粒子山图。`scripts/hero.mjs` 沿同一条模拟价格路径绘制 K 线、移动光点和漂浮粒子。主视觉离开屏幕或标签页切入后台时，动画暂停。开启系统的减少动态效果选项后，页面默认静止。暂停动效，分别用触控和键盘检查三个事件入口。修改主视觉后，在有中文字体的环境中运行 `npm run social`，再构建并检查中英文分享图。
 
 ## 发布与验证
 

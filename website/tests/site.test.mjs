@@ -171,6 +171,15 @@ test("the Q and spark share the same ink in the downloadable marks and icons", a
     const logo = read("/assets/quantpixie-" + tone + ".svg");
     assert.deepEqual([...logo.matchAll(/fill="([^"]+)"/g)].map((m) => m[1]), [ink, ink]);
   }
+  // Website, dashboard and desktop shells use different margins around the same symbol.
+  const paths = (svg) => [...svg.matchAll(/<path\b[^>]* d="([^"]+)"/g)].map((m) => m[1]);
+  const mark = paths(read("/assets/mark.svg"));
+  assert.equal(mark.length, 2);
+  for (const file of ["../advisor/web/mark.svg", "../desktop/ui/assets/mark.svg", "../desktop/assets/icon.svg"]) {
+    const svg = readFileSync(file, "utf8");
+    assert.deepEqual(paths(svg), mark, file);
+    assert.deepEqual([...svg.matchAll(/fill="([^"]+)"/g)].map((m) => m[1]), ["#000000", "#ffffff", "#ffffff"], file);
+  }
   for (const n of [32, 180, 512]) {
     const rgb = await sharp("dist/assets/icon-" + n + ".png").removeAlpha().raw().toBuffer();
     for (let i = 0; i < rgb.length; i += 3)
