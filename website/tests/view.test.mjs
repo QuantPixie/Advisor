@@ -132,6 +132,82 @@ test("staged reports are invisible until complete, sealed, paired and committed,
   assert.ok(![...memory.keys()].some(k=>k.startsWith("file:") || k.startsWith("live:")));
 });
 
+test("a bilingual archive commits only with matching English, Chinese and source files",async()=>{
+  const {send,get,memory}=await instance();
+  const market=intervals.map(i=>["chart-NVDA-"+i,JSON.stringify(series(i.split("-")[0]))]);
+  market.push(["pulse",JSON.stringify(pulse)]);
+  assert.equal((await send("market",{items:market})).status,204);
+  const bilingual=revision=>{
+    const {data}=library(revision);
+    Object.assign(data.index,{languages:["en","zh"],batches:["news-0"],buckets:[1]});
+    for (const code of ["","zh-","en-"]) {
+      const title=code==="en-"?"Factory opens":"工厂开工";
+      data[code+"news-0"]=[{id:1,title,symbols:["NVDA"]}];
+      data[code+"stories-1"]=[{id:1,content:title,bucket:0}];
+    }
+    return data;
+  };
+  const first=bilingual(now-10);
+  assert.ok(!validView("index",{...first.index,languages:["en"]}));
+  assert.ok(!validView("index",{...first.index,languages:["zh","en"]}));
+  assert.ok(!viewName("fr-news-0"));
+  assert.ok(!viewName("zh-en-news-0"));
+  assert.ok(!validView("en-stories-1",[{id:1,bucket:0,content:"[d:position]"}]));
+  assert.ok(!validView("zh-news-0",[{id:1,symbols:["NVDA"],orders:["fake"]}]));
+  const stage=async data=>{
+    const revision=data.index.asof;
+    const files=Object.fromEntries(Object.entries(data).map(([k,v])=>
+      [k,createHash("sha256").update(JSON.stringify(v)).digest("hex")]));
+    const requested=await (await send("begin",{revision,files})).json();
+    const items=requested.map(k=>[k,JSON.stringify(data[k])]);
+    assert.equal((await send("stage",{revision,items})).status,204);
+    return (await send("commit",{revision})).status;
+  };
+  assert.equal(await stage(first),204);
+  assert.equal((await (await get("en-news-0")).json())[0].title,"Factory opens");
+  assert.equal((await (await get("zh-news-0")).json())[0].title,"工厂开工");
+  assert.deepEqual(await (await get("stories-1")).json(),first["stories-1"]);
+  for (const [n,absent] of ["en-news-0","zh-stories-1","stories-1"].entries()){
+    const partial=bilingual(now-9+n);
+    delete partial[absent];
+    assert.equal(await stage(partial),422);
+    assert.deepEqual(await (await get("index")).json(),first.index);
+  }
+  const index=memory.get("current").files.index;
+  const review={revision:first.index.asof,index,checked:now-2};
+  assert.equal((await send("review",{...review,index:"0".repeat(64)})).status,409);
+  assert.equal((await send("review",{...review,revision:now-1})).status,422);
+  assert.equal((await send("review",{...review,checked:now-1000})).status,422);
+  assert.equal((await send("review",{...review,extra:"draft"})).status,422);
+  assert.equal((await send("review",review)).status,204);
+  assert.equal((await send("review",{...review,checked:now-3})).status,409);
+  const originalClock=Date.now;
+  try {
+    // The reports are now past the normal timeout, the review and feed are still current.
+    Date.now=()=>(now+895)*1000;
+    assert.deepEqual(await (await get("index")).json(),{...first.index,review_pending:now-2});
+    assert.deepEqual(await (await get("en-stories-1")).json(),first["en-stories-1"]);
+    assert.deepEqual(await (await get("zh-stories-1")).json(),first["zh-stories-1"]);
+    assert.equal((await get("chart-NVDA-1d")).status,200);
+    const ticks=structuredClone(pulse);
+    ticks.ticks.NVDA.quote.price=37.61;
+    ticks.asof=now+895;
+    assert.equal((await send("market",{sent:ticks.asof,items:[["pulse",JSON.stringify(ticks)]]})).status,204);
+    assert.equal((await (await get("pulse")).json()).ticks.NVDA.quote.price,37.61);
+    Date.now=()=>(now+900)*1000;
+    assert.equal((await get("index")).status,503);
+  } finally { Date.now=originalClock; }
+  // Put the synthetic clock and market reading back in step.
+  memory.set("live:pulse",JSON.stringify(pulse));
+  const second=bilingual(now-1);
+  assert.equal(await stage(second),204);
+  assert.deepEqual(await (await get("index")).json(),second.index);
+  assert.equal((await send("review",review)).status,409);
+  assert.equal((await send("withdraw")).status,204);
+  assert.equal((await send("review",{...review,sent:now+1})).status,409);
+  assert.equal((await get("index")).status,503);
+});
+
 test("cached charts keep the same style policy after revalidation in both locales", async()=>{
   for (const path of ["/demo/","/zh/demo/"]) {
     const policies=[];

@@ -21,7 +21,7 @@ from pathlib import Path
 from advisor.store import Store
 
 from .archive import populate
-from .bundle import follow, seal
+from .bundle import follow, mark_review, seal
 from .presentation import render
 from .reviewer import LocalReview
 
@@ -73,18 +73,54 @@ def review(source: Path, model: Path, cache: Path, output: Path, device: str = "
         return audit
 
 
+def prepare_display(reviewed: Path, market: Path, target: Path) -> None:
+    """Build the unlocalized archive in a new, private, offline staging directory."""
+    _private(target)
+    if target.resolve() in (market.resolve(), reviewed.parent.resolve()) or any(target.iterdir()):
+        raise ValueError("use a dedicated empty staging directory")
+    if reviewed.is_symlink() or not reviewed.is_file() or os.access(reviewed, os.W_OK):
+        raise ValueError("mount the reviewed database read-only")
+    with tempfile.TemporaryDirectory() as data:
+        shutil.copyfile(reviewed, Path(data) / "advisor.sqlite3")
+        asyncio.run(render(Path(data), market, target))
+
+
 def publishable(reviewed: Path, market: Path, directory: Path) -> dict:
-    """Use the product read models on a disposable copy, then seal one complete set."""
+    """Original single-archive deployment, for sites without an offline translator."""
     _private(directory)
     if directory.resolve() in (market.resolve(), reviewed.parent.resolve()):
         raise ValueError("use a dedicated display directory")
-    if reviewed.is_symlink() or not reviewed.is_file() or os.access(reviewed, os.W_OK):
-        raise ValueError("mount the reviewed database read-only")
-    with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as stage:
-        shutil.copyfile(reviewed, Path(data) / "advisor.sqlite3")
-        asyncio.run(render(Path(data), market, Path(stage)))
+    with tempfile.TemporaryDirectory() as stage:
+        prepare_display(reviewed, market, Path(stage))
         index = seal(Path(stage), directory)
         return {"documents": len(index["files"]), "asof": index["asof"]}
+
+
+def localize(source: Path, cache: Path, queue: Path, directory: Path) -> dict:
+    """Seal both languages or atomically leave a queue for a separate offline job.
+
+    No source file, document key, database, record ID or delivery credentials
+    are sent to the translation worker. The worker never writes the display.
+    """
+    from .localization import Languages, catalogue, read_targets
+
+    for folder in (source, queue.parent, directory):
+        _private(folder)
+    roots = {p.resolve() for p in (source, queue.parent, directory, cache.parent)}
+    if len(roots) != 4 or queue.is_symlink():
+        raise ValueError("separate the archive, translation input, cache and display")
+    if os.access(source, os.W_OK) or (cache.exists() and os.access(cache, os.W_OK)):
+        raise ValueError("mount the source archive and translation cache read-only")
+    languages = Languages(read_targets(cache))
+    with tempfile.TemporaryDirectory() as stage:
+        audit = catalogue(source, Path(stage), languages)
+        with tempfile.NamedTemporaryFile(dir=queue.parent, delete=False) as pending:
+            pending.write(json.dumps(languages.pending, ensure_ascii=False).encode())
+        os.replace(pending.name, queue)
+        if languages.pending:
+            return audit
+        result = seal(Path(stage), directory)
+        return {**audit, "documents": len(result["files"]), "asof": result["asof"]}
 
 
 def main() -> None:
@@ -96,8 +132,14 @@ def main() -> None:
         first.add_argument("--" + name, type=Path, required=True)
     first.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     second = stages.add_parser("render")
-    second.add_argument("--reviewed", type=Path, required=True)
-    for stage in (second, stages.add_parser("tape")):
+    prepare = stages.add_parser("prepare")
+    bilingual = stages.add_parser("localize")
+    stages.add_parser("review-pending").add_argument("--directory", type=Path, required=True)
+    for name in ("source", "cache", "queue", "directory"):
+        bilingual.add_argument("--" + name, type=Path, required=True)
+    for stage in (second, prepare):
+        stage.add_argument("--reviewed", type=Path, required=True)
+    for stage in (second, prepare, stages.add_parser("tape")):
         stage.add_argument("--market", type=Path, required=True)
         stage.add_argument("--directory", type=Path, required=True)
     args = parser.parse_args()
@@ -108,6 +150,14 @@ def main() -> None:
         parser.error("clear the operator environment first")
     if args.stage == "review":
         result = review(args.source, args.model, args.cache, args.output, args.device)
+    elif args.stage == "prepare":
+        prepare_display(args.reviewed, args.market, args.directory)
+        return
+    elif args.stage == "review-pending":
+        _private(args.directory)
+        result = {"retained": mark_review(args.directory)}
+    elif args.stage == "localize":
+        result = localize(args.source, args.cache, args.queue, args.directory)
     elif args.stage == "render":
         result = publishable(args.reviewed, args.market, args.directory)
     else:
@@ -117,6 +167,8 @@ def main() -> None:
         follow(args.market, args.directory)
         return
     print(json.dumps(result, sort_keys=True))
+    if result.get("missing"):
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 // Only linked into the website build. The Worker denies all dashboard requests,
 // including writes made without clicking these controls.
 import { html } from "./i18n.js";
+import { reviewNotice } from "./api.js";
 import { useLayoutEffect, useState } from "./lib.js";
 import { home, names, tr } from "./market.js";
 import { Icon, Modal } from "./ui.js";
@@ -46,6 +47,23 @@ function protectedControl(target) {
 }
 
 const download = tr("Download & try", "下载并尝试");
+function Review() {
+  const [notice, set] = useState(reviewNotice);
+  useLayoutEffect(() => {
+    const update = () => set(reviewNotice());
+    window.addEventListener("qp:review", update);
+    window.addEventListener("qp:quotes", update);
+    update();
+    return () => {
+      window.removeEventListener("qp:review", update);
+      window.removeEventListener("qp:quotes", update);
+    };
+  }, []);
+  return notice && html`<div class="banner info" role="status" data-review-pending>
+    <${Icon} name="info" /><span class="grow">${notice}</span>
+  </div>`;
+}
+
 function Footer() {
   return html`<div class="mode-indicator"><span class="mode-dot"></span>Alpaca Paper · ${label}</div>
     <a class="btn small" href=${home + "open-source/"}>${download}<${Icon} name="chevron" size=${13} /></a>`;
@@ -102,6 +120,6 @@ function Offline() {
   </main>`;
 }
 
-const disclaimer = tr("Read-only research. Holdings and fills are from the separate paper account. AI can be wrong.",
-  "研判已脱敏。持仓和成交仅来自独立模拟盘。AI 可能出错，不构成投资建议。");
-export const visitor = { pages, allows, label, disclaimer, Host, Footer, Offline, ...overview };
+const disclaimer = tr("Holdings and fills come from the paper account. AI analysis and translations can be wrong.",
+  "持仓和成交仅来自独立模拟盘。AI 研判和翻译可能出错，不构成投资建议。");
+export const visitor = { pages, allows, label, disclaimer, Host, Footer, Review, Offline, ...overview };

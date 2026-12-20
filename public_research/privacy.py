@@ -13,7 +13,18 @@ import unicodedata
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .disclosure import associated, boundary, check_output, exposed, payoff_details, review_units
+from .conditional import conditional_context, recovered
+from .disclosure import (
+    associated,
+    boundary,
+    check_output,
+    completed,
+    exposed,
+    payoff_details,
+    private_math,
+    review_units,
+)
+from .instructions import fixed_instruction, neutral_terms, proposal, shareholder_advice
 
 MASK = "〔个人信息已隐藏〕"
 NUMBER = r"[+\-−]?\s*[$¥￥]?\s*[\d一二两三四五六七八九十百千万零半]+(?:[.,]\d+)*"
@@ -54,7 +65,7 @@ SENSITIVE = re.compile(
     re.I,
 )
 # Keep punctuation, decimals, thousands separators and source references intact.
-BREAKS = re.compile(r"((?:[。！？!?；;\n，]|(?<!\d),|,(?!\d)|(?<!\d)\.(?=\s|$)|(?<=\d)\.(?=\s|$))+)")
+BREAKS = re.compile(r"((?:[。！？!?；;\n，]|(?<!\d),|,(?!\d)|\.(?=\s|$|[一-龥]))+)")
 REFERENCE = re.compile(r"\[[\w:-]{1,48}\]")
 DUPLICATE = re.compile(re.escape(MASK) + r"(?:[\s。！？!?，,；;·：:、()（）—\-]*" + re.escape(MASK) + ")+")
 STRUCTURED = re.compile(r"^[a-z0-9._:+/%=-]{1,64}$", re.I)
@@ -215,7 +226,8 @@ INLINE_RISK = re.compile(
 # in a hypothetical strategy too. Check these independently of position labels
 # and of the model's confidence. Keep financing of the *issuer* distinguishable.
 CREDIT = re.compile(
-    r"融资仓位|融资仓|融资持有|降杠杆|借钱买|借入资金|透支额度|欠款|融资欠|(?:还清|还完|还掉|归还|偿还|偿付|还上|还了|清偿|偿清|先还|拿来还|用来还|用于还|去还|还贷|还债)"
+    r"(?:用到|动用|使用过|用上|动用过|利用了|占用过)(?:了|过)?(?:券商的?)?(?:融资|杠杆|保证金)(?!担保|额度|安排|计划|责任)"
+    r"|融资仓位|融资仓|融资持有|降杠杆|借钱买|借入资金|透支额度|欠款|融资欠|(?:还清|还完|还掉|归还|偿还|偿付|还上|还了|清偿|偿清|先还|拿来还|用来还|用于还|去还|还贷|还债)"
     r".{0,32}(?:融资|贷款|借款|借钱|保证金|杠杆|券商|垫款|[0-9$])"
     r"|(?:融资|贷款|借款|借的钱|杠杆|负现金|负的现金).{0,24}(?:还掉|消掉|清掉|还清|还完|偿还|付清|清零|在用|债务|缺口)"
     r"|(?:需要|当下|有|用|借|须|需|靠|还|减|多|已|清|净)(?:了|掉|[0-9.,万约$美元 ]){0,20}(?:的)?融资"
@@ -347,10 +359,76 @@ def anonymous_clause(part: str) -> str | None:
     """Preserve recommendations that can stand on their own without a personal premise."""
     if SECRET.search(plain(part)) or PERSONAL_REF.search(part):
         return None
-    # Reader-specific quantities are unnecessary for these directions. Match
-    # the whole instruction so a past fill is never presented as a proposal.
+    # Use whole clauses so a past fill cannot be turned into a proposal.
+    text = part.strip()
+    if re.fullmatch(
+        r"(?:不必|不用|无需)(?:改|改动|变更|修改)(?:目前的?|当前的?)?挂单"
+        r"|(?:所有|各项)挂单(?:价位)?(?:和节点)?都?(?:还没|没有|未)触发"
+        r"|看跌期权仍然深度价内|行权的安排不受影响",
+        text,
+    ):
+        adjusted = neutral_terms(text)
+        if adjusted != text:
+            return adjusted
+    if re.fullmatch(
+        r"(?:已(?:经)?挂(?:了|好)?的单(?:子)?(?:和|、|与))?(?:已)?确认过的订单(?:仍|继续|依然)有效",
+        text,
+    ):
+        return "如有挂单或确认过的委托，本次计划调整不改变其条件"
+    if re.fullmatch(
+        r"(?:早盘|开盘|今日)?已(?:经)?(?:向券商)?(?:确认|核实)(?:了)?券商的?(?:行权|交割|指令|操作)?截止时间",
+        text,
+    ):
+        return "截止时间以券商要求为准"
+    if re.fullmatch(r"(?:略偏乐观)?(?:所以)?这份保护值得留着", text):
+        return "若有看跌保护，可保留"
+    if re.fullmatch(
+        r"(?:这|那|该)(?:张|份|道)(?:看跌)?保护将?于?"
+        r"(?:[0-9一二三四五六七八九十年月日号 /.-]+|本周|下周|周五|明天|今晚|今天)到期",
+        text,
+    ):
+        return "若持有保护性期权，需留意到期时间"
+    if re.fullmatch(r"(?:现在|所以|说明)?这份保护(?:的)?(?:定价|价格)(?:是)?合理的?(?:\[d:options\])?", text):
+        return "这类保护的市场定价合理" + ("[d:options]" if "[d:options]" in part else "")
+    if re.fullmatch(r"(?:看跌|看涨)期权(?:仍在|还在|还有效|仍有效)", text):
+        return "若相应期权仍然有效"
+    if re.fullmatch(
+        r"(?:也|并|恰好|正好)?(?:盖住了?|盖过了?)"
+        r"(?:[0-9]{1,2}月[0-9]{1,2}日的?)?(?:参院|参议院)?听证[和关截止这及一 0-9QK\-]*",
+        text,
+    ):
+        return re.sub(r"^.*?盖(?:住|过)了?", "保护期限应覆盖", text)
+    if re.fullmatch(r"(?:不必|不用|不需要)再买(?:入)?(?:看跌|期权|保护)?", text):
+        return "若已有相应保障，无需重复购买"
+    if re.fullmatch(r"(?:不要|不能|无需|不)等(?:待)?自动行权", text):
+        return "若持有相关期权，应在自动行权前处理"
+    if re.fullmatch(
+        r"(?:再|就)?(?:把|将)?(?:剩余|余下|剩下的)?(?:原股|股份|股票|正股)(?:与|和|连同)"
+        r"(?:到期|看跌)?期权(?:同一时间)?(?:一起|一并|同时)?(?:卖出|卖掉|卖|平掉|平仓)",
+        text,
+    ):
+        return "若同时持有股票和相应期权，一并卖出"
+    if re.fullmatch(
+        r"(?:相当于|等于|折合)(?:按|以)?(?:约|近|大约)?\s*\$?\d[\d,.]*(?:美元|元)?(?:左右)?离场", text
+    ):
+        return "折算离场价已隐去"
+    if re.fullmatch(r"不让旧单照常成交.*", text):
+        return "如有委托，需先复核再决定是否保留"
+    if re.fullmatch(r"(?:用它们|用来)(?:挡住?|过).{0,24}(?:听证|10-Q).{0,10}", text):
+        if "听证" in text and "10-Q" in text:
+            return "可用看跌保护覆盖听证和季报提交窗口"
+        if "听证" in text:
+            return "可用看跌保护覆盖听证"
+    if re.fullmatch(r"(?:剩余|余下)?股票(?:与|和)期权(?:一起|一并)处理", text):
+        return "若持有对应期权，与股票一并处理"
+    if re.fullmatch(r"(?:若|如)有挂单", text):
+        return "若有挂单"
     safe = {
         "暂不开仓": "暂不开仓",
+        "在预算之内": "应核对保护成本与风险预算",
+        "在预算内": "应核对保护成本与风险预算",
+        "已有独立长期仓位的读者不因这条快讯加仓": "若长期持有，不因这条快讯加仓",
+        "若已成交": "若订单成交",
         "照旧持有": "持有者可继续持有",
         "仓位照旧持有": "持有者可继续持有",
         "不要提前卖股": "不要提前卖股",
@@ -445,6 +523,8 @@ def sensitive_values(source: list[dict]) -> frozenset[str]:
 
 
 def personal_amount(text: str, numbers: frozenset[str]) -> bool:
+    if private_math(plain(text)):
+        return True
     if not numbers or not FINANCE.search(text):
         return False
     for match in AMOUNT.finditer(text):
@@ -499,6 +579,36 @@ class Redactor:
                 or EXPOSURE.search(plain(value))
                 else value
             )
+        # A holder's instructions can reveal an actual contract by naming
+        # its exercise price or the broker's earlier settlement cutoff. Keep
+        # the instruction conditional without carrying over those terms.
+        if field == "holders":
+            if qualified := shareholder_advice(value):
+                self.anonymized += 1
+                return checked(qualified)
+            if re.search(r"交出全部(?:股票|正股)", value) and "看跌" in value:
+                self.anonymized += 1
+                return "若有相应看跌期权，可行权交股。" + self.text(
+                    re.sub(
+                        r"[^。！？]*?(?:交出全部(?:股票|正股)|看跌(?:期权)?会作废)[^。！？]*[。！？]?",
+                        "",
+                        value,
+                    ),
+                    "instructions",
+                ).replace(MASK, "")
+            if re.search(r"券商更早的?截止", value):
+                self.anonymized += 1
+                parts = []
+                for s in SENTENCE.findall(value):
+                    if not re.search(r"券商更早的?截止", s):
+                        parts.append(self.text(s, "instructions"))
+                        continue
+                    if s.startswith("不加仓"):
+                        parts.append("不加仓。")
+                    parts.append("若持有相应期权，应在券商截止前处理。")
+                    if "整组退出" in s:
+                        parts.append("若须退出，正股与期权一并处理。")
+                return "".join(parts)
         output = []
         future = field in {"if_yes", "if_no", "then", "alternative", "detail", "label", "question"}
         # Use original clauses as cache keys even for a protected sentence.
@@ -548,6 +658,50 @@ class Redactor:
                     protected.add(fragment.strip())
         for sentence in SENTENCE.finditer(value):
             text = plain(sentence[0])
+            if private_math(text):
+                # Include a result or operand split off by punctuation. A price
+                # level or research statement outside the calculation survives.
+                protected.update(
+                    p.strip()
+                    for p in pieces(sentence[0])
+                    if not BREAKS.fullmatch(p)
+                    and (
+                        private_math(plain(p))
+                        or re.search(r"(?:合计|总亏|共计|净亏|损失|亏损|[=≈×])[^。;]{0,14}\d", plain(p))
+                        or re.fullmatch(r"(?=.*\d)\s*[$¥0-9.,−+()≈=×* -]+(?:美元|元)?\s*", plain(p))
+                    )
+                )
+            if re.search(
+                r"(?:基本保本|目前基本持平|现在基本持平|基本回本|盈亏打平|不赚不亏|净回收仍|约亏[0-9]|"
+                r"从建仓起算|从买入算|合计最多亏|少拿约|算上[^\n。]{0,10}持股成本)",
+                text,
+            ):
+                # A quote next to "back to break-even" reveals the cost on its own.
+                protected.update(
+                    part.strip()
+                    for part in pieces(sentence[0])
+                    if re.search(
+                        r"现价|成本|盈亏|持平|保本|回本|亏|赚|净回收|合计|少拿|股价低|股价高|起算|从买入算",
+                        part,
+                    )
+                )
+            if completed(text):
+                # The price and the receipt may be in separate clauses.
+                # Preserve independent research in the same sentence.
+                parts = [p.strip() for p in pieces(sentence[0]) if p.strip() and not BREAKS.fullmatch(p)]
+                receipts = {p for p in parts if completed(p)}
+                protected.update(receipts or parts)
+                protected.update(
+                    p
+                    for p in parts
+                    if re.search(
+                        r"^(?:在|分别|成交于|at |for |共)?[ $¥0-9.,-]"
+                        r"(?:和|与|及|和第|美元|元|and|at|[$0-9., -])*$"
+                        r"|只剩|剩下|只保留|接下来只|余下|全部用于|没有额度|不可重复|不再(?:重复|补挂)",
+                        p,
+                        re.I,
+                    )
+                )
             if (
                 INLINE_RISK.search(text)
                 or (CREDIT.search(text) and field in {"why", "opinion", "question"})
@@ -557,7 +711,48 @@ class Redactor:
                     p.strip() for p in pieces(sentence[0]) if p.strip() and not BREAKS.fullmatch(p)
                 )
         for part in pieces(value):
+            if instruction := fixed_instruction(part):
+                self.anonymized += 1
+                output.append(checked(instruction))
+                continue
+            if private_math(plain(part)):
+                # Preserve the public risk rule, never its operand, multiplier,
+                # totals or the account's entry price. No free text is copied.
+                s = plain(part).strip()
+                if re.fullmatch(
+                    r"收盘跌到[0-9.]+美元止损约亏\([0-9.]+[-−][0-9.]+\)×[\d.,]+[≈=][\d.,]+美元", s
+                ):
+                    output.append("若收盘跌至止损位，按计划止损")
+                    self.anonymized += 1
+                elif re.fullmatch(r"到期价值约\([0-9.]+[-−][0-9.]+\)×[\d.,]+[≈=][\d.,]+美元", s):
+                    output.append("可按到期时的每股内在价值估算保护效果")
+                    self.anonymized += 1
+                else:
+                    output.append(MASK)
+                    self.masked += 1
+                continue
+            if field in {"holders", "non_holders", "summary"} or future:
+                public = proposal(part)
+                if (
+                    public
+                    and not SECRET.search(plain(part))
+                    and not PERSONAL_REF.search(part)
+                    and not personal_amount(public, self.numbers)
+                ):
+                    self.anonymized += 1
+                    output.append(checked(public))
+                    continue
             adjusted = conditional(part) if future else None
+            if (
+                part.strip() in {"用不上", "做不了"}
+                and len(output) >= 2
+                and re.search(
+                    r"(?:也|同样)?(?:要求|需要|须有)(?:一?整手|满一手)(?:正股|股票)?$", output[-2].strip()
+                )
+            ):
+                # Keep the contract requirement and the plan's choice, not
+                # whether the reader has enough shares to use the strategy.
+                adjusted = "本次不采用这项策略"
             if not adjusted and BUSINESS.fullmatch(part.strip()) and not personal_amount(part, self.numbers):
                 adjusted = part
             adjusted = adjusted or anonymous_clause(part)
@@ -639,8 +834,8 @@ class Redactor:
             )
             if not cut.replace(MASK, "").strip(" ，,；;。.!?！？：:、…"):
                 return MASK
-            return checked(cut.replace(MASK, "…"))
-        return checked(result)
+            return checked(neutral_terms(cut.replace(MASK, "…"), value))
+        return checked(neutral_terms(result, value))
 
     def project(self, obj: Any, field: str = "") -> Any:
         if isinstance(obj, dict):
@@ -648,7 +843,23 @@ class Redactor:
         if isinstance(obj, list):
             return [self.project(child, field) for child in obj]
         if isinstance(obj, str):
-            return self.text(obj, field)
+            visible = self.text(obj, field)
+            # A position citation may account for the entire rejection. It can
+            # select fixed, conditional wording only, never restore the source.
+            instruction_source = obj.replace("[d:position]", "")
+            if (
+                visible == MASK
+                and not SECRET.search(plain(obj))
+                and not PERSONAL_REF.search(instruction_source)
+            ):
+                if instruction := recovered(field, instruction_source):
+                    self.anonymized += 1
+                    return checked(instruction)
+            qualified = conditional_context(field, visible, obj)
+            if qualified != visible:
+                self.anonymized += 1
+                return checked(qualified)
+            return visible
         if obj is None or type(obj) in (int, float, bool):
             return obj
         raise ValueError("unexpected value in analysis")

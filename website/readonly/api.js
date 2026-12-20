@@ -22,6 +22,7 @@ async function sample() {
       tape && tape.asof > value.asof) throw new Error();
     const old = tape, wasOut = disconnected;
     tape = value;
+    if (catalog?.review_pending) emit("review");
     disconnected = seconds()-value.asof > 90;
     if (!old) return;
     if (wasOut !== disconnected || tape.open !== old.open || tape.stream?.state !== old.stream?.state ||
@@ -56,13 +57,15 @@ async function refresh() {
   if (before !== paper && before && (before.asof !== paper.asof || before.state !== paper.state)) {
     emit("quotes"); emit("activity");
   }
-  if (catalog && (unavailable || (!index && seconds()-catalog.asof > 900) || index?.symbols?.length === 0)) {
+  if (catalog && (unavailable || (!index && seconds()-(catalog.review_pending || catalog.asof) > 900) || index?.symbols?.length === 0)) {
     revision();
     location.reload();
     return;
   }
   const update = Boolean(catalog && index && index.asof>catalog.asof);
+  const previous=catalog?.review_pending;
   if (index && (!catalog || index.asof>=catalog.asof)) catalog=index;
+  if (previous!==catalog?.review_pending) emit("review");
   if (update) {
     revision();
     emit("advisory"); emit("news"); emit("delivered"); emit("activity");
@@ -91,10 +94,21 @@ function quoteStatus() {
     : tr("Read-only market feed", "只读行情同步") + (status.feed ? " · Alpaca "+status.feed.toUpperCase() : "");
   return {state:status.state,feed:status.feed,detail};
 }
+const eastern = new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en-US",
+  {timeZone:"America/New_York",year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+export function reviewNotice() {
+  if (!catalog?.review_pending) return null;
+  const research=eastern.format(catalog.asof*1000);
+  const prices=tape && !disconnected && seconds()-tape.asof<=90 ? eastern.format(tape.asof*1000) : "";
+  const market=prices ? tr("Market sync " + prices + " ET", "行情同步于美东时间 " + prices)
+    : tr("Market sync paused", "行情同步暂停");
+  return tr("Update under review. Verified research as of " + research + " ET. " + market + ".",
+    "新内容待复核。已核验研判截至美东时间 " + research + "。" + market + "。");
+}
 function notices() {
   if (!tape || disconnected || seconds()-tape.asof > 90)
     return tr("Quote feed paused. Showing the last verified prices.", "行情同步暂时中断，当前显示最近核验的价格。");
-  if (!catalog || seconds()-catalog.asof > 900)
+  if (!catalog || seconds()-(catalog.review_pending || catalog.asof) > 900)
     return tr("Research feed delayed. Check each report’s date.", "研判同步延迟，请查看每份研判的生成时间。");
   return null;
 }

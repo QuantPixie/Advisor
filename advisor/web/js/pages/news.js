@@ -112,6 +112,7 @@ function FactHistory({ facts, onOpen }) {
  */
 export function NewsDrawer({ id, onClose }) {
   const meta = useMeta();
+  const [sourceId, showSource] = useState(null);
   const { data: item } = useAsync(() => api.get(`/news/${id}`), [id]);
   // The analysis the story set off, in full: its reading of the story and its findings are shown here.
   const judged = item?.advisories[0]?.id;
@@ -145,8 +146,17 @@ export function NewsDrawer({ id, onClose }) {
       </div>`}
       <${FactHistory} facts=${item.facts} />
       ${(item.content || item.summary) && html`<div class="stack tight">
-        <div class="label">原文摘录</div>
+        <div class="label">${item.original ? t("新闻摘录（译文）") : t("原文摘录")}</div>
         <div class="muted" style="line-height:1.7">${(item.content || item.summary).slice(0, 1800)}${(item.content || "").length > 1800 ? "…" : ""}</div>
+      </div>`}
+      ${item.original && html`<div class="stack tight">
+        <button type="button" class="btn small ghost" aria-expanded=${sourceId === id}
+          onClick=${() => showSource(sourceId === id ? null : id)}>
+          ${sourceId === id ? t("收起原文") : t("对照原文")}</button>
+        ${sourceId === id && html`<div class="advice" dir="auto">
+          <b>${item.original.title}</b>
+          ${item.original.excerpt && html`<p>${item.original.excerpt.slice(0, 1800)}${item.original.excerpt.length > 1800 ? "…" : ""}</p>`}
+        </div>`}
       </div>`}
       ${item.url && html`<a class="btn" href=${item.url} target="_blank" rel="noopener noreferrer"><${Icon} name="external" />阅读原文</a>`}
       ${item.coverage.length > 0 && html`<div class="stack tight">

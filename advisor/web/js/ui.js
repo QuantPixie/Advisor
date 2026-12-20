@@ -261,7 +261,7 @@ export function Segmented({ options, value, onChange, name }) {
 
 // What the choice of language is called: in both languages at once, and each language by its own
 // name, so that a reader finds it whichever of them the page is in.
-export const LANGUAGE = "语言 · Language";
+export const LANGUAGE = api.readOnly ? t("语言") : "语言 · Language";
 
 /**
  * The language of the dashboard, to choose. It is the server's to keep, not the browser's: what the

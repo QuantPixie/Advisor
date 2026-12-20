@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from .bundle import DIGEST, DOCUMENT, MAX_BYTES, TTL, digest, fixed
+from .bundle import DIGEST, DOCUMENT, MAX_BYTES, TTL, digest, fixed, pending_review
 from .presentation import read
 
 URL = "https://quantpixie.com/_publish/view"
@@ -63,6 +63,7 @@ class Publisher:
         self.client = client
         self.key = key
         self.committed = 0
+        self.reviewed = 0
         self.seen: dict[str, int] = {}
         self.delivered: dict[str, tuple[str, int]] = {}
 
@@ -93,7 +94,16 @@ class Publisher:
     def library(self, directory: Path) -> int:
         catalog = read(directory, "current")
         version, files = catalog["asof"], catalog["files"]
-        if not recent(version) or not all(fixed(k) and DIGEST.fullmatch(v) for k, v in files.items()):
+        if not all(fixed(k) and DIGEST.fullmatch(v) for k, v in files.items()):
+            raise ValueError("invalid catalog")
+        pending = pending_review(directory, catalog, int(time.time()))
+        if pending and pending > self.reviewed:
+            self.send("review", revision=version, index=files["index"], checked=pending)
+            self.reviewed = pending
+            return 0
+        if pending:
+            return 0
+        if not recent(version):
             raise ValueError("stale or invalid catalog")
         if version <= self.committed:
             return 0
@@ -140,10 +150,9 @@ class Publisher:
                     if name == "pulse":
                         raise ValueError("stale tape")
                     continue
-                if name != "pulse":
-                    # An unchanged closed series needs only a heartbeat. Always
-                    # send changed prices, volumes, session transitions and epochs.
-                    data["live"].pop("as_of", None)
+                # Only the envelope time is redundant. The chart uses the
+                # source's live.as_of to judge the first complete minute, even
+                # when two consecutive reads have identical prices and volume.
                 fingerprint = digest(json.dumps(data, separators=(",", ":")).encode())
                 previous, last = self.delivered.get(name, ("", 0))
                 if name != "pulse" and fingerprint == previous and 0 <= at - last < 300:

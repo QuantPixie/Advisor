@@ -12,6 +12,8 @@ Open [a stock page](https://quantpixie.com/demo/#/stock/NVDA) to change candle i
 
 Each report retains its date, stance, rationale, scenarios, evidence, price conditions and guidance for holders and non-holders. Personal capital, positions, contracts, costs, orders, trades and notes are removed before publication. Some instructions become conditional, such as “if held”. Permissions and settings use an isolated installation’s defaults. All visible holdings, returns and fills are from a dedicated paper account. Visitors cannot initiate a conversation, run a new analysis, change settings or trade.
 
+Use the sidebar to switch between [English](https://quantpixie.com/demo/#/stock/NVDA) and [简体中文](https://quantpixie.com/zh/demo/#/stock/NVDA) on the same page. Both show the same prices, candles, report IDs and references. News details offer **Show original** when a translated title or excerpt is available. The original and translated excerpts are both public. Model translations can change meaning. Check the source before relying on a number or a condition.
+
 ## Operating the display
 
 The feature is off by default. To run your own site, set the destination in `public_research/delivery.py`, Worker host checks and routes to a host you control. Use a separate Ed25519 key pair. Store the raw 32-byte private key in a file with mode 0600. Configure `VERIFY_VIEW` with only the Base64 representation of the raw public key and set `VIEW_DISTRIBUTION` to `licensed` on the Worker. The paper and legacy summary keys have no permission to publish full reports.
@@ -38,7 +40,35 @@ uv run --offline --no-sync python -m public_research.delivery library \
   --licensed-display --directory "$VIEW" --key "$SIGNING_KEY" --follow
 ```
 
-The site verifies signatures, age, roster and fields. Updates send changed files, resume missing files after interruption and become visible in one catalog swap. Prices update independently of new analyses. The site stops serving the display after 15 minutes without a verified quote feed or complete catalog update. To withdraw immediately, stop both publishers, then run `uv run --offline --no-sync python -m public_research.delivery withdraw --key "$SIGNING_KEY"`. The paper operator has a separate stop switch. Automated redaction can miss details. Review the actual output before publication. Copies already seen by visitors cannot be recalled.
+The site verifies signatures, age, roster and fields. Updates send changed files, resume missing files after interruption and become visible in one catalog swap. Prices update independently of new analyses. The site requires fresh market data and either a complete release or a signed review notice within the past 15 minutes. To withdraw immediately, stop both publishers, then run `uv run --offline --no-sync python -m public_research.delivery withdraw --key "$SIGNING_KEY"`. The paper operator has a separate stop switch. Automated redaction can miss details. Review the actual output before publication. Copies already seen by visitors cannot be recalled.
+
+## Translating the read-only display
+
+For a bilingual site, replace the `render` command with the stages below. The default single-archive mode remains available. Create separate private directories for the empty staging area, queue, translation cache and output. Use a clean, network-isolated process for each step. Mount only the reviewed database and market data for `prepare`. Mount the resulting archive and translation cache read-only for `localize`. Give it write access only to the queue directory and the display directory.
+
+```sh
+uv run --offline --no-sync python -m public_research.build --licensed-display prepare \
+  --reviewed "$REVIEWED/next.sqlite3" --market "$MARKET" --directory "$STAGE"
+uv run --offline --no-sync python -m public_research.build --licensed-display localize \
+  --source "$STAGE" --cache "$LANG_CACHE/target.sqlite3" --queue "$QUEUE/input.json" --directory "$VIEW"
+```
+
+`localize` exits with code 2 if any phrase is missing or fails validation. In that case, run the translator with only the queue and weights mounted read-only and the translation cache writable. The optional GPU runtime uses vLLM 0.35.0 with local Qwen3-4B-Instruct-2507 weights. Keep these dependencies outside Advisor. Run `localize` again on the same source. Investigate remaining failures in private and re-render if the snapshot has expired. Never publish the working directory or raw cache.
+
+```sh
+uv run --offline --no-project --python "$TRANSLATOR_PYTHON" python -m public_research.translator \
+  --queue "$QUEUE/input.json" --model "$LOCAL_WEIGHTS" --cache "$LANG_CACHE/target.sqlite3"
+```
+
+The model sees only already reviewed display text and runs on new phrases. Opening a page or changing languages makes no model request. Check the final output in both languages. Numeric magnitudes, source links, condition wording and private information need review even after the automatic checks. A complete release includes both languages and all original news buckets. An incomplete batch never replaces the current display.
+
+If new material needs language or privacy review, run the following only in the offline renderer with the previously verified release mounted read-write. Repeat on each blocked content check. It verifies every prior file and the latest market feed. It publishes no candidate text.
+
+```sh
+uv run --offline --no-sync python -m public_research.build --licensed-display review-pending --directory "$VIEW"
+```
+
+The publisher signs a notice bound to the exact bilingual edition. The site shows its original research date and the latest market sync time in New York time. Quotes and candles keep updating. The next complete edition clears the notice automatically. If already published material may expose private information, **withdraw it immediately**. A review notice cannot restore a withdrawn release.
 
 ## What the agent does
 

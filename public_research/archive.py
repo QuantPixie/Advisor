@@ -9,14 +9,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 from .disclosure import collect_units
-from .privacy import MASK, SECRET, Redactor, clean_link, collect, plain, sensitive_values
+from .privacy import MASK, SECRET, Redactor, checked, clean_link, collect, plain, sensitive_values
 from .projection import SYMBOLS
 from .reports import COLUMNS, library, public_id, reports
+from .thresholds import relative_exits
 
 
 def _copy(store, table: str, records: list[dict]) -> None:
@@ -44,7 +46,7 @@ def _press(text: str) -> str:
     return MASK if SECRET.search(plain(text)) else text
 
 
-def news(db: sqlite3.Connection, store: Any, symbols: list[str]) -> None:
+def news(db: sqlite3.Connection, store: Any, symbols: list[str]) -> dict[int, str]:
     by_article: dict[int, list[str]] = {}
     for symbol in symbols:
         for (key,) in db.execute(
@@ -106,6 +108,7 @@ def news(db: sqlite3.Connection, store: Any, symbols: list[str]) -> None:
             row["claim"] = _press(row["claim"])
             claims.append(row)
     _copy(store, "fact_claims", claims)
+    return {row["id"]: row["title"] for row in lines}
 
 
 STAGES = frozenset(
@@ -172,6 +175,66 @@ def timings(db, store, records) -> None:
     _copy(store, "analysis_attempts", attempts)
 
 
+# The subject of "our" in a cited corporate release can be the issuer.
+# Never whitelist a domain alone or copy a paragraph following a quotation.
+ISSUER = re.compile(
+    r"These material weaknesses (?:did|do) not result in (?:a )?misstatement of (?:our |the )?"
+    r"(?:previously issued |historical |consolidated |condensed |financial statements| or the ){1,13}"
+    r"|We (?:continue to )?increase production of our [0-9]{4} cells to support (?:the )?ramps? of "
+    r"both (?:[A-Za-z]+ ){1,6}along with higher (?:[A-Za-z]+ ){1,3}volumes"
+    r"|We expect our (?:first|second|third|fourth) quarter (?:total company )?revenue to grow between "
+    r"[0-9]{1,3}% and [0-9]{1,3}% year-over-year(?:, which reflects our best view of constrained supply)?",
+    re.I,
+)
+BROKER_RULE = re.compile(
+    r"(?:Long options ITM by at least|ITM long options by ≥) \$0\.0[1-9] "
+    r"(?:versus the official close )?are (?:subject to automatic exercise"
+    r"|generally exercised after the close if the account can support deliverables)",
+    re.I,
+)
+
+
+def _recheck(text: str) -> str:
+    try:
+        return checked(text)
+    except ValueError:
+        return MASK
+
+
+def cited_material(record: dict, original: dict, headlines: dict[int, str]) -> None:
+    ctx = record.get("context") or {}
+    news_items = (original.get("context") or {}).get("news") or []
+    for item, source in zip(ctx.get("news") or [], news_items, strict=True):
+        # An exact match to an independently approved, rekeyed article.
+        title = headlines.get(item.get("id"))
+        if title and title != MASK and item.get("title") == MASK and title == source.get("title"):
+            item["title"] = _recheck(title)
+
+    def quote(item, source):
+        if (
+            item.get("quote") != MASK
+            or not item.get("url")
+            or item["url"] != clean_link(source.get("url") or "")
+        ):
+            return
+        text = source.get("quote") or ""
+        statement = text.removesuffix(".")
+        if (
+            item["url"].startswith(("https://www.sec.gov/", "https://www.fool.com/"))
+            and ISSUER.fullmatch(statement)
+        ) or (item["url"].startswith("https://docs.alpaca.markets/") and BROKER_RULE.fullmatch(statement)):
+            item["quote"] = _recheck(text)
+
+    raw_sources = (original.get("context") or {}).get("sources") or {}
+    for key, item in (ctx.get("sources") or {}).items():
+        if item.get("kind") == "web":
+            quote(item, raw_sources.get(key) or {})
+    research = (record.get("analysis") or {}).get("research") or []
+    raw = (original.get("analysis") or {}).get("research") or []
+    for item, source in zip(research, raw, strict=True):
+        quote(item, source)
+
+
 def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = True) -> dict:
     if store.scalar("SELECT count(*) FROM watchlist") or store.scalar("SELECT count(*) FROM advisories"):
         raise ValueError("only a new presentation store may be populated")
@@ -204,8 +267,7 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
             )
             for note in rows:
                 notes.append(dict(note) | {"advisory_id": public_id("analysis", note["advisory_id"])})
-        if include_news:
-            news(db, store, active)
+        headlines = news(db, store, active) if include_news else {}
     # Close SQLite before running any model code. A cache miss is never a reason
     # to put the raw material in a public document.
     candidates: set[str] = set()
@@ -220,7 +282,10 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
 
     def edit(record):
         reviewer_pass.numbers = protected[record["symbol"]]
-        return reviewer_pass.project(record)
+        projected = reviewer_pass.project(record)
+        cited_material(projected, record, headlines)
+        relative_exits(projected, record)
+        return projected
 
     edited = [edit(row) for row in records]
     # A new sequence ordered by publication time, never the original database id.
@@ -230,8 +295,6 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
         data = record["analysis"]
         if not data["headline"].replace(MASK, "").strip(" ，,；;。！？：:、"):
             # Use the report’s own first publishable statement, unchanged.
-            import re
-
             safe = next(
                 (
                     x

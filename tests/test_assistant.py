@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import date, timedelta
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +23,7 @@ from advisor.llm import DASHBOARD, READ_PAGE, Job, LLMError, Receipt, _claude_ar
 from advisor.narration import tell
 from advisor.prompts import SYSTEM
 from advisor.sources import SourceError
-from advisor.util import iso, market_day, utcnow
+from advisor.util import iso, utcnow
 from tests.conftest import article
 
 
@@ -137,8 +137,12 @@ async def test_the_tools_read_the_account_and_any_stock_and_say_what_is_being_lo
     assert told[:3] == ["读取账户与持仓", "读取个股全貌：amd", "对比多只股票：NVDA、AMD、NOPE1"]
 
 
-async def test_an_option_chain_is_read_from_the_market_source_in_the_window_asked_for(engine: Engine):
-    today = market_day()
+@pytest.mark.parametrize(("today", "count"), [(date(2026, 12, 19), 8), (date(2026, 12, 20), 9)])
+async def test_an_option_chain_is_read_from_the_market_source_in_the_window_asked_for(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, today: date, count: int
+):
+    monkeypatch.setattr("advisor.assistant.market_day", lambda: today)
+    monkeypatch.setattr("advisor.sources.demo.market_day", lambda: today)
     year_out = (today + timedelta(days=400)).isoformat()
     engine.model.uses = [  # type: ignore[attr-defined]
         ("option_chain", {"symbol": "nvda"}),
@@ -161,9 +165,11 @@ async def test_an_option_chain_is_read_from_the_market_source_in_the_window_aske
     )
     assert all(today.isoformat() < row["expiry"] <= chain["window"]["expiry_to"] for row in rows)
     assert all(row["bid"] <= row["mid"] <= row["ask"] and row["iv_pct"] > 1 for row in rows)
-    # Eight weekly expiries over the whole band are more than are handed over: each keeps those nearest
-    # the money.
-    assert chain["left_out"] and len(chain["expiries"]) == 8
+    # The 60-day window can also reach the first monthly expiry after the eight weeklies.
+    first_friday = date(2026, 12, 25)
+    assert chain["left_out"] and [listed["expiry"] for listed in chain["expiries"]] == [
+        (first_friday + timedelta(weeks=i)).isoformat() for i in range(count)
+    ]
     assert {row["expiry"] for row in rows} == {listed["expiry"] for listed in chain["expiries"]}
 
     leaps = json.loads(far[0])

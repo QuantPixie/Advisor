@@ -23,7 +23,7 @@ from .projection import SYMBOLS
 DOCUMENT = re.compile(
     r"(?:index|pulse|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9][0-9]{0,8})"
     r"|chart-(?:NVDA|AAPL|TSLA)-(?:(?:1m|5m|15m|30m|1h|4h)(?:-ext)?|1d|1w|1mo)"
-    r"|(?:news|stories)-[0-9]{1,5})"
+    r"|(?:(?:en|zh)-)?(?:news|stories)-[0-9]{1,5})"
 )
 DIGEST = re.compile(r"[a-f0-9]{64}")
 MAX_BYTES = 2**21
@@ -56,6 +56,11 @@ def expected(index: dict) -> set[str]:
     result.update(f"stories-{n}" for n in index["buckets"] if type(n) is int and 0 <= n < 128)
     if len(result) != 1 + len(index["batches"]) + len(index["buckets"]):
         raise ValueError("bad news directory")
+    if "languages" in index:
+        if index["languages"] != ["en", "zh"]:
+            raise ValueError("both translated views are required")
+        originals = result - {"index"}
+        result.update(f"{lang}-{key}" for lang in index["languages"] for key in originals)
     for lang in ("en", "zh"):
         result.update(f"{lang}-{k}" for k in ("home", "defaults", "scorecard"))
         result.update(f"{lang}-stock-{s}" for s in active)
@@ -76,7 +81,7 @@ def seal(staging: Path, directory: Path) -> dict:
         if file.is_symlink() or not 0 < file.stat().st_size <= MAX_BYTES:
             raise ValueError("invalid presentation file")
         contents = file.read_bytes()
-        if name.startswith(("zh-", "en-")):
+        if name.startswith(("zh-", "en-", "stories-")):
             check_document(name, json.loads(contents))
         key = digest(contents)
         saved = library / (key + ".json")
@@ -86,6 +91,7 @@ def seal(staging: Path, directory: Path) -> dict:
             os.replace(target.name, saved)
         manifest["files"][name] = key
     write(directory, "current", manifest)
+    (directory / "review.json").unlink(missing_ok=True)
     # Unlisted records cannot be served. Let in-flight reads finish, then prune
     # only files created by this function. Never walk the source directory.
     kept = set(manifest["files"].values())
@@ -95,11 +101,79 @@ def seal(staging: Path, directory: Path) -> dict:
     return manifest
 
 
+def pending_review(directory: Path, current: dict, now: int) -> int | None:
+    """A recent, edition-bound review notice is not a fresh research timestamp."""
+    try:
+        marker = read(directory, "review")
+    except FileNotFoundError:
+        return None
+    if (
+        isinstance(marker, dict)
+        and set(marker) == {"at", "index"}
+        and marker["index"] == current["files"]["index"]
+        and type(marker["at"]) is int
+        and now - TTL <= marker["at"] <= now + 30
+        and marker["at"] >= current["asof"]
+    ):
+        return marker["at"]
+    return None
+
+
+def mark_review(directory: Path) -> bool:
+    """Renew only the previously verified bilingual edition during content review.
+
+    Called from a trusted offline process, never by the timer that reads quotes.
+    A missing or withdrawn edition, broken document or expired market feed
+    cannot be revived by a translation job. Never copy the rejected content.
+    """
+    if not (directory / "current.json").is_file():
+        return False
+    catalog = read(directory, "current")
+    files = catalog.get("files", {})
+    if not files:
+        return False
+    library = directory / "library"
+
+    def verified(name: str):
+        key = files[name]
+        if not DIGEST.fullmatch(key):
+            raise ValueError("invalid document name")
+        path = library / (key + ".json")
+        if path.is_symlink() or not 0 < path.stat().st_size <= MAX_BYTES:
+            raise ValueError("invalid prior file")
+        data = path.read_bytes()
+        if digest(data) != key:
+            raise ValueError("broken prior publication seal")
+        return json.loads(data)
+
+    index = verified("index")
+    if "languages" not in index:
+        return False
+    if (
+        expected(index) != set(files)
+        or catalog["asof"] != index["asof"]
+        or catalog["symbols"] != index["symbols"]
+    ):
+        raise ValueError("incomplete prior edition")
+    for name in sorted(files.keys() - {"index"}):
+        check_document(name, verified(name))
+    now = int(time.time())
+    pulse_data = read(directory, "pulse")
+    if (
+        not now - TTL <= pulse_data["asof"] <= now + 30
+        or set(pulse_data["ticks"]) != {*index["symbols"], "SPY"}
+        or catalog != read(directory, "current")
+    ):
+        return False
+    write(directory, "review", {"at": now, "index": files["index"]})
+    return True
+
+
 def resolve(directory: Path, name: str, now: int) -> Path | None:
     if not DOCUMENT.fullmatch(name):
         return None
     current = read(directory, "current")
-    if not now - TTL <= current["asof"] <= now + 30:
+    if not now - TTL <= current["asof"] <= now + 30 and not pending_review(directory, current, now):
         return None
     latest = read(directory, "pulse")
     if not now - TTL <= latest["asof"] <= now + 30 or set(latest["ticks"]) != {*current["symbols"], "SPY"}:

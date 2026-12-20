@@ -78,7 +78,8 @@ PAST = re.compile(
     r"(?:(?:partially|fully|automatically|early)\s+)?(?:assigned|exercised|bought|"
     r"sold(?! out\b)|liquidated|filled|executed|closed out|settled|delivered|rolled|called away)|"
     r"(?:order|exercise|assignment|trade|call|put|shares?) (?:was |were |has |has been )?"
-    r"(?:filled|executed|assigned|exercised|settled|called away|cancelled|confirmed|completed)|"
+    r"(?:already |partially |fully )?(?:filled|executed|assigned|exercised|settled|"
+    r"called away|cancelled|confirmed|completed)|"
     r"(?:exercised|assigned|sold|filled|bought|closed out|rolled) (?:my|our|at|on|yesterday|last|today)|"
     r"after (?:exercising|being assigned|assignment|the fill)|awaiting settlement|assigned overnight)\b",
     re.I,
@@ -122,7 +123,7 @@ TERMS = re.compile(
     r"[0-9]{1,4}(?:年|月|日|号|[.:/-]\d)|[0-9]+(?:\.[0-9]+)?\s*(?:美元|美金|天|张|手|股|%|[PC])|"
     r"\d+\s*(?:的)?(?:看跌|看涨|认沽|认购|期权|保护|行权)|[0-9]{2,}|一手|一张|整手|一整组|"
     r"年底|年末|月底|月末|本周|周[一二三四五六日]|明天|明早|今天|今晚|到期日|本月|下周|下月|当前|现有|"
-    r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December|"
+    r"\b(?:January|February|March|April|(?-i:May)|(?i:may)(?=\s+\d)|June|July|August|September|October|November|December|"
     r"Friday|tomorrow|today|this week|next month)\b",
     re.I,
 )
@@ -170,11 +171,191 @@ def normalized(text: str) -> str:
     return re.sub(r"(?<=[一-龥])\s+(?=[一-龥])", "", text).strip(" 。;!?")
 
 
+# An execution need not use the word "trade". A completed entry ladder, its
+# remaining buying capacity or an over-limit position can identify the account.
+# Cover both word orders, including captions, translations and split sentences.
+STEP = (
+    r"(?:(?<!分)批次|档位|档|(?<!分)批(?!准|复|订单|许可)|笔|层"
+    r"|限价单|买单|卖单|委托单|建仓步骤|补仓步骤|加仓步骤)"
+)
+DONE = (
+    r"(?:完成|做完|买完|补完|打完|买到|执行完|成交|进场|入场"
+    r"|拿下|落袋|用完|吃到|填满|买齐|触发完|做过|接到|接完)"
+)
+TRANCHE = re.compile(
+    rf"{STEP}(?:(?:均|全|全都|都|早|现|部分|刚|刚刚|已经|已|于|被|在|经|首次|之前|先前"
+    rf"|了|才|就|又|均已|[0-9年月日.$]){{1,16}}{DONE}|完成|做完|执行完|买完|用完|接完)"
+    rf"|(?:已|已经|刚刚|之前|上次)?(?:完成|买入|买到|做完|用完|执行了)"
+    rf"(?:第|前|了|[一二三四五六七八九十两0-9年月日.$、和与]){{1,18}}{STEP}"
+    r"|(?:今天|昨天|刚才|现已|此前|已经|上一|按原计划|刚刚|收盘|这次|这一步).{0,10}(?:这一步|这步|步骤|执行)完成"
+    r"|(?:没做的|剩下没做的|未执行的).{0,13}做完|上次的.{0,8}已执行"
+    r"|(?:不够|不到|不足|未满|没满|凑不齐|凑不够|不满|只够|还差|仅有|正好有|刚好够)(?:买|卖|做)?"
+    r"(?:整|一整|[0-9一二两三四五六七八九十百千半]+)(?:手|股(?!价|本)|张(?!表))"
+    r"|(?:期权|交易|看涨|券商)?权限(?:等级|级别)?(?:是|为|有|只有|仅有|[:：])?\s*(?:[一二三四五六七八九十0-9]|[Ll]evel|不足)"
+    r"|(?:付不起|买不起|买得起|付得起|也够买|做不了|开不了仓|不够开仓|余额不够|额度不足|资金不足|余额不足)"
+    r"|(?:仓位|头寸|敞口)(?:降回|降至|回到|降向|超出|超过|高于|已超|已达|贴近|接近|已满).{0,15}(?:上限|限额|预算)"
+    r"|(?:高于|超过|超出|低于|刚好在|突破|触及|已经到|离).{0,12}(?:[0-9%]|单笔|仓位|预算|账户|单股|风险|额度)的?上限"
+    r"|(?:单笔|单票|仓位|持仓|加仓|可买|计划资金|账户|单股)上限(?!规则)|可用购买力|剩余购买力|已用保证金"
+    r"|\b(?:cannot afford|can afford|not enough (?:shares|cash|funds)|"
+    r"less than (?:a |one )?(?:full |round )?lot|"
+    r"options? (?:permission|approval|trading) level|buying power (?:is|of)|overweight position|"
+    r"(?:position|per[ -]trade) (?:is (?:already )?)?(?:back |down )?"
+    r"(?:over|above|near|at) the (?:limit|cap))\b"
+    r"|交出全部(?:股票|正股)|看跌(?:期权)?会作废|恰好.{0,12}要主动处理|券商更早的?截止"
+    r"|券商仍有效的|今天先撤|上次的单子|券商强制平仓|仍生效的本轮委托"
+    r"|(?:deliver|hand over) all (?:the )?shares|broker.s earlier cutoff"
+    r"|带(?:着|有)?融资|带(?:着|有)?杠杆|融资买股|融资建仓|持股有融资|融资持股|含借款|持股需借款"
+    r"|\b(?:bought on margin|held on margin|holding on margin|using margin|leveraged position)\b"
+    r"|视为已完成|不再重复(?:挂|下|买入)|不再补挂|档照旧挂|最后一批等"
+    r"|(?:剩下|余下|剩余)的?(?:一半|半仓|[一二三四五六七八九十两0-9.%]+(?:成|股|张|手|%))继续"
+    r"|(?:单只股票)?仓位上限(?:是|为|约|只有)|(?:仓位|持仓|头寸)(?:已|仍|还|已经)?(?:超[标限]|过重|过大|偏高)"
+    r"|(?:已(?:经)?超[过出]|高于|超出)(?:单只股票|单股|[0-9.%]+|仓位|持仓|风险)?上限(?:的仓位)?"
+    r"|(?:可加|可补|可买|可用|还可投入|已用|已投入|剩余)(?:仓位|金额|额度|份额|资金|预算)|离上限更远"
+    r"|(?:全部用于|只保留).{0,15}(?:这[一二三四五六七八九十两0-9]?批|第[一二三四五六七八九十两0-9]+批)"
+    r"|\b(?:(?:batches|tranches?|orders?|entries|lots?|rungs?|buy levels?|tiers?)"
+    r"\s+(?:(?:already|both|all|have|has|been|partly|partially|fully|are|is|were|was|now|previously)\s+){0,6}"
+    r"(?:done|complete[d]?|filled|executed|bought|exhausted|used up)|"
+    r"(?:completed|filled|executed|bought) (?:the |both |first |last |two |all |previous |three |\d+ ){0,5}"
+    r"(?:batches|tranches?|orders?|entries|lots?|rungs?|tiers?)|remaining buying power|"
+    r"(?:position|exposure|allocation) (?:is |has |already )*(?:over|above|exceeds?|exceeded) "
+    r"(?:the |its |our )?(?:limit|cap)|"
+    r"(?:unused|remaining|available) (?:allocation|buying capacity|position budget))\b",
+    re.I,
+)
+
+
+def completed(text: str) -> bool:
+    """Read execution shorthand across separators or a reference, too."""
+    s = normalized(text)
+    return bool(TRANCHE.search(s) or TRANCHE.search(re.sub(r"(?<=[一-龥])[,;:、。… ]+(?=[一-龥])", "", s)))
+
+
+# A past action can be presupposed by a renewal, a demonstrative or an
+# unchanged validity notice. Inspect the wording that will actually be read.
+PRESUPPOSED = re.compile(
+    r"(?:这|那|前|上|该|原来这)(?:一)?(?:张|份|手|道|笔)(?:到期的?|在用的|已有的|原有的|看跌)?"
+    r"(?:保护|看跌|看涨|认沽|认购|对冲|保单|持仓|挂单|委托)"
+    r"|(?:既有|原来|手中|已有|持有着|现有|在手|买好的?|已购入)(?:的|那份|那笔|这份)?"
+    r"(?:看涨|看跌|保护性?期权|对冲合约|看跌保护|期权头寸|保护合约)"
+    r"|(?:已(?:经)?|上次|早先|之前|原来|此前|昨天|先前)(?:在券商处|在券商|提前|预先)?"
+    r"(?:挂出|挂好|挂上|挂了|挂着|挂的|挂过|下过|提交的|确认的|确认过的|确认好|授权的)"
+    r".{0,10}(?:订单|单子?|委托|限价买入|限价卖出|交易)"
+    r"|(?:挂单|买单|卖单|待成交单|确认过的订单|止盈单|止损单|原委托|旧委托|旧单|在途订单)"
+    r"(?:照常|依然|继续|保持|仍然|仍|还|全都|都)(?:在|有效|生效|保留|成交|不变|照旧)"
+    r"|(?:照常|维持|保持|继续|现有|之前那|之前的|昨天的|原先的)旧单|不让旧单"
+    r"|现在它已(?:经)?(?:接近|进入|变成)?价内|(?:现在|原本|手中|已经)(?:这份)?保护值得留"
+    r"|(?:已经|仍然|现在|目前)(?:被)?(?:看跌|看涨)?(?:期权|保护)(?:覆盖|盖住|护住)"
+    r"|(?:已有|既有|现在的|原先的|已买)(?:买入的|卖出的)?(?:保护|看跌|看涨|期权)(?:到期|仍在|还在)"
+    r"|(?:这|那|该|同一|上一|手头的?)份(?:看跌|看涨)?(?:保护|对冲|保险)(?:的?期限|[0-9]+月)"
+    r"|(?:看跌|看涨|保护性?)期权(?:仍在|还在|还有效|已经|尚未到期|仍有效)"
+    r"|(?:两者|二者|两项|两边|两个头寸|正股和期权|正股与期权|组合|加在一起)"
+    r"(?:的|现在|目前)?(?:合计|一共|总计|累计|总共)?(?:才|仅|只|已|实际|共)?(?:赚|亏|盈利|损失|盈亏|亏了|损益)"
+    r"(?:为|是|了|约|只有|大约|约为|近|:|[$¥+\- ]){0,8}[0-9]"
+    r"|(?:按原|到期的?|当日|这次|现在|明天|今天|继续)行权交股|行权交股最(?:划算|合算)"
+    r"|(?:盖住了?|盖过了?)(?:听证|[0-9]{1,2}月[0-9]{1,2}日的?(?:参院|参议院)?听证)"
+    r"|(?:已经|仍然|还|也)?(?:按原计划|照旧)?(?:保留|留着)原来的保护"
+    r"|(?:要求|需要|必须有|须有)(?:持有)?(?:一?整手|满一手)(?:正股|股票)?"
+    r"[,，;。 ]*(?:用不上|不够|做不了|不满足)"
+    r"|(?:不必|不用|无需)(?:改|改动|变更|修改)(?:目前的?|当前的?)?挂单"
+    r"|(?:单子|挂单)(?:维持原样|保持不变|照旧|维持不变)|只等(?:[0-9.]+(?:美元)?的?)?挂单成交"
+    r"|(?:所有|各项)挂单(?:和节点)?都?(?:还没|没有|未)触发|趁期权还在"
+    r"|看跌期权仍然深度价内|行权的安排不受影响|为剩余整手股票续买|腾出额度再谈低吸"
+    r"|\b(?:the|your|our) (?:standing|working|resting|open|pending|existing) orders? "
+    r"(?:are|is|remain|remains|have|has|do not need)\b"
+    r"|(?:用到|动用|使用过|用上|动用过|利用了|占用过)(?:了|过)?(?:券商的?)?(?:融资|杠杆|保证金)(?!担保|额度|安排|计划|责任)"
+    r"|(?:已经|仍然|目前|尚|还)?(?:在预算之内|在预算内)(?=[。，；,;]|$)"
+    r"|(?:高于|低于)[0-9.]+(?:美元)?[,; ]*(?:平掉期权|若同时持有股票和相应期权)"
+    r"|(?:若收|收在|若收于|若收盘价为)[0-9.]+美元(?:则|就|可|能|会)*(?:赚|亏|盈利|亏损)(?:约|大约)?[0-9.]+美元"
+    r"|\b(?:margin|leverage|financing) (?:has been|was|is being|is already) (?:used|drawn)\b"
+    r"|\b(?:using|used|took out|drew on) (?:a |the )?(?:margin loan|brokerage credit|margin financing)\b"
+    r"|\b(?:remaining|our|my) (?:round|full) lots?\b"
+    r"|\bif it closes at \$[0-9.,]+[ ,]+(?:you|we) (?:will|would) (?:earn|make|lose)\b"
+    r"|已(?:经)?(?:向券商)?(?:确认|核实)(?:了)?(?:券商的?)?(?:行权|交割|指令|操作)?截止时间"
+    r"|\b(?:needs?|requires?) a (?:full |round )?lot.{0,24}\b(?:short of|lack|cannot use|do not have)\b"
+    r"|\b(?:already|have|has|we) confirmed (?:the )?broker['’]s (?:cutoff|deadline)\b"
+    r"|(?:刚好|恰好|正好|几乎|已经)(?:在|落在|卡在|超出|用完)(?:风险)?预算(?:之内|以内|之外|外|内|上限)"
+    r"|(?:补齐|无须重复购买|不(?:必|用|需要)再买)(?:现有)?(?:看跌|期权|保护)"
+    r"|(?:不|别|无需)(?:用|要|必)?再(?:买一份|买一张|补一份)(?:保护|看跌|保险)"
+    r"|(?:不必|不用|不需要)再买(?=$|[。；;，,!?！？])"
+    r"|(?:相当于|等于|折合)(?:按|以)?(?:约|近|大约)?\s*\$?\d[\d,.]*(?:美元|元)?(?:左右)?(?:离场|退出|交股)"
+    r"|(?:剩余|余下|剩下的)(?:原股|股份|股票|正股)(?:与|和|连同)(?:到期|看跌)?期权"
+    r"|(?:需要|不要|不能|无需|不)等(?:待)?自动行权|(?:含|包括)约?\d[\d,.]*(?:美元|元)?的期权费"
+    r"|(?:[一二两三四五六七八九十0-9]+个问题我直接回答|现在要缩小|拿到[0-9]+月[0-9]+日)"
+    r"|\b(?:no need to buy (?:it |them )?again|the remaining (?:shares|stock) and (?:the )?puts?)\b"
+    r"|(?:目前|现在|眼下|现价|刚刚|已经|接近|刚好|大体|差不多)(?:基本|大致)?(?:持平|回本|保本)"
+    r"|基本保本|基本回本|赚回成本|持股打平|盈亏打平|不赚不亏|从建仓起算|从买入算"
+    r"|(?:两腿|整组|合计|相抵|组合|收[0-9.]+则|跌到这里)(?:已|最多|最少|仍|仅|大约|约)*(?:亏|赚)(?:了|约|近|损)?[$0-9]"
+    r"|内在价值少拿|(?:它|它们|两者)约[$0-9].{0,15}内在价值|净回收仍|剩余净款"
+    r"|\b(?:now|already|almost|currently|roughly|basically|nearly|just) (?:at |back to )?break[ -]?even\b"
+    r"|\b(?:this|that|the current|the existing|my|our|your) (?:put|call|hedge|contract|protection)\b"
+    r"[.?! ]{1,4}(?:it |they )?(?:will |still )?(?:expir\w*|cover\w*|remain\w*|cost\w*)"
+    r"|还有[一两二三四五六七八九十0-9]+(?:张看|手正股|股仓)|期权那部分已经"
+    r"|(?:[一二三四五六七八九十0-9]+者|两边|股票和期权)(?:合计|相抵|汇总)后?(?:只|仅)?(?:亏|赚)"
+    r"|\b(?:the two (?:legs|positions)|both positions|the stock and (?:the )?put) "
+    r"(?:have |are |together )*(?:lost|gained|down|up|show a loss of) (?:only )?[$0-9]"
+    r"|\b(?:the|these|those) (?:puts?|calls?|options?) (?:are|is) still (?:active|open|in place|valid)\b"
+    r"|\b(?:this|that|the existing|the current|the original|our|your) "
+    r"(?:put protection|protective put|protective option|hedge|put position|call position) "
+    r"(?:already |still |also )?(?:expires?|covers?|covered|lasts?|costs?|remains?|is in place)"
+    r"|\b(?:orders? (?:already )?(?:placed|confirmed|authorized)|pending orders?|standing orders?)"
+    r"(?: and (?:other )?(?:confirmed|authorized) orders?)? "
+    r"(?:will |still )?(?:remain|stay|continue|are active)"
+    r"|\b(?:already (?:placed|confirmed|authorized) (?:the )?(?:orders?|trades?)|"
+    r"previously authorized orders?|orders? (?:that )?(?:have|has) already been (?:submitted|confirmed))\b",
+    re.I,
+)
+
+
+# A payoff example can spell out the share count as an unlabelled factor
+# and the entry price as one side of a subtraction. The total alone may
+# still expose the lot size if a per-share loss is given alongside it.
+FACTOR = re.compile(
+    r"(?:\d|[)）])\s*(?:美元|元)?\s*(?:[×*✕⋅]|x(?!\s*\d+(?:\.\d+)?x\b)(?=\s*[$\d(])|"
+    r"乘以?|times|multiplied by)"
+    r"\s*(?:约|共|[($¥]|USD\s*){0,3}\s*[0-9零一二三四五六七八九十百千万两]"
+    r"|(?:亏损?|到期价值|止损|获利|损益|净收|净赚|profit|loss|payoff)"
+    r"[^。；;!?]{0,25}\(\s*[$]?[0-9,.]+\s*[-–−+]\s*[$]?[0-9,.]+\s*\)",
+    re.I,
+)
+TOTAL_RESULT = re.compile(
+    r"(?<!每股)(?<!每张)(?<!每份)(?:止损(?:时|后|将|预计)?(?:亏损?|损失|约亏)|(?:总计|合计|累计|实际|总共|共计|一共|整笔|净|总)(?:约|将|会)?"
+    r"(?:浮?[亏赚]|损失|盈亏|损益|获利|回收|赚取)|预计亏损额|亏损总额|这笔(?:盈亏|亏损|损失))"
+    r"(?:损|金额|了|大约|约为?|共|将|达|为|近|[ $¥+≈:=\-]){0,9}\d[\d,.]*\s*(?:美[元金]|元)(?!/股)"
+    r"|\b(?:net|total|overall|aggregate|combined|actual|stop[- ]loss) "
+    r"(?:gain|loss|profit|payoff|losses|proceeds|P[&/]?L)(?: would be| of| is| was| about| approximately|"
+    r" roughly| equals?|[≈:=]|\s){0,12}\$\s*[0-9][0-9,.]*(?![\d,.])"
+    r"(?!\s*(?:per (?:share|contract)|/share|million|billion|trillion)\b)",
+    re.I,
+)
+PRODUCT_CUE = re.compile(r"[×*✕⋅乘]|[xX](?=\s*[$(\d])|multiplied|times|[（(]", re.I)
+LOSS_CUE = re.compile(r"亏|赚|损失|盈亏|损益|获利|回收|gain|loss|profit|payoff|proceeds|P[&/]?L", re.I)
+
+
+def private_math(text: str) -> bool:
+    return bool(
+        (PRODUCT_CUE.search(text) and FACTOR.search(text))
+        or (LOSS_CUE.search(text) and TOTAL_RESULT.search(text))
+    )
+
+
+def presupposed(text: str) -> bool:
+    if not text:
+        return False
+    value = normalized(text)
+    return bool(
+        PRESUPPOSED.search(value)
+        or PRESUPPOSED.search(re.sub(r"(?<=[一-龥])[,;:、。… ]+(?=[一-龥])", "", value))
+    )
+
+
 def exposed(text: str) -> bool:
     """Check a single fragment, regardless of any confidence score."""
     s = normalized(text)
     return s not in GENERIC and bool(
-        PAST.search(s)
+        private_math(s)
+        or PAST.search(s)
+        or completed(s)
+        or presupposed(s)
         or RESTING.search(s)
         or IMPLIED.search(s)
         or (CONTRACT.search(s) and USING.search(s) and TERMS.search(s))
@@ -284,7 +465,8 @@ def associated(text: str, fragments: list[str], score: float) -> set[str]:
 def payoff_details(text: str, fragments: list[str]) -> set[str]:
     """A payoff expressed in a following sentence may reveal the original basis."""
     linked = set()
-    if ROLL.search(text):
+    # On its own, in this exact spelling, this is a publication name.
+    if text != "Roll Call" and ROLL.search(text):
         for fragment in fragments:
             if ROLL.search(fragment) or ROLL_DETAILS.search(fragment):
                 linked.add(fragment.strip())
@@ -299,14 +481,24 @@ def payoff_details(text: str, fragments: list[str]) -> set[str]:
 
 
 def check_output(text: str) -> None:
-    fragments = re.split(r"[。！？!?；;\n，]|(?<!\d),|,(?!\d)", text)
-    if boundary(text) or payoff_details(text, fragments) or any(exposed(part) for part in fragments):
+    fragments = re.split(r"[。！？!?；;\n，]|(?<!\d),|,(?!\d)|\.(?=\s+[A-Z])", text)
+    if (
+        private_math(normalized(text))
+        or completed(text)
+        or presupposed(text)
+        or boundary(text)
+        or payoff_details(text, fragments)
+        or any(exposed(part) for part in fragments)
+    ):
         raise ValueError("unresolved transaction exposure")
 
 
 def check_document(name: str, value: Any) -> None:
     """Recheck generated headlines, alerts, plan/replay text and long cards before sealing."""
-    if not re.fullmatch(r"(?:zh|en)-(?:home|stock-[A-Z]+|scorecard|report-\d+)", name):
+    if re.fullmatch(r"(?:(?:en|zh)-)?stories-\d+", name) and isinstance(value, list):
+        # Third-party text is not a personal record. Related report captions are.
+        value = [row["advisories"] for row in value if row.get("advisories")]
+    elif not re.fullmatch(r"(?:zh|en)-(?:home|stock-[A-Z]+|scorecard|report-\d+)", name):
         return
 
     def visit(item: Any) -> None:
@@ -319,10 +511,13 @@ def check_document(name: str, value: Any) -> None:
         elif isinstance(item, str) and not item.startswith(("https://", "http://")):
             if (
                 HINT.search(item)
+                or private_math(normalized(item))
                 or PAST.search(item)
                 or IMPLIED.search(item)
                 or RESTING.search(item)
                 or ROLL.search(item)
+                or completed(item)
+                or PRESUPPOSED.search(item)
             ):
                 check_output(item)
 

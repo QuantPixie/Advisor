@@ -454,3 +454,500 @@ def test_hedge_roll_debit_does_not_identify_a_carried_contract():
     assert "成交量" in edit("旧看跌尚未到期。盘中成交量略降。")
     assert "180" in edit("可比较8月2日到期、行权价180的看跌期权。")
     assert edit("The net debit to roll the current put is $3.14.") == MASK
+
+
+def test_chart_time_is_part_of_the_market_read_even_when_the_price_is_unchanged(tmp_path):
+    # A 300-second loop can land on 299 after flooring timestamps. The native
+    # chart uses live.as_of to tell whether a streamed bucket is complete.
+    now = int(time.time())
+    seen = []
+
+    def receive(request):
+        payload = json.loads(gzip.decompress(request.content))
+        assert payload["op"] == "market"
+        seen.extend((name, json.loads(text)) for name, text in payload["items"])
+        return httpx.Response(204)
+
+    name = "chart-NVDA-5m-ext"
+    write(tmp_path, "pulse", {"asof": now})
+    reading = {"asof": now - 299, "bars": [[1, 5, 6, 4, 5, 80]], "live": {"as_of": now - 299}}
+    write(tmp_path, name, reading)
+    with httpx.Client(transport=httpx.MockTransport(receive)) as client:
+        sender = Publisher(client, Ed25519PrivateKey.generate())
+        assert sender.market(tmp_path) == 2
+        assert sender.market(tmp_path) == 0
+        for offset in (0, 21):
+            reading.update(asof=now + offset, live={"as_of": now + offset})
+            write(tmp_path, name, reading)
+            assert sender.market(tmp_path) == 1
+            assert seen[-1] == (name, reading)
+        write(tmp_path, name, reading)
+        assert sender.market(tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "49 与 47 两档均已完成",
+        "42.17 美元和 39.55 美元两批已完成，不再重复挂单",
+        "第一档已，完成",
+        "两档已在昨日成交",
+        "已完成前两批",
+        "单只股票仓位上限是7%，已经超出上限",
+        "看板算出的可加额度为 30 美元",
+        "超出上限的仓位",
+        "The first two tranches were already filled",
+        "Both batches completed",
+        "不足一整手",
+        "不够一手",
+        "权限是四级",
+        "看板核对显示付不起",
+        "仓位回到上限以内",
+        "超过单笔上限",
+        "今天收盘这一步完成后",
+        "Less than a round lot",
+        "Options approval level 3",
+        "带融资",
+        "Bought on margin",
+        "Remaining buying power is $70",
+        "Position already exceeds the limit",
+    ],
+)
+def test_completed_entries_and_personal_capacity_never_reach_a_plan_or_related_title(phrase):
+    from public_research.disclosure import check_document
+
+    analysis = "财报前若回落至 43.20 美元，可考虑分批进场。"
+    row = edit({"change": phrase + "。" + analysis})
+    assert analysis in row["change"] and phrase not in row["change"]
+    check_document("zh-stock-AAPL", {"plan": row})
+    for lang in ("zh", "en"):
+        with pytest.raises(ValueError, match="exposure"):
+            check_document(lang + "-stock-AAPL", {"plan": {"versions": [{"change": phrase}]}})
+    for name in ("stories-1", "en-stories-1"):
+        with pytest.raises(ValueError, match="exposure"):
+            check_document(name, [{"advisories": [{"headline": phrase}]}])
+
+
+def test_export_approval_and_hypothetical_entry_are_not_receipts():
+    for text in (
+        "出口许可已批准，后续仍需核对出货量。",
+        "若回调，可考虑分批买入。",
+        "公司已委托猎头寻找人选。",
+        "若限价单成交后股价下跌，复核风险。",
+    ):
+        assert edit(text) == text
+
+
+def test_expiry_instructions_preserve_advice_without_the_personal_terms():
+    example = "不加仓，9月8日或券商更早的截止前，股价不高于71就整组退出。等业绩。"
+    shown = edit({"holders": example})["holders"]
+    assert "9月8日" not in shown and "71" not in shown
+    assert "正股与期权" in shown and "不加仓" in shown and "等业绩" in shown
+    shown = edit({"holders": "按89交出全部股票。周四高于89看跌会作废。复核财报。"})["holders"]
+    assert "89" not in shown and "可行权交股" in shown and "复核财报" in shown
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "这份保护8月5日到期",
+        "已挂的单和确认过的订单继续有效",
+        "这张期权仍有效",
+        "这张看跌期权到期",
+        "到期行权交股",
+        "正股与期权合计仅亏65美元",
+        "现价29美元，基本保本",
+        "两个头寸合计赚约70美元",
+        "相当于按47美元左右离场",
+        "This protective put expires on August 5.",
+        "Pending orders will remain in effect.",
+        "The existing hedge. It expires next week.",
+        "Both positions lost only $30.",
+        "The order was already confirmed.",
+    ],
+)
+def test_presuppositions_cannot_escape_in_a_translation_or_version(text):
+    from public_research.disclosure import check_document
+
+    for prefix in ("en-", "zh-"):
+        for key, payload in (
+            ("stock-AAPL", {"plan": {"versions": [{"why": text}]}}),
+            ("home", {"alerts": [{"message": text}]}),
+            ("report-1", {"analysis": {"action": {"holders": text}}}),
+            ("stories-4", [{"advisories": [{"headline": text}]}]),
+        ):
+            with pytest.raises(ValueError):
+                check_document(prefix + key, payload)
+
+
+def test_neutral_holder_and_plan_retain_choices_without_receipt_or_contract():
+    value = edit(
+        {
+            "holders": "原有股票和看跌期权应在截止之前复核。先向券商核实交割、保证金及指令截止。"
+            "若下周三跌至42美元或更低就整组退出，比较组合平仓和行权交股净额。",
+            "why": "已挂的单和确认过的订单继续有效。盈利预期上调。",
+            "change": "这份保护7月9日到期。库存下降。",
+        }
+    )
+    assert "券商" in value["holders"] and "比较" in value["holders"]
+    assert "42" not in value["holders"] and "下周三" not in value["holders"]
+    assert "如有" in value["why"] and "盈利预期上调" in value["why"]
+    assert "库存下降" in value["change"] and "7月9日" not in value["change"]
+    assert "已挂" not in value["why"]
+    assert edit({"holders": "若股价回落，可考虑买入明年到期的看跌期权。"})["holders"].startswith("若股价")
+
+
+@pytest.mark.parametrize(
+    "calculation",
+    [
+        "收盘跌到42美元止损约亏(47−42)×39≈195美元。",
+        "下行损益（４７ – ４２）＊３９＝１９５美元。",
+        "每股亏5美元，合计约亏195美元。",
+        "止损约亏195美元。",
+        "到期价值约(47−42)×39=195美元。",
+        "The loss would be ($47 - $42) x 39 = $195.",
+        "Potential payoff: 39 * ($47 - $42).",
+        "A total loss of $195.",
+        "39 times $5.",
+        "按5乘以39计算，合计损失约195美元。",
+    ],
+)
+def test_unlabelled_share_count_and_total_loss_stay_private(calculation):
+    from public_research.disclosure import check_document
+
+    for key in ("why", "summary", "then"):
+        value = edit({key: calculation + "公司季度营收增长6%。"}, numbers=frozenset({"39"}))[key]
+        assert "39" not in value and "195" not in value and "３９" not in value and "１９５" not in value
+        assert "季度营收增长6%" in value
+    for label in ("en", "zh"):
+        with pytest.raises(ValueError, match="exposure"):
+            check_document(label + "-report-1", {"analysis": {"why": calculation}})
+
+
+def test_a_calculation_is_not_needed_to_explain_the_public_stop_or_intrinsic_value():
+    why = "收盘跌到42美元止损约亏(47−42)×39≈195美元。公司季度营收增长6%。"
+    assert "按计划止损" in edit({"why": why})["why"]
+    assert "每股内在价值" in edit("到期价值约(47−42)×39=195美元。")
+    assert checked("每股最多亏3美元。若股价触及90美元，卖出30%。")
+    assert checked("The company posted a 2x increase in sales.")
+    assert edit("公司预计下季度收入将增长17%。") == "公司预计下季度收入将增长17%。"
+
+
+def test_a_hidden_total_cannot_join_public_clauses_or_erase_per_share_facts():
+    text = "股价回落，波动率上升。跳空时总亏损约195美元。行业回暖，库存下降。"
+    shown = edit({"why": text})["why"]
+    assert "195" not in shown
+    assert "股价回落，波动率上升" in shown and "行业回暖，库存下降" in shown
+    for statement in (
+        "A per-share net loss of $4 per share.",
+        "The company had a net profit of $15 billion.",
+        "每股净亏约2美元。",
+        "若出口订单下滑，可在复评后减仓。",
+    ):
+        assert checked(statement)
+
+
+def test_lot_prerequisite_and_broker_deadline_do_not_confirm_a_private_action():
+    from public_research.disclosure import check_document
+
+    data = edit(
+        {
+            "why": "备兑策略要求整手股票，用不上。价格已反映短期预期。",
+            "when": "开盘已核实券商指令截止时间。若有提前通知，及时复核。",
+        }
+    )
+    assert "要求整手股票" in data["why"] and "本次不采用" in data["why"]
+    assert "价格已反映" in data["why"] and "截止时间以券商要求为准" in data["when"]
+    assert "若有提前通知" in data["when"]
+    for note in (
+        "需要整手，做不了。",
+        "已经确认了券商行权截止时间。",
+        "This requires a round lot, which we do not have.",
+        "We confirmed the broker’s cutoff this morning.",
+    ):
+        with pytest.raises(ValueError, match="exposure"):
+            check_document("en-report-2", {"analysis": {"plan": {"why": note}}})
+    assert checked("A collar requires a round lot. Check the broker's deadline.")
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "开仓时用到了融资。",
+        "动用过券商保证金。",
+        "若收49美元则赚约750美元。",
+        "Financing has been used.",
+        "If it closes at $49, you will make $750.",
+    ],
+)
+def test_free_text_never_confirms_personal_financing_or_total_payoff(phrase):
+    from public_research.disclosure import check_document
+
+    for name in ["zh-report-3", "en-home", "en-stock-TEST"]:
+        with pytest.raises(ValueError):
+            check_document(name, {"alerts": [{"body": phrase}]})
+    result = edit({"summary": phrase + "客户融资担保仍需核实。季度收入增长6%。"})
+    assert "750" not in result["summary"] and "用到" not in result["summary"]
+    assert "客户融资担保" in result["summary"] and "增长6%" in result["summary"]
+
+
+def test_close_conditions_do_not_disclose_a_contract_by_its_price():
+    summary = edit(
+        {"summary": "低于45，若同时持有股票和相应期权，一并卖出；高于45，平掉期权。止盈价为60美元。"}
+    )
+    shown = summary["summary"]
+    assert "45" not in shown and "60美元" in shown
+    assert "低于相应触发价" in shown and "高于相应触发价" in shown
+    assert "平掉期权" in shown
+    assert checked("公司公开了融资额度和担保安排。")
+
+
+def test_order_references_remain_plan_conditions_without_private_receipts():
+    value = edit(
+        {
+            "summary": "不必修改挂单。所有挂单都没有触发。股价仍在观察区间。",
+            "change": "看跌期权仍然深度价内，行权的安排不受影响。",
+            "why": "只等50美元的挂单成交。财报预期不变。",
+        }
+    )
+    assert "如有挂单" in value["summary"] and "计划中的价位" in value["summary"]
+    assert "如有行权计划" in value["change"] and "深度实值" in value["change"]
+    assert "可等待成交" in value["why"] and "财报预期不变" in value["why"]
+    assert "50" not in value["why"]
+    for text in ("趁期权还在", "单子维持原样", "Our working orders are still open."):
+        with pytest.raises(ValueError):
+            checked(text)
+
+
+def test_hedge_instructions_survive_even_a_high_risk_score_without_original_identifiers():
+    value = edit(
+        {
+            "why": "才为剩余整手股票续买7月19日保护：12日到期档盖不到当晚。",
+            "detail": "趁期权还在、先卖一半。",
+            "opinion": "2）84减仓：赞同。腾出额度再谈低吸。",
+        },
+        score=1,
+    )
+    assert "7月" not in value["why"] and "须覆盖当晚" in value["why"]
+    assert "若有期权保护" in value["detail"] and "先减持一半" in value["detail"]
+    assert "84" not in value["opinion"] and "按计划减仓" in value["opinion"]
+    assert "满足资金条件后，" in value["opinion"]
+
+
+def test_remove_contract_amount_but_retain_which_branch_applies():
+    from public_research.instructions import neutral_terms
+
+    source = "行权价45美元。到期时股价低于45，股票和期权一起卖；高于45，平掉期权。"
+    projected = "若同时持有股票和相应期权，一并卖出；高于45，平掉期权。"
+    shown = checked(neutral_terms(projected, source))
+    assert "低于行权价" in shown and "高于行权价" in shown and "45" not in shown
+    assert "行权价" not in neutral_terms(projected, source.replace("行权价45", "行权价42"))
+    source = "行权价83美元。如果股价在83美元以上，就平掉期权。"
+    shown = checked(neutral_terms("就平掉期权。", source))
+    assert "不低于行权价" in shown and "83" not in shown
+
+
+def test_omitting_a_hedge_never_joins_a_scheduled_announcement_to_overnight_news():
+    from public_research.instructions import neutral_terms
+
+    original = (
+        "7月8日前，两张行权价41的看跌期权托住200股。期间要看财报。"
+        "如果报告还没交，再买两张7月22日到期的看跌期权，盖住补交截止。"
+        "下午2点公布议息结果，那时还在交易时段。可能把止损打穿的，是收盘后或隔夜的消息。"
+    )
+    trimmed = (
+        "7月8日前。期间要看财报。如果报告还没交，盖住补交截止。下午2点公布议息结果，是收盘后或隔夜的消息。"
+    )
+    public = checked(neutral_terms(trimmed, original))
+    assert "续买看跌期权" in public and "财报" in public and "补交截止" in public
+    assert "下午2点公布议息结果，届时仍在交易。" in public and "低于止损位" in public
+    assert not any(term in public for term in ("7月", "41", "200股", "两张"))
+    assert neutral_terms(trimmed, "") == trimmed
+
+
+def test_expiry_check_replaces_linked_levels_but_leaves_market_data_and_new_ideas():
+    import copy
+
+    from public_research.thresholds import relative_exits
+
+    expiry = {
+        "id": "event1",
+        "at": "2026-04-17 13:45",
+        "what": "看跌期权到期前平仓",
+        "question": "4月17日13:45，股价是否在45.0美元以上？",
+        "check": {"metric": "price", "op": "above", "value": 45},
+        "outcomes": [
+            {
+                "key": "a",
+                "label": "在45美元之上",
+                "probability": 45,
+                "price_low": 45,
+                "price_high": 52,
+                "then": "若股价高于45美元，执行原计划。",
+            },
+            {
+                "key": "b",
+                "label": "跌破45美元",
+                "probability": 55,
+                "price_low": 37,
+                "price_high": 45,
+                "then": "等于45美元也归此档。",
+            },
+        ],
+    }
+    independent = {
+        "id": "event2",
+        "what": "季度财报",
+        "check": {"metric": "price", "value": 57, "op": "above"},
+    }
+    public = {
+        "analysis": {
+            "plan": {
+                "checkpoints": [expiry, independent],
+                "change": "从42美元回到45美元需涨7.1%。股价不高于45美元就退出。",
+            },
+            "short_term": {"reasoning": "45美元至46美元是支撑区。"},
+        },
+        "context": {
+            "evidence": {"options": {"ladder": [{"strike": 45}]}},
+            "advice": [{"question": "若股价低于45美元怎么办？"}],
+        },
+    }
+    original = copy.deepcopy(public)
+    original["analysis"]["summary"] = "若持有行权价45美元的看跌期权，注意处理。"
+    relative_exits(public, original)
+    plan = public["analysis"]["plan"]
+    first, second = plan["checkpoints"]
+    assert "check" not in first and second == independent
+    assert original["analysis"]["plan"]["checkpoints"][0]["check"]["value"] == 45
+    assert "不高于行权价" in plan["change"] and "7.1%" not in plan["change"]
+    assert "45美元" not in json.dumps(plan, ensure_ascii=False)
+    assert "13:45" in first["question"] and "行权价以上" in first["question"]
+    up, down = first["outcomes"]
+    assert (up["probability"], down["probability"]) == (45, 55)
+    assert up["price_low"] is down["price_high"] is None
+    assert "行权价至52美元" in up["then"] and "37美元至行权价" in down["then"]
+    assert "等于行权价" in down["then"] and "低于行权价" in public["context"]["advice"][0]["question"]
+    assert public["context"]["evidence"] == original["context"]["evidence"]
+    assert public["analysis"]["short_term"] == original["analysis"]["short_term"]
+
+
+def test_expiry_screen_does_not_infer_that_an_unrelated_trigger_is_a_strike():
+    from public_research.thresholds import relative_exits
+
+    record = {
+        "analysis": {
+            "plan": {
+                "checkpoints": [
+                    {
+                        "what": "看跌期权到期前平仓",
+                        "check": {"metric": "price", "value": 83.5},
+                        "question": "股价低于83.50美元吗？",
+                    }
+                ]
+            }
+        }
+    }
+    relative_exits(record, {"analysis": {"summary": "考虑行权价85美元的看跌期权。"}})
+    assert record["analysis"]["plan"]["checkpoints"][0]["question"] == "股价低于相应触发价吗？"
+
+
+def test_hidden_outcome_keeps_action_only_and_never_restores_private_notes_or_receipts():
+    source = "不单独按13美元卖看跌，让5张看跌自动行权、按71美元交出500股，全仓约亏728美元。"
+    public = edit(
+        {
+            "then": source,
+            "quote": source,
+            "text": source,
+            "question": "5张看跌能否覆盖全部500股，且账户能在券商允许的期限内维持这组仓位并办理交割？",
+        },
+        score=1,
+    )
+    assert "若同时持有" in public["then"] and "行权交股" in public["then"]
+    assert "覆盖全部股票" in public["question"] and public["question"].endswith("？")
+    assert public["quote"] == public["text"] == MASK
+    assert all(item not in json.dumps(public, ensure_ascii=False) for item in ("13", "500", "71", "728"))
+    assert edit({"then": "剩余持仓全部卖出。[d:account]"}, score=1)["then"] == MASK
+    assert edit({"then": "剩余持仓全部卖出。"}, score=1)["then"] == "若仍有持股，全部卖出。"
+
+
+def test_position_citation_can_only_select_fixed_language_for_a_hypothetical_action():
+    clean = edit(
+        {"then": "剩余持仓全部卖出。[d:position]", "quote": "剩余持仓全部卖出。[d:position]"}, score=1
+    )
+    assert clean == {"then": "若仍有持股，全部卖出。", "quote": MASK}
+    assert edit({"then": "剩余持仓全部卖出。[d:position][d:account]"}, score=1)["then"] == MASK
+    assert checked("Roll Call") == "Roll Call"
+    with pytest.raises(ValueError):
+        checked("Roll Call for my existing hedge with a net credit of $12.")
+
+
+def test_citations_require_a_matching_approved_headline_or_a_complete_public_statement():
+    from public_research.archive import cited_material
+
+    url = "https://www.sec.gov/Archives/edgar/data/1/test.htm"
+    public = "We expect our third quarter revenue to grow between 7% and 9% year-over-year."
+    raw_links = [
+        {"url": url, "quote": public},
+        {"url": url, "quote": public + " I own 35 shares."},
+        {"url": "https://www.sec.gov.example.com/test", "quote": public},
+        {"url": url, "quote": "We sold 35 shares."},
+    ]
+    record = {
+        "context": {"news": [{"id": key, "title": MASK} for key in range(3)]},
+        "analysis": {"research": [{"url": r["url"], "quote": MASK} for r in raw_links]},
+    }
+    original = {
+        "context": {"news": [{"title": "Q3 results"}, {"title": "Revised title"}, {"title": "A draft"}]},
+        "analysis": {"research": raw_links},
+    }
+    cited_material(record, original, {0: "Q3 results", 1: "An earlier title"})
+    assert [n["title"] for n in record["context"]["news"]] == ["Q3 results", MASK, MASK]
+    assert [r["quote"] for r in record["analysis"]["research"]] == [public, MASK, MASK, MASK]
+
+
+def test_exit_actions_survive_when_the_option_test_and_halt_are_sibling_events():
+    from copy import deepcopy
+
+    from public_research.thresholds import relative_exits
+
+    news = {
+        "id": "halt",
+        "what": "若交易中断",
+        "outcomes": [{"key": "suspended", "then": "股价低于46美元时，若股价不低于46美元则不折价行权。"}],
+    }
+    expiry = {
+        "id": "expiry",
+        "what": "看跌期权到期前平仓",
+        "check": {"metric": "price", "value": 46},
+    }
+    view = {"analysis": {"plan": {"checkpoints": [news, expiry]}}}
+    original = deepcopy(view)
+    original["analysis"]["summary"] = "行权价46美元的看跌期权。"
+    raw = original["analysis"]["plan"]["checkpoints"][0]["outcomes"][0]
+    raw["then"] = (
+        "股价低于46美元时，通过券商行权7张、交付700股，不另卖这些股票；若股价不低于46美元则不折价行权。"
+    )
+    copy = deepcopy(view)
+    relative_exits(view, original)
+    label = view["analysis"]["plan"]["checkpoints"][0]["outcomes"][0]["then"]
+    assert "低于行权价且持有相应期权" in label and "不要重复卖出" in label
+    assert "不低于行权价则不折价行权" in label
+    assert all(x not in label for x in ("46", "7张", "700"))
+    raw["then"] = raw["then"].replace("不低于46", "不低于45")
+    with pytest.raises(ValueError, match="incomplete expiry"):
+        relative_exits(copy, original)
+
+
+def test_hypothetical_advice_after_redaction_cannot_sound_like_an_execution():
+    from public_research.conditional import conditional_context
+
+    fragment = "股票先卖掉而期权没平仓。"
+    source = "3张合约覆盖300股；股票先卖掉而期权没平仓，期权覆盖的股数就会超过实际持股。"
+    repaired = conditional_context("claim", fragment, source)
+    assert repaired.startswith("若") and "可能超过" in repaired and "300" not in repaired
+    assert conditional_context("claim", MASK, source) == MASK
+    assert conditional_context("quote", fragment, source) == fragment
+    reviewed = edit({"opinion": "保护周二失效，事件在周四。查不清就周二午前直接提交行权。"})
+    assert "周二" not in reviewed["opinion"] and "周四" in reviewed["opinion"]
+    assert "若期权保护" in reviewed["opinion"] and "到期日中午前" in reviewed["opinion"]

@@ -20,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pagetext import CHINESE, Module, modules
 
-from advisor import wording
+from advisor import tuning, wording
 from advisor.analyst import TRIGGERS
 from advisor.analytics.cite import ORIGINS_BEFORE, SECTIONS
 from advisor.analytics.credibility import (
@@ -170,6 +170,8 @@ def spoken() -> tuple[set[str], set[str]]:
                 strings.add(node.value)
             elif isinstance(node, ast.Call) and ast.unparse(node.func) == "wording.say":
                 said |= {first.value for first in node.args[:1] if isinstance(first, ast.Constant)}
+    # Some labels, including the five grade limits, are constructed at startup.
+    strings.update(field.label for field in tuning.FIELDS.values())
     return strings, said
 
 
@@ -233,6 +235,8 @@ def test_chinese_is_said_as_written_and_another_language_is_looked_up_by_it(monk
 
 def test_what_the_service_says_in_fixed_words_has_its_english(spoken):
     fixed = {
+        *(field.label for field in tuning.FIELDS.values()),
+        *(label for label, _, _ in tuning.FIXED.values()),
         *STANCES.values(),
         *EVENT_TYPES.values(),
         *TIER_LABELS.values(),

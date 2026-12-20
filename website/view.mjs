@@ -5,7 +5,7 @@ const now = () => Math.floor(Date.now() / 1000);
 const allowed = ["NVDA", "AAPL", "TSLA"];
 const instrument = s => allowed.includes(s);
 const chart = /^chart-(NVDA|AAPL|TSLA)-((?:1m|5m|15m|30m|1h|4h)(?:-ext)?|1d|1w|1mo)$/;
-const fixed = /^(?:index|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9]\d{0,8})|(?:news|stories)-\d{1,5})$/;
+const fixed = /^(?:index|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9]\d{0,8})|(?:(?:en|zh)-)?(?:news|stories)-\d{1,5})$/;
 export const viewName = k => typeof k === "string" && (fixed.test(k) || chart.test(k) || k === "pulse");
 const scope = "advisor-view-v2";
 const headers = {
@@ -97,7 +97,10 @@ function validMarket(name,v) {
     && (!i || bar[0]>v.bars[i-1][0]) && bar.slice(1).every(Number.isFinite));
 }
 function validIndex(v) {
-  return exact(v,"asof symbols reports batches buckets sources") && fresh(v.asof) &&
+  // Older seals contain only the source-language news archive. A bilingual
+  // seal must contain both complete localizations and all original excerpts.
+  const fields = "asof symbols reports batches buckets sources";
+  return (exact(v,fields) || exact(v,fields+" languages") && equal(v.languages,["en","zh"])) && fresh(v.asof) &&
     roster(v.symbols) && isObject(v.reports) && joined(v.symbols,Object.keys(v.reports)) &&
     Object.values(v.reports).every(n=>int(n)&&n<=40000) &&
     Array.isArray(v.batches) && v.batches.every((s,i)=>s==="news-"+i) &&
@@ -107,6 +110,8 @@ function validIndex(v) {
 function complete(index, files) {
   if (!validIndex(index)) return false;
   const needed = ["index", ...index.batches, ...index.buckets.map(k=>"stories-"+k)];
+  const originals = needed.slice(1);
+  for (const lang of index.languages || []) needed.push(...originals.map(name=>lang+"-"+name));
   const total = Object.values(index.reports).reduce((sum,n)=>sum+n,0);
   if (total>40000 || total*2>Object.keys(files).length) return false;
   for (const lang of ["en","zh"]) {
@@ -126,10 +131,11 @@ export function validView(name,v) {
   if (factory) return exact(v,factoryKeys) && v.status?.account===null &&
     !v.settings?.trading?.enabled && !v.settings?.trading?.standing;
   if (name==="index") return validIndex(v);
-  if (name.startsWith("news-")) return Array.isArray(v) && v.length<=10000 && v.every(row=>
+  const archive = name.replace(/^(en|zh)-/,"");
+  if (archive.startsWith("news-")) return Array.isArray(v) && v.length<=10000 && v.every(row=>
     subset(row,newsKeys) && int(row.id) && row.symbols?.length && row.symbols.every(instrument));
-  if (name.startsWith("stories-")) return Array.isArray(v) && v.every(row=>
-    subset(row,details) && int(row.id) && int(row.bucket) && row.bucket<32 && row.id%128===Number(name.slice(8)));
+  if (archive.startsWith("stories-")) return Array.isArray(v) && v.every(row=>
+    subset(row,details) && int(row.id) && int(row.bucket) && row.bucket<32 && row.id%128===Number(archive.slice(8)));
   if (name.endsWith("-home")) return exact(v,homeKeys) && Array.isArray(v.watchlist) &&
     !v.trading?.enabled && v.watchlist.every(row=>instrument(row.symbol));
   if (name.endsWith("-scorecard")) return isObject(v);
@@ -160,6 +166,8 @@ async function checked(body) {
   if (body.scope!==scope || !fresh(body.sent,120)) return null;
   const {op,revision}=body;
   if (op==="withdraw") return exact(body,"scope op sent") ? body : null;
+  if (op==="review") return exact(body,"scope op sent revision index checked") &&
+    identity(body.index) && fresh(body.checked) && int(revision) && revision<=body.checked ? body : null;
   if (op!=="market" && !fresh(revision)) return null;
   if (op==="commit") return exact(body,"scope op sent revision") ? body : null;
   if (op==="begin") {
@@ -238,6 +246,16 @@ async function update(storage,data) {
     return empty(204);
   }
   const current=await storage.get("current"), next=await storage.get("staging");
+  if (op==="review") {
+    // This message can only annotate the bilingual edition already committed
+    // here. It contains no documents and cannot restore a withdrawn edition.
+    if (!current || current.asof!==revision || current.files.index!==data.index ||
+        data.checked<=stopped || data.checked<(current.review_pending||0)) return empty(409);
+    const index=JSON.parse(await storage.get(keyFor("index",data.index)));
+    if (!equal(index?.languages,["en","zh"])) return empty(409);
+    await storage.put("current",{...current,review_pending:data.checked});
+    return empty(204);
+  }
   if (op==="withdraw") {
     if (current?.asof>=data.sent || next?.asof>=data.sent) return empty(409);
     await storage.put("withdrawn",data.sent);
@@ -311,7 +329,8 @@ export async function storedView(ctx,request) {
   if (request.method!=="GET" || !viewName(name)) return empty(404);
   const current=await storage.get("current");
   const pulse=await storage.get("live:pulse");
-  if (!current || !fresh(current.asof) || !pulse) return empty(503);
+  const pending=fresh(current?.review_pending);
+  if (!current || (!fresh(current.asof) && !pending) || !pulse) return empty(503);
   const ticks=JSON.parse(pulse);
   if (!fresh(ticks.asof) || !joined([...current.symbols,"SPY"],Object.keys(ticks.ticks))) return empty(503);
   let value;
@@ -320,6 +339,8 @@ export async function storedView(ctx,request) {
     const id=current.files[name];
     if (!id) return empty(404);
     value=await storage.get(keyFor(name,id));
+    if (name==="index" && value && pending)
+      return json({...JSON.parse(value),review_pending:current.review_pending});
   } else {
     if (!current.symbols.includes(name.split("-")[1])) return empty(404);
     if (!fresh(await storage.get("at:"+name))) return empty(503);

@@ -8,7 +8,7 @@ export class ApiError extends Error {
 }
 const notFound = () => new ApiError(404, tr("No public record", "暂无公开记录"));
 const unavailable = () => new ApiError(503, tr("Waiting for a verified update.", "正在等待核验后的更新。"));
-const file = /^(?:index|pulse|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9]\d{0,8})|chart-(?:NVDA|AAPL|TSLA)-(?:(?:1m|5m|15m|30m|1h|4h)(?:-ext)?|1d|1w|1mo)|(?:news|stories)-\d{1,5})$/;
+const file = /^(?:index|pulse|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9]\d{0,8})|chart-(?:NVDA|AAPL|TSLA)-(?:(?:1m|5m|15m|30m|1h|4h)(?:-ext)?|1d|1w|1mo)|(?:(?:en|zh)-)?(?:news|stories)-\d{1,5})$/;
 const memory = new Map();
 const readJSON = async path => {
   const reply = await fetch(path, { credentials: "omit", cache: "no-store", redirect: "error",
@@ -59,12 +59,17 @@ export async function series(symbol, args, tail = false) {
     advisories: view.marks.advisories.filter(n => n.at >= first) };
 }
 
+// A language change reloads the dashboard on the same route. Never mix in
+// source-language rows while paginating or opening related coverage.
+function newsFile(index, key) {
+  return index.languages?.includes(language) ? localized(key) : documentFor(key);
+}
 let library = null;
 async function articles() {
   if (!library) library = (async () => {
     const index = await documentFor("index"), pages = [];
     for (let i=0; i<index.batches.length; i+=6) {
-      pages.push(...await Promise.all(index.batches.slice(i,i+6).map(key => documentFor(key))));
+      pages.push(...await Promise.all(index.batches.slice(i,i+6).map(key => newsFile(index,key))));
     }
     const rows = pages.flat().sort((a,b)=>b.published_at.localeCompare(a.published_at) || b.id-a.id);
     return { index, rows };
@@ -102,14 +107,28 @@ export async function newsPage(params) {
   return { items, has_more: items.length === take, sources: offset ? null : index.sources };
 }
 export async function article(id) {
-  const detail = (await documentFor("stories-" + (id % 128))).find(d => d.id === id);
+  const index = await documentFor("index");
+  const key = "stories-" + (id % 128);
+  const detail = (await newsFile(index,key)).find(d => d.id === id);
   if (!detail) throw notFound();
   const rows = Number.isInteger(detail.bucket)
-    ? await documentFor("news-"+detail.bucket) : (await articles()).rows;
+    ? await newsFile(index,"news-"+detail.bucket) : (await articles()).rows;
   const row=rows.find(r=>r.id===id);
   if (!row) throw notFound();
   // Store.cluster lists corroborating coverage in publication order.
   const coverage=rows.filter(r=>r.cluster_id===row.cluster_id && r.id!==id)
     .sort((a,b)=>a.published_at.localeCompare(b.published_at) || a.id-b.id);
-  return { ...row, ...detail, coverage };
+  const result = { ...row, ...detail, coverage };
+  if (index.languages?.includes(language)) {
+    const [sourceRows, sourceStories] = await Promise.all([
+      documentFor("news-"+detail.bucket), documentFor(key),
+    ]);
+    const original = sourceRows.find(r=>r.id===id);
+    const story = sourceStories.find(r=>r.id===id);
+    if (!original || !story) throw unavailable();
+    const excerpt = story.content || original.summary;
+    if (original.title !== row.title || excerpt !== (result.content || result.summary))
+      result.original = { title:original.title, excerpt };
+  }
+  return result;
 }

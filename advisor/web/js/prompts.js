@@ -92,7 +92,7 @@ export function PromptDrawer({ prompt, limit, onClose, onSaved }) {
     <div class="stack tight">
       <div style="line-height: 1.7">${prompt.about}。</div>
       <div class="small muted">${prompt.tasks.length ? t`发给：${prompt.tasks.join(t("、"))}。` : prompt.role_tasks?.length ? t`拼在这些任务的提示词前面：${prompt.role_tasks.join(t("、"))}。` : t("发给研判时被请教的顾问模型。")}${prompt.before_title ? t`前面还会先加上“${prompt.before_title}”。` : ""}模型每次开工前先读到它，然后才看到材料。${STANDING[prompt.state]}</div>
-      ${language !== "zh" && html`<div class="small muted">提示词是用中文写的，模型读到的就是这段原文。</div>`}
+      ${language !== "zh" && html`<div class="small muted">${api.readOnly ? t("当前展示的是提示词的英文译文。") : t("提示词是用中文写的，模型读到的就是这段原文。")}</div>`}
     </div>
     ${prompt.state === "outdated" && html`<div class="banner info" style="margin: 0; align-items: flex-start"><${Icon} name="info" /><div class="grow stack tight">
       <div>内置版本在你改写之后更新过，下面是它改了什么。要不要并进你的版本由你决定；保存一次，这条提醒就会消失。</div>

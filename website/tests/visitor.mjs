@@ -19,6 +19,18 @@ export async function fixtures(page) {
   const day = now - now % 86400;
   const view = structuredClone(sample ||= build());
   view.pulse.asof = view.index.asof = now;
+  // Two distinct translations and a recoverable source. The first fixture
+  // page is embedded, later pages and the drawer read the public archive.
+  view.index.languages = ["en","zh"];
+  for (const key of [...view.index.batches, ...view.index.buckets.map(n=>"stories-"+n)]) {
+    for (const code of view.index.languages) {
+      view[code+"-"+key] = view[key].map(row=>key.startsWith("news-")
+        ? {...row,title:row.symbols[0]+(code==="en"?" earnings":" 模拟财报"),
+          // A valid hit can mention another company before the selected one.
+          symbols:row.symbols.includes("TSLA") ? ["NVDA","TSLA"] : row.symbols}
+        : {...row,content:code==="en"?"Illustrative results":"模拟业绩摘要"});
+    }
+  }
   // Fresh fixtures otherwise have no completed trading day, skipping the
   // scorecard whose column names are wider in English on a phone.
   for (const locale of ["zh","en"]) {
@@ -140,13 +152,38 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   await at(".news-page .feed-item").first().waitFor();
   await at(".news-tools select").first().selectOption("TSLA");
   await at('.news-page input[type=search]').fill("TSLA");
-  await page.waitForFunction(() => {
-    const stocks = Array.from(document.querySelectorAll(".news-page .feed .symbol"));
-    return stocks.length > 0 && stocks.every(s => s.textContent === "TSLA");
-  });
+  // Wait for the debounced search, not an earlier symbol-only preview.
+  await page.waitForFunction(fixture => {
+    const rows = Array.from(document.querySelectorAll(".news-page .feed:not(.stale) .feed-item"));
+    const tickers = rows.map(row => Array.from(row.querySelectorAll(".symbol"), s => s.textContent));
+    return rows.length > 0 && tickers.every(row => row.includes("TSLA"))
+      && (!fixture || tickers.some(row => row.includes("NVDA")));
+  }, local);
+  if (local) assert.deepEqual(await at(".news-page .feed .feed-item").first()
+    .locator(".symbol").allTextContents(), ["NVDA", "TSLA"]);
   await at(".news-page .feed-item").first().click();
   await at(".drawer").waitFor();
+  if (local) {
+    const english=home==="/";
+    const button=page.getByRole("button",{name:english?"Show original":"对照原文",exact:true});
+    await button.waitFor();
+    assert.ok((await at(".drawer").innerText()).includes(english?"Illustrative results":"模拟业绩摘要"));
+    assert.ok(!(await at(".drawer").innerText()).includes("Fictional earnings statement"));
+    await button.click();
+    await page.getByText("Fictional earnings statement",{exact:true}).waitFor();
+    await page.getByRole("button",{name:english?"Hide original":"收起原文",exact:true}).click();
+    assert.ok(!(await at(".drawer").innerText()).includes("Fictional earnings statement"));
+  }
   await page.keyboard.press("Escape");
+  if (width===390 || width===1440) {
+    for (const landing of [home==="/"?"/zh/":"/",home]) {
+      if (await at(".mobile-menu-btn").isVisible()) await at(".mobile-menu-btn").click();
+      await at(".sidebar-footer [role=tab]").nth(landing==="/"?1:0).click();
+      await page.waitForURL(base+landing+"demo/#/news");
+      await at(".news-page .feed-item").first().waitFor();
+      assert.equal(await at("html").getAttribute("lang"),landing==="/"?"en":"zh-CN");
+    }
+  }
   await nav("activity");
   await at(".activity-table, .main-band .empty").first().waitFor();
   await nav("alerts");
@@ -210,6 +247,12 @@ export async function checkRefresh(browser, base, widths) {
   await at(".overview-page #status").waitFor();
   if (local) {
     const refresh = async () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const banner=at("[data-review-pending]");
+    assert.equal(await banner.count(),0);
+    data.view.index.review_pending = data.view.index.asof + 1;
+    await refresh();
+    await banner.waitFor();
+    assert.match(await banner.innerText(), /待复核.*美东时间.*行情同步/);
     data.demo.asof += 1;
     data.demo.state = "paused";
     await refresh();
@@ -218,6 +261,11 @@ export async function checkRefresh(browser, base, widths) {
     data.view.pulse.ticks.NVDA.quote.price=432.17;
     await refresh();
     await at(".watchlist-row").filter({hasText:"NVDA"}).filter({hasText:"432.17"}).waitFor();
+    assert.ok(await banner.isVisible());
+    delete data.view.index.review_pending;
+    data.view.index.asof += 3;
+    await refresh();
+    await banner.waitFor({state:"detached"});
     // An explicit withdrawal clears already displayed reports and quotes.
     await page.route("**/api/view/*",route=>route.fulfill({status:503,body:""}));
     await refresh();

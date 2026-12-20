@@ -304,7 +304,10 @@ function App() {
     <div class="app-shell">
       <${Sidebar} find=${find} current=${section === "stock" ? "" : section} unread=${unread} open=${navOpen} onClose=${() => setNavOpen(false)}
         newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} />
-      <main class="main-band"><div class=${`sheet ${section === "stock" ? "stock-sheet" : ""}`}><${Page} ...${props} /></div></main>
+      <main class="main-band"><div class=${`sheet ${section === "stock" ? "stock-sheet" : ""}`}>
+        ${visitor?.Review && html`<${visitor.Review} />`}
+        <${Page} ...${props} />
+      </div></main>
     </div>
     <${LongCardHost} />
     ${visitor ? html`<${visitor.Host} blocked=${restricted} />` : html`<${AssistantDock} />`}

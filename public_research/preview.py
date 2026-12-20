@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import json
 import time
 from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .bundle import DOCUMENT, resolve
+from .bundle import DOCUMENT, pending_review, resolve
+from .presentation import read
 
 CSP = (
     "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; "
@@ -50,6 +52,13 @@ def create(assets: Path, documents: Path) -> FastAPI:
                 return Response(status_code=404)
             if not file or not file.is_file() or file.is_symlink():
                 return Response(status_code=503, headers=headers)
+            if resource == "api/view/index":
+                current = read(documents, "current")
+                at = pending_review(documents, current, int(time.time()))
+                if at and current["files"]["index"] == file.stem:
+                    return JSONResponse(
+                        {**json.loads(file.read_bytes()), "review_pending": at}, headers=headers
+                    )
             return FileResponse(file, media_type="application/json", headers=headers)
         if resource in ("demo/", "zh/demo/"):
             headers["Content-Security-Policy"] = CSP

@@ -12,6 +12,8 @@
 
 研判保留生成日期、方向、理由、情景、依据、价格条件和两类读者的建议。涉及个人资金、持股、合约、成本、委托、成交和笔记的内容会在发布前剔除。部分建议会改成“若持有”之类的条件句。设置和权限页面使用独立演示环境的默认值。公开的持仓、收益和成交仅来自专用模拟盘。访客无法从演示发起对话、重新分析、修改设置或交易。
 
+在侧栏切换[简体中文](https://quantpixie.com/zh/demo/#/stock/NVDA)和[English](https://quantpixie.com/demo/#/stock/NVDA)，会留在当前页面。两种语言共用行情、K 线、研判编号和引用。新闻标题或摘录经过翻译时，详情中可点**对照原文**。原文和译文都会公开。模型可能译错，涉及数字和条件请核对来源。
+
 ## 如何隔离和同步
 
 默认关闭。只有在行情及新闻来源允许向网站访客展示时，才可在运营主机启用。自行部署时，先把 `public_research/delivery.py`、Worker 主机校验和路由设置为自己控制的站点。配置单独的 Ed25519 密钥对，私钥为 32 字节原始文件，权限 0600。Worker 的 `VERIFY_VIEW` 只接收 Base64 编码的原始公钥，`VIEW_DISTRIBUTION` 设为 `licensed`。模拟盘密钥及旧版摘要发布密钥没有这个权限。
@@ -38,7 +40,35 @@ uv run --offline --no-sync python -m public_research.delivery library \
   --licensed-display --directory "$VIEW" --key "$SIGNING_KEY" --follow
 ```
 
-网站校验签名、时效、股票名单和字段，仅接收有变化的文件。中断后补齐缺少的文件，再一次性切换完整目录。没有新研判时，行情仍可单独更新。超过 15 分钟没有有效报价或完整目录更新，网站停止提供该批展示。需要主动撤回时，先停止两个发布进程，再执行 `uv run --offline --no-sync python -m public_research.delivery withdraw --key "$SIGNING_KEY"`。模拟盘另有独立的停单开关。自动脱敏有遗漏风险，发布前应复查最终输出，已经被访客保存的内容无法收回。
+网站校验签名、时效、股票名单和字段，仅接收有变化的文件。中断后补齐缺少的文件，再一次性切换完整目录。没有新研判时，行情仍可单独更新。若行情超过 15 分钟未同步，或 15 分钟内既未收到完整目录也未收到签名的待复核通知，网站会暂停展示。需要主动撤回时，先停止两个发布进程，再执行 `uv run --offline --no-sync python -m public_research.delivery withdraw --key "$SIGNING_KEY"`。模拟盘另有独立的停单开关。自动脱敏有遗漏风险，发布前应复查最终输出，已经被访客保存的内容无法收回。
+
+## 双语发布
+
+双语网站用以下步骤替换上面的 `render`。原先的单套新闻存档模式仍可使用。为暂存、队列、译文缓存和展示文件分别建立权限为 0700 的目录，暂存目录必须为空。每步使用独立的断网进程并清空环境变量。`prepare` 只读挂载审核后的数据库和行情文件。`localize` 只读挂载暂存文件和译文缓存，只能写入队列和展示目录。
+
+```sh
+uv run --offline --no-sync python -m public_research.build --licensed-display prepare \
+  --reviewed "$REVIEWED/next.sqlite3" --market "$MARKET" --directory "$STAGE"
+uv run --offline --no-sync python -m public_research.build --licensed-display localize \
+  --source "$STAGE" --cache "$LANG_CACHE/target.sqlite3" --queue "$QUEUE/input.json" --directory "$VIEW"
+```
+
+遇到缺译或校验失败的片段时，`localize` 返回退出码 2。此时运行翻译进程，只读挂载队列和模型权重，只写译文缓存。可在独立环境使用 vLLM 0.35.0 和本地 Qwen3-4B-Instruct-2507 权重。翻译完成后，对同一批暂存文件再次运行 `localize`。仍有问题的片段请在本机复核。若数据已过期，请重新生成。不要发布工作目录或译文缓存。
+
+```sh
+uv run --offline --no-project --python "$TRANSLATOR_PYTHON" python -m public_research.translator \
+  --queue "$QUEUE/input.json" --model "$LOCAL_WEIGHTS" --cache "$LANG_CACHE/target.sqlite3"
+```
+
+本地模型只接收经过审核、需要翻译的新片段。访客浏览或切换语言不会触发模型调用。发布前应复核两版页面中的金额量级、引用、条件和隐私信息。两种语言和原文必须同时齐全，缺失或未通过检查的版本不会覆盖正在展示的版本。
+
+新增内容仍需核对翻译或隐私信息时，在隔离的离线渲染进程里读写上一版已通过审核的展示目录。每轮复核仍未通过时，运行以下命令。它会核对上一版每个文件和最新行情，不会把待复核原文写入展示目录。
+
+```sh
+uv run --offline --no-sync python -m public_research.build --licensed-display review-pending --directory "$VIEW"
+```
+
+发布进程对待复核通知签名，通知只对原来完整的中英双语版本生效。页面用美东时间标明研判版本和行情同步时间，报价与 K 线照常更新。新版通过后自动清除提示。若已经发布的内容可能泄露隐私，应直接撤回。待复核通知无法恢复已撤回的版本。
 
 ## Agent 如何运作
 
