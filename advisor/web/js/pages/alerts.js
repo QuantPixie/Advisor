@@ -30,6 +30,7 @@ export function AlertsPage({ onRead }) {
   // An alert is read the moment it is listed in front of the reader. It used to take four seconds
   // on this page, so anyone who clicked through sooner left everything unread behind them.
   useEffect(() => {
+    if (api.readOnly) return;
     const unseen = (data?.items || []).filter((alert) => !alert.read_at).map((alert) => alert.id);
     if (!unseen.length) return;
     setFresh((current) => new Set([...current, ...unseen]));

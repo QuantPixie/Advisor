@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import hmac
 import math
+import os
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from html import escape
@@ -3104,6 +3105,10 @@ def create_app(config: Config | None = None) -> FastAPI:
         await engine.start()
         engine._spawn(follow_intraday())
         engine._spawn(follow_portfolios())
+        if directory := os.environ.get("ADVISOR_DISPLAY_DIR"):
+            from .display import capture
+
+            engine._spawn(capture(engine, Path(directory)))
         yield
         await engine.stop()
 

@@ -1,0 +1,138 @@
+"""Atomically switch the reviewed library. Quotes and candles update independently.
+
+The directory with original files is never a web root. The reader and the
+optional publisher both require the same catalog of reviewed documents.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+
+from advisor.research import CHART_INTERVALS, INTRADAY
+
+from .presentation import chart, pulse, read, write
+from .projection import SYMBOLS
+
+DOCUMENT = re.compile(
+    r"(?:index|pulse|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9][0-9]{0,8})"
+    r"|chart-(?:NVDA|AAPL|TSLA)-(?:(?:1m|5m|15m|30m|1h|4h)(?:-ext)?|1d|1w|1mo)"
+    r"|(?:news|stories)-[0-9]{1,5})"
+)
+DIGEST = re.compile(r"[a-f0-9]{64}")
+MAX_BYTES = 2**21
+TTL = 900
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def fixed(name: str) -> bool:
+    return bool(DOCUMENT.fullmatch(name)) and name != "pulse" and not name.startswith("chart-")
+
+
+def expected(index: dict) -> set[str]:
+    """One sealed set, including all article buckets, languages and report references."""
+    active = index["symbols"]
+    if (
+        not active
+        or active != [s for s in SYMBOLS if s in active]
+        or set(index["reports"]) != set(active)
+        or any(type(n) is not int or n < 0 for n in index["reports"].values())
+        or index["batches"] != [f"news-{i}" for i in range(len(index["batches"]))]
+    ):
+        raise ValueError("bad presentation index")
+    count = sum(index["reports"].values())
+    if count > 40000:
+        raise ValueError("review display capacity")
+    result = {"index", *index["batches"]}
+    result.update(f"stories-{n}" for n in index["buckets"] if type(n) is int and 0 <= n < 128)
+    if len(result) != 1 + len(index["batches"]) + len(index["buckets"]):
+        raise ValueError("bad news directory")
+    for lang in ("en", "zh"):
+        result.update(f"{lang}-{k}" for k in ("home", "defaults", "scorecard"))
+        result.update(f"{lang}-stock-{s}" for s in active)
+        result.update(f"{lang}-report-{i}" for i in range(1, count + 1))
+    return result
+
+
+def seal(staging: Path, directory: Path) -> dict:
+    """Make a new generation reachable in one rename, only after it is complete."""
+    library = directory / "library"
+    library.mkdir(exist_ok=True, mode=0o700)
+    index = read(staging, "index")
+    manifest = {"asof": index["asof"], "symbols": index["symbols"], "files": {}}
+    for name in sorted(expected(index)):
+        if not fixed(name):
+            raise ValueError("unexpected document")
+        file = staging / (name + ".json")
+        if file.is_symlink() or not 0 < file.stat().st_size <= MAX_BYTES:
+            raise ValueError("invalid presentation file")
+        contents = file.read_bytes()
+        key = digest(contents)
+        saved = library / (key + ".json")
+        if not saved.exists() or digest(saved.read_bytes()) != key:
+            with tempfile.NamedTemporaryFile(dir=library, delete=False) as target:
+                target.write(contents)
+            os.replace(target.name, saved)
+        manifest["files"][name] = key
+    write(directory, "current", manifest)
+    # Unlisted records cannot be served. Let in-flight reads finish, then prune
+    # only files created by this function. Never walk the source directory.
+    kept = set(manifest["files"].values())
+    for item in library.glob("*.json"):
+        if DIGEST.fullmatch(item.stem) and item.stem not in kept and time.time() - item.stat().st_mtime > TTL:
+            item.unlink()
+    return manifest
+
+
+def resolve(directory: Path, name: str, now: int) -> Path | None:
+    if not DOCUMENT.fullmatch(name):
+        return None
+    current = read(directory, "current")
+    if not now - TTL <= current["asof"] <= now + 30:
+        return None
+    latest = read(directory, "pulse")
+    if not now - TTL <= latest["asof"] <= now + 30 or set(latest["ticks"]) != {*current["symbols"], "SPY"}:
+        return None
+    if fixed(name):
+        key = current["files"].get(name)
+        if key and DIGEST.fullmatch(key):
+            return directory / "library" / (key + ".json")
+        return None
+    if name.startswith("chart-") and name.split("-")[1] not in current["symbols"]:
+        return None
+    return directory / (name + ".json")
+
+
+def follow(source: Path, output: Path) -> None:
+    """No network, models or database. Skip unchanged files, including in closed sessions."""
+    seen: dict[str, int] = {}
+    while True:
+        try:
+            stamp = (source / "pulse.json").stat().st_mtime_ns
+            if stamp != seen.get("pulse"):
+                value = pulse(source)
+                write(output, "pulse", value)
+                seen["pulse"] = stamp
+            for symbol in SYMBOLS:
+                for interval in CHART_INTERVALS:
+                    for extended in (False, True) if interval in INTRADAY else (False,):
+                        name = f"chart-{symbol}-{interval}" + ("-ext" if extended else "")
+                        try:
+                            stamp = (source / (name + ".json")).stat().st_mtime_ns
+                            if seen.get(name) != stamp:
+                                write(output, name, chart(source, symbol, interval, extended))
+                                seen[name] = stamp
+                        except (OSError, ValueError, KeyError, TypeError):
+                            continue
+        except (OSError, ValueError, TypeError, KeyError):
+            # A withdrawn or damaged feed must not keep the previous set active.
+            (output / "pulse.json").unlink(missing_ok=True)
+            seen.pop("pulse", None)
+        time.sleep(0.35)

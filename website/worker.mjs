@@ -1,4 +1,5 @@
 import feed from "./feed.mjs";
+import { view } from "./view.mjs";
 export { DemoSnapshot } from "./feed.mjs";
 
 const denied = () => new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -14,10 +15,10 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") {
       // The operator can only deliver a signed, redacted snapshot. This is never
       // forwarded to a dashboard. Reject browser writes before reading a body.
-      if (["/_publish/demo", "/_publish/research"].includes(url.pathname) && request.method === "PUT" && url.protocol === "https:" &&
+      if (["/_publish/demo", "/_publish/research", "/_publish/view"].includes(url.pathname) && request.method === "PUT" && url.protocol === "https:" &&
           url.hostname === "quantpixie.com" && !url.search && env.STORE &&
           !request.headers.has("Origin") && /^[A-Za-z0-9+/]{86}==$/.test(request.headers.get("X-Demo-Signature") || "")) {
-        return feed.fetch(request, env);
+        return url.pathname === "/_publish/view" ? view(request, env) : feed.fetch(request, env);
       }
       return denied();
     }
@@ -30,6 +31,7 @@ export default {
     if (/^\/(?:zh\/)?(?:community|cloud|pricing)(?:\/|$)/i.test(url.pathname)) {
       return new Response(null, { status: 410, headers: privateHeaders });
     }
+    if (url.pathname.startsWith("/api/view/")) return view(request, env);
     if (["/api/demo", "/api/research"].includes(url.pathname) && !url.search) {
       let value = null;
       try {
@@ -44,7 +46,9 @@ export default {
       return new Response(null, { status: 404, headers: privateHeaders });
     }
     const asset = await env.ASSETS.fetch(request);
-    if (asset.status === 200 && /^\/(?:zh\/)?demo\/$/.test(url.pathname)) {
+    // A 304 updates the cached CSP too. Keep the chart policy identical
+    // on first load and when revalidating a previously visited demo.
+    if ([200, 304].includes(asset.status) && /^\/(?:zh\/)?demo\/$/.test(url.pathname)) {
       // Advisor uses inline styles for live charts and meters, but no inline script.
       const page = new Response(asset.body, asset);
       page.headers.set("Content-Security-Policy",

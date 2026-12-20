@@ -95,7 +95,7 @@ conditions and limit prices, you confirm the pre-authorization. See [Disclosure 
 | [Models and OpenCodex](docs/models.md) | Model routing, prompts, research and usage |
 | [Analysis evidence](docs/analysis-evidence.md) | The data the analyst sees and how to check it |
 | [Assistant](docs/assistant.md) | Questions, tools and proposals |
-| [Public paper portfolio](docs/paper-demo.md) | The read-only Advisor, selected research, paper targets and receipts |
+| [Public paper portfolio](docs/paper-demo.md) | Read-only charts, news, redacted reports and separate paper trades |
 | [Website](docs/website.md) | Brand assets, local preview and Cloudflare deployment |
 | [Orders](docs/orders.md) | Order previews, Disclosure Sniper and broker support |
 | [Limits and verification](docs/limits.md) | Data coverage, language boundaries and broker checks |

@@ -143,7 +143,7 @@ function Named({ symbol, watch, comparison, sector, onSaved }) {
     busy=${busy || key in form}
     onAuto=${() => save({ comparison_auto: [key] }, [key])}
     onKeep=${() => save({ [key]: watch[key] }, [key])} />`;
-  return html`<form class="stack tight" onSubmit=${submit}>
+  return html`<form class="stack tight" data-try onSubmit=${submit}>
     <div class="form-grid">
       <div class="field wide"><label for="compare-peers">拿它和谁比（同行的股票代码，最多 8 个）</label>
         <input id="compare-peers" class="input" disabled=${busy} value=${form.peers ?? fields.peers} onInput=${set("peers")} placeholder="例如 AMD, AVGO, TSM, MU" />

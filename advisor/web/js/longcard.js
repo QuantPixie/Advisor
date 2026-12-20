@@ -234,7 +234,7 @@ function Answer({ symbol, plan, event, onAnswered, override = false }) {
         ${o.evidence && html`<div><${Cited} text=${o.evidence} /></div>`}
         <div class="small"><${Cited} text=${o.then || t("按原计划继续")} /></div>
       </div>
-      <button type="button" class="btn" disabled=${busy} onClick=${() => say(o)}>确认结果 · ${o.label}</button>
+      <button data-try type="button" class="btn" disabled=${busy} onClick=${() => say(o)}>确认结果 · ${o.label}</button>
     </div>`)}
     ${!event.evidence_review && html`<div class="small muted">证据不足时可以稍后处理，这件事会保留在待办里。</div>`}
   </div>`;
@@ -278,8 +278,8 @@ function Ahead({ symbol, plan, item, trading, watches, onChanged, onSkip, onAnsw
         ${announce && blocked && html`<details class="ticket-basis"><summary>为什么不能按公告触发</summary><div>${blocked} <a href="#/settings?group=trading">设置</a></div></details>`}
         ${!scheduled && !event.evidence_review && !(announce && blocked) && (!trading?.standing || event.route === "review") && html`<a href="#/settings?group=trading" class="ticket-link">查看预授权设置</a>`}`}
     <div class="row wrap long-later">
-      <button type="button" class="btn small" onClick=${onSkip}>暂不授权，到时再决定</button>
-      <button type="button" class="ticket-link" onClick=${() => setMode("manual")}>补充已知结果</button>
+      <button data-try type="button" class="btn small" onClick=${onSkip}>暂不授权，到时再决定</button>
+      <button data-try type="button" class="ticket-link" onClick=${() => setMode("manual")}>补充已知结果</button>
     </div>
   </div>`;
 }
@@ -406,8 +406,8 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
         trading=${trading} inline onDraft=${setDraft} onOrders=${toOrders} onChanged=${finished} onDecide=${setDeciding} onLater=${() => leave(item)} />
       ${item.group !== "now" && html`<div class="row wrap long-later">
         ${!(trading?.standing && item.step.advance && (item.step.how === "watch" || item.step.how === "rest") && (!item.step.way || item.step.way === "stock"))
-          && html`<button type="button" class="ticket-link" onClick=${() => leave(item)}>暂不授权，到价只提醒</button>`}
-        ${item.step.order && !item.step.in_options && (!item.step.way || item.step.way === "stock") && html`<button type="button" class="ticket-link" onClick=${() => setDraft(item.step)}>
+          && html`<button data-try type="button" class="ticket-link" onClick=${() => leave(item)}>暂不授权，到价只提醒</button>`}
+        ${item.step.order && !item.step.in_options && (!item.step.way || item.step.way === "stock") && html`<button data-try type="button" class="ticket-link" onClick=${() => setDraft(item.step)}>
           <${Icon} name="doc" size=${12} />现在手动拟单</button>`}
       </div>`}`);
   const entry = (item) => html`<${Item} key=${item.key} item=${item} open=${item === active}
@@ -438,14 +438,14 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
           ${position && !latest && !targetFor(plan, items, related) && html`<${PositionCheck} symbol=${symbol} line=${position}
             plan=${plan} trading=${trading} onChanged=${finished} />`}
           ${specific && related && !reading && !position && !latest && !pending.length && related !== "settlement" && !targetFor(plan, items, related) && (hidden
-            ? html`<div class="row between wrap small">${hidden.label}<button type="button" class="btn small" onClick=${() => leave(hidden, false)}>重新安排</button></div>`
+            ? html`<div class="row between wrap small">${hidden.label}<button data-try type="button" class="btn small" onClick=${() => leave(hidden, false)}>重新安排</button></div>`
             : html`<div class="small muted">这条提醒对应的步骤目前没有待确认的操作。</div>`)}
           ${!plan && html`<div class="muted">${data.advisory ? t("这份研判没有下单步骤。") : t("还没有研判，也就没有操作计划。")}</div>`}
           ${plan && !items.length && !pending.length && !reading && !position && !plan.settling && html`<div class="long-calm"><${Icon} name="check" size=${16} />
             <div><b>现在没有要处理的</b><div class="small muted">${aside.length ? t("其余项目将按你的设置跟踪。")
               : t("系统会跟踪计划。只有已确认的订单才会提交。")}</div></div></div>`}
           ${active && entry(active)}
-          ${batch.length > 1 && html`<div class="row wrap"><button type="button" class="btn small" disabled=${preparing} onClick=${checkTogether}>
+          ${batch.length > 1 && html`<div class="row wrap"><button data-try type="button" class="btn small" disabled=${preparing} onClick=${checkTogether}>
             ${preparing ? html`<span class="spinner"></span>` : html`<${Icon} name="layers" size=${13} />`}${t`核对这 ${batch.length} 张单，一次预授权`}</button></div>`}
           ${items.length > (active ? 1 : 0) && html`<div class="long-group">
             <div class="long-group-head">${active ? t("其他待办") : t("当前计划的待办")}</div>
@@ -454,7 +454,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
           ${aside.length > 0 && html`<details class="long-ready long-aside-list"><summary>按你的选择不再询问 ${aside.length} 条</summary>
             <div class="stack tight"><span class="small muted">仅在此浏览器和当前计划中生效，可随时重新安排。</span>
               ${aside.map((item) => html`<div class="row between wrap small" key=${item.key}>
-                <span>${item.label}</span><button type="button" class="ticket-link" onClick=${() => leave(item, false)}>重新安排</button></div>`)}</div>
+                <span>${item.label}</span><button data-try type="button" class="ticket-link" onClick=${() => leave(item, false)}>重新安排</button></div>`)}</div>
           </details>`}
           ${ready.length + signed.length > 0 && html`<details class="long-ready long-arranged"><summary>已安排 ${ready.length + signed.length} 条</summary>
             <div class="stack tight">
@@ -554,7 +554,7 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
   const changed = () => { view.reload(); window.dispatchEvent(new CustomEvent("qp:acted", { detail: { symbol } })); };
   useEffect(() => {
     if (!loaded || !specific || !alert?.id || alert.read_at) return;
-    api.post("/alerts/read", { ids: [alert.id] }).then(() => window.dispatchEvent(new Event("qp:alerts-read")), () => {});
+    if (!api.readOnly) api.post("/alerts/read", { ids: [alert.id] }).then(() => window.dispatchEvent(new Event("qp:alerts-read")), () => {});
   }, [loaded, alert?.id]);
   const reading = tick ?? data?.quote ?? data?.market;
   const context = data?.advisory?.context;

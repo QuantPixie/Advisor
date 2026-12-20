@@ -71,7 +71,7 @@ export function TimingCard({ refreshedAt }) {
   const [trigger, setTrigger] = useState("");
   return html`<${Card} title="研判耗时" icon="clock" fold="analysis-timing" summary="近 30 天，在当前行情模式下入队的研判">
     <div class="stack">
-      <label class="row wrap">触发原因 <select class="select" value=${trigger} onChange=${(e) => setTrigger(e.target.value)}>
+      <label class="row wrap">触发原因 <select data-view-filter class="select" value=${trigger} onChange=${(e) => setTrigger(e.target.value)}>
         <option value="">全部</option>
         ${Object.entries(triggers || {}).map(([key, label]) => html`<option key=${key} value=${key}>${label}</option>`)}
       </select></label>

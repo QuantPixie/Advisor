@@ -827,6 +827,13 @@ table.data th.right, table.data td.right { text-align: right; }
 table.data th:first-child, table.data td:first-child { padding-left: 16px; }
 table.data th:last-child, table.data td:last-child { padding-right: 16px; }
 /* The wider evidence: tables of many narrow figures, set inside a card's own margins. */
+.score-table { margin-inline: -16px; }
+@media (max-width: 540px) {
+  .score-table table.data :is(th, td) { padding-inline: 6px; }
+  .score-table table.data th { white-space: normal; vertical-align: bottom; }
+  .score-table table.data :is(th, td):first-child { padding-left: 12px; }
+  .score-table table.data :is(th, td):last-child { padding-right: 12px; }
+}
 table.data.wider-table th, table.data.wider-table td { padding: 8px 8px; white-space: nowrap; }
 table.data.wider-table th { white-space: normal; vertical-align: bottom; }
 table.data.wider-table th:first-child, table.data.wider-table td:first-child { padding-left: 0; }

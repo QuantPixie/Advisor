@@ -224,8 +224,8 @@ export function pageList(ctx) {
       ),
       () => `
       <p>${t("This site is served by Cloudflare. Your browser sends ordinary web request information, including your IP address, to load the pages. We store your theme preference in your browser. Clear site data to remove it.", "本站由 Cloudflare 提供访问服务。浏览器会发送加载网页所需的常规请求信息，包括你的 IP 地址。主题偏好保存在本机浏览器，可通过清除网站数据删除。")}</p>
-      <p>${t("The example uses simulated data in your browser. It does not ask for an account or brokerage credentials. This website includes no advertising pixels or analytics scripts.", "示例使用浏览器中的模拟数据，无需账号或券商凭据。网站不含广告跟踪或访问分析脚本。")}</p>
-      <p>${t("The read-only dashboard shows selected research summaries and a separate paper portfolio. Searches and display preferences stay in your browser. GitHub and the data or model providers you choose handle information under their own policies. In Advisor, review what is sent to your selected model and what you export before sharing.", "只读演示仅展示精选股票的研判指标、新闻计数和独立模拟账户摘要。搜索内容和显示偏好留在本机浏览器。GitHub 及你选择的数据或模型服务商按各自的规则处理信息。在 Advisor 中，请核对发给模型和导出分享的内容。")}</p>`,
+      <p>${t("The interactive example on the home page uses simulated data in your browser. You can open the public dashboard without providing a login or brokerage credentials. This website includes no advertising pixels or analytics scripts.", "首页互动示例使用浏览器中的模拟数据。访问公开看板无需登录，也无需提供券商凭据。网站不含广告跟踪或访问分析脚本。")}</p>
+      <p>${t("The read-only dashboard shows market prices, charts, news and redacted Advisor reports for selected stocks. The positions, returns and fills belong to a separate paper portfolio. Searches and display preferences stay in your browser. GitHub and the data or model providers you choose handle information under their own policies. In Advisor, review what is sent to your selected model and what you export before sharing.", "只读演示展示部分股票的行情、K 线、新闻和脱敏后的 Advisor 研判。持仓、收益和成交来自独立的模拟账户。搜索内容和显示偏好留在本机浏览器。GitHub 及你选择的数据或模型服务商按各自的规则处理信息。在 Advisor 中，请核对发给模型和导出分享的内容。")}</p>`,
     ],
     terms: [
       t("Terms of use", "使用说明"),

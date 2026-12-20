@@ -15,7 +15,6 @@ const SYSTEM_NAV = [["team", t("团队"), "layers"], ["models", t("模型"), "sp
 // A URL is only ever a lookup key. Only the pages named here become imports.
 const routes = Object.create(null);
 for (const [path] of [...WORK, ...SYSTEM_NAV, ["stock"], ["calibration"]]) {
-  if (visitor && !visitor.pages.includes(path)) continue;
   const id = path || "overview";
   routes[path] = onDemand(() => import(`./pages/${id}.js`), id[0].toUpperCase() + id.slice(1) + "Page");
 }
@@ -176,6 +175,7 @@ function App() {
   const [section = "", argument] = restricted ? [] : route.path;
   const [session, setSession] = useState(initialSession);
   const [meta, setMeta] = useState(null);
+  const [offline, setOffline] = useState(false);
   const [unread, setUnread] = useState(0);
   const [jump, setJump] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -239,7 +239,7 @@ function App() {
   useEffect(() => { document.title = `${unread > 0 ? `(${unread > 99 ? "99+" : unread}) ` : ""}${TITLE}`; }, [unread]);
   useEffect(() => {
     if (!ready) return;
-    api.get("/meta").then(setMeta);
+    api.get("/meta").then(setMeta, () => setOffline(true));
     refreshUnread();
     connectLive();
     const onAlert = ({ detail }) => {
@@ -274,6 +274,7 @@ function App() {
 
   if (!session) return null;
   if (!ready) return html`<${Login} onDone=${refreshSession} />`;
+  if (!meta && offline && visitor) return html`<${visitor.Offline} />`;
   if (!meta) return html`<div class="empty" style="min-height:100vh; justify-content:center"><span class="spinner"></span></div>`;
   setBrokerName(meta.broker);
 
@@ -305,7 +306,8 @@ function App() {
         newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} />
       <main class="main-band"><div class=${`sheet ${section === "stock" ? "stock-sheet" : ""}`}><${Page} ...${props} /></div></main>
     </div>
-    ${visitor ? html`<${visitor.Host} blocked=${restricted} />` : html`<${AssistantDock} /><${LongCardHost} />`}
+    <${LongCardHost} />
+    ${visitor ? html`<${visitor.Host} blocked=${restricted} />` : html`<${AssistantDock} />`}
     ${jump && html`<${Jump} isolated=${section === "intraday" && ["local", "portfolio"].includes(params.tab)} close=${() => setJump(false)} />`}
   <//>`;
 }

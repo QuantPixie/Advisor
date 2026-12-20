@@ -5,16 +5,44 @@ import { useLayoutEffect, useState } from "./lib.js";
 import { home, names, tr } from "./market.js";
 import { Icon, Modal } from "./ui.js";
 import * as overview from "./public-overview.js";
-import * as stock from "./public-stock.js";
+
 
 const label = tr("Read only", "只读演示");
-const pages = ["", "stock", "news", "alerts", "activity"];
+const pages = ["", "stock", "news", "alerts", "activity", "team", "settings", "intraday", "models"];
 function allows({path, params}) {
-  const [page = "", symbol] = path;
+  const [page = "", sub] = path;
   if (!pages.includes(page)) return false;
-  if (page === "stock") return path.length === 2 && Object.hasOwn(names, symbol.toUpperCase()) &&
-    Object.keys(params).every(k => k === "see" && params[k] === "plan");
-  return path.length <= 1 && Object.keys(params).every(k => page === "news" && k === "symbol" && Object.hasOwn(names, params[k]));
+  const keys = Object.keys(params);
+  if (page === "stock") return path.length === 2 && Object.hasOwn(names, sub.toUpperCase()) &&
+    keys.every(k => k === "see" && params[k] === "plan");
+  if (page === "models" && sub === "calibration") return path.length === 2 && !keys.length;
+  if (path.length > 1) return false;
+  if (page === "news") return keys.every(k => k === "symbol" && Object.hasOwn(names, params[k]));
+  if (page === "models" || page === "settings") return keys.every(k => k === "group" && /^[a-z_-]+$/.test(params[k]));
+  if (page === "intraday") return keys.every(k => k === "tab" && ["local", "portfolio", "parallel", "desk"].includes(params[k]));
+  return !keys.length;
+}
+
+// Leave chart, comparison, history, sources, disclosure and navigation controls native.
+// Tag mutations at their entry point, including buttons that would otherwise open
+// an editable dialog or a device picker without first making an API request.
+const actions = [
+  ".add-symbol", ".ask", ".suggest-btn", ".stock-actions button:not([data-open-plan])", "[data-try]",
+  ".ticket-card button:not(.card-toggle)", ".ticket-card input", ".ticket-card select",
+  ".event-watch button.btn", ".event-watch form", "[aria-controls=event-watch]",
+  ".alert-tools button", "a[download]", "a[href^='/api/']", "input[type=file]",
+  ".day-guide button:not(.card-toggle):not([aria-expanded])",
+  ".day-page form", ".day-page textarea", ".day-page input", ".day-page select",
+  ".day-page button.btn.primary", "button.danger", ".plan-size input", ".plan-size button", ".plan-multiplier", ".share-target",
+  ".tv-plus", ".review-action button", ".long-arrange button.btn", ".event-approval button.btn", ".long-decide button.btn.primary",
+].join(",");
+function protectedControl(target) {
+  if (!target?.closest || target.closest("[data-download],[data-view-filter],.sidebar,.mobile-bar,.settings-nav")) return false;
+  if (target.closest(actions)) return true;
+  const page = location.hash.slice(2).split(/[/?]/)[0];
+  if (["settings","models","team"].includes(page) &&
+      target.closest("input:not([type=search]),textarea,select,[role=switch],button.btn:not(.ghost),button[type=submit]")) return true;
+  return false;
 }
 
 const download = tr("Download & try", "下载并尝试");
@@ -32,8 +60,8 @@ function Host({ blocked }) {
     }
   }, [blocked]);
   useLayoutEffect(() => {
-    const events = ["qp:download", "qp:long-card", "qp:assistant-open", "qp:stock-goto"];
-    const prompt = () => show(true);
+    const events = ["qp:download", "qp:assistant-open", "qp:open-event-watch"];
+    const prompt = (event) => { event?.stopImmediatePropagation(); show(true); };
     // Intercept before any stateful handlers (including keyboard submission).
     const guard = event => {
       if (event.type === "click") {
@@ -46,17 +74,17 @@ function Host({ blocked }) {
       }
       if (event.type === "keydown" && (event.metaKey || event.ctrlKey || event.altKey ||
           (event.key.length !== 1 && event.key !== "Enter"))) return;
-      if (!event.target.closest?.(".add-symbol, .ask, .suggest-btn, .stock-actions button, [data-try]")) return;
+      if (!protectedControl(event.target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       event.target.closest("details.menu")?.removeAttribute("open");
       prompt();
     };
-    for (const name of events) window.addEventListener(name, prompt);
-    for (const name of ["click", "submit", "keydown"]) window.addEventListener(name, guard, true);
+    for (const name of events) window.addEventListener(name, prompt, true);
+    for (const name of ["click", "submit", "keydown", "beforeinput"]) window.addEventListener(name, guard, true);
     return () => {
-      for (const name of events) window.removeEventListener(name, prompt);
-      for (const name of ["click", "submit", "keydown"]) window.removeEventListener(name, guard, true);
+      for (const name of events) window.removeEventListener(name, prompt, true);
+      for (const name of ["click", "submit", "keydown", "beforeinput"]) window.removeEventListener(name, guard, true);
     };
   }, []);
   if (!visible) return null;
@@ -65,6 +93,15 @@ function Host({ blocked }) {
   <//>`;
 }
 
-const disclaimer = tr("Paper results and dated research are for illustration only. AI can be wrong.",
-  "模拟收益和历史研判仅供演示，AI 可能出错，不构成投资建议。");
-export const visitor = { pages, allows, label, disclaimer, Host, Footer, ...overview, ...stock };
+function Offline() {
+  return html`<main class="empty" style="min-height:100vh; justify-content:center">
+    <h1>QuantPixie Advisor</h1>
+    <div role="status">${tr("Waiting for a verified update.", "正在等待核验后的更新。")}</div>
+    <div class="row between"><button class="btn" onClick=${() => location.reload()}>${tr("Retry","重试")}</button>
+      <a class="btn primary" href=${home+"open-source/"}>${download}</a></div>
+  </main>`;
+}
+
+const disclaimer = tr("Read-only research. Holdings and fills are from the separate paper account. AI can be wrong.",
+  "研判已脱敏。持仓和成交仅来自独立模拟盘。AI 可能出错，不构成投资建议。");
+export const visitor = { pages, allows, label, disclaimer, Host, Footer, Offline, ...overview };

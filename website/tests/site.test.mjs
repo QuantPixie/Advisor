@@ -101,8 +101,8 @@ test("the public directory includes only approved site and dashboard assets", ()
         assert.ok(readFileSync("../advisor/web/index.html", "utf8").includes(read("/static/" + asset)));
         continue;
       }
-      assert.match(asset, /^(?:i18n\/en\.json|(?:styles|intraday|longcard)\.css|(?:mark|relief)\.svg|vendor\/(?:fonts\/Inter-latin(?:-ext)?\.woff2|preact-htm\.module\.js|lightweight-charts\.js)|js\/(?:[a-z0-9-]+|pages\/(?:overview|stock|news|activity|alerts))\.js)$/);
-      const src = /^js\/(?:api|session|visitor|market|public-overview|public-stock)\.js$/.test(asset)
+      assert.match(asset, /^(?:i18n\/en\.json|(?:styles|intraday|longcard)\.css|(?:mark|relief)\.svg|vendor\/(?:fonts\/Inter-latin(?:-ext)?\.woff2|preact-htm\.module\.js|lightweight-charts\.js)|js\/(?:[a-z0-9-]+|pages\/(?:overview|stock|news|activity|alerts|intraday(?:-commands|-draft|-history|-marks)?|local|parallel|portfolio|models|team|settings|calibration))\.js)$/);
+      const src = /^js\/(?:api|session|visitor|market|public-overview|documents)\.js$/.test(asset)
         ? "readonly/" + asset.slice(3) : "../advisor/web/" + asset;
       assert.deepEqual(readFileSync("dist/static/" + asset), readFileSync(src), asset);
       continue;
@@ -197,8 +197,10 @@ test("the demo runs Advisor's shell, pages and styles with an isolated transport
   const js = readdirSync("dist/static/js", { recursive: true }).filter(f => f.endsWith(".js"));
   const modules = js.map(file => read("/static/js/" + file));
   assert.doesNotMatch(modules.join("\n"), /new (?:EventSource|WebSocket|XMLHttpRequest)|sendBeacon\(|\/api\/session/);
-  assert.deepEqual(js.filter((_, i) => /\bfetch\(/.test(modules[i])).sort(), ["api.js", "i18n.js"]);
-  const api = read("/static/js/api.js");
+  assert.deepEqual(js.filter((_, i) => /\bfetch\(/.test(modules[i])).sort(), ["documents.js", "i18n.js"]);
+  const api = read("/static/js/documents.js");
   assert.match(api, /credentials: "omit"/);
-  assert.deepEqual([...api.matchAll(/"\/api\/([a-z]+)"/g)].map(m=>m[1]), ["demo", "research"]);
+  assert.deepEqual([...api.matchAll(/"\/api\/([a-z]+)\/?"/g)].map(m=>m[1]), ["demo", "view"]);
+  assert.match(read("/static/js/pages/stock.js"), /<\$\{PriceChart\}/);
+  assert.ok(!js.includes("public-stock.js"));
 });

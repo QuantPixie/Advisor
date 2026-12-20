@@ -1,3 +1,5 @@
+import { storedView } from "./view.mjs";
+
 // Private Durable Object. It stores just one public snapshot. There is no path to
 // the operator, a broker, a model, or a dashboard from the Worker.
 const symbols = new Set(["AAPL", "AMZN", "AVGO", "BRK.B", "COST", "GOOGL", "JPM", "LLY", "META", "MSFT", "NFLX", "NVDA", "SPY", "UNH", "V", "XOM"]);
@@ -83,8 +85,9 @@ export default {
 };
 
 export class DemoSnapshot {
-  constructor(ctx) { this.storage = ctx.storage; }
+  constructor(ctx) { this.ctx=ctx; this.storage = ctx.storage; }
   async fetch(request) {
+    if (new URL(request.url).hostname === "view") return storedView(this.ctx, request);
     if (request.method === "GET") {
       const value = await this.storage.get("latest");
       // Expire even if the publisher can no longer send a withdrawal.

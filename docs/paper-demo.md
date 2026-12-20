@@ -2,24 +2,43 @@
 
 [中文](zh/paper-demo.md) · [Back to the README](../README.md) · [Open the portfolio](https://quantpixie.com/demo/)
 
-Anyone can view the shortlist, targets, positions, returns, decisions and fills. An empty account can be a deliberate choice. A 0% target is a name under observation. The page reads only two public snapshots. Assistant, reanalysis and account controls open a link to download Advisor. You do not need an account to view it.
+Anyone can view the shortlist, targets, positions, returns, decisions and fills. An empty account can be a deliberate choice. A 0% target is a name under observation. Assistant, reanalysis and account controls open a link to download Advisor. You do not need an account to view it.
 
 The regular Advisor service, the fictional local demo started with `ADVISOR_DEMO=1` and this operator are separate programs. Neither a branch checkout nor a visit to the site enables trading. Only the isolated operator in `paper_demo/` can approve its own simulated tickets. It is excluded from the desktop wheel. Live Advisor orders still require the reader’s confirmation.
 
-## Research without additional model calls
+## Read-only prices, news and analysis
 
-The website runs the same Advisor interface as the local application. The read-only build replaces the transport and session. You can open stock details, sort the list, inspect the daily news counts and read prior analyses. The chart labels distinguish news volumes and paper returns from market prices. Use the dates on the cards to see when a view was formed. Reloads and clicks never start model work.
+Open [a stock page](https://quantpixie.com/demo/#/stock/NVDA) to change candle intervals, include extended hours, add indicators, inspect event branches and follow citations back to the news. The website uses the same pages and chart components as Advisor. It follows NVDA, AAPL and TSLA, with SPY as the benchmark. This list is independent of account activity. Removing a stock from the watchlist removes it from the display on synchronization. Prices, history and options come from the running product. Only publish news and market data authorized for display to site visitors.
 
-With the operator’s permission, a local process reads saved analyses for NVDA, AAPL and TSLA. Symbols are fixed independently of account activity. Removing a stock from the watchlist removes it from the next snapshot. Nothing fills its place. For each of the last 30 UTC days the viewer can show one saved research summary per stock. It includes the short-term outlook and range, conviction, growth, holdability, manipulation risk, price response category and scenario probabilities. The accompanying news data contains daily counts and a leading category. No article text, raw notes, model answers, account-specific recommendations, position limits or actual holdings leave the source. The paper agent selects its own targets and never takes orders from this feed.
+Each report retains its date, stance, rationale, scenarios, evidence, price conditions and guidance for holders and non-holders. Personal capital, positions, contracts, costs, orders, trades and notes are removed before publication. Some instructions become conditional, such as “if held”. Permissions and settings use an isolated installation’s defaults. All visible holdings, returns and fills are from a dedicated paper account. Visitors cannot initiate a conversation, run a new analysis, change settings or trade.
 
-The optional publisher is off by default. Only after approval, use a separate private state directory and a different Ed25519 key pair. Set the Worker’s `VERIFY_RESEARCH` to this public key. For your own deployment, set the endpoint in `public_research/publish.py` to the site you control. Run the following pair once per update in isolated processes. Give the first process read-only access to the Advisor SQLite database, WAL and shared-memory files, with networking disabled. Give only the publisher access to its own key in `$RESEARCH_STATE/publish.key` (mode 0600) and the network. Keep the database, dashboard environment and paper keys outside the publisher’s filesystem.
+## Operating the display
+
+The feature is off by default. To run your own site, set the destination in `public_research/delivery.py`, Worker host checks and routes to a host you control. Use a separate Ed25519 key pair. Store the raw 32-byte private key in a file with mode 0600. Configure `VERIFY_VIEW` with only the Base64 representation of the raw public key and set `VIEW_DISTRIBUTION` to `licensed` on the Worker. The paper and legacy summary keys have no permission to publish full reports.
+
+1. Set `ADVISOR_DISPLAY_DIR` on the running Advisor to a private `$MARKET` directory with mode 0700 outside the web root. This reuses quotes, stream updates and cached chart data. Give the web server no path to the running Advisor, broker or original database.
+2. Mount the database and its WAL and SHM files read-only for the offline review process. Only allowlisted fields are eligible. The host uses a local Qwen2.5-3B-Instruct model on clauses and relevant surrounding text. It only reads two classification scores and never generates investment prose. The cache holds digests and scores. Missing decisions stop the batch. Visits, searches and reloads never run a model. Prepare a separate review environment with PyTorch, Transformers and a local safetensors checkpoint.
+3. Give the renderer read-only access to the reviewed DB and market files. It renders in a disposable directory. The tape only needs market files. Run review, render and tape in separate network namespaces without external routes, each with a clean environment. Create separate cache, review and display directories, each with mode 0700.
+4. Only mount the sealed `$VIEW` directory and its private signing key read-only for the two network publishers. Exclude databases, models, review caches and account configuration. Run the commands below in their respective isolated processes. Use a fresh output filename for each review and promote the local copy only after a successful review and render. Send market data before committing the library.
 
 ```sh
-uv run --offline --no-sync python -m public_research.projection --db "$ADVISOR_DB" |
-  uv run --offline --no-sync python -m public_research.publish --state "$RESEARCH_STATE"
+# Offline review
+uv run --offline --no-sync python -m public_research.build --licensed-display review \
+  --source "$INPUT/advisor.sqlite3" --model "$MODEL" --cache "$CACHE" --output "$REVIEWED/next.sqlite3"
+# Offline render
+uv run --offline --no-sync python -m public_research.build --licensed-display render \
+  --reviewed "$REVIEWED/next.sqlite3" --market "$MARKET" --directory "$VIEW"
+# Offline quote and chart updates
+uv run --offline --no-sync python -m public_research.build --licensed-display tape \
+  --market "$MARKET" --directory "$VIEW"
+# Separate publishers
+uv run --offline --no-sync python -m public_research.delivery market \
+  --licensed-display --directory "$VIEW" --key "$SIGNING_KEY" --follow
+uv run --offline --no-sync python -m public_research.delivery library \
+  --licensed-display --directory "$VIEW" --key "$SIGNING_KEY" --follow
 ```
 
-The host updates every five minutes independently of visitors. The Worker verifies the signature and schema of each update and keeps only the latest public copy. A `PAUSE` file in the research state directory asks the publisher to send an empty list. After 15 minutes without an update, the Worker stops serving the research. This is separate from the paper account's stop switch. Information already seen by visitors cannot be recalled.
+The site verifies signatures, age, roster and fields. Updates send changed files, resume missing files after interruption and become visible in one catalog swap. Prices update independently of new analyses. The site stops serving the display after 15 minutes without a verified quote feed or complete catalog update. To withdraw immediately, stop both publishers, then run `uv run --offline --no-sync python -m public_research.delivery withdraw --key "$SIGNING_KEY"`. The paper operator has a separate stop switch. Automated redaction can miss details. Review the actual output before publication. Copies already seen by visitors cannot be recalled.
 
 ## What the agent does
 

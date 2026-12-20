@@ -225,6 +225,7 @@ class Research:
 
         self.policy: Callable = lambda: DEFAULTS
         self._store = store
+        self.chart_series_kept = CHART_SERIES_KEPT
         self._sec = sec
         self.errors: dict[str, str] = {}
         # One request at a time for what is only compared with (``_warm_reference``), whichever
@@ -938,7 +939,7 @@ class Research:
                 self._note(f"chart:{symbol}", None)
                 if fresh:
                     rows = [*(bar for bar in rows if bar[0] < fresh[0][0]), *fresh]
-            while len(self._charts) >= CHART_SERIES_KEPT:
+            while len(self._charts) >= self.chart_series_kept:
                 self._chart_read_at.pop(evicted := next(iter(self._charts)), None)
                 self._charts.pop(evicted)
             self._charts[symbol, interval] = (time.monotonic(), rows)
@@ -975,7 +976,7 @@ class Research:
             self._note("night_chart", None)
             if fresh:
                 rows = [*(bar for bar in rows if bar[0] < fresh[0][0]), *fresh]
-            while len(self._charts) >= CHART_SERIES_KEPT:
+            while len(self._charts) >= self.chart_series_kept:
                 self._charts.pop(next(iter(self._charts)))
             self._charts[key] = (time.monotonic(), rows)
         return rows

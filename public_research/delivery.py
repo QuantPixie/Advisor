@@ -1,0 +1,219 @@
+"""Send the sealed display from a separate network process, never the private source.
+
+No model, dashboard, original store or market credentials may be mounted here.
+Only use this publisher for data licensed for redistribution to site visitors.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import gzip
+import json
+import os
+import stat
+import time
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+import httpx
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from .bundle import DIGEST, DOCUMENT, MAX_BYTES, TTL, digest, fixed
+from .presentation import read
+
+URL = "https://quantpixie.com/_publish/view"
+SCOPE = "advisor-view-v2"
+LIMIT = 3 * 1024 * 1024
+BATCH = 1024 * 1024  # Keep validation work bounded even with many small reports.
+
+
+def chunks(rows: Iterable[tuple[str, str]]) -> Iterator[list]:
+    items: list = []
+    used = 0
+    for name, text in rows:
+        size = len(json.dumps([name, text], ensure_ascii=False).encode()) + 1
+        if size > LIMIT:
+            raise ValueError("oversize document")
+        if items and (used + size > BATCH or len(items) == 64):
+            yield items
+            items, used = [], 0
+        used += size
+        items.append([name, text])
+    if items:
+        yield items
+
+
+def contents(path: Path) -> bytes:
+    if path.is_symlink() or not 0 < path.stat().st_size <= MAX_BYTES:
+        raise ValueError("unexpected display file")
+    return path.read_bytes()
+
+
+def recent(value: int) -> bool:
+    return type(value) is int and int(time.time()) - TTL <= value <= int(time.time()) + 30
+
+
+class TemporaryFailure(RuntimeError):
+    """An idempotent update can be resumed from the server's missing-file list."""
+
+
+class Publisher:
+    def __init__(self, client: httpx.Client, key: Ed25519PrivateKey):
+        self.client = client
+        self.key = key
+        self.committed = 0
+        self.seen: dict[str, int] = {}
+        self.delivered: dict[str, tuple[str, int]] = {}
+
+    def send(self, op: str, **payload):
+        message = {"scope": SCOPE, "sent": int(time.time()), "op": op, **payload}
+        body = gzip.compress(
+            json.dumps(message, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode(),
+            compresslevel=3,
+            mtime=0,
+        )
+        if len(body) > MAX_BYTES:
+            raise ValueError("unexpected batch size")
+        signature = base64.b64encode(self.key.sign(body)).decode("ascii")
+        reply = self.client.put(
+            URL,
+            content=body,
+            headers={"X-Demo-Signature": signature, "Content-Type": "application/octet-stream"},
+        )
+        if reply.status_code != (200 if op == "begin" else 204):
+            # Never log an upstream response body or the staged documents.
+            code = " (CPU limit)" if b"1102" in reply.content[:8192] else ""
+            failure = (
+                TemporaryFailure if reply.status_code in {408, 429} or reply.is_server_error else RuntimeError
+            )
+            raise failure(f"{op} rejected ({reply.status_code}){code}")
+        return reply.json() if op == "begin" else None
+
+    def library(self, directory: Path) -> int:
+        catalog = read(directory, "current")
+        version, files = catalog["asof"], catalog["files"]
+        if not recent(version) or not all(fixed(k) and DIGEST.fullmatch(v) for k, v in files.items()):
+            raise ValueError("stale or invalid catalog")
+        if version <= self.committed:
+            return 0
+        requested = self.send("begin", revision=version, files=files)
+        if (
+            not isinstance(requested, list)
+            or not all(type(k) is str and k in files for k in requested)
+            or len(requested) != len(set(requested))
+        ):
+            raise ValueError("unexpected file request")
+
+        def documents():
+            for name in requested:
+                key = files[name]
+                value = contents(directory / "library" / (key + ".json"))
+                if digest(value) != key:
+                    raise ValueError("broken publication seal")
+                yield name, value.decode()
+
+        for batch in chunks(documents()):
+            self.send("stage", revision=version, items=batch)
+        if read(directory, "current") != catalog:
+            raise ValueError("superseded render")
+        self.send("commit", revision=version)
+        self.committed = version
+        return len(requested)
+
+    def market(self, directory: Path) -> int:
+        updates = {}
+        sent = 0
+        tape = directory / "pulse.json"
+        if not tape.is_file():
+            raise ValueError("display source withdrawn")
+
+        def documents():
+            for path in (tape, *sorted(directory.glob("chart-*.json"))):
+                name, stamp = path.stem, path.stat().st_mtime_ns
+                if not DOCUMENT.fullmatch(name) or fixed(name) or self.seen.get(name) == stamp:
+                    continue
+                raw = contents(path)
+                data = json.loads(raw)
+                at = data.pop("asof")
+                if not recent(at):
+                    if name == "pulse":
+                        raise ValueError("stale tape")
+                    continue
+                if name != "pulse":
+                    # An unchanged closed series needs only a heartbeat. Always
+                    # send changed prices, volumes, session transitions and epochs.
+                    data["live"].pop("as_of", None)
+                fingerprint = digest(json.dumps(data, separators=(",", ":")).encode())
+                previous, last = self.delivered.get(name, ("", 0))
+                if name != "pulse" and fingerprint == previous and 0 <= at - last < 300:
+                    self.seen[name] = stamp
+                    continue
+                updates[name] = (stamp, fingerprint, at)
+                yield name, raw.decode()
+
+        for batch in chunks(documents()):
+            self.send("market", items=batch)
+            for name, _ in batch:
+                self.seen[name], fingerprint, at = updates[name]
+                self.delivered[name] = (fingerprint, at)
+                sent += 1
+        return sent
+
+
+def deliver_forever(deliver, directory: Path, channel: str) -> None:
+    """Recover from a failed batch by re-reading the most recent local version.
+
+    A new begin only requests missing hashes. A duplicate commit is idempotent.
+    Do not continue with old bytes if a newer version was sealed during a delay.
+    """
+    delay = 2
+    while True:
+        try:
+            count = deliver(directory)
+        except (TemporaryFailure, httpx.TransportError) as exc:
+            print(f"{channel} temporarily unavailable ({type(exc).__name__}), retry in {delay}s", flush=True)
+            time.sleep(delay)
+            delay = min(delay * 2, 60)
+            continue
+        except (ValueError, KeyError, OSError, RuntimeError) as exc:
+            # An absent, withdrawn, stale or locally damaged document must not
+            # keep an old set fresh. A corrected generation may arrive later.
+            print(f"{channel} held ({type(exc).__name__})", flush=True)
+            time.sleep(30)
+            continue
+        delay = 2
+        if channel == "library" and count:
+            print(f"Updated {count} reviewed files", flush=True)
+        time.sleep(2.0 if channel == "library" else 0.3)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("channel", choices=("market", "library", "withdraw"))
+    parser.add_argument("--licensed-display", action="store_true")
+    parser.add_argument("--key", type=Path, required=True)
+    parser.add_argument("--directory", type=Path)
+    parser.add_argument("--follow", action="store_true")
+    args = parser.parse_args()
+    if args.channel != "withdraw" and (not args.licensed_display or not args.directory):
+        parser.error("display authorization and an isolated presentation directory are required")
+    info = args.key.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+        parser.error("expected a private signing key")
+    key = Ed25519PrivateKey.from_private_bytes(args.key.read_bytes())
+    with httpx.Client(timeout=40, follow_redirects=False, trust_env=False) as client:
+        publisher = Publisher(client, key)
+        if args.channel == "withdraw":
+            publisher.send("withdraw")
+            return
+        deliver = publisher.library if args.channel == "library" else publisher.market
+        if args.follow:
+            deliver_forever(deliver, args.directory, args.channel)
+        else:
+            count = deliver(args.directory)
+            print(f"Updated {count} reviewed files", flush=True)
+
+
+if __name__ == "__main__":
+    main()

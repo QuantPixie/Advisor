@@ -1,11 +1,11 @@
 // Compile the same Preact application as the installed product. The public build
-// has no session transport, no dashboard API and no configuration pages.
+// has no session transport, no dashboard API. Configuration pages use factory defaults.
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, posix } from "node:path";
 
 const shared = "../advisor/web/";
-const publicModules = new Set(["api", "session", "visitor", "market", "public-overview", "public-stock"]);
-const pages = ["overview", "stock", "news", "alerts", "activity"];
+const publicModules = new Set(["api", "session", "visitor", "market", "public-overview", "documents"]);
+const pages = ["overview", "stock", "news", "alerts", "activity", "intraday", "team", "models", "settings", "calibration"];
 const source = file => {
   const path = publicModules.has(file.slice(3, -3)) && file.startsWith("js/") && file.endsWith(".js")
     ? "readonly/" + file.slice(3) : shared + file;
@@ -21,7 +21,7 @@ export function buildViewer() {
   for (const file of assets) {
     const path = source(file);
     if (file.endsWith(".js") && !file.startsWith("vendor/")) {
-      for (const [, spec] of readFileSync(path, "utf8").matchAll(/(?:from|import)\s+["'](\.{1,2}\/[^"']+\.js)["']/g)) {
+      for (const [, spec] of readFileSync(path, "utf8").matchAll(/(?:from\s+|import\s*(?:\(\s*)?)["'](\.{1,2}\/[^"']+\.js)["']/g)) {
         const dep = posix.join(posix.dirname(file), spec);
         if (!/^(?:js\/(?:pages\/)?[a-z0-9-]+|vendor\/(?:lightweight-charts|preact-htm\.module))\.js$/.test(dep))
           throw new Error("Unexpected module: " + dep);

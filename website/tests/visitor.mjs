@@ -1,23 +1,46 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 
-// Local-only fixtures. Public URL checks must exercise the actual signed feeds.
+// Derive a fictional dashboard with the same read models, never real credentials,
+// articles or captured market data. Public checks exercise the real signed feeds.
+let sample;
+function build() {
+  const dir = mkdtempSync(join(tmpdir(),"advisor-fictional-"));
+  try {
+    execFileSync("uv", ["run","python","tests/browser/display_demo.py",dir], {cwd:".."});
+    return Object.fromEntries(readdirSync(dir).map(file=>[file.slice(0,-5),JSON.parse(readFileSync(join(dir,file)))]));
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+}
 export async function fixtures(page) {
   const now = Math.floor(Date.now()/1000);
   const day = now - now % 86400;
-  const stocks = ["NVDA", "AAPL", "TSLA"].map((symbol, i) => [symbol, [
-    [day, "sideways", 68+i, 10, "B", 74, 40-i, 4, 68, "partly", 20, 60, 20],
-    [day-86400, "up", 60, 20, "B", 74, 30, 5, 69, "unclear", 30, 60, 10],
-  ], [[day, 7, 5, "product"],[day-86400, 9, 8, "earnings"]]]);
-  const data = {
-    demo: { v: 1, start: day-3600, asof: now, cash: 9350, gain: 12, state: "closed",
-      curve: [[day-3600, 0],[now, 12]], holdings: [["AAPL", 1, 650, 180]],
-      picks: [["AAPL", 650]], decisions: [[now-32, "buy", "AAPL", 650, "trend"]], fills: [[now-30, "AAPL", "buy", 1]] },
-    research: { v: 1, asof: now, stocks },
-  };
-  for (const key of Object.keys(data)) {
-    await page.route("**/api/" + key, route => route.fulfill({json: data[key]}));
+  const view = structuredClone(sample ||= build());
+  view.pulse.asof = view.index.asof = now;
+  // Fresh fixtures otherwise have no completed trading day, skipping the
+  // scorecard whose column names are wider in English on a phone.
+  for (const locale of ["zh","en"]) {
+    view[locale+"-scorecard"].groups = [{
+      label:locale==="zh"?"逢低分批":"Buy on weakness", count:12,
+      average_return_pct:-12.31, average_excess_pct:-22.13, hit_rate_pct:33.33,
+    }];
   }
-  return data;
+  const demo = { v: 1, start: day-3600, asof: now, cash: 9350, gain: 12, state: "closed",
+    curve: [[day-3600, 0],[now, 12]], holdings: [["AAPL", 1, 650, 180]],
+    picks: [["AAPL", 650]], decisions: [[now-32, "buy", "AAPL", 650, "trend"]], fills: [[now-30, "AAPL", "buy", 1]] };
+  await page.route("**/api/demo", route=>route.fulfill({json:demo}));
+  await page.route("**/api/view/*",route=>{
+    const key=new URL(route.request().url()).pathname.slice(10);
+    return route.fulfill({json:view[key] ?? null});
+  });
+  return {demo,view};
+}
+function reads(requests) {
+  for (const request of requests) assert.match(request,/^GET \/api\/(?:demo|view\/[a-zA-Z0-9-]+)$/);
+  for (const required of ["demo","view/index","view/pulse","view/chart-NVDA-1d"])
+    assert.ok(requests.includes("GET /api/"+required),required);
 }
 
 export async function checkViewer({page, home, width, fit, snap, base, label, audit, local}) {
@@ -38,8 +61,9 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.equal(await at("html").getAttribute("lang"), home === "/" ? "en" : "zh-CN");
   assert.equal(await at(".sidebar .repo-link").getAttribute("href"),"https://github.com/QuantPixie/Advisor");
   assert.equal(await at(".sidebar .nav-link").count(), 10);
-  assert.deepEqual(await at(".watchlist-row .ticker-sym").allTextContents(), ["NVDA","AAPL","TSLA"]);
+  assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL","NVDA","TSLA"]);
   assert.ok(await at(".portfolio-card").isVisible());
+  if (local) await at(".score-table tbody td").first().waitFor();
   assert.notEqual(await at("#status").getAttribute("data-state"), "offline");
   assert.equal(await at(".ask input").getAttribute("readonly"), "");
   assert.equal(await at(".add-symbol input").getAttribute("readonly"), "");
@@ -63,31 +87,48 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   await at(".watchlist-table.full").waitFor();
   await fit();
   await at(".view-switch button").first().click();
-  await at(".watch-tools select").selectOption("confidence");
+  await at(".watch-tools select").selectOption("gainers");
   await at(".watch-tools [role=tab]").nth(1).click();
-  if (local) assert.deepEqual(await at(".watchlist-row .ticker-sym").allTextContents(), ["AAPL"]);
+  if (local) assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL"]);
   await at(".watch-tools [role=tab]").first().click();
   await at(".watch-tools select").selectOption("");
   await at(".closes select").selectOption("AAPL");
   await at(".periods button").first().click();
   await at(".close-chart input").press("Home");
   assert.equal(await at(".close-chart input").inputValue(),"0");
-  await at(".watchlist-row .ticker-sym").first().click();
+  await at(".watchlist-row a[href=\"#/stock/NVDA\"]").click();
   await at(".stock-layout .verdict").first().waitFor();
   await fit();
   await snap("stock");
   const tabs = at(".stock-tabs [role=tab]");
   assert.equal(await tabs.count(),4);
-  for (const target of [".stock-head .following button", ".stock-actions > button:last-of-type",
-    ".action-main", ".ticket-card button"]) await restricted(target);
+  await at(".chart-card canvas").first().waitFor();
+  assert.ok((await at(".hero-price").innerText()).match(/\d/));
+  if (local) assert.match(await at(".verdict").first().innerText(), /171\.75/);
+  assert.equal(await at(".pos-inline").count(),0);
+  const periods = at(".tv-bar").first().locator(":scope > button");
+  await periods.first().click();
+  await page.waitForFunction(()=>document.querySelector(".tv-bar > button")?.classList.contains("on"));
+  await at(".tv-bar").first().locator("button[title]").first().click();
+  await periods.nth(6).click();
+  await at(".chart-card").scrollIntoViewIfNeeded();
+  await snap("candles");
+  await at("[data-open-plan]").click();
+  await at(".long-head").waitFor();
+  await at(".long-head .icon").last().click();
+  await at(".long-head").waitFor({state:"hidden"});
+  for (const target of [".stock-actions button.primary", ".stock-actions > button:last-of-type"]) await restricted(target);
   await tabs.nth(1).click();
-  await at(".stock-main .meter").first().waitFor();
+  await at(".stock-main .card").first().waitFor();
   await tabs.nth(2).click();
   await at(".stock-main a.feed-item").first().click();
-  await at(".drawer .verdict").waitFor();
+  await at(".drawer .verdict-headline").waitFor();
   await page.keyboard.press("Escape");
   await tabs.nth(3).click();
-  await restricted(".stock-main [data-try]");
+  const archive=at(".stock-main button.card-toggle").last();
+  await archive.waitFor();
+  if (await archive.getAttribute("aria-expanded")==="false") await archive.click();
+  await restricted(".stock-main button[data-try]");
   await tabs.first().click();
   await at(".back-link").click();
   await at(".overview-page").waitFor();
@@ -98,7 +139,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   await nav("news");
   await at(".news-page .feed-item").first().waitFor();
   await at(".news-tools select").first().selectOption("TSLA");
-  await at('.news-tools input[type=search]').fill("TSLA");
+  await at('.news-page input[type=search]').fill("TSLA");
   await page.waitForFunction(() => {
     const stocks = Array.from(document.querySelectorAll(".news-page .feed .symbol"));
     return stocks.length > 0 && stocks.every(s => s.textContent === "TSLA");
@@ -113,18 +154,22 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   await page.waitForURL(url + "#/alerts");
   for (const path of ["intraday", "models", "team", "settings"]) {
     await nav(path);
-    await restricted();
-    assert.equal(page.url(), url + "#/alerts");
+    await page.waitForURL(url+"#/"+path);
+    if (path==="intraday") {
+      await restricted(".day-guide textarea");
+      await restricted(".day-guide .day-buttons button");
+    }
+    await at(".main-band h1").first().waitFor();
+    await fit();
   }
   await page.goto(url + "#/stock/NVDA?act=1");
   await restricted();
-  await page.goto(url + "#/settings?group=broker");
-  await restricted();
+  await page.goto(url+"#/");
   await at(".overview-page").waitFor();
   await at(".suggest-btn").click();
   await dialog.waitFor();
   await snap("download-prompt");
-  assert.deepEqual([...new Set(requests)].sort(),["GET /api/demo","GET /api/research"],label);
+  reads(requests);
   page.off("request", record);
   // A handler higher up the page must never cancel this link.
   await dialog.locator("a").click();
@@ -165,27 +210,21 @@ export async function checkRefresh(browser, base, widths) {
   await at(".overview-page #status").waitFor();
   if (local) {
     const refresh = async () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    data.research.asof -= 901;
-    data.demo.asof -= 400;
-    await refresh();
-    await at("#status[data-state=late]").waitFor();
-    assert.equal(await at(".watchlist-row").count(),0);
-    assert.equal(await at(".overview-page").getByText("NVDA", {exact:true}).count(),0);
-    data.research.asof += 902;
-    data.demo.asof += 401;
+    data.demo.asof += 1;
     data.demo.state = "paused";
     await refresh();
-    await at(".watchlist-row").first().waitFor();
-    assert.equal(await at("#status").getAttribute("data-state"),"paused");
-    data.research.stocks = [];
+    await at("#status[data-state=paused]").waitFor();
+    data.view.pulse.asof += 1;
+    data.view.pulse.ticks.NVDA.quote.price=432.17;
     await refresh();
-    await at(".watchlist-row").first().waitFor({state:"detached"});
-    await page.route("**/api/*", route => route.fulfill({ body:"null", contentType:"application/json" }));
-    await page.reload();
-    await at("#status[data-state=offline]").waitFor();
+    await at(".watchlist-row").filter({hasText:"NVDA"}).filter({hasText:"432.17"}).waitFor();
+    // An explicit withdrawal clears already displayed reports and quotes.
+    await page.route("**/api/view/*",route=>route.fulfill({status:503,body:""}));
+    await refresh();
+    await at("main.empty [role=status]").waitFor();
     assert.equal(await at(".watchlist-row").count(),0);
     assert.equal(await at(".portfolio-card .mini").count(),0);
   }
-  assert.deepEqual([...new Set(requests)].sort(),["GET /api/demo","GET /api/research"]);
+  reads(requests);
   await page.close();
 }

@@ -2,24 +2,43 @@
 
 [English](../paper-demo.md) · [返回 README](../../README.zh.md) · [查看模拟盘](https://quantpixie.com/zh/demo/)
 
-访客无需登录就能查看候选股票、目标仓位、持仓、收益、决策和成交。0% 表示只观察，Agent 也可以选择空仓。页面只读取两份公开快照。点击助理、重新分析或账户操作时，页面只提供下载试用入口。
+访客无需登录就能查看候选股票、目标仓位、持仓、收益、决策和成交。0% 表示只观察，Agent 也可以选择空仓。点击助理、重新分析或账户操作时，页面只提供下载试用入口。
 
 个人使用的 Advisor、设置 `ADVISOR_DEMO=1` 后启动的本地虚构示例和官网模拟盘相互独立。切换分支或访问页面不会开启交易。只有单独部署的 `paper_demo/` 程序能在指定模拟账户中自主确认模拟单，桌面安装包不包含这个程序。正式 Advisor 的订单仍需使用者确认。
 
-## 复用已完成的研判
+## 只读行情、新闻与研判
 
-官网沿用正式 Advisor 的界面，替换会话和数据读取方式。访客可以排序、查看个股详情、按日浏览新闻统计和历史研判。图中标明新闻收录量或模拟收益，研判日期以各张卡片为准。访问、刷新和点击都不会发起模型调用。
+打开 [个股详情](https://quantpixie.com/zh/demo/#/stock/NVDA)，可以切换 K 线周期、查看盘前盘后成交、叠加指标、浏览事件分支、核对消息来源和历次研判。官网与正式 Advisor 使用同一套页面和图表组件。访客可以查看 NVDA、AAPL 和 TSLA，市场基准为 SPY。名单独立于持仓，移出自选的股票会在同步后退出展示。报价、历史 K 线和期权来自正式产品的行情源，新闻来自获准展示的渠道。行情中断时请留意更新时间。
 
-经授权后，本机只读取 NVDA、AAPL、TSLA 三只自选股的存档。名单固定，独立于账户的持仓变化。移出自选后，下次同步就不再展示，也不自动补入其他股票。最近 30 个 UTC 自然日中，每只股票每天最多展示一份研判。公开字段限于短期方向、预期波动与天数、把握、成长潜力、可持有性、消息操纵风险、消息反映程度和三种情景的概率。新闻只展示每天收录和分类的数量以及最常见类别。文章、备注、模型原文、针对账户的操作建议、仓位限制和真实持仓留在本机。模拟盘 Agent 独立选择目标股票，研究同步不参与下单。
+研判保留生成日期、方向、理由、情景、依据、价格条件和两类读者的建议。涉及个人资金、持股、合约、成本、委托、成交和笔记的内容会在发布前剔除。部分建议会改成“若持有”之类的条件句。设置和权限页面使用独立演示环境的默认值。公开的持仓、收益和成交仅来自专用模拟盘。访客无法从演示发起对话、重新分析、修改设置或交易。
 
-研究同步默认关闭。获准后单独创建私有状态目录和另一对 Ed25519 密钥，把研究公钥配置到 Worker 的 `VERIFY_RESEARCH`。自行部署时，把 `public_research/publish.py` 的目的地址改为自己控制的站点。每次更新按以下方式连接两个隔离进程。第一个进程只读挂载正式 SQLite 数据库及其 WAL 和共享内存文件，关闭网络。仅发布进程可以联网和读取自己的 `$RESEARCH_STATE/publish.key`（权限 0600）。不要让它访问数据库、正式环境配置或模拟盘密钥。
+## 如何隔离和同步
+
+默认关闭。只有在行情及新闻来源允许向网站访客展示时，才可在运营主机启用。自行部署时，先把 `public_research/delivery.py`、Worker 主机校验和路由设置为自己控制的站点。配置单独的 Ed25519 密钥对，私钥为 32 字节原始文件，权限 0600。Worker 的 `VERIFY_VIEW` 只接收 Base64 编码的原始公钥，`VIEW_DISTRIBUTION` 设为 `licensed`。模拟盘密钥及旧版摘要发布密钥没有这个权限。
+
+1. 正式服务的 `ADVISOR_DISPLAY_DIR` 指向专用的 `$MARKET` 目录，目录权限 0700，位于网站目录之外。它复用现有报价、推送和图表缓存。切勿让公开服务访问正式 Advisor、券商或原始数据库。
+2. 离线审核进程只读挂载数据库和配套 WAL、SHM 文件。只提取允许的字段。主机使用本地 Qwen2.5-3B-Instruct 检查片段及必要的上下文，只读取两个分类分数。模型不续写研判。缓存只含摘要值和分数。缺失判断会阻止本批更新，访客人数、搜索或刷新不会增加模型调用。单独准备带 PyTorch、Transformers 和本地 safetensors 模型的审核环境。
+3. 渲染进程只读挂载审核后的数据库和行情文件，在独立的临时目录生成完整页面数据。行情更新进程只需要行情文件。二者与审核进程分别使用无外网、清空环境变量的隔离环境。缓存、审核输出和展示目录分别创建，权限均为 0700。
+4. 两个联网发布进程只读挂载 `$VIEW` 和专用签名密钥。不要挂载数据库、模型、审核缓存或账户配置。下列命令分属独立进程。每次审核使用未占用的输出文件名，审核与渲染成功后再替换本机副本。先送行情，再提交研判。
 
 ```sh
-uv run --offline --no-sync python -m public_research.projection --db "$ADVISOR_DB" |
-  uv run --offline --no-sync python -m public_research.publish --state "$RESEARCH_STATE"
+# 离线审核
+uv run --offline --no-sync python -m public_research.build --licensed-display review \
+  --source "$INPUT/advisor.sqlite3" --model "$MODEL" --cache "$CACHE" --output "$REVIEWED/next.sqlite3"
+# 离线渲染
+uv run --offline --no-sync python -m public_research.build --licensed-display render \
+  --reviewed "$REVIEWED/next.sqlite3" --market "$MARKET" --directory "$VIEW"
+# 离线整理报价和图表
+uv run --offline --no-sync python -m public_research.build --licensed-display tape \
+  --market "$MARKET" --directory "$VIEW"
+# 两个独立发布进程
+uv run --offline --no-sync python -m public_research.delivery market \
+  --licensed-display --directory "$VIEW" --key "$SIGNING_KEY" --follow
+uv run --offline --no-sync python -m public_research.delivery library \
+  --licensed-display --directory "$VIEW" --key "$SIGNING_KEY" --follow
 ```
 
-官网每五分钟接收一次更新，频率不受访问量影响。Worker 校验签名与字段，只保存最新一份。在研究状态目录创建 `PAUSE` 文件，发布进程下次会发送空名单。超过 15 分钟未更新，官网就停止提供研究快照。这个开关与模拟盘停单开关分开。访客已保存的内容无法收回。
+网站校验签名、时效、股票名单和字段，仅接收有变化的文件。中断后补齐缺少的文件，再一次性切换完整目录。没有新研判时，行情仍可单独更新。超过 15 分钟没有有效报价或完整目录更新，网站停止提供该批展示。需要主动撤回时，先停止两个发布进程，再执行 `uv run --offline --no-sync python -m public_research.delivery withdraw --key "$SIGNING_KEY"`。模拟盘另有独立的停单开关。自动脱敏有遗漏风险，发布前应复查最终输出，已经被访客保存的内容无法收回。
 
 ## Agent 如何运作
 
