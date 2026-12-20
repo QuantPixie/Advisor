@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" fill="none" preserveAspectRatio="xMidYMid slice">
   <defs>
     <linearGradient id="s" x1="0" x2="1" y1="0" y2="0">
-      <stop stop-color="#5e6bff" stop-opacity="0"/>
-      <stop offset=".45" stop-color="#697aff"/>
-      <stop offset=".75" stop-color="#c2caff"/>
-      <stop offset="1" stop-color="#6177ff"/>
+      <stop stop-color="#285bf0" stop-opacity="0"/>
+      <stop offset=".45" stop-color="#4b89ff"/>
+      <stop offset=".75" stop-color="#c4e4ff"/>
+      <stop offset="1" stop-color="#5d93ff"/>
     </linearGradient>
-    <radialGradient id="g"><stop stop-color="#ffd46a" stop-opacity=".7"/><stop offset="1" stop-color="#ffd46a" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g"><stop stop-color="#76b6ff" stop-opacity=".7"/><stop offset="1" stop-color="#76b6ff" stop-opacity="0"/></radialGradient>
     <pattern id="d" width="21" height="21" patternUnits="userSpaceOnUse"><circle cx=".9" cy=".9" r=".8" fill="#afbaff" opacity=".32"/></pattern>
     <path id="r" d="M-140 290 C60 350 173 172 313 201 S489 275 594 151 S743 61 806 96 S990 30 1210 -25"/>
     <g id="fan" stroke="url(#s)" stroke-width=".95">
@@ -24,6 +24,6 @@
   <use href="#fan" transform="translate(-60 210)" opacity=".18"/>
   <use href="#r" stroke="#fefcff" stroke-width="2"/>
   <path d="M594 0V340M400 151H960" stroke="#f5f5ff" stroke-dasharray="3 6" opacity=".35"/>
-  <circle cx="594" cy="151" r="34" fill="url(#g)"/><circle cx="594" cy="151" r="9" stroke="#ffc533"/>
-  <circle cx="594" cy="151" r="5" fill="#ffc533"/>
+  <circle cx="594" cy="151" r="34" fill="url(#g)"/><circle cx="594" cy="151" r="9" stroke="#ffffff"/>
+  <circle cx="594" cy="151" r="5" fill="#ffffff"/>
 </svg>

@@ -107,6 +107,14 @@ try {
   // Neither exploring closes nor searching for a stock should load the order or live chart modules.
   await page.locator(".periods button").first().click();
   await page.locator(".ticker-select select").selectOption("NVDA");
+  // On a busy overview the task and the list come first. Both chart controls
+  // are still the same ones after reading all the evidence and returning.
+  await page.locator(".attention ~ .watchlist-card ~ .closes").waitFor();
+  await page.locator(".view-switch button").last().click();
+  await page.locator(".closes ~ .kpis ~ .watchlist-card").waitFor();
+  await page.locator(".view-switch button").first().click();
+  await page.locator(".watchlist-card ~ .closes").waitFor();
+  assert.equal(await page.locator(".ticker-select select").inputValue(), "NVDA");
   const point = page.getByRole("slider", { name: "逐日查看收盘价" });
   await point.press("Home");
   assert.equal(await point.inputValue(), "0");

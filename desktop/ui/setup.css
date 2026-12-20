@@ -17,26 +17,26 @@
 }
 
 :root {
-  --paper: #f6f3ec;
+  --paper: #f5f6f8;
   --card: white;
   --ink: #171923;
   --muted: #555c70;
-  --line: #dcdad4;
-  --blue: #3045d9;
-  --focus: #344ae0;
-  --selected: #f1f3ff;
+  --line: #dce0e7;
+  --blue: #2357df;
+  --focus: #174bcb;
+  --selected: #eff5ff;
   --error: #ac3021;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #0a0c12;
-    --card: #141823;
-    --ink: #f7f5ef;
+    --paper: #070809;
+    --card: #131519;
+    --ink: #ffffff;
     --muted: #b8bfd1;
     --line: #32394a;
-    --blue: #4056df;
-    --focus: #9bacff;
-    --selected: #1d2747;
+    --blue: #285bf0;
+    --focus: #91bcff;
+    --selected: #162a4f;
     --error: #ffad9f;
   }
 }
@@ -51,13 +51,13 @@ body {
   border-radius: 18px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 42px #0b12330b;
 }
 .brand {
-  display: flex; align-items: center; gap: 10px; height: 106px;
-  margin: 0 -24px 22px; padding-left: 24px; color: #f9f9ff; border-radius: 17px 17px 0 0;
-  background: linear-gradient(90deg, #10162b 0, #10162bc2 31%, transparent 75%),
-    url(assets/relief.svg) right 51% / 83% auto no-repeat, #17214e;
+  display: flex; align-items: center; gap: 10px; height: 94px;
+  margin: 0 -24px 22px; padding-left: 24px; color: #fff; border-radius: 17px 17px 0 0;
+  background: linear-gradient(90deg, #050608 0, #050608e6 31%, transparent 75%),
+    url(assets/relief.svg) right 51% / 83% auto no-repeat, #0c1c3a;
 }
 .brand p { font-size: 19px; font-weight: 700; letter-spacing: -.045em; }
-.brand p span { color: #c4cdf9; font-weight: 450; }
+.brand p span { color: #c4d9ff; font-weight: 450; }
 fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; color: inherit; }
 legend { margin-bottom: 14px; padding: 0; font-size: 21px; font-weight: 650; letter-spacing: -.035em; }
 .modes { display: grid; gap: 9px; }
@@ -75,7 +75,7 @@ button, #url { font: inherit; border: 1px solid var(--line); border-radius: 8px;
 #url { min-width: 0; width: 100%; }
 button, summary { cursor: pointer; font-weight: 550; }
 button:disabled { opacity: .62; cursor: wait; }
-.btn-primary { color: white; background: var(--blue); border-color: var(--blue); min-width: 118px; }
+.btn-primary { border-radius: 22px; color: white; background: var(--blue); border-color: var(--blue); min-width: 118px; }
 .btn-primary:hover:not(:disabled) { filter: brightness(1.1); }
 .btn-secondary { margin-top: 6px; }
 .btn-secondary:hover:not(:disabled) { border-color: var(--focus); color: var(--focus); }

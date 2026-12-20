@@ -415,10 +415,10 @@ function ClosingPrices({ rows }) {
     <div class="close-chart">
       <svg width="100%" height="100%" viewBox="0 0 500 120" preserveAspectRatio="none" aria-hidden="true">
         <defs><linearGradient id="price-wash" x1="0" x2="0" y1="0" y2="1">
-          <stop stop-color="#637eff" stop-opacity=".52"/><stop offset="1" stop-color="#495cff" stop-opacity=".02" />
+          <stop stop-color="#478cff" stop-opacity=".52"/><stop offset="1" stop-color="#285bf0" stop-opacity=".02" />
         </linearGradient></defs>
         <polygon points=${`0,120 ${line} 500,120`} fill="url(#price-wash)" />
-        <polyline points=${line} stroke="#a4b6ff" stroke-width="1.9" vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none"/>
+        <polyline points=${line} stroke="#a1ceff" stroke-width="1.9" vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none"/>
       </svg>
       <div class="probe" style=${`left:${at/last*100}%;--y:${y(values[at])/1.2}%`}></div>
       <input type="range" aria-label="逐日查看收盘价" min="0" max=${last} value=${at}
@@ -451,6 +451,25 @@ export function OverviewPage() {
   const fresh = (symbol) => ticks(symbol, at);  // a price pushed since this page's data arrived
   const index = data.benchmark && fresh(data.benchmark.symbol);
   const benchmark = data.benchmark && (index ? { ...data.benchmark, price: index.price, change_pct: index.change_pct } : data.benchmark);
+
+  // Move the same keyed chart in reading order so view switches keep the ticker and range.
+  const closes = html`<${ClosingPrices} key="closes" rows=${watchlist} />`;
+  const metrics = view === "full" && html`<div key="metrics" class="grid kpis">
+    <${Kpi} label="自选股" icon="layers" value=${stats.watching} note=${t`${watchlist.filter((row) => row.advisory).length} 只已有研判`} />
+    <${Kpi} label="24 小时新闻" icon="news" value=${stats.news_24h}
+      note=${t`${stats.material_24h} 条值得关注${stats.pending_triage ? t` · ${stats.pending_triage} 条待初筛` : ""}`} />
+    <${Kpi} label="24 小时新研判" icon="spark" value=${stats.advisories_24h} note="由重要新闻、异动或定期复评触发" />
+    <${Kpi} label="未读提醒" icon="bell" value=${stats.unread_alerts}
+      note=${stats.unread_alerts ? html`<a href="#/alerts">去查看</a>` : t("没有待处理的提醒")} />
+  </div>`;
+  const list = watchlist.length ? html`<${Watchlist} key="list" rows=${watchlist} fresh=${fresh} full=${view === "full"} queue=${data.queue} />`
+    : html`<${Card} flush title="自选股" icon="layers" class="watchlist-card"><${Empty} icon="plus" title="先添加你关心的股票">
+      <div class="stack" style="align-items:center">
+        <div>输入股票代码，或从下方选择。</div>
+        <div class="row wrap" style="justify-content:center">${STARTERS.map((symbol) => html`
+          <button class="btn small" onClick=${() => api.post("/watchlist", { symbol }).then(reload, (error) => toast({ title: error.message, icon: "alert", tone: "serious" }))}>
+            <${Icon} name="plus" size=${13} />${symbol}</button>`)}</div>
+      </div><//><//>`;
 
   return html`<div class="overview-page">
     <div class="top-bar">
@@ -496,29 +515,11 @@ export function OverviewPage() {
       <a class="btn small" href="#/models?group=channel">配置模型</a></div>`}
     </div>
 
-    <div class="daily-board">
+    <div class=${`daily-board ${view}`}>
       <${Attention} plan=${data.plan || []} urgent=${data.urgent || []} unattended=${data.unattended || []} stepIds=${data.unattended_steps} arrangements=${data.arrangements || []}
       plans=${Object.fromEntries(watchlist.map((row) => [row.symbol, row.advisory?.id]))} trading=${data.trading} progress=${data.review_progress || []} />
-      <${ClosingPrices} rows=${watchlist} />
+      ${view === "full" ? [closes, metrics, list] : [list, closes]}
     </div>
-
-    ${view === "full" && html`<div class="grid kpis section-gap">
-      <${Kpi} label="自选股" icon="layers" value=${stats.watching} note=${t`${watchlist.filter((row) => row.advisory).length} 只已有研判`} />
-      <${Kpi} label="24 小时新闻" icon="news" value=${stats.news_24h}
-        note=${t`${stats.material_24h} 条值得关注${stats.pending_triage ? t` · ${stats.pending_triage} 条待初筛` : ""}`} />
-      <${Kpi} label="24 小时新研判" icon="spark" value=${stats.advisories_24h} note="由重要新闻、异动或定期复评触发" />
-      <${Kpi} label="未读提醒" icon="bell" value=${stats.unread_alerts}
-        note=${stats.unread_alerts ? html`<a href="#/alerts">去查看</a>` : t("没有待处理的提醒")} />
-    </div>`}
-
-    ${watchlist.length ? html`<${Watchlist} rows=${watchlist} fresh=${fresh} full=${view === "full"} queue=${data.queue} />`
-      : html`<${Card} flush title="自选股" icon="layers" class="watchlist-card"><${Empty} icon="plus" title="先添加你关心的股票">
-        <div class="stack" style="align-items:center">
-          <div>输入股票代码，或从下方选择。</div>
-          <div class="row wrap" style="justify-content:center">${STARTERS.map((symbol) => html`
-            <button class="btn small" onClick=${() => api.post("/watchlist", { symbol }).then(reload, (error) => toast({ title: error.message, icon: "alert", tone: "serious" }))}>
-              <${Icon} name="plus" size=${13} />${symbol}</button>`)}</div>
-        </div><//><//>`}
 
     ${visitor && html`<${visitor.Portfolio} data=${data} full=${view === "full"} />`}
     ${data.portfolio && html`<${Portfolio} full=${view === "full"} portfolio=${data.portfolio} onChanged=${reload} fresh=${fresh} />`}

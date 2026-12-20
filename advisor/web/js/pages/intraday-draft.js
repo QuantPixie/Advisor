@@ -223,7 +223,7 @@ export function DraftGuide({ drafts = [], profiles = [], draft, append, refresh,
   return html`<div class="stack"><${Card} class="day-guide" title="让助理编排策略" icon="chat"
     actions=${html`<div class="row wrap day-buttons">
       ${thread > 0 && html`<button class="btn small ghost" disabled=${busy || (pending && !error)} onClick=${startOver}>新对话</button>`}
-      <button type="button" class="btn small" onClick=${manual}><${Icon} name="settings" size=${14} />手动编排</button>
+      <button type="button" class="btn small day-manual" onClick=${manual}><${Icon} name="settings" size=${14} />手动编排</button>
     </div>`}>
     <div class="stack tight">
       ${answer && !pending && (history || answer.id === started ? html`<details class="small muted">
