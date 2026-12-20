@@ -30,7 +30,7 @@ from public_research.projection import SYMBOLS
 class Review:
     reviewed = 0
 
-    def scores(self, text):
+    def scores(self, text, *, executions=False):
         self.reviewed = len(text)
         return {s: float("REDACT_ME" in s) for s in text}
 

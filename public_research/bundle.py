@@ -7,6 +7,7 @@ optional publisher both require the same catalog of reviewed documents.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from advisor.research import CHART_INTERVALS, INTRADAY
 
+from .disclosure import check_document
 from .presentation import chart, pulse, read, write
 from .projection import SYMBOLS
 
@@ -74,6 +76,8 @@ def seal(staging: Path, directory: Path) -> dict:
         if file.is_symlink() or not 0 < file.stat().st_size <= MAX_BYTES:
             raise ValueError("invalid presentation file")
         contents = file.read_bytes()
+        if name.startswith(("zh-", "en-")):
+            check_document(name, json.loads(contents))
         key = digest(contents)
         saved = library / (key + ".json")
         if not saved.exists() or digest(saved.read_bytes()) != key:

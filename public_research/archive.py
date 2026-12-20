@@ -13,6 +13,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from .disclosure import collect_units
 from .privacy import MASK, SECRET, Redactor, clean_link, collect, plain, sensitive_values
 from .projection import SYMBOLS
 from .reports import COLUMNS, library, public_id, reports
@@ -209,7 +210,13 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
     # to put the raw material in a public document.
     candidates: set[str] = set()
     collect([records, notes], candidates)
-    reviewer_pass = Redactor(reviewer.scores(candidates))
+    units: set[str] = set()
+    collect_units([records, notes], units)
+    scores = reviewer.scores(candidates)
+    decisions = reviewer.scores(units, executions=True)
+    if decisions.keys() != units or any(not 0 <= s <= 1 for s in decisions.values()):
+        raise ValueError("missing execution review")
+    reviewer_pass = Redactor(scores, decisions)
 
     def edit(record):
         reviewer_pass.numbers = protected[record["symbol"]]
@@ -258,6 +265,7 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
     return {
         "reports": len(records),
         "unique_clauses": len(candidates),
+        "execution_checks": len(units),
         "reviewed": reviewer.reviewed,
         "masked": reviewer_pass.masked,
         "anonymized": reviewer_pass.anonymized,

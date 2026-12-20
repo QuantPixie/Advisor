@@ -13,6 +13,8 @@ import unicodedata
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from .disclosure import associated, boundary, check_output, exposed, payoff_details, review_units
+
 MASK = "〔个人信息已隐藏〕"
 NUMBER = r"[+\-−]?\s*[$¥￥]?\s*[\d一二两三四五六七八九十百千万零半]+(?:[.,]\d+)*"
 PERSONAL_REF = re.compile(
@@ -345,6 +347,24 @@ def anonymous_clause(part: str) -> str | None:
     """Preserve recommendations that can stand on their own without a personal premise."""
     if SECRET.search(plain(part)) or PERSONAL_REF.search(part):
         return None
+    # Reader-specific quantities are unnecessary for these directions. Match
+    # the whole instruction so a past fill is never presented as a proposal.
+    safe = {
+        "暂不开仓": "暂不开仓",
+        "照旧持有": "持有者可继续持有",
+        "仓位照旧持有": "持有者可继续持有",
+        "不要提前卖股": "不要提前卖股",
+        "也不要提前卖股": "不要提前卖股",
+        "先核对实际持仓和挂单": "操作前先核对持仓与挂单",
+        "不要提前卖出股票": "不要提前卖出股票",
+    }
+    if part.strip() in safe:
+        return safe[part.strip()]
+    if re.fullmatch(
+        r"(?:今天|当日)?收盘前卖出[1-9][0-9,]*股(?:并)?留[1-9][0-9,]*股",
+        part.strip(),
+    ):
+        return "若持有，收盘前减持部分股份"
     # A prescriptive verb can imply an existing contract. Preserve the
     # direction conditionally while removing all contract identifiers and dates.
     if re.fullmatch(
@@ -442,6 +462,7 @@ def checked(result: str) -> str:
     # Redaction can join two previously separated pieces. Recheck the actual
     # output and fail the generation as a whole if it still describes debt,
     # ownership of a contract or a private citation.
+    check_output(result)
     if SECRET.search(plain(result)) or PERSONAL_REF.search(result):
         raise ValueError("unresolved private content")
     for part in pieces(result):
@@ -454,7 +475,8 @@ def checked(result: str) -> str:
 class Redactor:
     """Apply cached decisions. Never interpolate private values into replacements."""
 
-    def __init__(self, scores: dict[str, float]):
+    def __init__(self, scores: dict[str, float], decisions: dict[str, float] | None = None):
+        self.decisions = decisions
         self.scores = scores
         self.masked = 0
         self.anonymized = 0
@@ -471,13 +493,27 @@ class Redactor:
         if not candidate(value):
             return (
                 MASK
-                if SECRET.search(plain(value)) or PERSONAL_REF.search(value) or EXPOSURE.search(plain(value))
+                if exposed(value)
+                or SECRET.search(plain(value))
+                or PERSONAL_REF.search(value)
+                or EXPOSURE.search(plain(value))
                 else value
             )
         output = []
         future = field in {"if_yes", "if_no", "then", "alternative", "detail", "label", "question"}
         # Use original clauses as cache keys even for a protected sentence.
         protected = set()
+        cross = payoff_details(value, pieces(value))
+        for section in review_units(value):
+            score = self.decisions[section] if self.decisions is not None else 0
+            # Split with the same punctuation as the clause pass. Keep the
+            # exact original tokens, even when the classifier saw a period.
+            fragments = [part for part in pieces(section) if part.strip() and not BREAKS.fullmatch(part)]
+            cross.update(associated(section, fragments, score))
+        if boundary(value):
+            for fragment in pieces(value):
+                if fragment.strip() and not BREAKS.fullmatch(fragment):
+                    cross.update(associated(value, [fragment], 0))
         for context in contexts(value):
             score = self.scores[context]
             joined = plain(context)
@@ -537,6 +573,8 @@ class Redactor:
                 v = ""
             hide = bool(
                 part.strip() in protected
+                or (part.strip() in cross and not adjusted)
+                or exposed(chosen)
                 or SECRET.search(plain(part))
                 or PERSONAL_REF.search(part)
                 or PRIVATE.search(v)
@@ -599,8 +637,9 @@ class Redactor:
                 ),
                 result,
             )
-            if cut.strip(" ，,；;。！？：:、"):
-                return checked(cut.replace(MASK, "…"))
+            if not cut.replace(MASK, "").strip(" ，,；;。.!?！？：:、…"):
+                return MASK
+            return checked(cut.replace(MASK, "…"))
         return checked(result)
 
     def project(self, obj: Any, field: str = "") -> Any:

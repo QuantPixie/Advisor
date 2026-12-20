@@ -213,6 +213,10 @@ def test_reviewer_only_classifies_new_fragments_and_keeps_no_plaintext(tmp_path,
     assert len(seen) == 2
     review.scores(words | {"new"})
     assert seen[-1] == "new" and len(seen) == 3
+    assert review.scores(words, executions=True) == review.scores(words, executions=True)
+    assert len(seen) == 5
+    assert review.scores(words) == dict.fromkeys(words, 0.015)
+    assert len(seen) == 5
     assert all(text.encode() not in file.read_bytes() for text in words)
     review.db.close()
 
@@ -338,3 +342,115 @@ def test_failed_upload_resumes_missing_files_without_exposing_an_incomplete_libr
     assert replies == ["begin", "stage", "begin", "stage", "commit"]
     assert counts == [len(catalog["files"]), len(catalog["files"]) - 1]
     assert sleeps == [2]
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        "认沽已行权",
+        "看跌今天已经自动行权",
+        "期权已交割",
+        "早盘已交股",
+        "昨晚被指派",
+        "看跌已\u200b行权",
+        "卖单已全部成交",
+        "等待券商交割",
+        "余下的接回单保留",
+        "第一档回补单仍在",
+        "原先的卖单保持有效",
+        "Shares were called away",
+        "Covered call was assigned overnight",
+        "The order was fully filled",
+        "Put exercised yesterday",
+    ],
+)
+def test_implicit_transaction_in_headlines_is_private_even_if_both_models_disagree(history):
+    from public_research.disclosure import check_document
+
+    safe = "市场成交量较昨日上升。"
+    row = edit({"headline": history + "，" + safe})
+    assert history not in row["headline"] and safe in row["headline"]
+    for name in ("zh-home", "en-stock-AAPL", "zh-report-2", "en-scorecard"):
+        with pytest.raises(ValueError, match="exposure"):
+            check_document(name, {"items": [{"headline": history}]})
+        check_document(name, row)
+
+
+def test_existing_contract_and_settlement_details_are_separate_from_new_market_ideas():
+    from public_research.disclosure import check_output
+
+    for event in (
+        "到期前卖掉8月19日的看跌期权",
+        "继续持有，靠201美元看跌期权扛到9月6日",
+        "保护仍匹配，8月19日复核续保",
+        "行权交股已完成，8月19日到期",
+        "买单已成交，191.88美元",
+        "看跌已经，行权。交割款，4500美元",
+        "已。行权交股",
+    ):
+        result = edit(event + "。公司披露了季度销售额。")
+        assert "季度销售额" in result
+        assert not any(word in result for word in ("8月19", "9月6", "201", "4500", "191.88", "已行权"))
+        with pytest.raises(ValueError, match="exposure"):
+            check_output(event)
+    for fact in (
+        "公司收入增长5%，看跌期权未平仓量增长。",
+        "若需要保护，可买入下月到期的看跌期权。",
+        "若跌破180美元考虑止损。",
+        "云厂商筹备新一轮融资。",
+    ):
+        assert edit(fact) == fact
+
+
+def test_whole_sentence_review_cannot_be_omitted_after_a_clause_pass():
+    from public_research.disclosure import collect_units
+
+    text = "卖出期权后收益如何？市场关注季度毛利率。"
+    short, full = set(), set()
+    collect(text, short)
+    collect_units(text, full)
+    assert full and all("季度毛利率" not in item for item in full)
+    redactor = Redactor(dict.fromkeys(short, 0), {})
+    with pytest.raises(KeyError):
+        redactor.text(text)
+    committed = Redactor(dict.fromkeys(short, 0), dict.fromkeys(full, 1))
+    cleaned = committed.text(text)
+    assert "卖出" not in cleaned and "市场关注季度毛利率" in cleaned
+
+
+def test_only_personal_payoff_details_are_removed_and_safe_actions_remain():
+    for origin in ("制定计划时没有正股或期权持仓", "没有可保护或备兑的持仓", "没有需要保护的整手股票"):
+        assert origin not in edit(origin + "。股价上涨。")
+    result = edit(
+        "按每股成本和已付权利金计算，跌至70时组合每股最多亏7.21，涨至95时分别赚8.09和9.82。行业需求仍强。"
+    )
+    assert not any(figure in result for figure in ("7.21", "8.09", "9.82"))
+    assert "行业需求仍强" in result
+    assert "7.21" not in edit("按每股成本计算。跌至70时组合每股最多亏7.21。市场关注销售额。")
+    assert "减持部分股份" in edit("收盘前卖出427股留203股")
+    assert "427" not in edit("收盘前卖出427股留203股")
+    assert edit("暂不开仓", score=1) == "暂不开仓"
+    assert edit("云服务业务预计每股盈利8.09美元。") == "云服务业务预计每股盈利8.09美元。"
+
+
+def test_licensed_product_sales_do_not_override_alert_review():
+    from public_research.disclosure import check_document
+
+    assert edit("The new phone already sold out in three cities.") == (
+        "The new phone already sold out in three cities."
+    )
+    news = {"items": [{"title": "Fictional Industries just delivered its first order"}]}
+    check_document("zh-stock-TSLA", {"news_page": news, "recent": news, "facts": news})
+    with pytest.raises(ValueError, match="exposure"):
+        check_document("zh-home", {"news_page": news, "alerts": [{"body": "Put was assigned"}]})
+    with pytest.raises(ValueError, match="exposure"):
+        check_document("en-stock-AAPL", {"plan": {"facts": [{"text": "Put was assigned"}]}})
+
+
+def test_hedge_roll_debit_does_not_identify_a_carried_contract():
+    text = "按买卖盘卖旧买新净付每股4.23，换至8月2日只需3.61。行业供需仍好。"
+    assert edit(text) == "行业供需仍好。"
+    assert "162" not in edit("下方有162行权价兜底。市场整体回暖。")
+    assert "成交量" in edit("旧看跌尚未到期。盘中成交量略降。")
+    assert "180" in edit("可比较8月2日到期、行权价180的看跌期权。")
+    assert edit("The net debit to roll the current put is $3.14.") == MASK
