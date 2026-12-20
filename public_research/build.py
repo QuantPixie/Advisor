@@ -16,13 +16,16 @@ import shutil
 import socket
 import stat
 import tempfile
+import time
 from pathlib import Path
 
 from advisor.store import Store
 
+from . import editions
 from .archive import populate
-from .bundle import follow, mark_review, seal
-from .presentation import render
+from .bundle import TTL, follow, mark_review, seal
+from .items import Rejected
+from .presentation import read, render
 from .reviewer import LocalReview
 
 EMPTY = (
@@ -73,16 +76,38 @@ def review(source: Path, model: Path, cache: Path, output: Path, device: str = "
         return audit
 
 
-def prepare_display(reviewed: Path, market: Path, target: Path) -> None:
+def prepare_display(
+    reviewed: Path,
+    market: Path,
+    target: Path,
+    *,
+    selection: Path | None = None,
+    previous: Path | None = None,
+    candidate: Path | None = None,
+) -> None:
     """Build the unlocalized archive in a new, private, offline staging directory."""
     _private(target)
     if target.resolve() in (market.resolve(), reviewed.parent.resolve()) or any(target.iterdir()):
         raise ValueError("use a dedicated empty staging directory")
     if reviewed.is_symlink() or not reviewed.is_file() or os.access(reviewed, os.W_OK):
         raise ValueError("mount the reviewed database read-only")
+    if previous and not selection:
+        raise ValueError("a prior copy requires an item decision")
+    if candidate:
+        _private(candidate.parent)
+        if candidate.parent.resolve() in (target.resolve(), market.resolve(), reviewed.parent.resolve()):
+            raise ValueError("separate private candidate directory required")
     with tempfile.TemporaryDirectory() as data:
-        shutil.copyfile(reviewed, Path(data) / "advisor.sqlite3")
+        snapshot, info = reviewed, {}
+        if selection:
+            if selection.is_symlink() or os.access(selection, os.W_OK):
+                raise ValueError("mount the item decision read-only")
+            snapshot = Path(data) / "selected.sqlite3"
+            shutil.copyfile(reviewed, snapshot)
+            info = editions.filter_copy(snapshot, json.loads(selection.read_bytes()), previous)
+        shutil.copyfile(snapshot, Path(data) / "advisor.sqlite3")
         asyncio.run(render(Path(data), market, target))
+        editions.record(target, snapshot, info, candidate)
 
 
 def publishable(reviewed: Path, market: Path, directory: Path) -> dict:
@@ -96,7 +121,15 @@ def publishable(reviewed: Path, market: Path, directory: Path) -> dict:
         return {"documents": len(index["files"]), "asof": index["asof"]}
 
 
-def localize(source: Path, cache: Path, queue: Path, directory: Path) -> dict:
+def localize(
+    source: Path,
+    cache: Path,
+    queue: Path,
+    directory: Path,
+    *,
+    state: Path | None = None,
+    attempted: bool = False,
+) -> dict:
     """Seal both languages or atomically leave a queue for a separate offline job.
 
     No source file, document key, database, record ID or delivery credentials
@@ -111,15 +144,45 @@ def localize(source: Path, cache: Path, queue: Path, directory: Path) -> dict:
         raise ValueError("separate the archive, translation input, cache and display")
     if os.access(source, os.W_OK) or (cache.exists() and os.access(cache, os.W_OK)):
         raise ValueError("mount the source archive and translation cache read-only")
+    rejected = Rejected() if state else None
+    info = {}
+    if state:
+        _private(state)
+        if state.resolve() in roots or queue.name == "ready.json":
+            raise ValueError("separate the private review state")
+        info = read(source, ".reviewed")
+    elif attempted or "held" in read(source, "index"):
+        raise ValueError("item review needs private state")
     languages = Languages(read_targets(cache))
     with tempfile.TemporaryDirectory() as stage:
-        audit = catalogue(source, Path(stage), languages)
-        with tempfile.NamedTemporaryFile(dir=queue.parent, delete=False) as pending:
-            pending.write(json.dumps(languages.pending, ensure_ascii=False).encode())
-        os.replace(pending.name, queue)
+        audit = catalogue(source, Path(stage), languages, rejected=rejected)
+        if state:
+            audit["ready"] = editions.ready(
+                state, queue.parent, languages.pending, attempted=attempted, now=int(time.time())
+            )
+        # The filtered pass must not clear the unresolved original phrases.
+        if "request" not in info or languages.pending:
+            jobs = json.loads(queue.read_bytes()) if "request" in info else {}
+            jobs.update(languages.pending)
+            with tempfile.NamedTemporaryFile(dir=queue.parent, delete=False) as pending:
+                pending.write(json.dumps(jobs, ensure_ascii=False).encode())
+            os.replace(pending.name, queue)
         if languages.pending:
+            if state:
+                audit["selectable"] = editions.select(state, source, directory, rejected)
             return audit
+        if state:
+            now = int(time.time())
+            if not now - TTL + 90 <= read(source, "index")["asof"] <= now + 30:
+                raise ValueError("stale review, prepare a fresh reading")
+        if "request" in info:
+            prior = info["request"]["prior"]
+            if prior and editions.prior_edition(state, directory) != prior:
+                raise ValueError("superseded prior edition")
+            audit["held"] = read(source, "index")["held"]
         result = seal(Path(stage), directory)
+        if state:
+            editions.accept(state, source, directory, result)
         return {**audit, "documents": len(result["files"]), "asof": result["asof"]}
 
 
@@ -134,6 +197,10 @@ def main() -> None:
     second = stages.add_parser("render")
     prepare = stages.add_parser("prepare")
     bilingual = stages.add_parser("localize")
+    for name in ("selection", "previous", "candidate"):
+        prepare.add_argument("--" + name, type=Path)
+    bilingual.add_argument("--state", type=Path)
+    bilingual.add_argument("--attempted", action="store_true")
     stages.add_parser("review-pending").add_argument("--directory", type=Path, required=True)
     for name in ("source", "cache", "queue", "directory"):
         bilingual.add_argument("--" + name, type=Path, required=True)
@@ -151,13 +218,22 @@ def main() -> None:
     if args.stage == "review":
         result = review(args.source, args.model, args.cache, args.output, args.device)
     elif args.stage == "prepare":
-        prepare_display(args.reviewed, args.market, args.directory)
+        prepare_display(
+            args.reviewed,
+            args.market,
+            args.directory,
+            selection=args.selection,
+            previous=args.previous,
+            candidate=args.candidate,
+        )
         return
     elif args.stage == "review-pending":
         _private(args.directory)
         result = {"retained": mark_review(args.directory)}
     elif args.stage == "localize":
-        result = localize(args.source, args.cache, args.queue, args.directory)
+        result = localize(
+            args.source, args.cache, args.queue, args.directory, state=args.state, attempted=args.attempted
+        )
     elif args.stage == "render":
         result = publishable(args.reviewed, args.market, args.directory)
     else:

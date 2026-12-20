@@ -114,8 +114,27 @@ function validMarket(name,v) {
 function validIndex(v) {
   // Older seals contain only the source-language news archive. A bilingual
   // seal must contain both complete localizations and all original excerpts.
-  const fields = "asof symbols reports batches buckets sources";
-  return (exact(v,fields) || exact(v,fields+" languages") && equal(v.languages,["en","zh"])) && fresh(v.asof) &&
+  let fields = "asof symbols reports batches buckets sources";
+  if (v?.languages) {
+    if (!equal(v.languages,["en","zh"])) return false;
+    fields += " languages";
+    if (v.held) {
+      const h = v.held;
+      if (!exact(h,"news reports since") || !Object.values(h).every(int) ||
+          !h.since || h.since>v.asof || h.news>320000 || h.reports>40000 || !(h.news+h.reports)) return false;
+      fields += " held";
+      if (v.report_ids) {
+        const ids=v.report_ids;
+        if (!Array.isArray(ids) || !ids.length || ids.length>40000 ||
+            !ids.every((n,i)=>int(n) && n>0 && n<=40000 && (!i || ids[i-1]<n)) ||
+            ids.at(-1)<=ids.length || ids.at(-1)-ids.length>h.reports ||
+            !isObject(v.reports) || !Object.values(v.reports).every(int) ||
+            ids.length!==Object.values(v.reports).reduce((a,b)=>a+b,0)) return false;
+        fields += " report_ids";
+      }
+    }
+  }
+  return exact(v,fields) && fresh(v.asof) &&
     roster(v.symbols) && isObject(v.reports) && joined(v.symbols,Object.keys(v.reports)) &&
     Object.values(v.reports).every(n=>int(n)&&n<=40000) &&
     Array.isArray(v.batches) && v.batches.every((s,i)=>s==="news-"+i) &&
@@ -132,7 +151,7 @@ function complete(index, files) {
   for (const lang of ["en","zh"]) {
     for (const part of ["home","defaults","scorecard"]) needed.push(lang+"-"+part);
     for (const s of index.symbols) needed.push(lang+"-stock-"+s);
-    for (let id=1;id<=total;id++) needed.push(lang+"-report-"+id);
+    for (let i=0;i<total;i++) needed.push(lang+"-report-"+(index.report_ids?.[i] ?? i+1));
   }
   return needed.length===Object.keys(files).length && needed.every(k=>identity(files[k]));
 }
@@ -319,6 +338,7 @@ async function update(storage,data) {
     }
   }
   for (const lang of ["zh","en"]) {
+    const visible = new Set(index.report_ids);
     const home=lang+"-home";
     const dashboard=JSON.parse(await storage.get(keyFor(home,next.files[home])));
     if (!joined(index.symbols,dashboard.watchlist.map(row=>row.symbol))) return empty(422);
@@ -326,6 +346,7 @@ async function update(storage,data) {
       const stock=lang+"-stock-"+symbol;
       const page=JSON.parse(await storage.get(keyFor(stock,next.files[stock])));
       if (page.history.length!==index.reports[symbol]) return empty(422);
+      if (index.report_ids && page.history.some(row=>!visible.delete(row.id))) return empty(422);
     }
   }
   // A single catalog swap makes the new generation readable. Incomplete or

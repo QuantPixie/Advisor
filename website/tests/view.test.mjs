@@ -237,3 +237,64 @@ test("cached charts keep the same style policy after revalidation in both locale
     assert.match(policies[0],/style-src 'self' 'unsafe-inline'; script-src 'self';/);
   }
 });
+
+test("an item hold keeps independent report links stable and releases both languages together", async()=>{
+  const {send,get}=await instance();
+  const market=intervals.map(i=>["chart-NVDA-"+i,JSON.stringify(series(i.split("-")[0]))]);
+  market.push(["pulse",JSON.stringify(pulse)]);
+  assert.equal((await send("market",{items:market})).status,204);
+  const edition=(asof,ids,held)=>{
+    const {data}=library(asof);
+    const index=data.index;
+    Object.assign(index,{languages:["en","zh"],reports:{NVDA:ids.length}});
+    if (held) Object.assign(index,{held,report_ids:ids});
+    for (const lang of index.languages) {
+      data[lang+"-stock-NVDA"].history=ids.map(id=>({symbol:"NVDA",id}));
+      for (const id of ids) data[lang+"-report-"+id]={
+        ...blank("created_at trigger news_ids stance conviction importance price model"),id,
+        symbol:"NVDA",context:{},headline:"Edition "+id,analysis:{summary:"Illustration "+id},
+      };
+    }
+    return data;
+  };
+  const commit=async data=>{
+    const revision=data.index.asof;
+    const files=Object.fromEntries(Object.entries(data).map(([k,v])=>
+      [k,createHash("sha256").update(JSON.stringify(v)).digest("hex")]));
+    const requested=await (await send("begin",{revision,files})).json();
+    const items=requested.map(k=>[k,JSON.stringify(data[k])]);
+    assert.equal((await send("stage",{revision,items})).status,204);
+    return (await send("commit",{revision})).status;
+  };
+  const held={news:2,reports:1,since:now-7200};
+  const partial=edition(now-5,[1,3],held);
+  assert.ok(validView("index", partial.index));
+  for (const patch of [{since:0},{since:now+1},{news:-1},{news:1.5},{reports:"1"},
+    {reports:40001},{details:"hidden"},{news:0,reports:0}])
+    assert.ok(!validView("index",{...partial.index,held:{...held,...patch}}));
+  for (const ids of [[1,1],[3,1],[0,1],[1,4],[3],[1,2],[],null,"3"])
+    assert.ok(!validView("index",{...partial.index,report_ids:ids}));
+  const {languages,...withoutLanguages}=partial.index;
+  assert.ok(!validView("index",withoutLanguages));
+  const {held:omit,...withoutNotice}=partial.index;
+  assert.ok(!validView("index",withoutNotice));
+  assert.equal(await commit(partial),204);
+  assert.deepEqual(await (await get("index")).json(),partial.index);
+  for (const lang of languages) {
+    assert.equal((await get(lang+"-report-2")).status,404);
+    assert.equal((await (await get(lang+"-report-3")).json()).id,3);
+  }
+  const broken=edition(now-4,[1,3],held);
+  broken["en-stock-NVDA"].history[1].id=2;
+  assert.equal(await commit(broken),422);
+  const missing=edition(now-3,[1,3],held);
+  delete missing["zh-report-3"];
+  assert.equal(await commit(missing),422);
+  assert.deepEqual(await (await get("index")).json(),partial.index);
+  assert.equal(await commit(edition(now-1,[1,2,3])),204);
+  assert.equal((await (await get("index")).json()).held,undefined);
+  for (const lang of languages) {
+    assert.equal((await (await get(lang+"-report-2")).json()).id,2);
+    assert.equal((await (await get(lang+"-report-3")).json()).id,3);
+  }
+});

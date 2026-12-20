@@ -318,6 +318,12 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
     edited = [edit(row) for row in records]
     # A new sequence ordered by publication time, never the original database id.
     ids = {row["id"]: i for i, row in enumerate(records, 1)}
+    # The public sequence can change when source rows are retired. Only the
+    # offline renderer sees this correspondence, never the public catalog.
+    store.execute(
+        "CREATE TABLE display_origins (advisory_id INTEGER PRIMARY KEY "
+        "REFERENCES advisories(id) ON DELETE CASCADE, origin INTEGER NOT NULL UNIQUE)"
+    )
     for original_record, record in zip(records, edited, strict=True):
         record["context"]["trigger_label"] = original_record["context"]["trigger_label"]
         data = record["analysis"]
@@ -343,6 +349,7 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
         record.update({k: data[k] for k in ("headline", "stance", "conviction", "importance")})
         record["id"] = ids[record["id"]]
     _copy(store, "advisories", edited)
+    _copy(store, "display_origins", [{"advisory_id": i, "origin": key} for key, i in ids.items()])
     for symbol in active:
         latest = store.latest_advisory(symbol)
         if latest:

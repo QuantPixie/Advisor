@@ -22,7 +22,7 @@ async function sample() {
       tape && tape.asof > value.asof) throw new Error();
     const old = tape, wasOut = disconnected;
     tape = value;
-    if (catalog?.review_pending) emit("review");
+    if (catalog?.review_pending || catalog?.held) emit("review");
     disconnected = seconds()-value.asof > 90;
     if (!old) return;
     if (wasOut !== disconnected || tape.open !== old.open || tape.stream?.state !== old.stream?.state ||
@@ -63,9 +63,10 @@ async function refresh() {
     return;
   }
   const update = Boolean(catalog && index && index.asof>catalog.asof);
-  const previous=catalog?.review_pending;
+  const previous=catalog;
   if (index && (!catalog || index.asof>=catalog.asof)) catalog=index;
-  if (previous!==catalog?.review_pending) emit("review");
+  if (previous?.review_pending!==catalog?.review_pending ||
+      (previous?.held || catalog?.held) && previous?.asof!==catalog?.asof) emit("review");
   if (update) {
     revision();
     emit("advisory"); emit("news"); emit("delivered"); emit("activity");
@@ -96,12 +97,30 @@ function quoteStatus() {
 }
 const eastern = new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en-US",
   {timeZone:"America/New_York",year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+const easternDay = new Intl.DateTimeFormat("en-CA", {timeZone:"America/New_York"});
+const easternTime = new Intl.DateTimeFormat("en-US",
+  {timeZone:"America/New_York",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 export function reviewNotice() {
-  if (!catalog?.review_pending) return null;
-  const research=eastern.format(catalog.asof*1000);
-  const prices=tape && !disconnected && seconds()-tape.asof<=90 ? eastern.format(tape.asof*1000) : "";
+  if (!catalog?.review_pending && !catalog?.held) return null;
+  const firstDay=catalog.held && easternDay.format(catalog.held.since*1000);
+  const stamp = t => (firstDay && easternDay.format(t*1000)===firstDay ? easternTime : eastern).format(t*1000);
+  const research=stamp(catalog.asof);
+  const prices=tape && !disconnected && seconds()-tape.asof<=90 ? stamp(tape.asof) : "";
   const market=prices ? tr("Market sync " + prices + " ET", "行情同步于美东时间 " + prices)
     : tr("Market sync paused", "行情同步暂停");
+  if (catalog.held) {
+    const {news,reports,since}=catalog.held;
+    const first=eastern.format(since*1000);
+    const counts=[
+      news && tr(news+(news===1?" news item":" news items"), news+" 条新闻"),
+      reports && tr(reports+(reports===1?" report":" reports"), reports+" 份研判"),
+    ].filter(Boolean).join(tr(" and ","、"));
+    const sync=catalog.review_pending
+      ? tr("New edition under review. Last verified edition ","新一批内容复核中。上次同步于美东时间 ")
+      : tr("Other content synced ","其余内容同步于美东时间 ");
+    return tr(counts+" under review. The first was flagged on "+first+" ET. "+sync+research+" ET. "+market+".",
+      counts+"待复核，最早提交于美东时间 "+first+"。"+sync+research+"。"+market+"。");
+  }
   return tr("Update under review. Verified research as of " + research + " ET. " + market + ".",
     "新内容待复核。已核验研判截至美东时间 " + research + "。" + market + "。");
 }

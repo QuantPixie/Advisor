@@ -192,7 +192,7 @@ def needs(text: str, lang: str, field: str) -> bool:
 
 
 class Languages:
-    """Use a reviewed phrase once. A missing or rejected translation holds the generation."""
+    """Cache by phrase, but attribute every rejected occurrence to its own item."""
 
     def __init__(self, targets: dict[str, str]):
         self.targets = targets
@@ -201,6 +201,9 @@ class Languages:
         self.resolved: dict[tuple[str, str, bool, str], str] = {}
         self.used: set[str] = set()
         self.counts = {"zh": 0, "en": 0}
+        self.failures = 0
+        self.rejected: set[tuple[str, str, bool, str]] = set()
+        self.in_document: set[tuple[tuple[str, ...], str]] = set()
 
     def fragment(self, text: str, lang: str, private: bool) -> str:
         key = identity(text, lang)
@@ -213,6 +216,7 @@ class Languages:
                 except ValueError:
                     reason = "privacy"
             if reason:
+                self.failures += 1
                 self.errors[key] = reason
                 self.pending[key] = (lang, text, private or (key in self.pending and self.pending[key][2]))
                 return ""
@@ -248,7 +252,10 @@ class Languages:
             raise ValueError("unrecognized display field: " + field[:60])
         key = (lang, value, private, field)
         if key not in self.resolved:
+            before = self.failures
             translated = "\n".join(self.line(p, lang, private, field) for p in value.split("\n"))
+            if self.failures != before:
+                self.rejected.add(key)
             self.resolved[key] = translated
             self.counts[lang] += 1
         return self.resolved[key]
@@ -278,10 +285,13 @@ class Languages:
             or field in ("url", "prior_url")
         ):
             return value
-        return self.local(value, lang, private, field)
+        translated = self.local(value, lang, private, field)
+        if self.rejected and (lang, value, private, field) in self.rejected:
+            self.in_document.add((path, value))
+        return translated
 
 
-def catalogue(source: Path, target: Path | None, translator: Languages) -> dict:
+def catalogue(source: Path, target: Path | None, translator: Languages, *, rejected=None) -> dict:
     """Never edit a live seal or its unmodified archive in place."""
     if target is not None and (source.resolve() == target.resolve() or any(target.iterdir())):
         raise ValueError("use an empty staging directory for localized files")
@@ -296,7 +306,10 @@ def catalogue(source: Path, target: Path | None, translator: Languages) -> dict:
             write(target, name, raw)
         for lang in ("en", "zh") if archive else (name[:2],):
             doc = lang + "-" + name if archive else name
+            translator.in_document.clear()
             value = translator.adapt(raw, lang, private=not archive and not name.endswith("-defaults"))
+            if translator.in_document and rejected is not None:
+                rejected.inspect(doc, raw, translator.in_document)
             if target is not None and not translator.pending:
                 check_document(doc, value)
                 write(target, doc, value)

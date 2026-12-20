@@ -52,6 +52,29 @@ def expected(index: dict) -> set[str]:
     count = sum(index["reports"].values())
     if count > 40000:
         raise ValueError("review display capacity")
+    if "held" in index:
+        held = index["held"]
+        if (
+            not isinstance(held, dict)
+            or held.keys() != {"news", "reports", "since"}
+            or any(type(v) is not int or v < 0 for v in held.values())
+            or not 0 < held["since"] <= index["asof"]
+            or not 0 < held["news"] + held["reports"]
+            or held["reports"] > 40000
+            or held["news"] > 320000
+        ):
+            raise ValueError("invalid review counts")
+    ids = index.get("report_ids", list(range(1, count + 1)))
+    if "report_ids" in index and (
+        "held" not in index
+        or not isinstance(ids, list)
+        or len(ids) != count
+        or any(type(n) is not int or not 0 < n <= 40000 for n in ids)
+        or ids != sorted(set(ids))
+        or not ids
+        or ids[-1] - count not in range(1, index["held"]["reports"] + 1)
+    ):
+        raise ValueError("invalid report directory")
     result = {"index", *index["batches"]}
     result.update(f"stories-{n}" for n in index["buckets"] if type(n) is int and 0 <= n < 128)
     if len(result) != 1 + len(index["batches"]) + len(index["buckets"]):
@@ -64,7 +87,7 @@ def expected(index: dict) -> set[str]:
     for lang in ("en", "zh"):
         result.update(f"{lang}-{k}" for k in ("home", "defaults", "scorecard"))
         result.update(f"{lang}-stock-{s}" for s in active)
-        result.update(f"{lang}-report-{i}" for i in range(1, count + 1))
+        result.update(f"{lang}-report-{i}" for i in ids)
     return result
 
 
@@ -73,6 +96,8 @@ def seal(staging: Path, directory: Path) -> dict:
     library = directory / "library"
     library.mkdir(exist_ok=True, mode=0o700)
     index = read(staging, "index")
+    if "held" in index and "languages" not in index:
+        raise ValueError("item review requires both languages")
     manifest = {"asof": index["asof"], "symbols": index["symbols"], "files": {}}
     for name in sorted(expected(index)):
         if not fixed(name):

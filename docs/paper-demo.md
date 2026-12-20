@@ -62,7 +62,17 @@ uv run --offline --no-project --python "$TRANSLATOR_PYTHON" python -m public_res
 
 The model sees only already reviewed display text and runs on new phrases. Opening a page or changing languages makes no model request. Check the final output in both languages. Numeric magnitudes, source links, condition wording and private information need review even after the automatic checks. A complete release includes both languages and all original news buckets. An incomplete batch never replaces the current display.
 
-If new material needs language or privacy review, run the following only in the offline renderer with the previously verified release mounted read-write. Repeat on each blocked content check. It verifies every prior file and the latest market feed. It publishes no candidate text.
+### When a translation needs review
+
+The hosted demo updates independent articles and reports while a translation is pending. A notice gives the number of articles and reports affected, the first pending time and separate sync times for research and market data in New York time. A report that cites a pending article waits with it. A report's own translation problem leaves the underlying news available. An earlier verified version can remain visible with its original date. New material with no verified version waits in private. Both languages, original excerpts, links, history, plans, chart markers and totals switch together. Each refresh starts from the full reviewed database, so a verified correction clears the hold automatically.
+
+To enable this policy, use a single writer and separate owner-only directories for decisions, candidate and retained databases. Pass `--candidate "$CANDIDATE/next.sqlite3"` to each `prepare` and `--state "$DECISIONS"` to each `localize`. Start each render in fresh staging and candidate directories. Only the renderer sees databases. The verifier sees the decisions directory, staged documents, translation cache, queue and display.
+
+1. On exit 2, keep `input.json` for private review. If `ready` is positive, mount just `ready.json` as translator input and recheck that stage with `localize --attempted` after a completed translation attempt. Repeated failures wait an hour, then twice as long per retry up to a day. New phrases and corrected cache entries get checked every cycle.
+2. If the recheck still returns 2 and `selectable` is true, rerun `prepare` on that same reviewed database with `--selection "$DECISIONS/selection.json"`. Mount this file read-only. When available, also mount the last accepted database read-only and add `--previous "$RETAINED/accepted.sqlite3"`. The verifier binds it to the active edition. The renderer matches source identities and rebuilds the public data without unverified revisions. Recheck this new stage in both languages. Do not reset its original reading time.
+3. Only after a successful seal, atomically rename the corresponding candidate database to `$RETAINED/accepted.sqlite3` on the same filesystem. Never mount it for translation or delivery. An expired reading requires a fresh export. If further checks cannot identify the affected items, keep the previous complete edition.
+
+For a longer review or a failure that cannot be isolated, run the following only in the offline renderer with the previously verified release mounted read-write. Repeat on each blocked content check. It verifies every prior file and the latest market feed. It publishes no candidate text.
 
 ```sh
 uv run --offline --no-sync python -m public_research.build --licensed-display review-pending --directory "$VIEW"

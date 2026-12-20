@@ -64,7 +64,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
       requests.push(req.method() + " " + url.pathname + url.search);
   };
   page.on("request", record);
-  if (local) await fixtures(page);
+  const fixture = local && await fixtures(page);
   const url = base + home + "demo/";
   const response = await page.goto(url);
   assert.ok([200,304].includes(response.status()));
@@ -81,6 +81,22 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.equal(await at(".add-symbol input").getAttribute("readonly"), "");
   await fit();
   await snap("portfolio");
+  if (fixture) {
+    const banner=at("[data-review-pending]");
+    const index=fixture.view.index;
+    const refresh = async () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    index.held={news:1,reports:2,since:index.asof-7200};
+    index.asof++;
+    await refresh();
+    await banner.filter({hasText:home==="/"?"1 news item and 2 reports under review":"1 条新闻、2 份研判待复核"}).waitFor();
+    assert.match(await banner.innerText(),home==="/"?/ET.*Other content synced.*Market sync/:/美东时间.*其余内容同步.*行情同步/);
+    await fit();
+    await snap("item-review");
+    delete index.held;
+    index.asof++;
+    await refresh();
+    await banner.waitFor({state:"detached"});
+  }
   if (width === 390 && home === "/") await audit(page, label + " demo");
 
   const dialog = at('[role=dialog]:has([data-download])');
@@ -249,6 +265,19 @@ export async function checkRefresh(browser, base, widths) {
     const refresh = async () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     const banner=at("[data-review-pending]");
     assert.equal(await banner.count(),0);
+    data.view.index.held={news:2,reports:1,since:data.view.index.asof-3600};
+    data.view.index.asof+=1;
+    await refresh();
+    await banner.filter({hasText:"2 条新闻、1 份研判待复核"}).waitFor();
+    assert.match(await banner.innerText(), /美东时间.*其余内容同步.*行情同步/);
+    data.view.index.held.news=0;
+    data.view.index.asof+=1;
+    await refresh();
+    await banner.filter({hasText:/^1 份研判待复核/}).waitFor();
+    delete data.view.index.held;
+    data.view.index.asof+=1;
+    await refresh();
+    await banner.waitFor({state:"detached"});
     data.view.index.review_pending = data.view.index.asof + 1;
     await refresh();
     await banner.waitFor();
