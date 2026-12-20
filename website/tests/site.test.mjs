@@ -110,7 +110,7 @@ test("the public directory includes only approved site and dashboard assets", ()
     }
     assert.match(
       file.name,
-      /^(?:index\.html|404\.html|_headers|licenses\.txt|robots\.txt|sitemap\.xml|(?:theme|site|sources)\.js|(?:style|sources)\.css|[a-z0-9-]+\.(?:png|svg|woff2|webp))$/,
+      /^(?:index\.html|404\.html|_headers|licenses\.txt|robots\.txt|sitemap\.xml|(?:theme|site|sources)\.js|(?:style|sources|visitor)\.css|[a-z0-9-]+\.(?:png|svg|woff2|webp))$/,
     );
   }
 });
@@ -197,6 +197,8 @@ test("product views are vector drawings with readable text and no screenshot or 
       assert.doesNotMatch(svg, /<image|data:|href=|<foreignObject/);
       assert.match(svg, path === "/" ? /Illustration · simulated data/ : /示意图 · 模拟数据/);
       assert.match(svg, /NVDA|AMZN/);
+      if (drawing.includes("overview-") && !drawing.endsWith("-compact.svg"))
+        assert.equal(svg.match(/>(?:Assistant|助理)<\/text>/g)?.length, 1, drawing);
       const sizes = [...svg.matchAll(/font-size="([\d.]+)"/g)].map(([, size]) => Number(size));
       const width = Number(svg.match(/viewBox="0 0 (\d+)/)[1]);
       // On a 390 pixel screen the compact drawings fill a 342 pixel column. The phone is shown at its own size.
@@ -224,6 +226,8 @@ test("the demo runs Advisor's shell, pages and styles with an isolated transport
     assert.match(html, /<div id="app"><\/div>/);
     assert.match(html, /src="\/static\/js\/app\.js"/);
     assert.match(html, /href="\/static\/styles\.css"/);
+    assert.match(html, /href="\/assets\/visitor\.css"/);
+    assert.ok(html.indexOf("/assets/theme.js") > 0 && html.indexOf("/assets/theme.js") < html.indexOf("/static/boot.js"));
     assert.doesNotMatch(html, /<script>|\/assets\/(site|style|demo)\./);
     assert.match((await fetchSite(path)).headers.get("Content-Security-Policy"), /script-src 'self';/);
   }

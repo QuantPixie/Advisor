@@ -77,14 +77,14 @@ export function views(t, zh) {
     // Watchlist
     const menu = [
       t("Overview", "概览"), t("News", "新闻库"), t("Intraday desk", "日内交易台"), t("Alerts", "提醒"), t("Assistant", "助理"),
-      t("Assistant", "助理"), t("Team", "团队"), t("Models", "模型"), t("Logs", "日志"), t("Settings", "设置"),
+      t("Team", "团队"), t("Models", "模型"), t("Logs", "日志"), t("Settings", "设置"),
     ];
     files[`overview-${tone}`] = frame(...sizes.wide, c, `
       <path d="M210 1V719" stroke="${c.line}"/><g transform="translate(28 30) scale(.7)" fill="${c.ink}">${symbol()}</g>
       ${text(66, 50, "QuantPixie", 20, c.ink, 'font-weight="650" letter-spacing="-1"')}
       <rect x="16" y="88" width="178" height="38" rx="8" fill="${c.tile}"/>
-      ${menu.map((name, i) => text(34, 113 + i * 40 + (i > 5 ? 24 : 0), name, 15, i ? c.mid : c.ink, i ? "" : bold)).join("")}
-      ${text(178, 193, "Beta", 11, c.quiet, 'text-anchor="end"')}<path d="M24 334H186" stroke="${c.line}"/>
+      ${menu.map((name, i) => text(34, 113 + i * 40 + (i > 4 ? 24 : 0), name, 15, i ? c.mid : c.ink, i ? "" : bold)).join("")}
+      ${text(178, 193, "Beta", 11, c.quiet, 'text-anchor="end"')}<path d="M24 304H186" stroke="${c.line}"/>
       ${text(250, 68, t("Overview for today", "今日概览"), 30, c.ink, bold + ' letter-spacing="-1"')}${badge(c, 1160, 40, note, 13)}
       ${[[250, t("Stock", "股票")], [420, t("Today", "今日")], [540, t("60 days", "近 60 日")], [760, t("Question to check", "待核实的问题")]].map(([x, s]) => text(x, 122, s, 13, c.quiet)).join("")}
       ${stocks.map(([ticker, change, topic, , , , metrics], i) => {

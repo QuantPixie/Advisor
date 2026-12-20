@@ -39,7 +39,7 @@ if (lstatSync("dist").isSymbolicLink()) throw new Error("The website build needs
 for (const entry of readdirSync("dist")) rmSync("dist/" + entry, { recursive: true, force: true });
 mkdirSync("dist/assets", { recursive: true });
 const viewer = buildViewer();
-for (const name of ["sources.css", "sources.js", "mark.svg", "theme.js", "site.js", "social.png", "social-zh.png"])
+for (const name of ["sources.css", "sources.js", "visitor.css", "mark.svg", "theme.js", "site.js", "social.png", "social-zh.png"])
   asset("assets/" + name, name);
 asset("node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2", "geist.woff2");
 emit(

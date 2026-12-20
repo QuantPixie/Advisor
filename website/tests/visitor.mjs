@@ -73,6 +73,9 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.equal(await at("html").getAttribute("lang"), home === "/" ? "en" : "zh-CN");
   assert.equal(await at(".sidebar .repo-link").getAttribute("href"),"https://github.com/QuantPixie/Advisor");
   assert.equal(await at(".sidebar .nav-link").count(), 10);
+  const indicator = at(width < 800 ? ".mobile-bar .demo-tag" : ".sidebar .brand-sub");
+  assert.ok(await indicator.isVisible());
+  assert.match(await indicator.innerText(), home === "/" ? /Read only/ : /只读演示/);
   assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL","NVDA","TSLA"]);
   assert.ok(await at(".portfolio-card").isVisible());
   if (local) await at(".score-table tbody td").first().waitFor();
@@ -103,6 +106,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   async function restricted(selector) {
     if (selector) await at(selector).first().click();
     await dialog.waitFor();
+    assert.ok(await dialog.locator(".public-explainer").isVisible());
     assert.equal(await dialog.locator("a").count(), 1);
     assert.equal(await dialog.locator("a").getAttribute("href"),home + "open-source/");
     assert.equal(await dialog.locator("input,textarea,form").count(), 0);
@@ -111,17 +115,39 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   }
   for (const target of [".suggest-btn", ".add-symbol input", ".ask input", ".ask button",
     width < 800 ? ".quick-nav button" : ".sidebar button.nav-link"]) await restricted(target);
+  // The simple view puts attention and the list ahead of the chart, in keyboard
+  // order too. The full view keeps its large chart, all metrics and the same state.
+  const chart = at(".closes select");
+  const periods = at(".periods button");
+  const sort = at(".watch-tools select");
+  const simpleRows = at(".daily-board.simple .watchlist-card ~ .closes");
+  await simpleRows.waitFor();
+  if (local && width === 390) {
+    await page.evaluate(() => { window.scrollTo(0, 0); });
+    assert.ok(await at(".watchlist-row").last().evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  }
+  await chart.selectOption("NVDA");
+  await periods.nth(1).click();
+  await sort.selectOption("gainers");
   await at(".view-switch button").nth(1).click();
-  await at(".watchlist-table.full").waitFor();
+  await at(".daily-board.full .closes ~ .watchlist-card .watchlist-table.full").waitFor();
+  assert.equal(await chart.inputValue(), "NVDA");
+  assert.equal(await periods.nth(1).getAttribute("aria-pressed"), "true");
+  assert.equal(await sort.inputValue(), "gainers");
   await fit();
   await at(".view-switch button").first().click();
-  await at(".watch-tools select").selectOption("gainers");
+  await simpleRows.waitFor();
+  assert.equal(await chart.inputValue(), "NVDA");
+  assert.equal(await periods.nth(1).getAttribute("aria-pressed"), "true");
+  assert.equal(await sort.inputValue(), "gainers");
   await at(".watch-tools [role=tab]").nth(1).click();
   if (local) assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL"]);
   await at(".watch-tools [role=tab]").first().click();
   await at(".watch-tools select").selectOption("");
-  await at(".closes select").selectOption("AAPL");
-  await at(".periods button").first().click();
+  await chart.selectOption("AAPL");
+  await periods.last().click();
+  assert.equal(await periods.last().getAttribute("aria-pressed"), "true");
+  await periods.first().click();
   await at(".close-chart input").press("Home");
   assert.equal(await at(".close-chart input").inputValue(),"0");
   await at(".watchlist-row a[href=\"#/stock/NVDA\"]").click();
@@ -134,11 +160,11 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.ok((await at(".hero-price").innerText()).match(/\d/));
   if (local) assert.match(await at(".verdict").first().innerText(), /171\.75/);
   assert.equal(await at(".pos-inline").count(),0);
-  const periods = at(".tv-bar").first().locator(":scope > button");
-  await periods.first().click();
+  const intervals = at(".tv-bar").first().locator(":scope > button");
+  await intervals.first().click();
   await page.waitForFunction(()=>document.querySelector(".tv-bar > button")?.classList.contains("on"));
   await at(".tv-bar").first().locator("button[title]").first().click();
-  await periods.nth(6).click();
+  await intervals.nth(6).click();
   await at(".chart-card").scrollIntoViewIfNeeded();
   await snap("candles");
   await at("[data-open-plan]").click();
@@ -240,8 +266,10 @@ export async function checkRefresh(browser, base, widths) {
   });
   const local = ["localhost","127.0.0.1"].includes(new URL(base).hostname);
   const data = local && await fixtures(page);
+  await page.addInitScript(() => localStorage.setItem("qp.site.theme", "light"));
   await page.goto(base + "/demo/");
   await at(".watchlist-row").first().waitFor();
+  assert.equal(await at("html").getAttribute("data-theme"), "light");
   for (const width of widths) {
     await page.setViewportSize({width,height:width < 768 ? 780 : 900});
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
@@ -299,8 +327,12 @@ export async function checkRefresh(browser, base, widths) {
     await page.route("**/api/view/*",route=>route.fulfill({status:503,body:""}));
     await refresh();
     await at("main.empty [role=status]").waitFor();
+    assert.equal(await at("html").getAttribute("data-theme"), "dark");
     assert.equal(await at(".watchlist-row").count(),0);
     assert.equal(await at(".portfolio-card .mini").count(),0);
+    assert.equal(await at(".public-waiting .brand").getAttribute("href"), "/zh/");
+    assert.equal(await at(".public-waiting .btn:not(.primary)").getAttribute("href"), "/zh/#features");
+    assert.equal(await at(".public-waiting .public-source").getAttribute("href"), "/zh/open-source/");
   }
   reads(requests);
   await page.close();
