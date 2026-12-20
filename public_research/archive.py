@@ -39,11 +39,38 @@ def _copy(store, table: str, records: list[dict]) -> None:
         )
 
 
-def _press(text: str) -> str:
-    """Vendor-written material only. No per-reader notes or signed links."""
+# These phrases occur in third-party articles, not in Advisor's generated
+# analysis. Screen the remaining text, including anything after the phrase.
+# Keep the 'secret' expressions in sync with the Worker's pressTerms.
+PRESS_TERMS = re.compile(
+    r"\b(?:BestSecret|trade secret (?:dispute|theft|and supplier)|secret (?:testimony|demand for Apple|"
+    r"technical order|agreement|China deal|deal|service|encryption (?:keys?|backdoors?|systems?|"
+    r"methods?|loopholes?|secrets?))|(?:crypto |stock |AI )?token (?:costs?|crashes|generation|usage|"
+    r"expenditure index|consumption|purchases|consumers|analysis|supply|plan|terminal data shows)|"
+    r"defense authorization act|buyback authorization (?:as|boosted)|authorization (?:across the EU|"
+    r"for its advanced|from the Arizona Department|in October))"
+    r"""(?=$|[,.!?"'”’)](?:['”’])?(?:\s|$)| [A-Za-z])""",
+    re.I,
+)
+
+
+def _press(text: str, *, article: bool = False) -> str:
+    """Only vendor prose can supply a public term or a removable contact."""
     if not text:
         return ""
-    return MASK if SECRET.search(plain(text)) else text
+    if not article:
+        return MASK if SECRET.search(plain(text)) else text
+    # Never remove a URL's credentials and inadvertently make the URL public.
+    # Treat a clipped address at the end of an excerpt as incomplete. Public
+    # names (e.g. warrants with an @ between ticker and series) can contain @.
+    if "@" in text:
+        text = SECRET.sub(lambda m: "[…]" if "@" in m[0] and "://" not in m[0] else m[0], text)
+        if re.search(r"[\w.+-]@[\w.-]*$", plain(text)):
+            return MASK
+    screened = plain(text)
+    if SECRET.search(screened) and SECRET.search(PRESS_TERMS.sub("…", screened)):
+        return MASK
+    return text
 
 
 def news(db: sqlite3.Connection, store: Any, symbols: list[str]) -> dict[int, str]:
@@ -68,9 +95,9 @@ def news(db: sqlite3.Connection, store: Any, symbols: list[str]) -> dict[int, st
             row["symbols"] = by_article[key]
             row["cluster_id"] = public_id("news", row["cluster_id"] or key)
             row["url"] = clean_link(row["url"])
-            row["content"] = _press(row["content"][:1801])
+            row["content"] = _press(row["content"][:1801], article=True)
             for field in ("title", "publisher", "summary", "summary_zh"):
-                row[field] = _press(row[field])
+                row[field] = _press(row[field], article=field != "publisher")
             flags = json.loads(row["flags"])
             row["flags"] = [_press(v) for v in flags if isinstance(v, str)]
             lines.append(row)
@@ -84,7 +111,7 @@ def news(db: sqlite3.Connection, store: Any, symbols: list[str]) -> dict[int, st
             row["news_id"] = ids[row["news_id"]]
             row["url"] = clean_link(row["url"])
             for k in ("title", "origin"):
-                row[k] = _press(row[k])
+                row[k] = _press(row[k], article=k == "title")
             row["digest"] = str(row["id"])
             row["body_hash"] = hashlib.sha256(row["title"].encode()).hexdigest()
             versions.append(row)
@@ -105,7 +132,7 @@ def news(db: sqlite3.Connection, store: Any, symbols: list[str]) -> dict[int, st
         row = dict(item)
         if row["version_id"] in new_id:
             row["version_id"] = new_id[row["version_id"]]
-            row["claim"] = _press(row["claim"])
+            row["claim"] = _press(row["claim"], article=True)
             claims.append(row)
     _copy(store, "fact_claims", claims)
     return {row["id"]: row["title"] for row in lines}
@@ -182,7 +209,8 @@ ISSUER = re.compile(
     r"(?:previously issued |historical |consolidated |condensed |financial statements| or the ){1,13}"
     r"|We (?:continue to )?increase production of our [0-9]{4} cells to support (?:the )?ramps? of "
     r"both (?:[A-Za-z]+ ){1,6}along with higher (?:[A-Za-z]+ ){1,3}volumes"
-    r"|We expect our (?:first|second|third|fourth) quarter (?:total company )?revenue to grow between "
+    r"|We expect our (?:first|second|third|fourth|January|February|March|April|May|June|July|"
+    r"August|September|October|November|December) quarter (?:total company )?revenue to grow between "
     r"[0-9]{1,3}% and [0-9]{1,3}% year-over-year(?:, which reflects our best view of constrained supply)?",
     re.I,
 )

@@ -40,11 +40,24 @@ const factoryKeys = "meta settings settings/tuning trading/night status team mod
 const forbidden = /^(?:__proto__|constructor|prototype|account(_id|_number)?|positions?|portfolio|holdings|cost_basis|held_(?:shares|cost|value)|fills|order_id|orders|client_order_id|ledger|auth|api_?key|password|private_?key|secret|(?:access_|refresh_)?token|ticket|unreali[sz]ed(?:_pct)?|realized_pl|credentials?|transactions?|transaction_id|messages|private_note|reader_position|authorization|conversation|cookie|balance|buying_power)$/i;
 const unsafe = /(?:\[(?:d:)?(?:position|reader_position|account|holding|orders?|ticket|portfolio)\]|(?:https?:\/\/|file:\/\/)(?:localhost\b|127\.|10\.|192\.168\.|[^\s/]+@)|(?:\/home\/|\/scratch\/|\/Users\/)|(?:api[_-]?key|bearer|secret|password)\s*[:=： ]|持仓成本|持仓均价|浮动盈亏|我的持仓|你的账户|your (?:portfolio|account) (?:balance|value|number|id|contains|has|holds)|账面[亏赚][了损]?\s*\d|unreali[sz]ed p[&/]?l)/i;
 
+// The issuer feed also covers trade-secret litigation. Limit this vocabulary
+// to direct vendor fields. Report quotes, linked advisories and alert text
+// continue through the full check. See PRESS_TERMS in public_research/archive.
+const pressTerms = /\b(?:BestSecret|trade secret (?:dispute|theft|and supplier)|secret (?:testimony|demand for Apple|technical order|agreement|China deal|deal|service|encryption (?:keys?|backdoors?|systems?|methods?|loopholes?|secrets?)))(?=$|[,.!?"'”’)](?:['”’])?(?:\s|$)| [A-Za-z])/gi;
+function pressField(parent,key) {
+  if (parent==="page" && ["news_page","recent","facts"].includes(key)) return "feed";
+  if (parent==="feed" && key==="items") return "news";
+  if (parent==="stories" && key==="facts") return "news";
+  if (parent==="stories" && key==="content" || parent==="news" &&
+      ["title","summary","claim","prior_claim","later_claim"].includes(key)) return "text";
+  return "";
+}
+
 // The native settings pages use a newly initialized, offline Advisor. Its empty
 // placeholders and provider field names are not account records.
-function safe(value, factory=false, depth=0, parent="") {
+function safe(value, factory=false, depth=0, parent="", press="") {
   if (depth>40) return false;
-  if (Array.isArray(value)) return value.every(x=>safe(x,factory,depth+1,parent));
+  if (Array.isArray(value)) return value.every(x=>safe(x,factory,depth+1,parent,press==="text" ? "" : press));
   if (isObject(value)) {
     for (const [k,v] of Object.entries(value)) {
       if (forbidden.test(k)) {
@@ -52,10 +65,12 @@ function safe(value, factory=false, depth=0, parent="") {
         if (!placeholder && !(factory && k==="orders" && ["roles","triggers"].includes(parent)
                 && ["string","boolean"].includes(typeof v))) return false;
       }
-      if (!safe(v,factory,depth+1,k)) return false;
+      if (!safe(v,factory,depth+1,k,press && pressField(press,k))) return false;
     }
   } else if (typeof value === "string") {
-    if (value.length > 131072 || !factory && unsafe.test(value)) return false;
+    if (value.length > 131072) return false;
+    if (!factory && unsafe.test(value) &&
+        (press!=="text" || unsafe.test(value.replace(pressTerms,"…")))) return false;
     if (parent === "url" || parent === "prior_url") {
       if (value) {
         try {
@@ -127,11 +142,13 @@ export function validView(name,v) {
   if (!viewName(name)) return false;
   if (!fixed.test(name)) return validMarket(name,v);
   const factory = name.endsWith("-defaults");
-  if (!safe(v,factory)) return false;
+  const archive = name.replace(/^(en|zh)-/,"");
+  const press = archive.startsWith("news-") ? "news" : archive.startsWith("stories-") ? "stories" :
+    archive==="home" || archive.startsWith("stock-") ? "page" : "";
+  if (!safe(v,factory,0,"",press)) return false;
   if (factory) return exact(v,factoryKeys) && v.status?.account===null &&
     !v.settings?.trading?.enabled && !v.settings?.trading?.standing;
   if (name==="index") return validIndex(v);
-  const archive = name.replace(/^(en|zh)-/,"");
   if (archive.startsWith("news-")) return Array.isArray(v) && v.length<=10000 && v.every(row=>
     subset(row,newsKeys) && int(row.id) && row.symbols?.length && row.symbols.every(instrument));
   if (archive.startsWith("stories-")) return Array.isArray(v) && v.every(row=>

@@ -55,6 +55,21 @@ async function instance(){
   return {send,get,memory};
 }
 
+test("public press terms are only recognized in vendor text, never in linked analysis",()=>{
+  const title="Issuer faces a trade secret dispute";
+  const row={id:1,symbols:["NVDA"],title};
+  const detail={id:1,bucket:0,content:title,facts:[{claim:title}]};
+  assert.equal(validView("en-news-0",[row]),true);
+  assert.equal(validView("stories-1",[detail]),true);
+  assert.equal(validView("stories-1",[{...detail,advisories:[{title}]}]),false);
+  assert.equal(validView("zh-news-0",[{...row,publisher:title}]),false);
+  assert.equal(validView("en-scorecard",{title}),false);
+  for (const suffix of ["secret deal=private","password private","secret private","api_key: private",
+                         "your account contains","[position]"]) {
+    assert.equal(validView("news-0",[{...row,title:title+". "+suffix}]),false);
+  }
+});
+
 test("the market channel rejects private overlays, unlisted instruments and shape changes",()=>{
   const sample=series("1d");
   assert.ok(validView("chart-NVDA-1d",sample));

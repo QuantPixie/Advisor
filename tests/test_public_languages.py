@@ -53,6 +53,31 @@ def test_currency_suffixes_are_scaled_and_ticker_markers_are_not_dollars():
     assert issue("$示例(ABC.US)$ 投资$300", "Example (ABC.US) invests 300", "en") == "currency"
 
 
+def test_zh_months_do_not_turn_titles_verbs_or_links_into_calendar_dates():
+    assert prepare_zh("Earnings May Rise in May") == "Earnings may Rise in 5月"
+    assert prepare_zh("Stocks March Higher in March 2027") == "Stocks march Higher in 2027年3月"
+    assert prepare_zh("May 4, 2026 and June 7") == "2026年5月4日 and 6月7日"
+    assert prepare_zh("https://example.org/May/January") == "https://example.org/May/January"
+    languages = Languages({})
+    assert languages.local("March 7, 2027.", "zh", False, "content") == "2027年3月7日。"
+    assert languages.local("May 2028", "zh", False, "title") == "2028年5月"
+    assert languages.local("May 2028", "zh", False, "publisher") == "May 2028"
+    assert not languages.pending
+    quarter = prepare_zh("Revenue in the December quarter rose 12%.")
+    assert not issue(quarter, "截至12月的季度，营收增长12%。", "zh")
+    assert issue(quarter, "本季度，营收增长12%。", "zh") == "date"
+    assert issue(quarter, "营收增长12%，涉及12家公司。", "zh") == "date"
+
+
+def test_named_dollar_markets_have_distinct_units():
+    assert not issue("Sales reached 9 Australian dollars", "销售额达到9澳元", "zh")
+    assert issue("Sales reached 9 Australian dollars", "销售额达到9美元", "zh") == "currency"
+    assert not issue("目标价为9新台币", "The target is 9 NT dollars", "en")
+    assert issue("目标价为9新台币", "The target is 9 US dollars", "en") == "currency"
+    assert issue("HK$9 and US$20", "金额为9美元和20美元", "zh") == "currency"
+    assert not issue("The price is HK$9", "价格为9港元", "zh")
+
+
 def test_written_shares_preserve_the_exact_magnitude():
     assert not issue("示例价格触及后卖三成。", "Sell 30% if the price reaches this level.", "en")
     assert not issue("下跌两到三成", "A drop of 20–30%", "en")

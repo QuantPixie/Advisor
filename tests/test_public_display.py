@@ -882,12 +882,42 @@ def test_position_citation_can_only_select_fixed_language_for_a_hypothetical_act
         checked("Roll Call for my existing hedge with a net credit of $12.")
 
 
+def test_press_terms_do_not_whitelist_a_record_or_strip_url_credentials():
+    from public_research.archive import _press
+
+    title = "Industry faces a trade secret dispute and rising token costs"
+    assert _press(title, article=True) == title
+    assert _press(title) == MASK
+    warrant = "ABC@YY0000C (00001.HK) interactive stock chart"
+    assert _press(warrant, article=True) == warrant
+    assert _press("Secret deal", article=True) == "Secret deal"
+    assert _press("Defense Authorization Act", article=True) == "Defense Authorization Act"
+    assert _press("Factory opens. Contact press@example.com.", article=True) == "Factory opens. Contact […]."
+    for private in (
+        "https://user:pass@example.com",
+        "https://user@example.com",
+        "secret value",
+        "secret deal=sensitive",
+        "token usage: sensitive",
+        "contact hello@trunc",
+        "api_key=sensitive",
+        "authorization: Bearer private",
+        "password private",
+        "token:sensitive",
+        "token\u200b=sensitive",
+    ):
+        assert _press(f"{title}. {private}", article=True) == MASK
+
+
 def test_citations_require_a_matching_approved_headline_or_a_complete_public_statement():
     from public_research.archive import cited_material
 
     url = "https://www.sec.gov/Archives/edgar/data/1/test.htm"
     public = "We expect our third quarter revenue to grow between 7% and 9% year-over-year."
+    calendar = "We expect our March quarter total company revenue to grow between 7% and 9% year-over-year."
     raw_links = [
+        {"url": url, "quote": calendar},
+        {"url": url, "quote": calendar + " We sold 3 shares."},
         {"url": url, "quote": public},
         {"url": url, "quote": public + " I own 35 shares."},
         {"url": "https://www.sec.gov.example.com/test", "quote": public},
@@ -903,7 +933,7 @@ def test_citations_require_a_matching_approved_headline_or_a_complete_public_sta
     }
     cited_material(record, original, {0: "Q3 results", 1: "An earlier title"})
     assert [n["title"] for n in record["context"]["news"]] == ["Q3 results", MASK, MASK]
-    assert [r["quote"] for r in record["analysis"]["research"]] == [public, MASK, MASK, MASK]
+    assert [r["quote"] for r in record["analysis"]["research"]] == [calendar, MASK, public, MASK, MASK, MASK]
 
 
 def test_exit_actions_survive_when_the_option_test_and_halt_are_sibling_events():

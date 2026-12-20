@@ -365,6 +365,41 @@ def _unit_zh(m: re.Match) -> str:
     return n + CASH_PREFIX.get((sign or "").upper(), "")
 
 
+# A title-cased modal in a wire headline is not a calendar token. Feed it
+# to the translator as a word, so it is never locked into a date placeholder.
+MAY_DATE = re.compile(
+    r"\b(?:in|by|from|since|through|until|for|before|after|during|of|last|early|mid|late|this|next)[ -]$",
+    re.I,
+)
+MONTH_CONTEXT = re.compile(
+    r"\s+(?:[12]\d{3}|quarter|peak|high|low|earnings|IPO|proxy|CPI|data|sales|results|meeting)\b", re.I
+)
+MONTH_AND_YEAR = re.compile(r"\b(" + "|".join(MONTH_NAMES) + r")\s+((?:19|20)\d\d)\b")
+
+
+def _month_zh(m: re.Match) -> str:
+    name = m[1]
+    before, after = m.string[max(0, m.start() - 16) : m.start()], m.string[m.end() : m.end() + 20]
+    if name == "May" and not (MAY_DATE.search(before) or MONTH_CONTEXT.match(after)):
+        if re.match(r"""\s+[“‘"']?[A-Za-z]""", after) and not re.match(
+            r"\s+(?:and|or|to|for|through)\b", after, re.I
+        ):
+            return "may"
+    if name == "March" and re.match(r"\s+(?:higher|lower|ahead|on|toward|past)\b", after, re.I):
+        return "march"
+    return f"{MONTH_WORDS[name]}月"
+
+
+def _calendar_zh(text: str) -> str:
+    # Preserve hyperlinks literally and resolve complete dates before loose months.
+    parts = re.split(f"({LINK.pattern})", text)
+    for i in range(0, len(parts), 2):
+        value = DATE_EN.sub(_day_zh, parts[i])
+        value = MONTH_AND_YEAR.sub(lambda m: f"{m[2]}年{MONTH_WORDS[m[1]]}月", value)
+        parts[i] = MONTH.sub(_month_zh, value)
+    return "".join(parts)
+
+
 def prepare_zh(text: str) -> str:
     """Translate written dates and amounts before protecting them as literals."""
     text = re.sub(r"([€$£])\.(?=[0-9])", r"\g<1>0.", text)
@@ -383,7 +418,7 @@ def prepare_zh(text: str) -> str:
     text = re.sub(
         r"(?i)\b(\d+) millionth (vehicle|car)\b", lambda m: f"{int(m[1]) * 1000000:,}th {m[2]}", text
     )
-    return CASH_EN.sub(_unit_zh, SHORT_CASH.sub(_expand, DATE_EN.sub(_day_zh, text)))
+    return CASH_EN.sub(_unit_zh, SHORT_CASH.sub(_expand, _calendar_zh(text)))
 
 
 # Quarters are often written with Chinese numerals or English ordinals.
@@ -435,8 +470,26 @@ def _comparisons_match(source: str, target: str) -> bool:
     return True
 
 
+# A named non-US dollar must not pass validation as a US dollar. Consume
+# the full name before the generic "dollars" or "$" pattern.
+DOLLAR_NAMES = {
+    "AUD": r"Australian dollars?|AU?\$|AUD\b|澳大利亚元|澳元|澳币",
+    "CAD": r"Canadian dollars?|CA?\$|CAD\b|加拿大元|加元|加币",
+    "HKD": r"Hong Kong dollars?|HK\$|HKD\b|港币|港元",
+    "SGD": r"Singapore dollars?|S\$|SGD\b|新加坡元|新加坡币|新元(?!素|件)",
+    "NZD": r"New Zealand dollars?|NZ\$|NZD\b|纽元|新西兰元",
+    "TWD": r"(?:(?:New )?Taiwan|NT) dollars?|NT\$|TWD\b|新台币",
+}
+NAMED_DOLLAR = re.compile(
+    r"(?<![A-Za-z])(?:" + "|".join(f"(?P<{name}>{pattern})" for name, pattern in DOLLAR_NAMES.items()) + ")",
+    re.I,
+)
+
+
 def _money_units(text: str) -> set[str]:
-    units = set()
+    units = {m.lastgroup for m in NAMED_DOLLAR.finditer(text)}
+    if units:
+        text = NAMED_DOLLAR.sub(" ", text)
     text = re.sub(r"(?i)\b(?:DXY|USDX)\b", "USD", text)
     for m in CURRENCY_MARKS.finditer(text):
         name = m[0].lower()
@@ -520,6 +573,7 @@ MONTH_WORDS = {calendar.month_name[n]: n for n in range(1, 13)}
 MONTH_WORDS.update({calendar.month_abbr[n]: n for n in range(1, 13)})
 MONTH_WORDS["Sept"] = 9
 CALENDAR_WORD = re.compile(r"(?<![A-Za-z])(" + "|".join(MONTH_WORDS) + r")\.?(?![A-Za-z])")
+MONTH_NUMBERS = re.compile(r"(?<!\d)(1[0-2]|0?[1-9])月")
 DAY_NUMBERS = re.compile(r"(?<!\d)(1[0-2]|0?[1-9])月(3[01]|[12]\d|0?[1-9])日")
 
 
@@ -803,6 +857,10 @@ def issue(source: str, target: str, lang: str) -> str:
             return "date"
         if CALENDAR_WORD.search(source) and "月" in target:
             source = localized_dates(source, target)
+        if "月" in source and Counter(map(int, MONTH_NUMBERS.findall(source))) - Counter(
+            map(int, MONTH_NUMBERS.findall(target))
+        ):
+            return "date"
         if not _comparisons_match(source, target):
             return "comparison"
         if len(WORD.findall(source)) >= 3 and (not HAN.search(target) or target == source):
@@ -826,6 +884,9 @@ def issue(source: str, target: str, lang: str) -> str:
     target = TICKER.sub(r"\1", target)
     if _money_units(source) - _money_units(target):
         return "currency"
+    if "$" in source:
+        source = NAMED_DOLLAR.sub(" ", source)
+        target = NAMED_DOLLAR.sub(" ", target)
     if source.count("$") > target.count("$") and not re.search(r"\bUSD\b|dollars?|美元", target, re.I):
         return "currency"
     return ""

@@ -21,7 +21,19 @@ from .bundle import expected
 from .disclosure import check_document
 from .presentation import read, write
 from .privacy import checked
-from .translation import HAN, HIDDEN, MASK, WORD, chunks, identity, issue, prepare, prepare_zh
+from .translation import (
+    DATE_EN,
+    HAN,
+    HIDDEN,
+    MASK,
+    MONTH_AND_YEAR,
+    WORD,
+    chunks,
+    identity,
+    issue,
+    prepare,
+    prepare_zh,
+)
 
 FIELDS = frozenset(
     "alternative appendix background_brief basis body brief built_in caveats change change_from_previous "
@@ -130,8 +142,15 @@ def contract_title(title: str) -> str | None:
     return "".join(parts)
 
 
+def standalone_date(text: str) -> bool:
+    value = text.removesuffix(".")
+    return bool(DATE_EN.fullmatch(value) or MONTH_AND_YEAR.fullmatch(value))
+
+
 def static(text: str, lang: str) -> str | None:
     if lang == "zh":
+        if standalone_date(text):
+            return prepare_zh(text).removesuffix(".") + ("。" if text.endswith(".") else "")
         return contract_title(text)
     if m := re.fullmatch(r"(\d+(?:\.\d+)?)再补", text):
         return f"Add to the position at {m[1]}"
@@ -159,6 +178,8 @@ def needs(text: str, lang: str, field: str) -> bool:
         return False
     if field not in PROSE or text.startswith(("http://", "https://")):
         return False
+    if standalone_date(text.strip()):
+        return True
     if HAN.search(text):
         # Some feeds prepend or append a short source note in Chinese to
         # full English news copy. Leave quoted names of works and bills alone.
