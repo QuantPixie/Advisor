@@ -58,7 +58,12 @@ const download = tr("Download & try", "下载并尝试");
 function Review() {
   const [notice, set] = useState(reviewNotice);
   useLayoutEffect(() => {
-    const update = () => set(reviewNotice());
+    // Price pulses can arrive more often than the displayed minute changes.
+    const update = () => {
+      const next = reviewNotice();
+      set(old => old?.research === next?.research && old?.prices === next?.prices &&
+        old?.counts === next?.counts && old?.first === next?.first && old?.pending === next?.pending ? old : next);
+    };
     window.addEventListener("qp:review", update);
     window.addEventListener("qp:quotes", update);
     update();
@@ -67,8 +72,24 @@ function Review() {
       window.removeEventListener("qp:quotes", update);
     };
   }, []);
-  return notice && html`<div class="banner info" role="status" data-review-pending>
-    <${Icon} name="info" /><span class="grow">${notice}</span>
+  if (!notice) return null;
+  const title = notice.counts
+    ? tr(notice.counts + " under review", notice.counts + "待复核")
+    : tr("Update under review", "新内容待复核");
+  const synced = notice.pending ? tr("Last verified edition", "上次核验版本")
+    : notice.counts ? tr("Other content synced", "其余内容同步") : tr("Verified research", "已核验研判");
+  return html`<div class="banner info" role="status" data-review-pending>
+    <div class="review-title"><${Icon} name="info" />
+      <strong>${title}</strong>
+      <span>${tr("ET", "美东时间")}</span>
+    </div>
+    ${notice.pending && html`<span>${tr("New edition under review", "新一批内容复核中")}</span>`}
+    <dl>
+      ${notice.first && html`<div><dt>${tr("First flagged", "最早提交")}</dt><dd>${notice.first}</dd></div>`}
+      <div><dt>${synced}</dt><dd>${notice.research}</dd></div>
+      <div><dt>${tr("Market sync", "行情同步")}</dt>
+        <dd>${notice.prices || tr("Paused", "暂停")}</dd></div>
+    </dl>
   </div>`;
 }
 

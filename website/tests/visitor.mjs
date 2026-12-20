@@ -94,7 +94,9 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     index.asof++;
     await refresh();
     await banner.filter({hasText:home==="/"?"1 news item and 2 reports under review":"1 条新闻、2 份研判待复核"}).waitFor();
-    assert.match(await banner.innerText(),home==="/"?/ET.*Other content synced.*Market sync/:/美东时间.*其余内容同步.*行情同步/);
+    assert.deepEqual(await banner.locator("dt").allTextContents(), home === "/"
+      ? ["First flagged", "Other content synced", "Market sync"] : ["最早提交", "其余内容同步", "行情同步"]);
+    assert.equal(await banner.locator(".review-title span").innerText(), home === "/" ? "ET" : "美东时间");
     await fit();
     await snap("item-review");
     delete index.held;
@@ -213,11 +215,15 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     const english=home==="/";
     const button=page.getByRole("button",{name:english?"Show original":"对照原文",exact:true});
     await button.waitFor();
+    assert.equal(await button.getAttribute("aria-expanded"), "false");
     assert.ok((await at(".drawer").innerText()).includes(english?"Illustrative results":"模拟业绩摘要"));
     assert.ok(!(await at(".drawer").innerText()).includes("Fictional earnings statement"));
     await button.click();
     await page.getByText("Fictional earnings statement",{exact:true}).waitFor();
-    await page.getByRole("button",{name:english?"Hide original":"收起原文",exact:true}).click();
+    const collapse = page.getByRole("button",{name:english?"Hide original":"收起原文",exact:true});
+    assert.equal(await collapse.getAttribute("aria-expanded"), "true");
+    await collapse.click();
+    assert.equal(await button.getAttribute("aria-expanded"), "false");
     assert.ok(!(await at(".drawer").innerText()).includes("Fictional earnings statement"));
   }
   await page.keyboard.press("Escape");
@@ -276,6 +282,11 @@ export async function checkRefresh(browser, base, widths) {
   });
   const local = ["localhost","127.0.0.1"].includes(new URL(base).hostname);
   const data = local && await fixtures(page);
+  // An older reviewed batch and a paused quote feed recover independently.
+  if (local) {
+    data.view.index.asof -= 600;
+    data.view.pulse.asof -= 120;
+  }
   await page.addInitScript(() => localStorage.setItem("qp.site.theme", "light"));
   await page.goto(base + "/demo/");
   await at(".watchlist-row").first().waitFor();
@@ -320,7 +331,7 @@ export async function checkRefresh(browser, base, widths) {
     data.view.index.asof+=1;
     await refresh();
     await banner.filter({hasText:"2 条新闻、1 份研判待复核"}).waitFor();
-    assert.match(await banner.innerText(), /美东时间.*其余内容同步.*行情同步/);
+    assert.match(await banner.textContent(), /美东时间[\s\S]*其余内容同步[\s\S]*行情同步/);
     data.view.index.held.news=0;
     data.view.index.asof+=1;
     await refresh();
@@ -332,16 +343,24 @@ export async function checkRefresh(browser, base, widths) {
     data.view.index.review_pending = data.view.index.asof + 1;
     await refresh();
     await banner.waitFor();
-    assert.match(await banner.innerText(), /待复核.*美东时间.*行情同步/);
+    assert.match(await banner.textContent(), /待复核[\s\S]*美东时间[\s\S]*行情同步/);
+    const times = banner.locator("dd");
+    const verified = await times.first().innerText();
+    assert.match(verified, /\d\d:\d\d/);
+    assert.equal(await times.last().innerText(), "暂停");
     data.demo.asof += 1;
     data.demo.state = "paused";
     await refresh();
     await at("#status[data-state=paused]").waitFor();
-    data.view.pulse.asof += 1;
+    data.view.pulse.asof = Math.floor(Date.now() / 1000);
     data.view.pulse.ticks.NVDA.quote.price=432.17;
     await refresh();
     await at(".watchlist-row").filter({hasText:"NVDA"}).filter({hasText:"432.17"}).waitFor();
     assert.ok(await banner.isVisible());
+    assert.equal(await times.first().innerText(), verified);
+    const marketTime = await times.last().innerText();
+    assert.match(marketTime, /\d\d:\d\d/);
+    assert.notEqual(marketTime, verified);
     delete data.view.index.review_pending;
     data.view.index.asof += 3;
     await refresh();

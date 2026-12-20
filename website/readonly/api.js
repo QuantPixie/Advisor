@@ -106,8 +106,6 @@ export function reviewNotice() {
   const stamp = t => (firstDay && easternDay.format(t*1000)===firstDay ? easternTime : eastern).format(t*1000);
   const research=stamp(catalog.asof);
   const prices=tape && !disconnected && seconds()-tape.asof<=90 ? stamp(tape.asof) : "";
-  const market=prices ? tr("Market sync " + prices + " ET", "行情同步于美东时间 " + prices)
-    : tr("Market sync paused", "行情同步暂停");
   if (catalog.held) {
     const {news,reports,since}=catalog.held;
     const first=eastern.format(since*1000);
@@ -115,14 +113,9 @@ export function reviewNotice() {
       news && tr(news+(news===1?" news item":" news items"), news+" 条新闻"),
       reports && tr(reports+(reports===1?" report":" reports"), reports+" 份研判"),
     ].filter(Boolean).join(tr(" and ","、"));
-    const sync=catalog.review_pending
-      ? tr("New edition under review. Last verified edition ","新一批内容复核中。上次同步于美东时间 ")
-      : tr("Other content synced ","其余内容同步于美东时间 ");
-    return tr(counts+" under review. The first was flagged on "+first+" ET. "+sync+research+" ET. "+market+".",
-      counts+"待复核，最早提交于美东时间 "+first+"。"+sync+research+"。"+market+"。");
+    return { research, prices, first, counts, pending: Boolean(catalog.review_pending) };
   }
-  return tr("Update under review. Verified research as of " + research + " ET. " + market + ".",
-    "新内容待复核。已核验研判截至美东时间 " + research + "。" + market + "。");
+  return { research, prices };
 }
 function notices() {
   if (!tape || disconnected || seconds()-tape.asof > 90)
