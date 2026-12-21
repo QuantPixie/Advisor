@@ -18,7 +18,7 @@ from conftest import FakeLLM, analysis, article
 from fastapi.testclient import TestClient
 from pagetext import CHINESE
 
-from advisor import wording
+from advisor import __version__, wording
 from advisor.access import SESSION_SECONDS, Gate
 from advisor.analyst import ACCOUNT_SHOWN, expiry_rules
 from advisor.analytics.cite import SECTIONS
@@ -40,7 +40,7 @@ from advisor.schemas import Consolidation
 from advisor.sources import Http, SourceError
 from advisor.sources.alpaca import Alpaca
 from advisor.sources.demo import DemoMarket
-from advisor.store import Store
+from advisor.store import SCHEMA_VERSION, Store
 from advisor.trading import Desk, TradingRefused, committed_to_sell
 from advisor.util import MARKET_TZ, cents, iso, market_day, parse_iso, utcnow
 
@@ -755,6 +755,10 @@ def test_without_a_password_the_api_is_open(tmp_path):
     with TestClient(create_app(config(tmp_path))) as client:
         session = client.get("/api/session").json()
         assert session.pop("build")
+        for suffix in ("", "?compact=true"):
+            meta = client.get("/api/meta" + suffix).json()
+            assert meta["version"] == __version__
+            assert meta["schema_version"] == SCHEMA_VERSION
         assert session == {
             "auth_required": False,
             "authenticated": True,

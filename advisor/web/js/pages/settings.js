@@ -5,7 +5,7 @@ import { useAppearance } from "../appearance.js";
 import { dateTime } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useState } from "../lib.js";
-import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, Segmented, Switch, toast, useAsync, useLive, useMeta, ViewSwitch } from "../ui.js";
+import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, Segmented, Switch, toast, useAsync, useFold, useLive, useMeta, ViewSwitch } from "../ui.js";
 import { Field, Outcome, Text, Toggle } from "../settings-form.js";
 import { ActivityTable } from "./activity.js";
 
@@ -247,6 +247,8 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
     ? Boolean(status?.[name]?.market?.configured) : filledIn({ draft: settings.sources }, provider.market));
   const others = listed.filter((entry) => !saved.includes(entry));
   const polls = newsPolls(meta, form.draft);
+  const [feedsOpen, toggleFeeds] = useFold("settings.feeds");
+  const enabledNews = polls.filter(([source]) => form.draft[source]).length;
   const calendars = connected.filter(([name, provider]) => provider.capabilities.includes("calendar")
     && (eligible(provider, "calendar", form.draft) || form.draft[`${name}_calendar`]));
   if (status?.robinhood?.connected) calendars.push(["robinhood", meta.providers.robinhood]);
@@ -285,51 +287,62 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
       <${SourceCheck} status=${status} dirty=${dirty} reloadStatus=${reloadStatus} />
       <${Routes} form=${form} status=${status} connected=${connected} />
       <hr class="divider" style="margin: 0" />
-      <div class="stack">
-        <div><h2>新闻来源（多选）</h2>
-          <div class="small muted">每个来源可单独开关。定时采集的间隔以秒为单位，查询会占用各自的额度。</div></div>
-        <div class="form-grid">
-          ${polls.map(([source, label, interval]) => {
-            const provider = meta.providers[source.slice(0, -5)];
-            const on = form.draft[source];
-            const allowed = !provider || eligible(provider, "news", form.draft);
-            const push = provider?.capabilities.includes("news_push");
-            const personal = provider?.capabilities.includes("personal_news");
-            return html`<div class="field source-toggle" key=${source}>
-              <div class="row between">
-                <span class="label">${label}</span>
-                <${Switch} checked=${on} disabled=${!allowed && !on} onChange=${form.set(source)} label=${t`采集 ${label}`} />
-              </div>
-              ${!allowed ? html`<div class="small muted">请先填写支持新闻的套餐。</div>`
-               : interval && (!personal || form.draft.rtpr_pipeline) ? html`<div class="row between wrap">
-                  <label class="small muted" for=${interval}>查询间隔（秒）</label>
-                  <input class="input" id=${interval} name=${interval} type="number" min="1" step="1" inputmode="numeric"
-                    value=${form.draft[interval] ?? ""} onInput=${form.set(interval)} disabled=${!on} /></div>`
-               : html`<div class="small muted">${push ? t("新闻推送和历史回补") : personal ? t("仅供个人在新闻页查看，不入库，不参与研判或下单。") : t("仅按需查询")}</div>`}
-              ${personal && on && html`<${Toggle} form=${form} name="rtpr_push" label="接收 RTPR 提醒"
-                hint="标题只随提醒推送到达。要让新闻稿参与研判和公告狙击，请开启此项。同一密钥只能连接一次，开启后会断开其他客户端。" />`}
-              ${personal && on && html`<${Toggle} form=${form} name="rtpr_pipeline" label="RTPR 入库与研判"
-                hint="默认开启，与其他新闻来源一样入库、初筛和研判，缺标题时只存索引。RTPR 标准条款限制自动化交易、留存与转发，用途是否在许可范围内由你自行确认。关闭后仅供个人在新闻页阅读，已入库记录保留。" />`}
-              ${on && provider?.capabilities.includes("shared_news_push") && html`<${Toggle}
-                form=${form} name=${`${source}_push`} label="同时接收实时新闻"
-                hint="需 Premium 权限，与图表共用一条连接。定时查询继续运行。" />`}
-            </div>`;
-          })}
-        </div>
+      <div class="row wrap between">
+        <button type="button" class="btn" aria-expanded=${feedsOpen} aria-controls="feed-options" onClick=${toggleFeeds}>
+          <${Icon} name="chevron" size=${14} rotate=${feedsOpen ? 90 : 0} />新闻、财报日历与刷新频率
+        </button>
+        <span class="small muted">${t`已选 ${enabledNews} 个新闻来源`}</span>
       </div>
-      ${calendars.length > 0 && html`<div class="stack">
-        <div><h2>财报日历（多选）</h2>
-          <div class="small muted">合并各家列出的日期并保留分歧。关闭后仍可根据公司公告估算。</div></div>
-        <div class="row wrap">${calendars.map(([name, provider]) => html`<${Toggle} key=${name}
-          form=${form} name=${`${name}_calendar`} label=${provider.label}
-          hint=${status?.routes?.problems[`${name}_calendar`] || provider.usage?.calendar} />`)}</div>
+      ${!feedsOpen && form.draft.rtpr_news && form.draft.rtpr_pipeline && html`<div class="small muted">
+        已选择 RTPR 入库与研判，请展开核对许可范围。
       </div>`}
-      <hr class="divider" style="margin: 0" />
-      <div class="form-grid">
-        <${Text} form=${form} name="quote_poll_seconds" label="盘中行情刷新间隔（秒）" type="number" hint=${pace} />
-        <${Text} form=${form} name="backfill_days" label="新加股票时回补新闻的天数" type="number" />
-        <${Text} form=${form} name="sec_user_agent" label="SEC 访问标识" wide
-          hint="SEC 要求自动化访问声明联系方式。加入你的邮箱（如 “MyDesk/1.0 me@example.com”）后才能读取公告正文，否则只能看到公告类型。" />
+      <div class="stack loose" id="feed-options" hidden=${!feedsOpen}>
+        <div class="stack">
+          <div><h2>新闻来源（多选）</h2>
+            <div class="small muted">每个来源可单独开关。定时采集的间隔以秒为单位，查询会占用各自的额度。</div></div>
+          <div class="form-grid">
+            ${polls.map(([source, label, interval]) => {
+              const provider = meta.providers[source.slice(0, -5)];
+              const on = form.draft[source];
+              const allowed = !provider || eligible(provider, "news", form.draft);
+              const push = provider?.capabilities.includes("news_push");
+              const personal = provider?.capabilities.includes("personal_news");
+              return html`<div class="field source-toggle" key=${source}>
+                <div class="row between">
+                  <span class="label">${label}</span>
+                  <${Switch} checked=${on} disabled=${!allowed && !on} onChange=${form.set(source)} label=${t`采集 ${label}`} />
+                </div>
+                ${!allowed ? html`<div class="small muted">请先填写支持新闻的套餐。</div>`
+                 : interval && (!personal || form.draft.rtpr_pipeline) ? html`<div class="row between wrap">
+                    <label class="small muted" for=${interval}>查询间隔（秒）</label>
+                    <input class="input" id=${interval} name=${interval} type="number" min="1" step="1" inputmode="numeric"
+                      value=${form.draft[interval] ?? ""} onInput=${form.set(interval)} disabled=${!on} /></div>`
+                 : html`<div class="small muted">${push ? t("新闻推送和历史回补") : personal ? t("仅供个人在新闻页查看，不入库，不参与研判或下单。") : t("仅按需查询")}</div>`}
+                ${personal && on && html`<${Toggle} form=${form} name="rtpr_push" label="接收 RTPR 提醒"
+                  hint="标题只随提醒推送到达。要让新闻稿参与研判和公告狙击，请开启此项。同一密钥只能连接一次，开启后会断开其他客户端。" />`}
+                ${personal && on && html`<${Toggle} form=${form} name="rtpr_pipeline" label="RTPR 入库与研判"
+                  hint="默认开启，与其他新闻来源一样入库、初筛和研判，缺标题时只存索引。RTPR 标准条款限制自动化交易、留存与转发，用途是否在许可范围内由你自行确认。关闭后仅供个人在新闻页阅读，已入库记录保留。" />`}
+                ${on && provider?.capabilities.includes("shared_news_push") && html`<${Toggle}
+                  form=${form} name=${`${source}_push`} label="同时接收实时新闻"
+                  hint="需 Premium 权限，与图表共用一条连接。定时查询继续运行。" />`}
+              </div>`;
+            })}
+          </div>
+        </div>
+        ${calendars.length > 0 && html`<div class="stack">
+          <div><h2>财报日历（多选）</h2>
+            <div class="small muted">合并各家列出的日期并保留分歧。关闭后仍可根据公司公告估算。</div></div>
+          <div class="row wrap">${calendars.map(([name, provider]) => html`<${Toggle} key=${name}
+            form=${form} name=${`${name}_calendar`} label=${provider.label}
+            hint=${status?.routes?.problems[`${name}_calendar`] || provider.usage?.calendar} />`)}</div>
+        </div>`}
+        <hr class="divider" style="margin: 0" />
+        <div class="form-grid">
+          <${Text} form=${form} name="quote_poll_seconds" label="盘中行情刷新间隔（秒）" type="number" hint=${pace} />
+          <${Text} form=${form} name="backfill_days" label="新加股票时回补新闻的天数" type="number" />
+          <${Text} form=${form} name="sec_user_agent" label="SEC 访问标识" wide
+            hint="SEC 要求自动化访问声明联系方式。加入你的邮箱（如 “MyDesk/1.0 me@example.com”）后才能读取公告正文，否则只能看到公告类型。" />
+        </div>
       </div>
     </div>
     <div class=${dirty ? "source-save changed" : ""}><${SaveBar} form=${form}>
@@ -977,7 +990,7 @@ function Appearance() {
   <//>`;
 }
 
-function Status({ status, settings }) {
+function Status({ status, settings, build }) {
   const meta = useMeta();
   if (!status) return null;
   const errors = Object.entries(status.errors);
@@ -990,6 +1003,7 @@ function Status({ status, settings }) {
     : status.account.paper ? t`账户：${status.account.broker} 模拟盘` : t`账户：${status.account.broker} 实盘`;
   const feed = status.routes?.quotes_pending ? t("主报价权限待核实") : status.market?.feeds.stocks;
   const summary = [
+    t`后端 ${meta.version} · 界面 ${build} · 数据库结构 ${meta.schema_version}`,
     status.market ? t`行情：${status.market.label}` : t("行情：未配置"),
     account,
     errors.length && t`${errors.length} 处报错`,
@@ -998,6 +1012,7 @@ function Status({ status, settings }) {
   return html`<${Card} flush title="系统状态" icon="info" fold="settings.status" summary=${summary}
     actions=${html`<a class="btn small" href="#/activity">运行日志</a>`}>
     <div style="padding: 0 20px 16px" class="stack">
+      <div class="small muted">${t`后端 ${meta.version} · 界面 ${build} · 数据库结构 ${meta.schema_version}`}</div>
       <div class="row wrap">
         <${Chip} icon="chart">${status.market
           ? t`主报价：${status.market.label} · ${feed}` : t("行情：未配置")}<//>
@@ -1129,7 +1144,7 @@ export function SettingsPage({ session, onSessionChanged, group }) {
       </div>
       <div class="stack loose" hidden=${hidden("display")}>
         <${Appearance} />
-        <${Status} status=${status.data} settings=${settings} />
+        <${Status} status=${status.data} settings=${settings} build=${session.build} />
       </div>
     </div>
   </div>`;

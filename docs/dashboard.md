@@ -476,7 +476,7 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   If no connection was made, the service retries after successive waits of 30 seconds, 2 minutes and 8 minutes. After restart it resumes only queued work. It skips successful channels, held alerts and pre-upgrade history. The same mute, quiet hours, cooldown and urgent exceptions apply. Disabling or changing the channel stops automatic retries.
   A refusal, a timeout awaiting a response or an interrupted send requires review. Check the inbox and the current recipient before choosing **Send again** for one more attempt on that channel. A duplicate may arrive. **Dismiss warning** removes the warning without recording success. Sending again never repeats an order.
 - **[Team](team.md)** starts with your desk and trading permissions, followed by roles, triggers and recent activity.
-- **[Models](models.md)** groups decision models, tasks and prompts, connections, and usage and performance.
+- **[Models](models.md)** opens on Connection. Other sections cover tasks and prompts, decision models, and usage and performance.
 
 ## Logs and settings
 
@@ -485,6 +485,8 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   clears the warning in that browser and keeps the record in the log.
 - **Settings** opens on **Markets & news**. You can also choose brokerage, analysis and plans, access and orders,
   alert channels, appearance and status, or all sections. Switching sections preserves drafts.
+  In Simple view, expand **News, earnings & refresh intervals** to adjust polling or the SEC contact.
+  **Appearance & status → System status** lists the server version, dashboard build and database schema.
   The cards of rules (analysis, alerts, plan and key dates) work well at their defaults: in the simple
   view each is one line saying what is in force. "Appearance" is where the interface language is chosen,
   中文 or English; the foot of the navigation has the same choice (a phone shows no foot, so there it is

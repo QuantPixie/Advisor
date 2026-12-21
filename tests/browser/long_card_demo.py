@@ -130,6 +130,11 @@ def dashboard(path: Path, port: int) -> Any:
     def marker() -> dict[str, bool]:
         return {"isolated": True}
 
+    @app.post("/test-only/split")
+    async def split() -> dict[str, bool]:
+        plan = e.store.latest_advisory("NVDA")
+        return {"paused": bool(e.store.pause_for_split("NVDA", plan["id"], "Example split"))}
+
     @app.post("/test-only/checkpoint")
     async def checkpoint() -> dict[str, Any]:
         """A scheduled check could not settle the question. Existing approvals are still on file."""

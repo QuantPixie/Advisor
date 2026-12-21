@@ -449,6 +449,12 @@ try {
   await page.locator("main h2").first().waitFor();
   const landmarks = await page.locator(".nav-group").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
   assert.deepEqual(landmarks, ["投研与交易", "系统管理"]);
+  await page.locator('a[href="#/settings?group=display"]').click();
+  const versions = page.getByText(/后端 \S+ · 界面 [0-9a-f]{12} · 数据库结构 \d+/);
+  await versions.waitFor();
+  await page.getByRole("button", { name: /系统状态/ }).click();
+  await versions.waitFor();
+  await check(page, "settings-versions-390");
   await page.context().close();
 
   // --- English: nothing of the card's own words is left in Chinese -------------------------------------
@@ -466,7 +472,26 @@ try {
       await check(page, `long-card-${width}-en`);
       await page.context().close();
     }
-    await (await open(1280, "zh")).context().close();  // the dashboard is left in the language it started in
+    page = await open(390, "zh");
+    const sent = (await desk()).sent.length;
+    assert.deepEqual(await post("/test-only/split", {}), { paused: true });
+    await page.goto(base + "/#/stock/NVDA?act=1");
+    await card(page).getByText("疑似拆股或合股，旧计划已暂停。").waitFor();
+    assert.equal(await card(page).locator(".long-item").count(), 0);
+    await check(page, "split-card-390");
+    await card(page).getByRole("link", { name: "查看个股" }).click();
+    await page.getByRole("button", { name: "查看挂单和回执" }).waitFor();
+    assert.equal(await page.locator(".plan-multiplier").count(), 0);
+    let warning;
+    page.once("dialog", async dialog => { warning = dialog.message(); await dialog.dismiss(); });
+    const starts = [];
+    page.on("request", req => { if (req.url().endsWith("/analyze")) starts.push(req.url()); });
+    await page.getByRole("button", { name: "立即重新分析" }).click();
+    assert.match(warning, /请先向券商核实.*旧预授权不会恢复/);
+    assert.deepEqual(starts, []);
+    assert.equal((await desk()).sent.length, sent);
+    await check(page, "split-stock-390");
+    await page.context().close();
   }
   assert.deepEqual(errors, []);
   console.log("Passed: alert to card, one confirmation per order, re-check after a change or a stale check, next step, in advance, events, refusal, hand-over, phone.");

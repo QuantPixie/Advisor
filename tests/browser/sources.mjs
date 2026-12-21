@@ -99,6 +99,11 @@ try {
   await page.locator(".provider-list > details:last-child summary", { hasText: /TradeStation\s*未登录/ }).waitFor();
   assert.equal(await pick("market").locator("option").count(), 3);  // automatic, off, quote source
   assert.equal(await pick("movers").locator("option[value=twelvedata]").count(), 0);
+  const feeds = page.locator('button[aria-controls="feed-options"]');
+  assert.equal(await feeds.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator("#feed-options").isVisible(), false);
+  await feeds.click();
+  assert.equal(await feeds.getAttribute("aria-expanded"), "true");
   assert.equal(await check("Twelve Data").count(), 0);
   assert.equal(await pick("chart_stream").locator("option[value=fmp]").count(), 0);
   assert(await check("采集 Tiingo 个股新闻").isDisabled());
@@ -106,6 +111,10 @@ try {
   for (const label of ["采集 Finnhub 个股新闻", "采集 RTPR 新闻稿", "接收 RTPR 提醒"]) await check(label).check();
   assert(!(await check("RTPR 入库与研判").isChecked()));
   await check("RTPR 入库与研判").check();
+  await feeds.click();
+  await page.getByText("已选择 RTPR 入库与研判，请展开核对许可范围。").waitFor();
+  await feeds.click();
+  assert(await check("RTPR 入库与研判").isChecked());
   assert(await test.isDisabled());
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await test.click();
@@ -115,6 +124,7 @@ try {
   assert.deepEqual(updates, [{ sources: { ...routes, market_pinned: true, finnhub_news: true, rtpr_news: true, rtpr_push: true, rtpr_pipeline: true } }]);
   await page.reload();
   for (const [key, value] of Object.entries(routes)) assert.equal(await pick(key).inputValue(), value);
+  assert.equal(await feeds.getAttribute("aria-expanded"), "true");
   assert(await check("接收 RTPR 提醒").isChecked());
   assert(await check("RTPR 入库与研判").isChecked());
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
