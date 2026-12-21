@@ -2327,6 +2327,7 @@
   "{0} 处报错": "{0} {0|error|errors}",
   "最近 {0} 条运行记录": "Latest {0} activity {0|entry|entries}",
   "系统状态": "System status",
+  "疑似拆股或合股，未比较 {0} 份": "{0} omitted after a possible stock split or reverse split",
   "后端 {0} · 界面 {1} · 数据库结构 {2}": "Server {0} · Dashboard {1} · Database schema {2}",
   "新闻、财报日历与刷新频率": "News, earnings & refresh intervals",
   "已选 {0} 个新闻来源": "{0} news {0|source|sources} selected",
@@ -4476,5 +4477,16 @@
   "授权时间 {0}": "Confirmed {0}",
   "原客户单号 {0}": "Original client order ID {0}",
   "缺少可匹配的本地订单，本股已暂停下单。请勿重复提交。": "No matching local order. New orders for this stock are blocked. Do not resubmit.",
-  "已向原券商核实未收到": "I verified non-delivery with the original broker"
+  "已向原券商核实未收到": "I verified non-delivery with the original broker",
+  "计划触发与事件裁决": "Plan triggers and event verdicts",
+  "可判触发先后 {0}/{1} 份，事件可评分 {2}/{3} 个": "Trigger order known for {0}/{1} plans · {2}/{3} events scored",
+  "止损与首个目标": "Stop and first target",
+  "共 {0} 份计划。止损先触发 {1} 份，目标先触发 {2} 份。": "Across {0} {0|plan|plans}, the stop triggered first in {1} and the target in {2}.",
+  "仅有止损记录 {0} 份，仅有目标记录 {1} 份，其余 {2} 份无记录或先后不明。只比较同版计划保留的触发时间，不能还原盘中走势或成交。": "Stop alone recorded in {0}, target alone in {1}, no record or unclear order in {2}. Times retained for the same plan version cannot establish the intraday price path or fills.",
+  "事件概率与已记录裁决": "Event probabilities and recorded verdicts",
+  "概率有效的事件共 {0} 个，可评分 {1} 个。无答复 {2} 个，结论不明 {3} 个，另排除 {4} 个。缺少有效概率 {5} 个。": "Of {0} {0|event|events} with valid probabilities, {1} scored, {2} unanswered, {3} unclear and {4} otherwise excluded. Another {5} lacked valid probabilities.",
+  "评分依据来自人工 {0} 个、模型 {1} 个、指标 {2} 个、公告判定 {3} 个。": "Scored verdicts by source · reader {0}, model {1}, indicator {2}, disclosure judge {3}.",
+  "Brier 分数 {0}，同一批事件按等概率估算为 {1}。越低越接近裁决。": "Brier score {0}, compared with {1} for equal probabilities on the same events. Lower scores mean closer agreement.",
+  "可评分事件不足 20 个，样本较少。": "Small sample of fewer than 20 scored events.",
+  "同一事件可能出现在多版计划中。裁决未经独立核实，概率也可能写于事后，不能据此推算实际命中率。": "Events can recur across plans. Verdicts lack independent verification and probabilities may have been written after the fact. Real-world accuracy remains unknown."
 }

@@ -290,6 +290,7 @@ CREATE TABLE IF NOT EXISTS advisories (
     plan_ways       TEXT NOT NULL DEFAULT '{}'  -- how the reader chose to carry out a step
 );
 CREATE INDEX IF NOT EXISTS advisories_by_symbol ON advisories (symbol, id DESC);
+CREATE INDEX IF NOT EXISTS advisories_by_time ON advisories (created_at);
 
 -- Observations only. The in-process scheduler owns the jobs and their retry policy.
 CREATE TABLE IF NOT EXISTS analysis_jobs (
@@ -972,6 +973,10 @@ class Store:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS model_calls_by_job ON model_calls(job_id) WHERE job_id IS NOT NULL"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS advisories_by_split ON advisories (symbol, id) "
+            "WHERE split_at IS NOT NULL"
         )
         self._backfill_versions()
         if version < SCHEMA_VERSION:
@@ -3255,6 +3260,43 @@ class Store:
             "FROM advisories WHERE created_at >= ? ORDER BY created_at,id",
             (since,),
         )
+
+    def plan_ledger(self, since: str, mode: str) -> list[dict[str, Any]]:
+        """Two bulk reads. Even a replacement in a different data mode ends the old plan."""
+        with self._lock:
+            rows = self.query(
+                "WITH versions AS (SELECT id, "
+                "lead(created_at) OVER (PARTITION BY symbol ORDER BY id) AS replaced "
+                "FROM advisories WHERE created_at >= ?) "
+                "SELECT a.id, a.created_at, a.split_at, v.replaced, "
+                "json_extract(a.analysis, '$.plan.stop', '$.plan.targets[0]', '$.plan.checkpoints') "
+                "AS analysis FROM versions v JOIN advisories a ON a.id=v.id "
+                "WHERE json_extract(a.context,'$.data_mode')=?",
+                (since, mode),
+            )
+            states = {row["id"]: {} for row in rows}
+            for step in self.query(
+                "SELECT p.advisory_id, p.step_id, p.status, p.due_at, p.verdict "
+                "FROM json_each(?) ids JOIN advisories a ON a.id=ids.value "
+                "JOIN plan_steps p ON p.advisory_id=a.id AND p.symbol=a.symbol "
+                "WHERE substr(p.step_id,1,1) IN ('s','t','c')",
+                (json.dumps(list(states)),),
+            ):
+                states[step["advisory_id"]][step["step_id"]] = step
+            for row in rows:
+                row["states"] = states[row["id"]]
+            return rows
+
+    def split_boundaries(self, mode: str) -> dict[str, str]:
+        """Recheck a small partial index after the scorecard has finished its slower reads."""
+        return {
+            row["symbol"]: row["boundary"]
+            for row in self.query(
+                "SELECT symbol, MAX(split_at) AS boundary FROM advisories "
+                "WHERE split_at IS NOT NULL AND json_extract(context,'$.data_mode')=? GROUP BY symbol",
+                (mode,),
+            )
+        }
 
     def advisories_since(self, since: str) -> int:
         return int(self.scalar("SELECT COUNT(*) FROM advisories WHERE created_at >= ?", (since,)) or 0)

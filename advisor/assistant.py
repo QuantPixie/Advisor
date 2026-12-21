@@ -1362,11 +1362,13 @@ class Assistant:
 
     @tool(
         "查看建议复盘",
-        "过去 180 天看板给出的建议放到今天看对了多少：各类建议的样本数、平均涨跌、相对大盘和方向正确率。",
+        "过去 180 天按建议和同方向区间复盘。区分当前涨跌、固定期限、缺价与重叠样本。"
+        "计划触发顺序只按记录。事件概率与已有裁决的符合程度不能当作真实命中率。",
     )
     async def scorecard(self, door: Door) -> dict[str, Any]:
         card = await self._engine.scorecard()
-        return {"benchmark": card["benchmark"], "groups": card["groups"], "recent": card["rows"][:20]}
+        keys = ("benchmark", "groups", "plan_record", "views", "calendar_available", "coverage")
+        return {key: card[key] for key in keys} | {"recent": card["rows"][:20]}
 
     @tool(
         "查看系统状态与设置",

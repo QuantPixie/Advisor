@@ -316,8 +316,26 @@ export function AdvisoryItem({ advisory, onClick }) {
 }
 
 function Scorecard() {
-  const { data } = useAsync(() => api.get("/scorecard"), []);
-  if (!data) return null;
+  // Analysis of six months of plans and price history can wait until this part is within reach.
+  const marker = useRef(null);
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (near) return;
+    const observer = new IntersectionObserver(([item]) => {
+      if (item.isIntersecting) setNear(true);
+    }, { rootMargin: "240px" });
+    observer.observe(marker.current);
+    return () => observer.disconnect();
+  }, [near]);
+  return near ? html`<${ScoreDetails} />` : html`<div class="score-marker" ref=${marker} />`;
+}
+
+function ScoreDetails() {
+  const { data, error, reload } = useAsync(() => api.get("/scorecard"), []);
+  if (!data) return html`<${Card} title="建议复盘" icon="scale">
+    ${error ? html`<div class="row wrap">${error.message} <button class="btn" onClick=${reload}>重试</button></div>`
+      : html`<span class="spinner"></span>`}
+  <//>`;
   const judged = data.groups.reduce((total, group) => total + (group.leaned || 0), 0);
   const taken = (data.views || []).reduce((total, view) => total + view.count, 0);
   return html`<${Card} title="建议复盘" icon="scale" sub=${t`过去 180 天的建议放到今天看对了多少，对照同期持有 ${data.benchmark}`}>
@@ -358,13 +376,36 @@ function Scorecard() {
           <span>${sessions} 个交易日后</span><${Aged} span=${view.horizons[sessions]} /></div>`)}</div>
       </div>`)}
     </div>`}
+    ${data.plan_record && html`<${PlanRecord} ...${data.plan_record} />`}
   <//>`;
+}
+
+function PlanRecord({ lines: l, events: e }) {
+  if (!l.count && !e.count && !e.invalid) return null;
+  const j = e.judges;
+  return html`<div style="margin-top: 18px">
+    <${Card} title="计划触发与事件裁决" fold="plan-record"
+      summary=${t`可判触发先后 ${l.stop_first + l.target_first}/${l.count} 份，事件可评分 ${e.scored}/${e.count} 个`}>
+      <div class="stack tight">
+        <div class="label">止损与首个目标</div>
+        <div>共 ${l.count} 份计划。止损先触发 ${l.stop_first} 份，目标先触发 ${l.target_first} 份。</div>
+        <div class="small muted">仅有止损记录 ${l.stop_only} 份，仅有目标记录 ${l.target_only} 份，其余 ${l.unknown} 份无记录或先后不明。只比较同版计划保留的触发时间，不能还原盘中走势或成交。</div>
+        <div class="label">事件概率与已记录裁决</div>
+        <div>概率有效的事件共 ${e.count} 个，可评分 ${e.scored} 个。无答复 ${e.pending} 个，结论不明 ${e.unclear} 个，另排除 ${e.excluded} 个。缺少有效概率 ${e.invalid} 个。</div>
+        ${e.scored > 0 && html`<div class="small muted">评分依据来自人工 ${j.reader} 个、模型 ${j.model} 个、指标 ${j.indicator} 个、公告判定 ${j.source} 个。</div>
+          <div>Brier 分数 ${e.brier}，同一批事件按等概率估算为 ${e.uniform}。越低越接近裁决。</div>`}
+        ${e.scored < 20 && html`<div class="small muted">可评分事件不足 20 个，样本较少。</div>`}
+        <div class="small muted">同一事件可能出现在多版计划中。裁决未经独立核实，概率也可能写于事后，不能据此推算实际命中率。</div>
+      </div>
+    <//>
+  </div>`;
 }
 
 function omissions(s) {
   return [
     s.pending && t`未到期 ${s.pending}`, s.missing_price && t`缺股价 ${s.missing_price}`,
     s.missing_benchmark && t`缺基准 ${s.missing_benchmark}`, s.unknown_calendar && t`日期不明 ${s.unknown_calendar}`,
+    s.unit_changes && t`疑似拆股或合股，未比较 ${s.unit_changes} 份`,
     s.interior_gaps && t`中间缺日 ${s.interior_gaps}`,
   ].filter(Boolean).join(t("，"));
 }

@@ -19,6 +19,7 @@ from datetime import date, datetime
 from typing import Any
 
 from ..util import MARKET_CLOSE, MARKET_TZ, finite, market_day, pct_change
+from . import plan
 
 HORIZONS = (5, 20, 60)  # sessions after the first close: a week, a month, a quarter
 
@@ -126,11 +127,14 @@ def tally(views: list[dict[str, Any]], sessions: int | None = None) -> dict[str,
     gains, over, leaned = [], [], []
     last: dict[str, str] = {}
     symbols = set()
-    pending = missing = ties = overlap = gaps = unknown = 0
+    pending = missing = ties = overlap = gaps = unknown = unit_changes = 0
     for view in views:
         span = view["horizons"].get(sessions) if sessions is not None else view["current"]
         if span is None:
             pending += 1
+            continue
+        if span.get("unit_change"):
+            unit_changes += 1
             continue
         if span.get("no_calendar"):
             unknown += 1
@@ -159,6 +163,7 @@ def tally(views: list[dict[str, Any]], sessions: int | None = None) -> dict[str,
         "pending": pending,
         "missing_price": missing,
         "missing_benchmark": len(gains) - len(over),
+        **({"unit_changes": unit_changes} if sessions is None else {}),
         "unknown_calendar": unknown,
         "ties": ties,
         "symbols": len(symbols),
@@ -168,4 +173,120 @@ def tally(views: list[dict[str, Any]], sessions: int | None = None) -> dict[str,
         "average_excess_pct": round(sum(over) / len(over), 1) if over else None,
         "right": sum(leaned) if leaned else None,
         "leaned": len(leaned),
+    }
+
+
+def _probabilities(event: dict) -> dict[str, float]:
+    """Use only the distribution on file. Never reconstruct a missing forecast."""
+    options = event.get("outcomes")
+    if not isinstance(options, list) or len(options) not in (2, 3):
+        return {}
+    chances = {}
+    for option in options:
+        if not isinstance(option, dict):
+            return {}
+        key, value = option.get("key"), option.get("probability")
+        if not isinstance(key, str) or not key or key in chances:
+            return {}
+        if type(value) not in (int, float) or not 0 <= value <= 100:
+            return {}
+        chances[key] = value / 100
+    return chances if abs(sum(chances.values()) - 1) < 1e-9 else {}
+
+
+def _recorded(row: dict, step: dict, now: datetime) -> datetime | None:
+    """Only the retained due time, strictly inside this version. A reader's mark is not a trigger."""
+    stamp = step.get("due_at")
+    if not isinstance(stamp, str):
+        return None
+    try:
+        due = datetime.fromisoformat(stamp)
+        if (
+            due.tzinfo
+            and datetime.fromisoformat(row["created_at"]) < due <= now
+            and all(
+                not end or due < datetime.fromisoformat(end) for end in (row["replaced"], row["split_at"])
+            )
+        ):
+            return due
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def plan_record(rows: list[dict], now: datetime) -> dict:
+    """Compare the original pair of lines and each checkpoint with its own version's saved state.
+    Due times can be cleared or replaced. Neither these nor a verdict prove an underlying market path."""
+    lines = dict(count=0, stop_first=0, target_first=0, stop_only=0, target_only=0, unknown=0)
+    sources = {"你": "reader", "模型": "model", "指标": "indicator", "一手原文": "source"}
+    events = dict(count=0, invalid=0, pending=0, unclear=0, excluded=0, scored=0)
+    judges = dict.fromkeys(sources.values(), 0)
+    loss = equal = 0.0
+    for row in rows:
+        stop, target, checkpoints = row["analysis"]
+        states = row["states"]
+        if (
+            isinstance(stop, dict)
+            and isinstance(target, dict)
+            and stop.get("id") == "s1"
+            and target.get("id") == "t1"
+            and 0 < (finite(stop.get("price")) or 0) < (finite(target.get("price")) or 0)
+        ):
+            lines["count"] += 1
+            left, right = states.get("s1", {}), states.get("t1", {})
+            a, b = _recorded(row, left, now), _recorded(row, right, now)
+            if a and b and a != b:
+                lines["stop_first" if a < b else "target_first"] += 1
+            elif a and not right.get("due_at"):
+                lines["stop_only"] += 1
+            elif b and not left.get("due_at"):
+                lines["target_only"] += 1
+            else:
+                lines["unknown"] += 1
+
+        if not isinstance(checkpoints, list):
+            continue
+        try:
+            occurred = plan.happened({"checkpoints": checkpoints}, states)
+        except (KeyError, TypeError, AttributeError):
+            # A damaged legacy event can also invalidate its dependent branches.
+            events["invalid"] += len(checkpoints)
+            continue
+        for event in checkpoints:
+            key = event["id"]
+            state = states.get(key, {})
+            verdict = state.get("verdict") or {}
+            answer = verdict.get("answer")
+            chances = _probabilities(event)
+            if not chances:
+                events["invalid"] += 1
+                continue
+            events["count"] += 1
+            judge = sources.get(str(verdict.get("by")))
+            if not answer:
+                events["pending"] += 1
+            elif answer == "unclear":
+                events["unclear"] += 1
+            elif (
+                not judge
+                or not isinstance(answer, str)
+                or answer not in chances
+                or f"{key}.{answer}" not in occurred
+                or not _recorded(row, state, now)
+            ):
+                events["excluded"] += 1
+            else:
+                judges[judge] += 1
+                events["scored"] += 1
+                loss += sum((chance - (answer == outcome)) ** 2 for outcome, chance in chances.items())
+                equal += 1 - 1 / len(chances)
+    n = events["scored"]
+    return {
+        "lines": lines,
+        "events": {
+            **events,
+            "judges": judges,
+            "brier": round(loss / n, 4) if n else None,
+            "uniform": round(equal / n, 4) if n else None,
+        },
     }

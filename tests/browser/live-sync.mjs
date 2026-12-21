@@ -87,8 +87,23 @@ try {
       // Also exercise the browser's real EventSource, including a delayed post-reconnect read.
       const live = await page.context().newPage();
       live.setDefaultTimeout(7000);
+      let ledgerReads = 0;
+      await live.route(base + "/api/scorecard", async (route) => {
+        ledgerReads++;
+        if (ledgerReads === 1) return route.fulfill({ status: 503, json: { detail: "Scorecard unavailable" } });
+        return route.continue();
+      });
       await live.goto(base + "/");
       await live.locator(".overview-page").waitFor();
+      const marker = live.locator(".score-marker");
+      await marker.waitFor({ state: "attached" });
+      assert.equal(ledgerReads, 0);
+      await marker.evaluate(el => el.scrollIntoView());
+      await live.getByText("Scorecard unavailable", { exact: false }).last().waitFor();
+      await live.locator(".card", { hasText: "Scorecard unavailable" }).getByRole("button", { name: "重试" }).click();
+      await live.locator(".score-table").waitFor();
+      assert.equal(ledgerReads, 2);
+      await live.evaluate(() => scrollTo(0, 0));
       const warning = live.locator(".overview-page > .sync-notice");
       await live.context().setOffline(true);
       await warning.waitFor();

@@ -160,3 +160,97 @@ async def test_quote_and_settled_samples_are_separate_and_weekends_do_not_age_ca
     assert down["ties"] == 1 and down["hit_rate_pct"] is None
     assert card["coverage"][5]["count"] == 5
     assert card["coverage"][20]["pending"] == 5
+
+
+async def test_current_prices_never_measure_a_split_as_a_loss_or_dilute_other_stocks(engine):
+    for symbol, days in [("NVDA", 80), ("NVDA", 65), ("AAPL", 60)]:
+        advised(engine, symbol, "buy", days)
+    await engine.research.refresh_quotes(["NVDA", "AAPL"])
+    aid = engine.store.latest_advisory("NVDA")["id"]
+    assert engine.store.pause_for_split("NVDA", aid, "Example")
+    card = await engine.scorecard()
+    assert [r["symbol"] for r in card["rows"]] == ["AAPL"]
+    up = card["groups"][0]
+    assert (up["count"], up["unit_changes"], up["missing_price"]) == (1, 2, 0)
+    assert card["views"][0]["horizons"][5]["count"] == 2
+    # The same ticker on a different feed is a different sample.
+    advised(engine, "AAPL", "hold", 20, mode="live")
+    assert engine.store.pause_for_split("AAPL", engine.store.latest_advisory("AAPL")["id"], "Other feed")
+    assert (await engine.scorecard())["groups"][0]["count"] == 1
+
+
+async def test_only_retained_triggers_from_the_same_plan_can_establish_order(engine):
+    plan = {"stop": {"id": "s1", "price": 90}, "targets": [{"id": "t1", "price": 105}]}
+    first, later = (iso(utcnow() - timedelta(days=n)) for n in (4, 3))
+    for symbol, stop, target in [
+        ("EXA", first, later),
+        ("EXB", later, first),
+        ("EXC", first, first),
+        ("EXD", None, None),
+        ("EXE", None, later),
+        ("EXF", later, None),
+        ("EXG", first, later),
+    ]:
+        advised(engine, symbol, "hold", 6, analysis={"plan": plan})
+        aid = engine.store.latest_advisory(symbol)["id"]
+        for step, stamp in [("s1", stop), ("t1", target)]:
+            engine.store.mark_step(aid, symbol, step, status="done", settled_at=first, due_at=stamp)
+    # A replacement even in another mode ends the prior version. Neither the successor nor
+    # a stale alert on its predecessor is evidence of the order in which prices were reached.
+    advised(engine, "EXG", "hold", 5, mode="live", analysis={"plan": plan})
+    record = (await engine.scorecard())["plan_record"]
+    assert record["lines"] == {
+        "count": 7,
+        "stop_first": 1,
+        "target_first": 1,
+        "stop_only": 1,
+        "target_only": 1,
+        "unknown": 3,
+    }
+    assert record["events"]["brier"] is None
+
+
+async def test_brier_compares_only_matching_recorded_verdicts_with_valid_probabilities(engine):
+    def event(i, *values):
+        return {
+            "id": f"c{i}",
+            "outcomes": [{"key": key, "probability": p} for key, p in zip("abc", values, strict=False)],
+        }
+
+    points = [
+        event(1, 70, 30),
+        event(2, 50, 30, 20),
+        event(3, 50, 50),
+        event(4, 75, 25),
+        event(5, 40, 40),
+        event(6, None, None),
+    ]
+    advised(engine, "EXM", "hold", 7, analysis={"plan": {"checkpoints": points}})
+    aid = engine.store.latest_advisory("EXM")["id"]
+    due = iso(utcnow() - timedelta(days=5))
+    for step, by, answer in [
+        ("c1", "你", "a"),
+        ("c2", "模型", "b"),
+        ("c3", "指标", "unclear"),
+        ("c5", "模型", "a"),
+    ]:
+        engine.store.mark_step(
+            aid, "EXM", step, status="due", due_at=due, verdict={"by": by, "answer": answer}
+        )
+    advised(engine, "EXM", "hold", 3, analysis={"plan": {"checkpoints": points[:2]}})
+    new = engine.store.latest_advisory("EXM")["id"]
+    engine.store.mark_step(new, "EXM", "c1", status="done", due_at=due, verdict={"by": "你", "answer": "a"})
+    engine.store.mark_step(
+        new, "EXM", "c2", status="due", due_at=iso(utcnow()), verdict={"by": "指标", "answer": "d"}
+    )
+    assert (await engine.scorecard())["plan_record"]["events"] == {
+        "count": 6,
+        "scored": 2,
+        "pending": 1,
+        "unclear": 1,
+        "excluded": 2,
+        "invalid": 2,
+        "judges": {"reader": 1, "model": 1, "indicator": 0, "source": 0},
+        "brier": 0.48,
+        "uniform": 0.5833,
+    }

@@ -3770,7 +3770,17 @@ class Engine:
             mode = "simulated" if history.name == "demo" else "live"
         now = utcnow()
         since = now - timedelta(days=SCORECARD_DAYS)
-        ledger = [row for row in self.store.advisory_ledger(iso(since)) if row.pop("data_mode") == mode]
+
+        def collect():
+            # Keep the two plan tables consistent without tying up the connection used by the desk.
+            with self.store.calibration_snapshot() as reader:
+                rows = [r for r in reader.advisory_ledger(iso(since)) if r.pop("data_mode") == mode]
+                plans = reader.plan_ledger(iso(since), mode)
+            return rows, track.plan_record(plans, now)
+
+        ledger, plans = await asyncio.to_thread(collect)
+        if history is not self.research.history or revision != self.research.market_revision:
+            raise SourceChanged()
         series: dict[str, list[list[Any]]] = {}
         closes = []
         if history is not None and ledger:
@@ -3793,6 +3803,8 @@ class Engine:
         settled = [end for end in closes if market_day(end) < market_day(now)]
         market = series.get(BENCHMARK, [])
         benchmark_now = (self.research.quote(BENCHMARK) or {}).get("price")
+        # Recheck after the last await. A plan can have been paused while prices were loading.
+        changes = self.store.split_boundaries(mode)
         rows = []
         for row in ledger:
             symbol, direction = row["symbol"], BULLISHNESS[row["stance"]]
@@ -3802,6 +3814,11 @@ class Engine:
                 "horizons": track.aged(series.get(symbol, []), market, written, closes=settled, raw=True),
                 "current": None,
             }
+            # Published prices are unadjusted. Do not score across a known break in share units.
+            # Fixed horizons above use pairs of closes from the same historical series.
+            if row["created_at"] <= changes.get(symbol, ""):
+                row["current"] = {"unit_change": True}
+                continue
             if not closes:
                 row["current"] = {"no_calendar": True}
                 continue
@@ -3810,6 +3827,8 @@ class Engine:
             price = (self.research.quote(symbol) or {}).get("price")
             gain = track.change(price, row["price"])
             market_gain = gain if symbol == BENCHMARK else track.change(benchmark_now, row["benchmark_price"])
+            if row["created_at"] <= changes.get(BENCHMARK, ""):
+                market_gain = None
             current = row["current"] = track.returns(gain, market_gain)
             if gain is None:
                 continue
@@ -3848,6 +3867,7 @@ class Engine:
         return {
             "benchmark": BENCHMARK,
             "calendar_available": calendar_available,
+            "plan_record": plans,
             "coverage": {n: track.tally(began, n) for n in track.HORIZONS},
             "groups": [
                 group("看多建议（买入 / 逢低分批）", [r for r in ledger if r["direction"] > 0]),
