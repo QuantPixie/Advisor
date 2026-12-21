@@ -1,7 +1,7 @@
 // Only linked into the website build. The Worker denies all dashboard requests,
 // including writes made without clicking these controls.
 import { html } from "./i18n.js";
-import { reviewNotice } from "./api.js";
+import { quoteFeed, reviewNotice } from "./api.js";
 import { useLayoutEffect, useState } from "./lib.js";
 import { home, names, tr } from "./market.js";
 import { Icon, Modal } from "./ui.js";
@@ -55,6 +55,19 @@ function protectedControl(target) {
 }
 
 const download = tr("Download & try", "下载并尝试");
+
+// Keep the status dot and pause warning in step with Review. The normal page
+// reload is batched and can also wait on an unrelated research request.
+export function useQuoteFeed() {
+  const [, redraw] = useState(0);
+  useLayoutEffect(() => {
+    const update = () => redraw(n => n + 1);
+    window.addEventListener("qp:quotes", update);
+    return () => window.removeEventListener("qp:quotes", update);
+  }, []);
+  return quoteFeed();
+}
+
 function Review() {
   const [notice, set] = useState(reviewNotice);
   useLayoutEffect(() => {

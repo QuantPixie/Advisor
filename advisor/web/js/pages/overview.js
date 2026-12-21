@@ -1,6 +1,6 @@
 // Overview: what needs attention today, across the whole watchlist.
 
-import { visitor } from "../visitor.js";
+import { useQuoteFeed, visitor } from "../visitor.js";
 import { api } from "../api.js";
 import { Suggestions } from "../allocation.js";
 import { AssistantEntry } from "../assistant.js";
@@ -444,10 +444,12 @@ export function OverviewPage() {
   useLive(["quotes", "advisory", "news", "job", "alert", "alerts-read", "settings", "plan", "acted", "orders", "reconnected"], reload);
   useClock();  // "三分钟前" keeps counting while nothing else changes
   const ticks = useTicks();
+  const feed = useQuoteFeed(data);
   const [view] = useView();
   if (error && !data) return html`<${Empty} icon="alert" title=${error.message}><button class="btn" onClick=${reload}>重试</button><//>`;
   if (!data) return html`<div class="empty"><span class="spinner"></span></div>`;
-  const { stats, watchlist, stream } = data;
+  const { stats, watchlist } = data;
+  const { stream } = feed;
   const fresh = (symbol) => ticks(symbol, at);  // a price pushed since this page's data arrived
   const index = data.benchmark && fresh(data.benchmark.symbol);
   const benchmark = data.benchmark && (index ? { ...data.benchmark, price: index.price, change_pct: index.change_pct } : data.benchmark);
@@ -489,7 +491,7 @@ export function OverviewPage() {
       <div class="top-controls"><${ViewSwitch} /><${Suggestions} onAdded=${reload} /><${AddSymbol} onAdded=${reload} /></div>
     </div>
     <div class="banners">
-    ${visitor && html`<${visitor.Notice} data=${data} />`}
+    ${visitor && html`<${visitor.Notice} data=${feed} />`}
     ${error && html`<div class="banner" role="alert"><${Icon} name="alert" />
       <div class="grow"><b>概览未更新</b> ${error.message}</div>
       <button class="btn small" onClick=${reload}>重试</button></div>`}

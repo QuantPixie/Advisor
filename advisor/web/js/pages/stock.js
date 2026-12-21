@@ -1,6 +1,7 @@
 import "../../vendor/lightweight-charts.js";
 // One stock: the verdict first, then every piece of evidence behind it.
 
+import { useQuoteFeed } from "../visitor.js";
 import { api, query } from "../api.js";
 import { AttemptTimes } from "../analysis-timing.js";
 import { OptionLadder, ProbabilityBar, QuarterBars, ScenarioRanges, scenarioName } from "../charts.js";
@@ -624,6 +625,7 @@ const fromStep = (step) => ({ order: orderFromDraft(step.order), basis: step.ord
 export function StockPage({ symbol }) {
   const meta = useMeta();
   const { data, error, loading, reload, at } = useAsync(() => api.get(`/stocks/${symbol}`), [symbol]);
+  const feed = useQuoteFeed(data);
   const tick = useTicks()(symbol, at);  // the price pushed since this page's data arrived, if any
   useClock();
   const [draft, setDraft] = useState({ order: null });
@@ -981,7 +983,7 @@ export function StockPage({ symbol }) {
       </div>
     </div>
 
-    ${data.publicNotice && html`<div class="banner info"><${Icon} name="info" />${data.publicNotice}</div>`}
+    ${feed.publicNotice && html`<div class="banner info"><${Icon} name="info" />${feed.publicNotice}</div>`}
     ${Object.values(data.errors).map((message) => html`<div class="banner info"><${Icon} name="info" /><div class="grow">${message}</div></div>`)}
 
     <div class="stock-tabs"><${Segmented} options=${TABS} value=${tab} onChange=${chooseTab} name=${t("个股页内容")} />

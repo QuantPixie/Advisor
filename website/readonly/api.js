@@ -22,17 +22,18 @@ async function sample() {
       tape && tape.asof > value.asof) throw new Error();
     const old = tape, wasOut = disconnected;
     tape = value;
-    if (catalog?.review_pending || catalog?.held) emit("review");
     disconnected = seconds()-value.asof > 90;
-    if (!old) return;
-    if (wasOut !== disconnected || tape.open !== old.open || tape.stream?.state !== old.stream?.state ||
+    if (catalog?.review_pending || catalog?.held) emit("review");
+    // A first pulse after an outage must also update prices on an already open page.
+    if (!old && !wasOut) return;
+    if (!old || wasOut !== disconnected || tape.open !== old.open || tape.stream?.state !== old.stream?.state ||
       tape.stream?.feed !== old.stream?.feed) emit("quotes");
-    if (value.asof === old.asof) return;
+    if (value.asof === old?.asof) return;
     const prices = {}, bars = {};
     let reset = false;
     for (const [symbol, {quote, live}] of Object.entries(value.ticks)) {
       if (!(Object.hasOwn(names,symbol) || symbol === "SPY")) continue;
-      const before = old.ticks[symbol];
+      const before = old?.ticks[symbol];
       if (Number.isFinite(quote.price)) prices[symbol] = [quote.price, quote.change_pct];
       if (before?.live?.e !== live.e) reset = true;
       if (before?.live?.n !== live.n) bars[symbol] = live;
@@ -86,6 +87,10 @@ export function connectLive() {
   document.addEventListener("visibilitychange",resume);
   window.addEventListener("pageshow",e => { if (e.persisted) resume(); });
   setInterval(() => { if (!document.hidden) refresh(); },30000);
+}
+// Connection state can change while a research document is still downloading.
+export function quoteFeed() {
+  return {stream:quoteStatus(), publicNotice:notices()};
 }
 function quoteStatus() {
   const status=tape?.stream;
@@ -164,7 +169,7 @@ async function get(path) {
       const quote=tape?.ticks[row.symbol]?.quote;
       return !Number.isFinite(quote?.price) ? row : {...row,price:quote.price,change_pct:quote.change_pct};
     };
-    return {...home,paper,state,stream:quoteStatus(),publicNotice:notices(),market_open:tape?.open ?? home.market_open,
+    return {...home,paper,state,market_open:tape?.open ?? home.market_open,
       benchmark:tick(home.benchmark), watchlist:home.watchlist.map(row=>{
         const holding=paper?.holdings?.find(h=>h[0]===row.symbol);
         return {...tick(row), paperHolding:!!holding, paperGain:holding ? holding[3]/100 : null};
@@ -189,7 +194,7 @@ async function get(path) {
       const item=structuredClone(await localized("stock-"+symbol));
       // Size controls work on an empty, disposable example. No private budget leaves the server.
       if (item.plan?.budget) Object.assign(item.plan.budget,{held_shares:0,held_cost:null,held_value:0,equity:null});
-      return {...item,quote:tape?.ticks[symbol]?.quote || item.quote, publicNotice:notices()};
+      return {...item,quote:tape?.ticks[symbol]?.quote || item.quote};
     }
   }
   throw new ApiError(404,tr("No public record","暂无公开记录"));

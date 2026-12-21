@@ -128,6 +128,24 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     assert.deepEqual(await banner.locator("dd").allTextContents(), times);
     await fit();
     await snap("edition-review");
+
+    // Reject an older pulse. The live dot and warning must agree with the
+    // review panel immediately, even before the next page reload.
+    const live = at(".market-status .dot.live");
+    const warning = at(".banners").getByText(/Quote feed paused|行情同步暂时中断/);
+    assert.ok(await live.isVisible());
+    const pulse = fixture.view.pulse;
+    const latest = pulse.asof;
+    pulse.asof -= 120;
+    await refresh();
+    await banner.locator("dd").last().filter({hasText:/Paused|暂停/}).waitFor();
+    assert.equal(await live.count(), 0);
+    assert.ok(await warning.isVisible());
+    pulse.asof = latest;
+    await refresh();
+    await banner.locator("dd").last().filter({hasText:/\d\d:\d\d/}).waitFor();
+    assert.ok(await live.isVisible());
+    assert.equal(await warning.count(), 0);
     delete index.review_pending;
     delete index.held;
     index.asof++;
@@ -395,6 +413,20 @@ export async function checkRefresh(browser, base, widths) {
     const marketTime = await times.last().innerText();
     assert.match(marketTime, /\d\d:\d\d/);
     assert.notEqual(marketTime, verified);
+
+    // With no pulse at startup, the first successful read must clear the warning.
+    const pulse = data.view.pulse;
+    data.view.pulse = null;
+    await page.reload();
+    await at(".banners").getByText(/行情同步暂时中断/).waitFor();
+    assert.equal(await times.last().innerText(), "暂停");
+    pulse.ticks.NVDA.quote.price = 382.46;
+    data.view.pulse = pulse;
+    await refresh();
+    await times.last().filter({hasText:/\d\d:\d\d/}).waitFor();
+    assert.ok(await at(".market-status .dot.live").isVisible());
+    assert.match(await at(".watchlist-row").filter({hasText:"NVDA"}).innerText(), /382\.46/);
+    assert.equal(await at(".banners").getByText(/行情同步暂时中断/).count(), 0);
     delete data.view.index.review_pending;
     data.view.index.asof += 3;
     await refresh();
