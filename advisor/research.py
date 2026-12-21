@@ -247,6 +247,7 @@ class Research:
         self._split_check: tuple[object, float] = (None, 0.0)
         self._split_days: dict[str, str] = {}
         self._unit_plans: dict[str, tuple[int, dict | None]] = {}
+        self._unit_marks: dict[str, tuple[int, int, float]] = {}
         self._checking_splits = asyncio.Lock()
         self.market_revision = getattr(self, "market_revision", 0) + 1
         # A crossing must be observed on one price connection for one account, including
@@ -501,7 +502,22 @@ class Research:
                     "price_day": fact["price_day"] if use_plan else None,
                 }
                 self._store.cache_put(key, basis)
+                self._unit_marks.pop(key, None)
             price = finite((quote or {}).get("price"))
+            mark = self._unit_marks.get(key)
+            if mark and mark[:2] == (fact["id"], epoch):
+                basis = basis | {"price": mark[2]}
+            # Compare with the price around the change, not a weeks-old plan.
+            # A large jump can reach us before the new share count. It cannot
+            # replace the comparison price merely by arriving first.
+            reference = finite(basis.get("price"))
+            if (
+                price
+                and price > 0
+                and held["shares"] == basis["shares"]
+                and (not reference or abs(price / reference - 1) < 0.15)
+            ):
+                self._unit_marks[key] = fact["id"], epoch, price
             if splits.reciprocal(basis, held, price) or splits.reciprocal(basis, held, held.get("price")):
                 evidence = wording.say("股数与每股成本或股价出现相反方向的成比例变化。")
             elif held["shares"] != basis["shares"]:
@@ -511,6 +527,7 @@ class Research:
                 if basis.get("next_shares") != held["shares"]:
                     self._store.cache_put(key, basis | {"next_shares": held["shares"], "since": time.time()})
                 elif time.time() - basis["since"] >= 300:
+                    self._unit_marks.pop(key, None)
                     self._store.cache_put(
                         key,
                         {

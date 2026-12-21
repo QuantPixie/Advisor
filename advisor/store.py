@@ -2967,9 +2967,17 @@ class Store:
             if not changed.rowcount:
                 return None
             reason = wording.say("疑似拆股或合股，旧价位不能沿用。请核实后重新研判并重新授权。")
+            # A unique current claim (before open_order) is still unsent.
+            # Once a receipt could exist, keep reconciling it by its own id.
             ended = self.execute(
                 "UPDATE standing_orders SET status='void', detail=?, settled_at=? "
-                "WHERE advisory_id=? AND status='armed'",
+                "WHERE advisory_id=? AND (status='armed' OR "
+                "(status='firing' AND notice='claimed' AND watch_id IS NULL "
+                "AND client_order_id IS NOT NULL AND client_order_id!='' "
+                "AND NOT EXISTS (SELECT 1 FROM orders o "
+                "WHERE o.client_order_id=standing_orders.client_order_id) "
+                "AND NOT EXISTS (SELECT 1 FROM standing_orders s WHERE s.id!=standing_orders.id "
+                "AND s.client_order_id=standing_orders.client_order_id)))",
                 (reason, stamp, advisory_id),
             ).rowcount
             self._end_event_watches("void", reason, "advisory_id = ?", (advisory_id,))
@@ -2981,7 +2989,7 @@ class Store:
                 "body": evidence
                 + " "
                 + wording.say(
-                    "旧计划不再判断价位，未触发的 {count} 条预授权已失效。"
+                    "旧计划不再判断价位，尚未发单的 {count} 条预授权已失效。"
                     "请立即核对持仓、保护措施和券商挂单。"
                     "已提交的订单未撤销，回执仍会跟踪。核实后请重新研判，按新计划另行授权。",
                     count=ended,

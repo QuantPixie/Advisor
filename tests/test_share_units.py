@@ -213,3 +213,86 @@ async def test_malformed_split_data_is_a_source_error(bad):
     source = Alpaca(Http("demo", transport=httpx.MockTransport(handler)), "PK123", "demo")
     with pytest.raises(SourceError):
         await source.stock_splits(["X"], date(2026, 3, 1), date(2026, 3, 20))
+
+
+@pytest.mark.parametrize("resize", ["buy", "target"])
+async def test_a_normal_resize_near_the_plan_prices_preserves_stop_protection(engine, session_open, resize):
+    broker, desk, watch, old = await svc.a_live_plan(engine, sell_pct=15)
+    engine.settings.update({"trading": {"standing": True}})
+    plan = (await engine.stock("NVDA"))["plan"]
+    await svc.confirmed_for(engine, desk, watch, plan["stop"])
+    if resize == "target":
+        await svc.confirmed_for(engine, desk, watch, plan["targets"][0])
+        svc.priced(engine, old["price"] * 1.11)
+        await engine.planner.watch(["NVDA"])
+        assert float(broker.sent[0]["qty"]) == 6
+        broker.shares["NVDA"] = 34.0
+    else:
+        svc.priced(engine, old["price"] * 0.88)
+        broker.shares["NVDA"] = 48.0
+    await engine.research.refresh_portfolio()
+    assert not engine.store.split_hold("NVDA")
+    stop = next(row for row in engine.store.standing("NVDA") if row["step_id"] == plan["stop"]["id"])
+    assert stop["status"] == "armed"
+    svc.priced(engine, old["price"] * 0.8)
+    await engine.planner.watch(["NVDA"])
+    assert len(broker.sent) == (2 if resize == "target" else 1)
+    assert float(broker.sent[-1]["qty"]) == (34 if resize == "target" else 48)
+
+
+async def test_missing_book_cannot_rearm_a_claim_after_the_desk_finds_a_split(engine, session_open):
+    broker, desk, watch, old = await svc.a_live_plan(engine)
+    engine.settings.update({"trading": {"standing": True}})
+    stop = (await engine.stock("NVDA"))["plan"]["stop"]
+    await svc.confirmed_for(engine, desk, watch, stop)
+    svc.priced(engine, old["price"] / 4)
+    broker.shares["NVDA"] *= 4
+    quotes = broker.quotes
+
+    async def wide(symbols):
+        return {s: r | {"bid": None, "ask": None} for s, r in (await quotes(symbols)).items()}
+
+    broker.quotes = wide
+    await engine.planner.watch(["NVDA"])
+    assert engine.store.split_hold("NVDA") and not broker.sent
+    assert engine.store.standing("NVDA")[0]["status"] == "void"
+    [notice] = [a for a in engine.store.alerts() if "疑似拆股" in a["title"]]
+    assert "1 条预授权" in notice["body"]
+    assert not any("继续有效" in row["message"] for row in engine.store.activity(limit=5))
+
+
+async def test_a_gradual_rise_and_partial_sale_are_not_a_reverse_split(engine, session_open):
+    broker, _, _, old = await svc.a_live_plan(engine)
+    for factor in (1.08, 1.17, 1.25):
+        broker.last_trade = old["price"] * factor
+        await engine.research.refresh_quotes(["NVDA"])
+    broker.shares["NVDA"] = 32
+    await engine.research.refresh_portfolio()
+    assert not engine.store.split_hold("NVDA")
+
+
+async def test_an_adjustment_during_dispatch_never_voids_a_pending_receipt(engine, session_open):
+    broker, desk, watch, old = await svc.a_live_plan(engine)
+    engine.settings.update({"trading": {"standing": True}})
+    stop = (await engine.stock("NVDA"))["plan"]["stop"]
+    await svc.confirmed_for(engine, desk, watch, stop)
+    row = engine.store.standing("NVDA")[0]
+    key = "example-original-order"
+    assert engine.store.claim_standing(row["id"], key)
+    assert engine.store.open_order(
+        {
+            "symbol": "NVDA",
+            "account_id": row["account_id"],
+            "paper": row["paper"],
+            "client_order_id": key,
+            "request": {"side": "sell", "symbol": "NVDA", "client_order_id": key},
+        }
+    )
+    broker.shares["NVDA"] *= 4
+    broker.last_trade = old["price"] / 4
+    await engine.research.refresh_portfolio()
+    await engine.research.refresh_quotes(["NVDA"])
+    assert engine.store.split_hold("NVDA")
+    assert engine.store.standing_order(row["id"])["status"] == "firing"
+    assert engine.store.order(key)["status"] == "pending"
+    assert not broker.sent

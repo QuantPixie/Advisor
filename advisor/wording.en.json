@@ -2946,7 +2946,7 @@
   "疑似拆股或合股，旧价位不能沿用。请核实后重新研判并重新授权。": "Possible split or reverse split. Old prices no longer apply. Verify the change and request a new analysis before giving fresh approval.",
   "股数与每股成本或股价出现相反方向的成比例变化。": "The share count and either the unit cost or the quote moved in opposite directions by reciprocal factors.",
   "{symbol}｜疑似拆股或合股，已暂停旧计划": "{symbol} | Possible split or reverse split. Old plan paused",
-  "旧计划不再判断价位，未触发的 {count} 条预授权已失效。请立即核对持仓、保护措施和券商挂单。已提交的订单未撤销，回执仍会跟踪。核实后请重新研判，按新计划另行授权。": "The old price levels are inactive. Advance approvals retired: {count}. Check your position, protection and working broker orders now. Submitted orders have not been cancelled. Receipt tracking continues. Request a fresh analysis and approve any new orders separately.",
+  "旧计划不再判断价位，尚未发单的 {count} 条预授权已失效。请立即核对持仓、保护措施和券商挂单。已提交的订单未撤销，回执仍会跟踪。核实后请重新研判，按新计划另行授权。": "The old price levels are inactive. Advance approvals retired: {count}. Check your position, protection and working broker orders now. Submitted orders have not been cancelled. Receipt tracking continues. Request a fresh analysis and approve any new orders separately.",
   "拆股与合股记录不完整。": "The split records are incomplete.",
   "这一步的状态未变。请核对持仓，再决定是否安排剩余部分。": "The step is unchanged. Check your position before deciding whether to place the rest.",
   "计划未改动。请核对当前步骤和原单回执，再决定是否需要处理。": "The plan was left unchanged. Check the current step and the original receipt before deciding what to do.",

@@ -451,8 +451,10 @@ for the watchlist, normally once an hour. An effective date after the plan's
 price date can stop a plan even with no holding. A failure is recorded and tried
 again after five minutes. With a connected broker, a substantial change in a
 continuing holding and a matching inverse change in price or per-share cost can
-also raise the warning. A price drop alone cannot. This is a precaution, not a
-complete corporate action feed. Late data, missing positions and simultaneous
+also raise the warning. For a quantity ratio of 1.15 or more (larger divided
+by smaller), total cost must match within 1.5%. A price comparison on its own
+requires a ratio of at least 1.25 and market value within 1.5% (6% from 2:1).
+A price drop without a quantity change cannot trigger this check. Late data, missing positions and simultaneous
 trades can hide a split or cause a false alarm. A separate intraday or parallel
 mandate and orders resting at the broker have their own rules.
 

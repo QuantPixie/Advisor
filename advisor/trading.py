@@ -3052,8 +3052,9 @@ class Desk:
         """Whether a price line is still among the steps of its plan as the plan stands now: an
         event's outcome may have withdrawn it since its order was claimed, and what takes orders
         out of service then reaches those on file, not the one being judged."""
-        plan = ((self._store.advisory(advisory_id) or {}).get("analysis") or {}).get("plan")
-        if not plan or "stop" not in plan:
+        current = self._store.advisory(advisory_id) or {}
+        plan = (current.get("analysis") or {}).get("plan")
+        if not plan or "stop" not in plan or current.get("split_at"):
             return False
         now_stands = table(plan, happened(plan, self._store.plan_states(advisory_id)))
         return any(step["id"] == step_id for step in steps(now_stands))
@@ -4560,7 +4561,7 @@ class Desk:
             }
 
         latest = self._store.latest_advisory(symbol)
-        if latest is None or latest["id"] != advisory_id:
+        if latest is None or latest["id"] != advisory_id or latest.get("split_at"):
             return stood_down(wording.say("它属于已经被替换的旧计划"), "void")
         if self._on_a_reading(advisory_id, step_id):
             # None can be confirmed for such an event, and the planner reports none due: held here
@@ -4613,6 +4614,10 @@ class Desk:
                         symbol, row["ticket"], confirmed, client_order_id=client_order_id
                     )
         except NotYet as waiting:
+            if self._store.last_split(symbol) == advisory_id:
+                return stood_down(
+                    wording.say("疑似拆股或合股，旧价位不能沿用。请核实后重新研判并重新授权。"), "void"
+                )
             if not self._store.exit_current(row):
                 return stood_down(self._store.exit_ended(), "void", exit_reason="position_closed")
             # Not its moment in the night after all, and nothing was written down or sent: back on
@@ -4654,6 +4659,10 @@ class Desk:
             said = {"fired": False, "unknown": False, "summary": summary, "reason": str(waiting)}
             return said | {"deferred": True, "broker": self._at, "first": first}
         except HeldBack as held:
+            if self._store.last_split(symbol) == advisory_id:
+                return stood_down(
+                    wording.say("疑似拆股或合股，旧价位不能沿用。请核实后重新研判并重新授权。"), "void"
+                )
             if not self._store.exit_current(row):
                 return stood_down(self._store.exit_ended(), "void", exit_reason="position_closed")
             # Not its moment, and nothing was written down or sent: back on file as it was.
