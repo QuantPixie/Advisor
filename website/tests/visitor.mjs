@@ -31,6 +31,9 @@ export async function fixtures(page) {
         : {...row,content:code==="en"?"Illustrative results":"模拟业绩摘要"});
     }
   }
+  // The fixture renderer uses the same source text for both locales. Give the
+  // watchlist distinct headlines so a language mix-up is visible during review.
+  for (const row of view["en-home"].watchlist) row.advisory.headline = "Buy dips in stages";
   // Fresh fixtures otherwise have no completed trading day, skipping the
   // scorecard whose column names are wider in English on a phone.
   for (const locale of ["zh","en"]) {
@@ -90,15 +93,42 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     const banner=at("[data-review-pending]");
     const index=fixture.view.index;
     const refresh = async () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    index.held={news:1,reports:2,since:index.asof-7200};
+    // Cross a New York date boundary so a time alone would be ambiguous.
+    index.held={news:1,reports:2,since:index.asof-90000};
     index.asof++;
     await refresh();
     await banner.filter({hasText:home==="/"?"1 news item and 2 reports under review":"1 条新闻、2 份研判待复核"}).waitFor();
     assert.deepEqual(await banner.locator("dt").allTextContents(), home === "/"
       ? ["First flagged", "Other content synced", "Market sync"] : ["最早提交", "其余内容同步", "行情同步"]);
     assert.equal(await banner.locator(".review-title span").innerText(), home === "/" ? "ET" : "美东时间");
+    const published = fixture.view[home === "/" ? "en-home" : "zh-home"].watchlist;
+    assert.deepEqual((await at(".watchlist-row .note-main").allTextContents()).sort(),
+      published.map(row => row.advisory.headline).sort());
+    const times = await banner.locator("dd").allTextContents();
+    assert.equal(times.length, 3);
+    for (const time of times) assert.match(time, /\d{4}.*\d{2}:\d{2}/);
     await fit();
+    if (width === 390) {
+      await page.evaluate(() => document.fonts.ready);
+      const visible = await at(".watchlist-row").evaluateAll(rows => rows.filter(row => {
+        const {top, bottom} = row.getBoundingClientRect();
+        return top >= 0 && bottom <= innerHeight;
+      }).length);
+      assert.equal(visible, 3, label + " watchlist during review");
+      await audit(page, label + " item review");
+    }
     await snap("item-review");
+
+    // A whole edition can enter review without changing the last published items.
+    index.review_pending = index.asof + 1;
+    await refresh();
+    await banner.getByText(home === "/" ? "New edition under review" : "新一批内容复核中", {exact:true}).waitFor();
+    assert.deepEqual(await banner.locator("dt").allTextContents(), home === "/"
+      ? ["First flagged", "Last verified edition", "Market sync"] : ["最早提交", "上次核验版本", "行情同步"]);
+    assert.deepEqual(await banner.locator("dd").allTextContents(), times);
+    await fit();
+    await snap("edition-review");
+    delete index.review_pending;
     delete index.held;
     index.asof++;
     await refresh();
@@ -336,6 +366,10 @@ export async function checkRefresh(browser, base, widths) {
     data.view.index.asof+=1;
     await refresh();
     await banner.filter({hasText:/^1 份研判待复核/}).waitFor();
+    data.view.index.held={news:1,reports:0,since:data.view.index.held.since};
+    data.view.index.asof+=1;
+    await refresh();
+    await banner.filter({hasText:/^1 条新闻待复核/}).waitFor();
     delete data.view.index.held;
     data.view.index.asof+=1;
     await refresh();

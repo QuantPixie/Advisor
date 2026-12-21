@@ -46,7 +46,8 @@
   gap: 8px;
 }
 .review-title strong, .review-title svg { color: var(--accent); }
-.review-title strong { font-size: 13px; }
+.review-title strong { font-size: 13px; text-wrap: balance; }
+.review-title span { white-space: nowrap; }
 [data-review-pending] dl { margin: 0; flex-wrap: wrap; gap: 4px 22px; }
 [data-review-pending] dd { margin: 0; font-variant-numeric: tabular-nums; color: var(--ink-strong); }
 @media (max-width: 1050px) {
@@ -55,6 +56,12 @@
   [data-review-pending] dd { margin-left: auto; }
   .review-title { width: 100%; }
   .review-title span { margin-left: auto; }
+}
+@media (max-width: 760px) {
+  /* Allow a third timestamp and a simultaneous edition notice without crowding the watchlist. */
+  .sheet:has(> [data-review-pending]) { gap: 12px; }
+  .banner[data-review-pending] { padding: 7px 12px; row-gap: 2px; line-height: 1.4; }
+  [data-review-pending] dl { row-gap: 1px; }
 }
 .public-explainer { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.65; }
 .modal .public-download { height: 42px; border-radius: 22px; }
