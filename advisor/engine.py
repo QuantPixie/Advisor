@@ -2469,7 +2469,10 @@ class Engine:
                 return
             if moved := self.research.tick(prices):
                 quotes = {symbol: [quote["price"], quote["change_pct"]] for symbol, quote in moved.items()}
-                self.hub.publish("tick", {"prices": quotes})
+                self.hub.publish(
+                    "tick",
+                    {"prices": quotes, "as_of": {s: q["as_of"] for s, q in moved.items()}},
+                )
             try:
                 crossed = self.planner.pushed(prices)
             except Exception as error:  # whatever a plan holds, the stream keeps its connection

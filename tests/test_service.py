@@ -1660,7 +1660,9 @@ async def test_the_price_stream_is_followed_only_while_its_source_is_the_source(
     # What is held, what is watched, and the benchmark - each once.
     assert asked == [["NVDA", "AAPL", "TSLA", "SPY"]]
     change = (price / previous["prev_close"] - 1) * 100
-    assert published == [("tick", {"prices": {"NVDA": [price, pytest.approx(change)]}})]
+    assert published == [
+        ("tick", {"prices": {"NVDA": [price, pytest.approx(change)]}, "as_of": {"NVDA": now}})
+    ]
     assert engine.research.quote("NVDA") is None  # the new source starts with nothing of the old one's
 
 
@@ -5076,10 +5078,13 @@ async def test_a_standing_order_stands_down_whenever_what_it_was_confirmed_for_n
     with pytest.raises(TradingRefused):
         desk.revoke("NVDA", revoked)
     by_hand = await confirm("b1", buy(levels[0]))
-    engine.planner.settle("NVDA", "b1", "skipped")
+    assert engine.planner.settle("NVDA", "b1", "skipped") == 1
     assert (status(revoked)[0], status(by_hand)) == ("revoked", ("void", "这一步已由你处理"))
     await reach(levels[0])
     assert broker.sent == []
+    assert engine.planner.settle("NVDA", "b1", "waiting") == 0
+    assert status(by_hand)[0] == "void"
+    assert engine.planner.settle("NVDA", "b1", "done") == 0
 
     # The switch is off, or the cap has come down, by the time the step is due: not sent, and said so.
     # What became of an order confirmed in advance is told on a stock the reader has muted, too.

@@ -12,7 +12,7 @@ import { alertLink, cardLink, itemKey, kept } from "../long-actions.js";
 import { brief, QueueCard } from "../queue.js";
 import { Stress } from "../risk.js";
 import {
-  Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, Segmented, Sparkline, StanceBadge, toast, useAsync, useClock, useLive, useView, ViewSwitch,
+  Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, Segmented, Snapshot, Sparkline, StanceBadge, SyncNotice, toast, useAsync, useClock, useLive, useView, ViewSwitch,
   volatilityLabel, severity,
 } from "../ui.js";
 
@@ -258,6 +258,7 @@ function Attention({ plan, urgent, unattended, stepIds, arrangements, plans, tra
           <span><b>紧急</b> · ${row.title}</span>
           <span class="btn small">查看<${Icon} name="chevron" size=${13} /></span>
         </div></a>`)}
+      ${count > 0 && (loose.length > 0 || (!ahead.length && beyond.length > 0)) && html`<h2 class="attention-ahead">可提前安排</h2>`}
       ${loose.map((row) => html`<a class="feed-item" key=${`loose-${row.symbol}`} href=${`#/stock/${row.symbol}?see=plan`} onClick=${cardLink({ symbol: row.symbol, planId: plans[row.symbol], focus: row.focus })}
         title=${[...row.decide, ...row.arrange, ...row.rest, ...row.confirm, ...row.protect].join("\n")}>
         <div class="row between wrap" style="gap: 6px 12px">
@@ -276,12 +277,14 @@ function Attention({ plan, urgent, unattended, stepIds, arrangements, plans, tra
           ${item.detail && html`<div class="small muted">${item.detail}</div>`}
         </a>`)}
       </details>`}
+      ${ahead.length > 0 && (count > 0 || loose.length > 0) && html`<h2 class="attention-ahead">未来一周</h2>`}
       ${ahead.map((item) => html`<a class="feed-item" key=${`${item.symbol}-${item.step}`} href=${`#/stock/${item.symbol}?see=plan`} onClick=${toCard(item)}>
         <div class="row between wrap" style="gap: 6px 12px">
           <span class="muted"><b style="color: var(--ink)">${item.symbol}</b> · ${item.label}</span>
           ${!item.label.includes(dateTime(item.due)) && html`<span class="small muted nowrap">${dateTime(item.due)}</span>`}
           ${early.some((row) => same(row, item)) && html`<span class="btn small long-open">提前安排<${Icon} name="chevron" size=${13} /></span>`}
         </div></a>`)}
+      ${beyond.length > 0 && ahead.length > 0 && html`<h2 class="attention-ahead">可提前安排的事件</h2>`}
       ${beyond.map((item) => html`<a class="feed-item" key=${`early-${item.symbol}-${item.step}`} href=${`#/stock/${item.symbol}?see=plan`} onClick=${toCard(item)}>
         <div class="row between wrap" style="gap: 6px 12px">
           <span class="muted"><b style="color: var(--ink)">${item.symbol}</b> · ${item.label}</span>
@@ -492,8 +495,10 @@ export function DemoNotice({ portfolio }) {
 }
 
 export function OverviewPage() {
-  const { data, error, reload, at } = useAsync(() => api.get("/overview"), []);
-  useLive(["quotes", "advisory", "news", "job", "alert", "alerts-read", "settings", "plan", "acted", "orders", "reconnected"], reload);
+  const snapshot = useAsync(() => api.get("/overview"), []);
+  const { data, error, reload, at } = snapshot;
+  useLive(["quotes", "advisory", "news", "job", "alert", "alerts-read", "settings", "plan", "acted", "orders"], reload);
+  useLive(["reconnected"], reload, 0);
   useClock();  // "三分钟前" keeps counting while nothing else changes
   const ticks = useTicks();
   const feed = useQuoteFeed(data);
@@ -525,7 +530,8 @@ export function OverviewPage() {
             <${Icon} name="plus" size=${13} />${symbol}</button>`)}</div>
       </div><//><//>`;
 
-  return html`<div class="overview-page">
+  return html`<${Snapshot.Provider} value=${snapshot}><div class="overview-page">
+    <${SyncNotice} />
     <div class="top-bar">
       <div class="title-group">
         <h1 class="page-title">今日概览</h1>
@@ -544,9 +550,6 @@ export function OverviewPage() {
     </div>
     <div class="banners">
     ${visitor && html`<${visitor.Notice} data=${feed} />`}
-    ${error && html`<div class="banner" role="alert"><${Icon} name="alert" />
-      <div class="grow"><b>概览未更新</b> ${error.message}</div>
-      <button class="btn small" onClick=${reload}>重试</button></div>`}
     ${data.data_mode === "simulated" && html`<${DemoNotice} portfolio=${data.portfolio} />`}
     ${data.data_mode === "none" && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>尚未接入行情：</b>新闻与财报照常工作，但没有价格、走势图和期权分析。</div>
@@ -597,5 +600,5 @@ export function OverviewPage() {
       <//>
       <${Scorecard} />
     </div>
-  </div>`;
+  </div><//>`;
 }

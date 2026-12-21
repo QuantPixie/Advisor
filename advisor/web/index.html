@@ -12,10 +12,35 @@
   <link rel="modulepreload" href="/static/js/api.js">
   <link rel="modulepreload" href="/static/js/format.js">
   <link rel="modulepreload" href="/static/vendor/preact-htm.module.js">
+  <link rel="modulepreload" href="/static/js/session.js">
+  <link rel="modulepreload" href="/static/js/visitor.js">
+  <link rel="modulepreload" href="/static/js/appearance.js">
+  <link rel="modulepreload" href="/static/js/assistant.js">
+  <link rel="modulepreload" href="/static/js/long-actions.js">
+  <link rel="modulepreload" href="/static/js/markdown.js">
+  <link rel="modulepreload" href="/static/js/progress.js">
+  <link rel="modulepreload" href="/static/js/prompts.js">
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/intraday.css">
   <link rel="stylesheet" href="/static/longcard.css">
   <script>
+    // Start fetching only the selected public modules while the session is checked.
+    function preloadModule(name) {
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.href = "/static/js/" + name + ".js";
+      document.head.append(link);
+    }
+    if (!location.hash || location.hash.startsWith("#/?") || location.hash === "#/") {
+      ["pages/overview", "allocation", "live", "queue", "risk"].forEach(preloadModule);
+    }
+    function preloadStock() {
+      if (!location.hash.startsWith("#/stock/")) return;
+      window.removeEventListener("hashchange", preloadStock);
+      ["pages/stock", "pricechart", "plan", "overlays", "plangraph", "ways"].forEach(preloadModule);
+    }
+    window.addEventListener("hashchange", preloadStock);
+    preloadStock();
     // Apply the saved theme and direction palette before first paint.
     document.documentElement.dataset.systemTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     try {

@@ -268,6 +268,10 @@ def test_the_settings_page_is_told_what_each_provider_asks_for_in_each_role(tmp_
     with TestClient(create_app(config(tmp_path, demo=True))) as client:
         meta = client.get("/api/meta").json()
         assert meta["providers"] == described and meta["broker"] == "演示"
+        compact = client.get("/api/meta?compact=true").json()
+        assert compact == meta | {
+            "providers": {key: {"label": row["label"]} for key, row in described.items()}
+        }
         for patch in ({"sources": {"market": "robinhood"}}, {"broker": {"provider": "nobody"}}):
             refused = client.put("/api/settings", json=patch)
             assert refused.status_code == 400 and "Alpaca / moomoo" in refused.json()["detail"]

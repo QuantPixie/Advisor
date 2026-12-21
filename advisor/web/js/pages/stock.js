@@ -24,7 +24,7 @@ import { Confirm, OrderTicket, WorkingOrders, blankOrder, cancelOrder, orderFrom
 import { Bullets, Credibility, Kv, Research } from "../trust.js";
 import {
   Card, Chip, Delta, Drawer, Empty, Grade, Icon, Meter, Modal, Moving, RiskMeter, Segmented, SeverityIcon, StanceBadge, toast,
-  Unfolded, useAsync, useClock, useLive, useMeta, useView, ViewSwitch, volatilityLabel, severity,
+  Snapshot, SyncNotice, syncTime, Unfolded, useAsync, useClock, useLive, useMeta, useView, ViewSwitch, volatilityLabel, severity,
 } from "../ui.js";
 import { Around, Moves, Reactions, Trends } from "../wider.js";
 import { CompanyFacts, NewsDrawer, NewsRow, SentimentMark } from "./news.js";
@@ -648,7 +648,8 @@ const fromStep = (step) => ({ order: orderFromDraft(step.order), basis: step.ord
 
 export function StockPage({ symbol }) {
   const meta = useMeta();
-  const { data, error, loading, reload, at } = useAsync(() => api.get(`/stocks/${symbol}`), [symbol]);
+  const snapshot = useAsync(() => api.get(`/stocks/${symbol}`), [symbol]);
+  const { data, error, loading, reload, at } = snapshot;
   const feed = useQuoteFeed(data);
   const tick = useTicks()(symbol, at);  // the price pushed since this page's data arrived, if any
   useClock();
@@ -678,22 +679,25 @@ export function StockPage({ symbol }) {
   const [flash, setFlash] = useState(0);  // the ticket lights up when a step's order lands in it
   // Keep the immediate button feedback until the next stock snapshot has the job state.
   useEffect(() => setRequestedJob((state) => state === "requesting" ? state : null), [at]);
-  const [reloads, setReloads] = useState(0);  // counts the events that change what this page shows
-  const news = useAsync(() => api.get(`/news${query({ symbol, limit: 40, days: pickedDay ? "" : 30 })}`), [symbol, reloads]);
-  const orders = useAsync(() => api.get(`/stocks/${symbol}/orders`).catch(() => ({ failed: true })), [symbol, reloads]);
-  useLive(["advisory", "job", "quotes", "orders", "news", "background", "plan", "acted"], (detail) => {
-    if (detail.symbol && detail.symbol !== symbol) return;
-    reload();
-    setReloads((value) => value + 1);
-  });
+  const [reloads, setReloads] = useState(0);
+  const news = useAsync(() => api.get(`/news${query({ symbol, limit: 40, days: pickedDay ? "" : 30 })}`), [symbol]);
+  const orders = useAsync(() => api.get(`/stocks/${symbol}/orders`).catch(() => ({ failed: true })), [symbol]);
+  const relevant = (detail) => !detail?.symbol || detail.symbol === symbol;
+  const withGlobalPoll = (detail, type) => type === "qp:quotes" ? !detail?.symbol : relevant(detail);
+  // Coalesce each resource independently. A quote must not swallow a later order or news event.
+  useLive(["advisory", "job", "quotes", "orders", "news", "background", "plan", "acted", "comparison"], reload, 1500, relevant);
+  // The global quote poll also refreshes holdings and may be the only source of new bars.
+  useLive(["orders", "acted", "plan", "advisory", "quotes"], orders.reload, 1500, withGlobalPoll);
+  useLive(["news", "advisory"], news.reload, 1500, relevant);
+  const refreshChart = () => setReloads((value) => value + 1);
+  useLive(["news", "advisory", "quotes"], refreshChart, 1500, withGlobalPoll);
+  const readAll = () => { reload(); orders.reload(); news.reload(); };
+  useLive(["reconnected"], readAll, 0);  // the chart and event watch also resync themselves
   useLive(["settings"], ({ sections }) => {
     if (sections?.length && !sections.some((section) => ["sources", "broker", "trading", "plan", "alerts"].includes(section))) return;
-    reload();
-    setReloads((value) => value + 1);
+    readAll();
+    refreshChart();
   }, 0);
-  useLive(["comparison"], (detail) => {
-    if (detail.symbol === symbol) reload();
-  });
   // Looking at a stock's page is reading what the alerts about it said: the advisory, the plan, the price.
   const markRead = () => {
     if (!data || document.hidden || api.readOnly || /[?&]act=1\b/.test(location.hash)) return;
@@ -704,7 +708,7 @@ export function StockPage({ symbol }) {
     document.addEventListener("visibilitychange", markRead);
     return () => document.removeEventListener("visibilitychange", markRead);
   }, [symbol, Boolean(data), data?.advisory?.id]);
-  useLive(["alert"], (detail) => detail.symbol === symbol && markRead(), 2000);
+  useLive(["alert"], markRead, 2000, (detail) => detail?.symbol === symbol);
   // New sizing refreshes the default ticket and any draft for the same live step. A market refresh
   // leaves the reader's edits in place, and a draft made independently has no plan sizing to refresh.
   useLayoutEffect(() => {
@@ -808,6 +812,8 @@ export function StockPage({ symbol }) {
   }, [symbol, Boolean(data)]);
 
   if (error?.status === 404) return html`<${Empty} icon="search" title=${t`${symbol} 不在自选中`}><a class="btn" href="#/">返回概览</a><//>`;
+  if (error && !data) return html`<${Empty} icon="alert" title=${error.message}>
+    <button class="btn" onClick=${readAll} disabled=${loading}>重试</button><//>`;
   if (!data) return html`<div class="empty"><span class="spinner"></span></div>`;
   const { market, advisory, watch } = data;
   const job = data.job || requestedJob;
@@ -963,6 +969,17 @@ export function StockPage({ symbol }) {
     ${changing && html`<${Confirm} symbol=${symbol} prepared=${changing} change onClose=${() => setChanging(null)}
       onSubmitted=${() => { setChanging(null); refreshOrders(); }} />`}
   <//>`;
+  const problems = new Map();
+  const sources = { sec: "SEC", fundamentals: t("基本面"), quotes: t("行情"), account: t("账户"), options: t("期权") };
+  for (const [key, message] of Object.entries(data.errors)) {
+    const name = key.split(":")[0];
+    if (!problems.has(message)) problems.set(message, []);
+    problems.get(message).push(sources[name] || key);
+  }
+  const dock = data.plan && !flash && !draft.independent ? html`<button type="button" class="ticket-dock" onClick=${() => openLongCard({ symbol })}>
+      <${Icon} name="target" size=${16} />操作卡片<${Icon} name="chevron" size=${14} /></button>`
+      : order && html`<button type="button" class="ticket-dock" onClick=${() => document.querySelector(".ticket-card")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+      <${Icon} name="doc" size=${16} />查看拟单<${Icon} name="chevron" size=${14} /></button>`;
   const status = html`
     ${advisory && job && (job === "running" || !waits) && html`<div class="row small muted following-line"><span class="spinner"></span>
       <span>${progressLine(progress) ? t`正在分析 · ${progressLine(progress)}` : JOB_LABEL[job]}</span></div>`}
@@ -971,7 +988,8 @@ export function StockPage({ symbol }) {
       <${Icon} name="refresh" /><span>${t`最后查看：${ago(data.last_check.at)}（${dateTime(data.last_check.at)}），${data.last_check.stories} 条新消息不改变这份计划。`}<${Cited} text=${data.last_check.reason} /></span></div>`}
     ${data.rejected_draft && html`<div class="following-line"><${RejectedDraft} draft=${data.rejected_draft} /></div>`}`;
 
-  return html`<${Sources.Provider} value=${cited}><div data-discuss class="stock-page">
+  return html`<${Snapshot.Provider} value=${snapshot}><${Sources.Provider} value=${cited}><div data-discuss class="stock-page">
+    <${SyncNotice} />
     <${SelectionBar} onPick=${(kind, quote) => api.readOnly ? api.promptDownload() : setTalk({ open: true, seed: { kind, quote } })} />
     ${talk.open && html`<${DiscussionPanel} symbol=${symbol} seed=${talk.seed} onSeedUsed=${() => setTalk((current) => ({ ...current, seed: null }))}
       onClose=${() => setTalk({ open: false, seed: null })} onReanalysed=${reload} />`}
@@ -995,6 +1013,7 @@ export function StockPage({ symbol }) {
               </span>
             </span></span>`}
         </div>
+        <div class="small muted quote-time">${t`报价 ${syncTime(reading?.as_of)} · 上次同步 ${syncTime(at)}`}</div>
       </div>
       <div class="row wrap stock-actions">
         ${data.plan && html`<button class="btn" data-open-plan onClick=${() => openLongCard({ symbol })}><${Icon} name="target" />操作卡片</button>`}
@@ -1014,12 +1033,16 @@ export function StockPage({ symbol }) {
     </div>
 
     ${feed.publicNotice && html`<div class="banner info"><${Icon} name="info" />${feed.publicNotice}</div>`}
-    ${Object.values(data.errors).map((message) => html`<div class="banner info"><${Icon} name="info" /><div class="grow">${message}</div></div>`)}
+    ${[...problems].map(([message, names]) => html`
+      <div class="banner info" key=${message}><${Icon} name="info" /><div class="grow">${message}
+        ${names.length > 1 && html`<div class="small">${t`涉及来源 · ${names.join(t("、"))}`}</div>`}
+      </div></div>`)}
 
     <div class="stock-tabs"><${Segmented} options=${TABS} value=${tab} onChange=${chooseTab} name=${t("个股页内容")} />
       ${tab === "why" && html`<${ViewSwitch} />`}</div>
     <div class="stock-layout">
       <div class="stock-main">
+        ${tab !== "plan" && dock}
         ${tab === "plan" && html`
           <${Card}>
             ${data.split_at ? html`<div class="note" role="alert"><${Icon} name="alert" /><div>
@@ -1035,6 +1058,7 @@ export function StockPage({ symbol }) {
             <${PriceChart} symbol=${symbol} lines=${chartLines} fills=${orders.data?.fills} band=${band} priceActions=${data.quote || last ? priceActions : null}
               refreshKey=${reloads} tick=${tick} onPickDay=${(picked) => { setPickedDay((current) => (current === picked ? null : picked)); chooseTab("news"); }} />
           <//></div>
+          ${dock}
           ${data.plan && html`<div class="section-gap" id="plan"><${Card} title="操作计划" icon="target"
             sub="系统跟踪价位与事件，核对后给出下一步建议。">
             <${PlanCard} key=${planId} analysis=${planId === advisory?.id ? advisory?.analysis : null} symbol=${symbol} plan=${tick ? { ...data.plan, price: tick.price } : data.plan} trading=${data.trading} onDraft=${draftStep}
@@ -1083,16 +1107,11 @@ export function StockPage({ symbol }) {
       </aside>
     </div>
 
-    ${data.plan && !flash && !draft.independent ? html`<button type="button" class="ticket-dock" onClick=${() => openLongCard({ symbol })}>
-      <${Icon} name="target" size=${16} />操作卡片<${Icon} name="chevron" size=${14} /></button>`
-      : order && html`<button type="button" class="ticket-dock" onClick=${() => document.querySelector(".ticket-card")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-      <${Icon} name="doc" size=${16} />查看拟单<${Icon} name="chevron" size=${14} /></button>`}
-
     ${openNews && html`<${NewsDrawer} id=${openNews} onClose=${() => setOpenNews(null)} />`}
     ${source && html`<${SourceDrawer} source=${source} writtenAt=${advisory?.created_at} evidence=${evidence[source.section]}
       onClose=${() => setSource(null)}><${Unfolded.Provider} value=${true}>${source.kind === "data" && panel[source.section]?.()}<//><//>`}
     ${past && html`<${PastAdvisory} id=${past} current=${past === advisory?.id} onClose=${() => setPast(null)} />`}
     ${editing && html`<${PositionModal} symbol=${symbol} watch=${watch} synced=${synced} onClose=${() => setEditing(false)}
       onSaved=${() => { setEditing(false); reload(); }} />`}
-  </div><//>`;
+  </div><//><//>`;
 }

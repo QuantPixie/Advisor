@@ -10,6 +10,8 @@ Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to t
 
 **Signing out.** With a dashboard password, each sign-in lasts up to 30 days. Choose **Sign out** in Settings to end this session, including any copies of its cookie and live updates on tabs using it. Other sign-ins stay active. Changing the password ends all previous sessions. After upgrading from a version without server-side sessions, sign in again. Signing out does not cancel orders or revoke separate trading authorisations.
 
+**Checking freshness.** On a stock page, Quote is the source timestamp (— if unavailable). Last sync is when your browser received the stock snapshot. Both use your local time. If live updates disconnect, check the warning on the page and in any open confirmation. Wait for the snapshot to refresh after reconnection. Retry reads the data again. It never resubmits an order. If you lost the connection while submitting, check the original order with your broker before acting again.
+
 **AI stock picks.** From the overview, compare the watchlist and, when available, the most active stocks, gainers and losers. The model can return up to three names. An unwatched stock stays a research idea until you add it. Open an existing plan to try the suggested size.
 
 **Exact share targets.** Under a plan’s target holding, ask for an AI size suggestion, drag the slider or type a whole number. The model sees per-stock quotes, holdings, research summaries and calculated limits. Advisor checks additions against the position cap, cash, buying power and risk at the stop. It withholds a positive size if holdings, working orders, prices or the stop cannot be verified. The model may also suggest waiting.
@@ -28,10 +30,8 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   next 5 trading days, leaning up", or "Analysis rules: full analysis from news importance 60"); a
   title opens its card, and what you opened stays open. "Full" opens every detail, as before. Choosing
   "simple" again folds what was opened one by one.
-- **Overview**: first, what waits for you - the steps of a plan whose price has come or whose outcome
-  has called for them (one click opens the [action card](workflow.md) on the corresponding step),
-  urgent alerts not yet read, and the judgments due in the week ahead; when there is nothing, it says
-  so. The same card names the price lines nothing stands ready for: lines of a plan with no order
+- **Overview** counts due steps and unread urgent alerts. Open the [action card](workflow.md) from a step.
+  Advance arrangements and upcoming events appear separately and do not increase that count. The same card names the price lines nothing stands ready for: lines of a plan with no order
   confirmed in advance and none resting, whose price coming would only tell you. Where orders
   confirmed in advance are switched on, it says stock by stock how many could be confirmed - the
   dashboard then sends the order when the price comes, before the open and after the close as well;
@@ -501,6 +501,8 @@ The "Account under stress" card on the overview estimates one assumption: every 
 Enter a loss budget in dollars or as a percentage of equity to compare ways through an event. For example, choose USD, enter 1,000 and recalculate. Shares are sized to the lower of the stop or down case, including assumed slippage on a stop sale. A deeper gap can cost more. A position consisting entirely of options is included when its legs can be valued.
 
 "What is left after the event", at the bottom of the plan card, estimates the first morning after the next dated event: the one the plan waits for, or else the next results an earnings calendar lists. First what you hold now (shares and the account's options on the stock), then several ways sized by the same risk budget: staying out, shares with a stop, fewer shares, shares with a protective put, a long call and a bull call spread. The cases are up, unchanged, down (by the move the option market prices for the event, or 10% where that cannot be read), down 10% and back to today's price, and the prices the analyst wrote for each outcome of the event. Each case has three figures: implied volatility falling as the event's premium goes, volatility unchanged, and volatility falling with the bid-ask spread twice as wide. The figures after the event are a Black-Scholes estimate, the figures at expiry use no model, and a contract that cannot be estimated is named. It is a comparison only: it drafts no order and changes no plan's size, and the dashboard sends no bull call spread.
+
+**Reading a stock chart.** Hold or hover to inspect prices. Tap a bar to see news for that day. To keep the chart in view, open **Price data** and focus the slider. Use the left and right arrows or the previous and next buttons to read each bar’s open, high, low, close and volume. The table shows up to 20 rows around your selection. Reopen it to refresh the snapshot. Hide price labels to see the chart underneath. On narrow screens the action button sits below the chart. Repeated source errors appear once with the affected sources listed.
 
 <a id="live-charts"></a>
 

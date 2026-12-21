@@ -103,7 +103,7 @@ try {
   await page.goto(base + "/");
   const attention = page.locator(".attention");
   await attention.getByText("第 1 批").waitFor();
-  await attention.getByText("提前安排").waitFor();  // the event ahead has an outcome whose order could be confirmed now
+  await attention.getByText("提前安排", { exact: true }).waitFor();  // the event ahead has an outcome whose order could be confirmed now
   // Neither exploring closes nor searching for a stock should load the order or live chart modules.
   await page.locator(".periods button").first().click();
   await page.locator(".ticker-select select").selectOption("NVDA");
@@ -128,6 +128,7 @@ try {
   assert.deepEqual(await page.evaluate(() => performance.getEntriesByType("resource")
     .filter(({ name }) => /\/(?:lightweight-charts|longcard|ticket)\.js$/.test(name)).map((r) => r.name)), []);
   assert.deepEqual((await desk()).sent, [], "nothing is sent before the reader confirms");
+  await attention.getByRole("heading", { name: "可提前安排", exact: true }).waitFor();
   await attention.locator(".feed-item").first().click();
   await card(page).waitFor();
   assert.doesNotMatch(page.url(), /stock/, "the card opens over the overview; the reader is not taken elsewhere");
@@ -143,6 +144,9 @@ try {
   assert.equal(await first.locator(".long-item-head").getAttribute("aria-expanded"), "true");
   await confirmSend(page).waitFor();
   await first.getByText(/买入 NVDA 3 股 限价/).waitFor();
+  assert.match(await first.locator(".step-basis").innerText(), /依据[\s\S]+失效[\s\S]+止损/);
+  assert.ok((await first.locator(".step-basis").boundingBox()).y < (await confirmSend(page).boundingBox()).y);
+  assert.match(await first.locator(".step-effects").innerText(), /在途订单仍可能成交/);
   assert.deepEqual((await desk()).sent, [], "a check sends nothing");
   await check(page, "long-card-due-1280");
 
@@ -204,7 +208,7 @@ try {
   assert.deepEqual(await armed(), []);
   await card(page).getByRole("button", { name: /稍后处理|完成/ }).click();
   await attention.getByText("季度财报").waitFor();
-  assert.equal(await attention.getByText("提前安排").count(), 0, "the overview does not offer it again");
+  assert.equal(await attention.getByText("提前安排", { exact: true }).count(), 0, "the overview does not offer it again");
   await attention.locator(".feed-item").filter({ hasText: "NVDA" }).first().click();
   await card(page).locator(".long-part").first().waitFor();
   assert.equal(await event.count(), 0, "nor does the card, opened anew");
@@ -274,7 +278,10 @@ try {
   await confirmSend(page).waitFor();
   // Turned down: the step is skipped, nothing is sent, and the card moves on.
   await item(page, "s:b2").getByRole("button", { name: "否决这一步" }).click();
-  await card(page).locator(".long-done").getByText("已否决这一步").waitFor();
+  const receipt = card(page).locator(".long-done");
+  await receipt.getByText("已否决这一步").waitFor();
+  await receipt.getByRole("button", { name: "恢复为等待" }).waitFor();
+  assert.match(await receipt.innerText(), /本次未作废预授权[\s\S]+不会恢复预授权/);
   assert.equal((await desk()).sent.length, 1);
   await card(page).getByRole("button", { name: /稍后处理|完成/ }).click();
 
@@ -399,6 +406,14 @@ try {
   assert.equal(await confirmSend(page).count() + await confirmAhead(page).count(), 0);
   await card(page).getByRole("button", { name: "编辑或复制订单" }).first().waitFor();
   await check(page, "long-card-off-1280");
+  const manual = card(page).locator(".long-item.open");
+  const manualKey = await manual.getAttribute("data-item");
+  await manual.getByRole("button", { name: "我已经自己处理了" }).click();
+  await card(page).locator(".long-done").getByText("已记为自行处理").waitFor();
+  await card(page).getByRole("button", { name: "恢复为等待" }).click();
+  await card(page).getByText("已恢复等待。原预授权不会恢复。").waitFor();
+  await item(page, manualKey).waitFor();
+  assert.equal((await desk()).sent.length, 1);
   await post("/test-only/trading", { enabled: true, standing: true });
   await page.context().close();
 
@@ -411,6 +426,29 @@ try {
   await check(page, "long-card-390-dark");
   await card(page).locator(".long-item.open").scrollIntoViewIfNeeded();
   await check(page, "long-card-390-dark-open");
+  await page.keyboard.press("Escape");
+  const stockPage = page.locator(".stock-page");
+  await stockPage.locator(".plan-multiplier").first().waitFor();
+  assert.equal(await stockPage.locator(".banner.info").filter({ hasText: "offline in the demo" }).count(), 1);
+  await stockPage.getByText("涉及来源 · SEC、基本面").waitFor();
+  const dock = await stockPage.locator(".ticket-dock").boundingBox();
+  assert.ok(dock.height >= 44 && dock.y + dock.height <= (await stockPage.locator(".plan-multiplier").first().boundingBox()).y);
+  const tags = stockPage.locator(".tv-tag:visible button");
+  await tags.first().waitFor();
+  assert.ok(await tags.evaluateAll((buttons) => buttons.every((button) => button.clientWidth >= 24 && button.clientHeight >= 24)));
+  await stockPage.getByRole("button", { name: "隐藏价位标签" }).click();
+  assert.equal(await tags.count(), 0);
+  await stockPage.getByRole("button", { name: "显示价位标签" }).click();
+  await tags.first().waitFor();
+  await stockPage.locator(".tv-history summary").click();
+  await stockPage.getByRole("slider", { name: "选择 K 线" }).press("ArrowLeft");
+  await stockPage.getByRole("button", { name: "查看当日新闻" }).click();
+  await stockPage.locator(".tv-history").waitFor({ state: "detached" });
+  await page.goto(base + "/#/settings");
+  await page.locator(".settings-nav").waitFor();
+  await page.locator("main h2").first().waitFor();
+  const landmarks = await page.locator(".nav-group").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
+  assert.deepEqual(landmarks, ["投研与交易", "系统管理"]);
   await page.context().close();
 
   // --- English: nothing of the card's own words is left in Chinese -------------------------------------

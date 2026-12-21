@@ -47,8 +47,8 @@ uv run --offline --no-sync python tests/browser/run.py
 ```
 
 The suite covers desktop and phone layouts, Chinese and English, and both themes. It intercepts
-requests or starts a fresh fake dashboard for each scenario that needs one. Leave four consecutive
-loopback ports free (default 18730–18733, or pass `--port 18800` to change the first). No account,
+requests or starts a fresh fake dashboard for each scenario that needs one. Leave six consecutive
+loopback ports free (default 18730–18735, or pass `--port 18800` to change the first). No account,
 model or existing dashboard is needed. A failed or timed-out scenario fails the run.
 
 [Dependency checks](.github/workflows/dependencies.yml) run on PRs that change a lockfile,

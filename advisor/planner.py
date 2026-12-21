@@ -1324,7 +1324,7 @@ class Planner:
                 )
         return rows
 
-    def settle(self, symbol: str, step_id: str, status: str) -> None:
+    def settle(self, symbol: str, step_id: str, status: str) -> int:
         """The reader says what they did about a step: done, skipped, or back to waiting.
 
         What they say of the stop is all there is to say of it: whatever was kept of its having
@@ -1343,11 +1343,13 @@ class Planner:
         if step_id == (current[1]["stop"] or {}).get("id"):  # type: ignore[index]
             said["verdict"] = None
         self._store.mark_step(advisory_id, symbol, step_id, **said)
-        if status != "waiting":  # dealt with by hand: nothing may now be sent for it automatically
-            self._store.end_standing(
+        voided = 0
+        if status != "waiting":  # Report only orders this action actually took out of service.
+            voided = self._store.end_standing(
                 symbol, "void", wording.say("这一步已由你处理"), advisory_id=advisory_id, step_id=step_id
             )
         self._publish("plan", {"symbol": symbol})
+        return voided
 
     def restore_source(self, row: dict) -> None:
         """Startup only. A decided, signed primary document is evidence, never a new trigger."""

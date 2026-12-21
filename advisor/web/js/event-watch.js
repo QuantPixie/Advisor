@@ -604,9 +604,7 @@ export function EventWatchCard({ symbol, plan, onChanged, initialEventId }) {
     return () => window.removeEventListener("qp:open-event-watch", open);
   }, [symbol, advisoryId, initialEventId]);
   const state = useAsync(() => api.get(pathFor(symbol)), [symbol, advisoryId]);
-  useLive(["plan", "orders", "advisory", "alert", "settings", "reconnected"], (detail) => {
-    if (!detail?.symbol || detail.symbol === symbol) state.reload();
-  }, 300);
+  useLive(["plan", "orders", "advisory", "alert", "settings", "reconnected"], state.reload, 300, (detail) => !detail?.symbol || detail.symbol === symbol);
   const reloadAll = () => { state.reload(); onChanged?.(); };
   const monitors = state.data?.watches || [];
   const events = (plan?.graph?.events || []).filter((e) => e.awaited && e.what && e.question && e.outcomes?.length >= 2 && e.outcomes.length <= 3 &&

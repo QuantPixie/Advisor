@@ -177,7 +177,7 @@ function Routes({ form, status, connected }) {
     </div>`;
   });
   return html`<div class="stack">
-    <div><h3>按用途选择数据源</h3><div class="small muted">填好凭证或完成授权后即可选择。指定来源不可用时，该项会暂停，直到重新接入或改选。</div></div>
+    <div><h2>按用途选择数据源</h2><div class="small muted">填好凭证或完成授权后即可选择。指定来源不可用时，该项会暂停，直到重新接入或改选。</div></div>
     <div class="form-grid">${routes}</div>
     ${status && html`<div class="row wrap small muted">
       ${active.market && active.market !== "demo" && html`<${Chip} icon="info">${status.routes.quotes_pending
@@ -268,7 +268,7 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
     actions=${now && html`<${Chip} icon=${now[0]}>${now[1]}<//>`}>
     <div class="stack loose">
       <div class="stack">
-        <div><h3>接入数据源</h3>
+        <div><h2>接入数据源</h2>
           <div class="small muted">选择数据商填写凭证并保存，再分项测试。保存不代表已验证，测试只核实所选项目。</div>
           <div class="small muted">SIP 汇集多家交易所的股票报价，OPRA 提供美国上市期权的综合行情。</div></div>
         <div class="provider-list">${[...saved, ...others].map(([key, provider]) => provider.signs_in
@@ -286,7 +286,7 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
       <${Routes} form=${form} status=${status} connected=${connected} />
       <hr class="divider" style="margin: 0" />
       <div class="stack">
-        <div><h3>新闻来源（多选）</h3>
+        <div><h2>新闻来源（多选）</h2>
           <div class="small muted">每个来源可单独开关。定时采集的间隔以秒为单位，查询会占用各自的额度。</div></div>
         <div class="form-grid">
           ${polls.map(([source, label, interval]) => {
@@ -318,7 +318,7 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
         </div>
       </div>
       ${calendars.length > 0 && html`<div class="stack">
-        <div><h3>财报日历（多选）</h3>
+        <div><h2>财报日历（多选）</h2>
           <div class="small muted">合并各家列出的日期并保留分歧。关闭后仍可根据公司公告估算。</div></div>
         <div class="row wrap">${calendars.map(([name, provider]) => html`<${Toggle} key=${name}
           form=${form} name=${`${name}_calendar`} label=${provider.label}

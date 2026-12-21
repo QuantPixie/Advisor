@@ -639,7 +639,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     # --- reference data and live events -------------------------------------------------
 
     @router.get("/meta")
-    async def meta() -> dict[str, Any]:
+    async def meta(compact: bool = False) -> dict[str, Any]:
         return {
             "version": __version__,
             "languages": wording.LANGUAGES,
@@ -649,7 +649,11 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             "levels": wording.labels(LEVELS),
             "triggers": wording.labels(TRIGGERS),
             "channels": describe_channels(),
-            "providers": describe_providers(),
+            "providers": (
+                {key: {"label": provider.label} for key, provider in PROVIDERS.items()}
+                if compact
+                else describe_providers()
+            ),
             "rtpr": engine.connections.rtpr is not None,
             "rtpr_pipeline": engine.newsroom.feed("rtpr") is not None,
             "broker": engine.research.broker.label if engine.research.broker else "",
@@ -858,13 +862,13 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             raise HTTPException(409, str(error)) from error
 
     @router.post("/stocks/{symbol}/plan/steps/{step_id}")
-    async def mark_plan_step(symbol: str, step_id: str, body: StepMark) -> dict[str, bool]:
+    async def mark_plan_step(symbol: str, step_id: str, body: StepMark) -> dict[str, bool | int]:
         """The reader says what they did about a step of the plan."""
         try:
-            engine.planner.settle(watched(symbol, body.advisory_id)["symbol"], step_id, body.status)
+            voided = engine.planner.settle(watched(symbol, body.advisory_id)["symbol"], step_id, body.status)
         except ValueError as error:
             raise HTTPException(404, str(error)) from error
-        return {"ok": True}
+        return {"ok": True, "voided": voided}
 
     @router.post("/stocks/{symbol}/plan/position-checks/{step_id}")
     async def decide_position(symbol: str, step_id: str, body: PositionDecision) -> dict:

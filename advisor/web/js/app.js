@@ -7,7 +7,7 @@ import { AssistantDock, openAssistant } from "./assistant.js";
 import { html, initialSession, language, t } from "./i18n.js";
 import { alertLink, LongCardHost, openLongCard, canInterrupt, LEVEL_TONE } from "./long-actions.js";
 import { render, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
-import { Icon, LanguageSwitch, onDemand, Meta, Modal, Segmented, setBrokerName, toast, Toasts, useAsync, useLive, useRoute } from "./ui.js";
+import { Icon, LanguageSwitch, onDemand, Meta, Modal, Segmented, setBrokerName, SyncNotice, toast, Toasts, useAsync, useLive, useRoute } from "./ui.js";
 
 // What the reader works with, then how the service is set up and what it is doing.
 const WORK = [["", t("概览"), "home"], ["news", t("新闻库"), "news"], ["intraday", t("日内交易台"), "clock"], ["alerts", t("全部提醒"), "bell"]];
@@ -95,13 +95,13 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
       <button class="jump-key" type="button" onClick=${find} aria-keyshortcuts="Control+k Meta+k">
         <${Icon} name="search" size=${16} />快速前往<kbd>${/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
       </button>
-      <nav class="nav-group">
+      <nav class="nav-group" aria-label="投研与交易">
         ${WORK.map(navLink)}
         <button type="button" class="nav-link" onClick=${() => { onClose(); openAssistant(); }}
           title="和助理对话：选股、查账户、改提示词"><${Icon} name="chat" size=${14} />助理</button>
       </nav>
       <div class="nav-divider" aria-hidden="true"></div>
-      <nav class="nav-group">${SYSTEM_NAV.map(navLink)}</nav>
+      <nav class="nav-group" aria-label="系统管理">${SYSTEM_NAV.map(navLink)}</nav>
       <a href=${PROJECT} class="nav-link repo-link" target="_blank" rel="noopener noreferrer">
         <${Icon} name="star" size=${15} />${STAR}<${Icon} name="external" size=${12} />
       </a>
@@ -174,8 +174,7 @@ function App() {
   const restricted = visitor && !visitor.allows(route);
   const [section = "", argument] = restricted ? [] : route.path;
   const [session, setSession] = useState(initialSession);
-  const [meta, setMeta] = useState(null);
-  const [offline, setOffline] = useState(false);
+  const [details, setDetails] = useState(section === "settings");
   const [unread, setUnread] = useState(0);
   const [jump, setJump] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -212,6 +211,12 @@ function App() {
   })), []);
 
   const ready = Boolean(session && (session.authenticated || !session.auth_required));
+  // Only Settings needs the credential fields and provider capabilities. Retain them once read.
+  const full = details || !!visitor;
+  useLayoutEffect(() => { if (section === "settings") setDetails(true); }, [section]);
+  const reference = useAsync(() => ready ? api.get(full ? "/meta" : "/meta?compact=true")
+    .then((meta) => ({ meta, full })) : Promise.resolve(null), [ready, full]);
+  const meta = section === "settings" && !reference.data?.full ? null : reference.data?.meta;
   const Page = section === "models" && argument === "calibration" ? routes.calibration
     : section === "calibration" || (section === "stock" && !argument) ? routes[""] : routes[section] || routes[""];
   useLayoutEffect(() => { if (ready) Page.warm(); }, [ready, Page]);
@@ -240,12 +245,11 @@ function App() {
     window.addEventListener("storage", syncSeenError);
     return () => window.removeEventListener("storage", syncSeenError);
   }, []);
-  useLive(["activity", "connected"], () => { if (ready) activity.reload(); }, 400);
+  useLive(["activity", "reconnected"], () => { if (ready) activity.reload(); }, 400);
   // The tab itself says how many alerts are waiting: it is seen even where system notifications are not allowed.
   useEffect(() => { document.title = `${unread > 0 ? `(${unread > 99 ? "99+" : unread}) ` : ""}${TITLE}`; }, [unread]);
   useEffect(() => {
     if (!ready) return;
-    api.get("/meta").then(setMeta, () => setOffline(true));
     refreshUnread();
     connectLive();
     const onAlert = ({ detail }) => {
@@ -279,7 +283,7 @@ function App() {
     };
   }, [ready]);
   useLive(["settings"], (change) => {
-    api.get("/meta").then(setMeta);  // e.g. keys saved: demo mode ends
+    if (ready) reference.reload();  // e.g. keys saved: demo mode ends
     // Another language, chosen on another page: this one has said its words already, and is loaded
     // again only when the reader says so - they may be in the middle of something here.
     if (change?.sections?.includes("reader")) {
@@ -290,7 +294,9 @@ function App() {
 
   if (!session) return null;
   if (!ready) return html`<${Login} onDone=${refreshSession} />`;
-  if (!meta && offline && visitor) return html`<${visitor.Offline} />`;
+  if (!meta && reference.error && visitor) return html`<${visitor.Offline} />`;
+  if (!meta && reference.error) return html`<div class="empty" role="alert">${reference.error.message}
+    <button class="btn" onClick=${reference.reload} disabled=${reference.loading}>重试</button></div>`;
   if (!meta) return html`<div class="empty" style="min-height:100vh; justify-content:center"><span class="spinner"></span></div>`;
   setBrokerName(meta.broker);
 
@@ -322,6 +328,7 @@ function App() {
         newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} />
       <main class="main-band"><div class=${`sheet ${section === "stock" ? "stock-sheet" : ""}`}>
         ${visitor?.Review && html`<${visitor.Review} />`}
+        ${Page !== routes.stock && Page !== routes[""] && html`<${SyncNotice} />`}
         <${Page} ...${props} />
       </div></main>
     </div>

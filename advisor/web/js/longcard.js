@@ -11,7 +11,7 @@ import { useTicks } from "./live.js";
 import { Act, Advance, ClosingStop, EventDecision, PositionCheck, ReviewInfo, ReviewInventory, SettlementCheck, announceable, looseLines, planSteps, restingFor, restsAsSale, standingOpen } from "./plan.js";
 import { choiceOf, EVENT_STATE, eventState, eventWhen, inOrder, lineState, lineWhen, playOf, priceLines, stepDoes } from "./plangraph.js";
 import { Confirm, StandingRow, WorkingOrders, OrderTicket, orderFromDraft, prepareChange } from "./ticket.js";
-import { Chip, Delta, Icon, Modal, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
+import { Chip, Delta, Icon, Modal, Snapshot, SyncNotice, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
 import { OptionOrder, prepareTogether, TogetherConfirm, topicAsks, topics, unarranged, WaysWindow } from "./ways.js";
 
 import { keep, kept, itemKey, LEVEL_ICON, LEVEL_TONE } from "./long-actions.js";
@@ -317,6 +317,25 @@ function Item({ item, open, onToggle, children }) {
   </div>`;
 }
 
+/** Separate the thesis from execution. A plan line alone does not establish a broker order. */
+function DecisionBasis({ step, plan, advisory, working, trading }) {
+  const why = step.why || step.order?.basis?.[0] || advisory?.headline;
+  const invalid = advisory?.analysis?.action?.invalidation_price;
+  const stop = plan.stop;
+  const standing = stop?.standing?.filter(standingOpen) || [];
+  const resting = stop && restingFor(plan, working).byStep.get(stop.id)?.length;
+  const mode = !stop ? t("计划未设止损。")
+    : standing.some((row) => row.status !== "armed") ? t("止损订单待核实，请查回执。")
+    : standing.length ? trading?.standing && trading?.enabled ? t("已预授权，满足条件后核对并提交。") : t("已有预授权，自动提交已关闭。")
+    : resting ? "" : !coming(stop) ? t("这一步已结束。") : t("计划只提醒，未预授权。");
+  return html`<div class="small step-basis">
+    ${why && html`<div><b>依据</b> · <${Cited} text=${why} /></div>`}
+    <div>${invalid ? t`跌破 ${money(invalid)}，原判断失效。` : t("研判未给出失效位。")}</div>
+    <div>${stop && html`<b>止损 · ${lineWhen(stop)}</b> `}${mode}
+      ${resting > 0 && html`<span>有对应的券商挂单，请核对数量。</span>`}</div>
+  </div>`;
+}
+
 /** One current decision, followed by the rest of the plan. The selection stays put on live updates. */
 function Decisions({ symbol, data, orders, watches, alert, specific, focus, stale, answer, changed, onClose }) {
   const { plan, trading } = data;
@@ -380,7 +399,18 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
     if (!result?.status) return changed();
     const receipt = { skipped: t("已否决这一步"), done: t("已记为自行处理"), armed: t("已预授权"),
       awaiting_approval: t("等待券商 App 审批，请勿重复下单。") };
-    completed(receipt[result.status] || t("已提交到券商，成交以券商回执为准。"));
+    if (result.step && active?.step?.id === result.step) {
+      completed(receipt[result.status], { marked: { ...result, label: active.label, id } });
+    } else completed(receipt[result.status] || t("已提交到券商，成交以券商回执为准。"));
+  };
+  const marked = latest?.marked;
+  const recorded = marked && !waiting && marked.id === id && planSteps(plan).find((step) => step.id === marked.step && step.status === marked.status);
+  const [restoring, setRestoring] = useState(false);
+  const restore = () => {
+    setRestoring(true);
+    api.post(`/stocks/${symbol}/plan/steps/${marked.step}`, { status: "waiting", advisory_id: marked.id })
+      .then(() => completed(t("已恢复等待。原预授权不会恢复。")), failed(t("没有记上")))
+      .finally(() => setRestoring(false));
   };
   const leave = (item, on = true) => {
     keep(symbol, id, item.key, on);
@@ -402,7 +432,8 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
         <div class="small">${t`${item.count} 步可选正股或期权。先比较订单、成本和风险。`}</div>
         <div><button type="button" class="btn primary small" onClick=${() => setDeciding(item.topic)}><${Icon} name="layers" size=${13} />比较并决定</button></div></div>`
     : item.kind === "cover" ? html`<${OptionOrder} symbol=${symbol} play=${item.play} trading=${trading} onChanged=${changed} />`
-    : html`<${Act} symbol=${symbol} step=${item.step} plan=${plan} orders=${restingFor(plan, working).byStep.get(item.step.id) || []}
+    : html`<${DecisionBasis} step=${item.step} plan=${plan} advisory=${data.advisory} working=${working} trading=${trading} />
+      <${Act} symbol=${symbol} step=${item.step} plan=${plan} orders=${restingFor(plan, working).byStep.get(item.step.id) || []}
         trading=${trading} inline onDraft=${setDraft} onOrders=${toOrders} onChanged=${finished} onDecide=${setDeciding} onLater=${() => leave(item)} />
       ${item.group !== "now" && html`<div class="row wrap long-later">
         ${!(trading?.standing && item.step.advance && (item.step.how === "watch" || item.step.how === "rest") && (!item.step.way || item.step.way === "stock"))
@@ -422,6 +453,14 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
       ${stale && html`<div class="note" role="status"><${Icon} name="refresh" /><div>原提醒或计划已失效。请从当前计划重新选择操作。</div></div>`}
       ${latest && html`<div class="long-done" role="status"><${Icon} name="check" size=${15} /><div>
         <b>${latest.word}</b>
+        ${marked && html`<div class="small">${marked.label}</div>
+          <div class="small">${marked.voided == null ? t("请核对这一步的预授权记录。") : marked.voided
+            ? t`已作废 ${marked.voided} 笔预授权。` : t("本次未作废预授权。")}
+            ${t("恢复等待不会恢复预授权。更改步骤不会撤单，在途订单仍可能成交。")}</div>
+          ${recorded && html`<div class="small">${locked || recorded.standing?.some((row) => standingOpen(row) && row.status !== "armed")
+            ? t("订单状态待核实，请先查看回执。") : restingFor(plan, working).byStep.get(recorded.id)?.length
+              ? t("这一步仍有券商挂单。") : t("当前未见对应挂单，成交以券商回执为准。")}</div>
+            <button type="button" class="btn small" disabled=${restoring} onClick=${restore}>恢复为等待</button>`}`}
         ${latest.changes?.map((line) => html`<div class="small" key=${line}>${line}</div>`)}
         ${waiting ? html`<span class="spinner"></span>` : !locked && html`<div class="small">${active ? (!latest.outcome && t`下一步 · ${active.label}`)
           : latest.outcome && !followUp ? t("这次核对没有需要你继续确认的订单。") : items.length ? t("其余的在下面。") : t("需要你处理的都处理完了。")}</div>`}
@@ -547,9 +586,7 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
   if (loaded && first.current === undefined) first.current = plan?.advisory_id ?? null;
   const stale = (specific && (!alert || (alert.advisory_id && alert.advisory_id !== plan?.advisory_id)))
     || (planId != null && planId !== plan?.advisory_id) || first.current !== (plan?.advisory_id ?? null);
-  useLive(["advisory", "orders", "plan", "job", "alert"], (detail) => {
-    if (!detail?.symbol || detail.symbol === symbol) view.reload();
-  }, 0);
+  useLive(["advisory", "orders", "plan", "job", "alert"], view.reload, 0, (detail) => !detail?.symbol || detail.symbol === symbol);
   useLive(["settings", "reconnected"], view.reload, 0);
   const changed = () => { view.reload(); window.dispatchEvent(new CustomEvent("qp:acted", { detail: { symbol } })); };
   useEffect(() => {
@@ -559,7 +596,7 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
   const reading = tick ?? data?.quote ?? data?.market;
   const context = data?.advisory?.context;
   const cited = { sources: context?.sources || {}, open: (_, picked) => setSource(picked) };
-  return html`<${Sheet} title=${t`${symbol} 操作卡片`} onClose=${onClose}>
+  return html`<${Snapshot.Provider} value=${view}><${Sheet} title=${t`${symbol} 操作卡片`} onClose=${onClose}>
     <header class="long-head">
       <div class="grow"><b class="long-symbol">${symbol}</b><span class="muted clip">${data?.name}</span></div>
       ${reading?.price != null && html`<b class="num">${money(reading.price)}</b>`}
@@ -567,6 +604,7 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
       ${plan && html`<button type="button" class="btn small ghost" onClick=${() => { onClose(); seePlan(symbol); }}>完整计划<${Icon} name="chevron" size=${13} /></button>`}
       <button type="button" class="btn ghost icon" onClick=${onClose} aria-label="关闭"><${Icon} name="x" /></button>
     </header>
+    ${!problem && html`<${SyncNotice} />`}
     ${specific && alert && html`<div class="long-trigger"><${Icon} name=${LEVEL_ICON[alert.level] || "bell"} size=${15} />
       <div><b>${alert.title}</b>${alert.body && (alert.level === "urgent" || problem
         ? html`<div class="pre small">${alert.body}</div>`
@@ -586,5 +624,5 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
           ${source && (source.kind === "news" ? html`<${NewsDrawer} id=${source.id} onClose=${() => setSource(null)} />`
             : html`<${SourceDrawer} source=${source} writtenAt=${data.advisory?.created_at} evidence=${context?.evidence?.[source.section]} onClose=${() => setSource(null)} />`)}
         <//>`}
-  <//>`;
+  <//><//>`;
 }

@@ -366,6 +366,7 @@ function SendInline({ symbol, step, order, onSubmitted, onDraft, onDecline }) {
   const tune = html`<button type="button" class="ticket-link" onClick=${() => setTuning(!tuning)}>${tuning ? t("收起调整") : t("微调数量和价格")}</button>
     <button type="button" class="ticket-link" onClick=${onDecline}>否决这一步</button>`;
   return html`<div class="stack tight long-inline">
+    ${draft.stop_loss != null && html`<div class="small">${t`本单另附止损委托 · ${money(draft.stop_loss)}。`}</div>`}
     ${preview.fresh
       ? html`<${SendChecked} key=${preview.fresh.confirmation} symbol=${symbol} prepared=${preview.fresh} order=${draft} after=${after}
           onSubmitted=${onSubmitted} onRecheck=${preview.check}>${tune}<//>`
@@ -437,6 +438,8 @@ export function Advance({ symbol, advisoryId, target, branch, template, standing
   const controls = html`<button type="button" class="ticket-link" onClick=${() => edit({ key, draft, tuning: !tuning })}>${tuning ? t("收起") : t("调整这张单")}</button>
     ${onLater && html`<button type="button" class="ticket-link" onClick=${onLater}>暂不授权，到价只提醒</button>`}`;
   return html`${filed}<div class="advance">
+    ${inline && draft.stop_loss != null && html`<div class="small">${draft.extended_pct
+      ? t("常规时段随单挂止损，盘前盘后提交时不附止损。") : t`本单另附止损委托 · ${money(draft.stop_loss)}。`}</div>`}
     ${!(inline && preview.fresh) && html`<div class="advance-head"><${Icon} name="clock" size=${14} /><b>${when}</b>
       <span class="muted">${selling && estimate === 0 ? t("当前没有可卖股数。届时有可卖持股，这一步才会执行。") : auto ? t("预授权后，满足条件时自动提交") : t("届时提醒你，确认后才会提交")}</span></div>`}
     ${!(inline && preview.fresh) && html`<${Slip} rows=${advanceRows(draft, (stop || reserved) && estimate != null ? Math.floor(estimate * draft.sell_pct / 100) : estimate, auto, early, stop, reserved)} />`}
@@ -545,9 +548,16 @@ export function Act({ symbol, step, plan, orders = [], lineEditor, trading, inli
   const partner = partnerOf(plan, step);  // the line at the other end of this same order, when it has two
   const settled = step.status === "done" || step.status === "skipped";
   const due = step.status === "due";
-  const mark = (status) => api.post(`/stocks/${symbol}/plan/steps/${step.id}`, { status, advisory_id: plan.advisory_id }).then(() => onChanged({ status }), failed(t("没有记上")));
+  const mark = (status) => api.post(`/stocks/${symbol}/plan/steps/${step.id}`, { status, advisory_id: plan.advisory_id })
+    .then(({ voided }) => onChanged({ status, voided, step: step.id }), failed(t("没有记上")));
+  const open = (step.standing || []).filter(standingOpen);
+  const effects = html`<div class="small muted step-effects">
+    ${!settled && open.some((row) => row.status === "armed") && html`<b>跳过或标记自行处理会作废这一步尚未执行的预授权。</b>`}
+    ${!settled && (orders.length > 0 || open.some((row) => row.status !== "armed")) && html`<b>这一步有挂单或在途订单，请先核对回执。</b>`}
+    ${t("恢复等待不会恢复预授权。更改步骤不会撤单，在途订单仍可能成交。")}
+  </div>`;
   const decline = () => mark("skipped");
-  const dealt = html`<div class="row wrap">
+  const dealt = html`${effects}<div class="row wrap">
       ${settled
         ? html`<button data-try type="button" class="btn small" onClick=${() => mark("waiting")}>恢复为等待</button>`
         : html`<button data-try type="button" class="btn small" onClick=${() => mark("done")}><${Icon} name="check" size=${13} />我已经自己处理了</button>
@@ -644,6 +654,7 @@ export function Act({ symbol, step, plan, orders = [], lineEditor, trading, inli
     ${order && !orders.length && !watched && !direct && html`<${Slip} rows=${orderRows(order)} />`}
     ${partner && !orders.length && !watched && html`<div class="small muted">这条线和“${lineWhen(partner)} · ${stepDoes(partner)}”是同一张单的两头：一头成交，另一头由券商撤销。在哪一条上挂出都一样，只挂一次。</div>`}
     ${!orders.length && !watched && order?.warnings.map((line) => html`<div class="note" key=${line}><${Icon} name="alert" /><div>${line}</div></div>`)}
+    ${direct && effects}
     ${direct && html`<${SendInline} key=${step.id} symbol=${symbol} step=${step} order=${order} onSubmitted=${submitted} onDecline=${decline} onDraft=${(draft) => onDraft({ ...step, order: { ...step.order, ...draft } })} />`}
     ${sendable && now && !direct && html`<div class="row wrap">
       ${trading?.enabled
