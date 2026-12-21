@@ -261,6 +261,8 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Peer comparison | Find listed peers, industry and theme ETFs | Sol, medium |
 | Background tidying | Merge and trim the background notes | Terra, low |
 | Discussion | Explain a passage you marked, answer a question, weigh your view | Opus 5.6, medium |
+| Event search | Find public sources for a monitored event when subscription research is enabled | Astra 6.3, low |
+| Independent reporting | Check whether two reports independently establish the same event | Astra 6.3, high, bound to the authorization |
 | Fast checkpoint | Read fresh evidence for an unsigned event on a separate queue | Sol, low |
 | Find the main earnings call transcript | Look for original sources on the issuer's website on a separate background queue. No verdict | Sol, low |
 | Checkpoint | Assess an event with advance confirmation or investigate an unresolved first reading | Sol, medium |
@@ -410,9 +412,11 @@ OpenAI or Anthropic subscription qualifies as an automatic fallback. Without one
 provider, that step has no automatic retry.
 
 Automatic fallback is on by default for triage, peer comparison, analysis, scheduled review, web
-research, page reading, background tidying, discussion, draft checks, briefs, allocation and the
-assistant. News checks against a plan, all three checkpoint tasks and the three disclosure tasks
-start without a fallback. Intraday and historical calibration use separate routes.
+research, page reading, public event search, background tidying, discussion, draft checks, briefs,
+allocation and the assistant. News checks against a plan, all three checkpoint tasks, disclosure
+checklists and judgments, and checks of independent reporting start without a fallback.
+Signed evidence bundles keep the exact models confirmed at rehearsal. Intraday and historical
+calibration use separate routes.
 
 **When upgrading**, existing named choices stay in place. Earlier versions stored no distinction
 between an unset fallback and one switched off. Both inherit these defaults. Choose off and save to

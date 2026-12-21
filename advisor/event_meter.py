@@ -12,16 +12,24 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel
 
-from . import consult, metering, roles, wording
+from . import consult, metering, model_options, roles, wording
 from .event_policy import BRAVE, BUDGETS, CENT, RATES
 from .jev import _unique
-from .llm import TASKS
+from .llm import (
+    AUTO_BACKUP,
+    TASKS,
+    allocate,
+    backup_model,
+    fallback_problem,
+    recommended_effort,
+    standard_subscription,
+)
 from .opencodex import PROXY_TOKEN, OpencodexError
 from .schemas import strict_schema
 from .util import market_day
 
 WEB_URL = "https://api.search.brave.com/res/v1/web/search"
-# Only native subscription requests. No combo, auto selection, fallback, advisors, or API key.
+# Signed judgments are bound to one native subscription. Only public lead discovery can switch.
 SUBSCRIPTION = "gpt-6.3-astra"
 SEARCH_LIMIT = 12
 MAX_OUTPUT = 4096
@@ -40,6 +48,14 @@ BUNDLE_INSTRUCTION = (
 
 class Unavailable(ValueError):
     pass
+
+
+class _Transient(Unavailable):
+    """A transient failure on the wire, distinct from a refusal or an unverifiable answer."""
+
+    def __init__(self, message, reason):
+        super().__init__(message)
+        self.reason = reason
 
 
 class Leads(BaseModel):
@@ -160,10 +176,8 @@ class Meter:
             ][:5]
 
     async def subscription(self, schema, *, task, user, research=False):
-        """One local native Responses call, with separate model, session, usage and deadline."""
-        llm, settings = self.app.llm, self.app.settings
-        search = task == "event_search"
-        if search != research or task not in {
+        """Keep the original deadline and count each native request against the daily cap."""
+        if (task == "event_search") != research or task not in {
             "event_judge",
             "event_criteria",
             "event_review",
@@ -171,28 +185,83 @@ class Meter:
             "event_corroboration",
         }:
             raise Unavailable("unsupported event task")
-        chosen = subscription_model(self.app, task)
-        channel = llm.opencodex
+        channel = self.app.llm.opencodex
+        try:
+            async with asyncio.timeout(100 if research else 75):
+                route = await self._route(channel, task)
+                base, primary, effort, backup, backup_effort = route
+                prompt = instructions(self.app.llm, task)
+                try:
+                    return await self._native(
+                        schema,
+                        task,
+                        user,
+                        prompt,
+                        channel,
+                        base,
+                        primary,
+                        effort,
+                        seconds=65 if backup else None,
+                    )
+                except _Transient as error:
+                    if not backup or await self._route(channel, task) != route:
+                        raise
+                    return await self._native(
+                        schema,
+                        task,
+                        user,
+                        prompt,
+                        channel,
+                        base,
+                        backup,
+                        backup_effort,
+                        fallback=error.reason,
+                    )
+        except TimeoutError as err:
+            raise Unavailable(wording.say("订阅通道没有返回可核验的答案。")) from err
+
+    async def _route(self, channel, task):
+        """Verify the current billing report for every leg, including after a primary failure."""
         try:
             base = await channel.ensure()
             rows = await channel.models()
             billing = await channel.subscription_providers()
         except (OpencodexError, OSError, httpx.HTTPError, ValueError, AttributeError) as err:
             raise Unavailable(wording.say("无法确认 OpenCodex 订阅通道。")) from err
-        if (
-            not re.fullmatch(r"http://127\.0\.0\.1:\d+", base)
-            or "openai" not in billing
-            or not any(
-                row.get("id") == chosen
-                and row.get("provider") == "openai"
-                and row.get("metered") is False
-                and not row.get("route")
-                for row in rows
-            )
-        ):
+        if not re.fullmatch(r"http://127\.0\.0\.1:\d+", base) or channel is not self.app.llm.opencodex:
             raise Unavailable(wording.say("没有可确认的订阅直连，已阻止按量后备。"))
-        prompt = instructions(llm, task)
-        effort = settings["llm"]["tasks"][task].get("effort") or TASKS[task].effort
+        config = self.app.settings["llm"]
+        choice = config["tasks"][task]
+        effort = choice.get("effort") or TASKS[task].effort
+        direct = [r | {"subscription": True} for r in rows if r.get("provider") in billing]
+        eligible = [r for r in direct if standard_subscription(r)]
+        names = [r["id"] for r in eligible]
+        if task != "event_search":
+            chosen = subscription_model(self.app, task)
+            if not any(r["id"] == chosen and r["provider"] == "openai" for r in eligible):
+                raise Unavailable(wording.say("没有可确认的订阅直连，已阻止按量后备。"))
+            return base, chosen, effort, "", ""
+        primary = (choice.get("model") or "").removeprefix("combo/") or allocate(names).get(task)
+        if primary not in names:
+            raise Unavailable(wording.say("没有可确认的订阅直连，已阻止按量后备。"))
+        effort = model_options.supported_effort(primary, "codex", effort)
+        chosen = config["fallbacks"][task]
+        backup = backup_model(task, primary, chosen, eligible)
+        if not backup or fallback_problem(primary, backup, eligible):
+            return base, primary, effort, "", ""
+        level = config["fallback_efforts"][task] or (
+            recommended_effort(task, backup) if chosen == AUTO_BACKUP else effort
+        )
+        return base, primary, effort, backup, model_options.supported_effort(backup, "codex", level)
+
+    async def _native(
+        self, schema, task, user, prompt, channel, base, chosen, effort, *, seconds=None, fallback=""
+    ):
+        llm, settings = self.app.llm, self.app.settings
+        search = task == "event_search"
+        bare = chosen.rsplit("/", 1)[-1]
+        claude = bare.startswith("claude-")
+        vendor = "anthropic" if claude else "openai"
         request = consult._request(chosen, prompt, user, effort)
         shape = strict_schema(schema)
         request.setdefault("text", {})["format"] = {
@@ -205,7 +274,11 @@ class Meter:
         if search:
             # The subscription endpoint accepts one Responses request, not max_tool_calls.
             # Meter these sessions separately from the provider's internal searches.
-            request.update(tool_choice="required", include=["web_search_call.action.sources"])
+            request.update(include=["web_search_call.action.sources"])
+            # Opus rejects forced tool choice. Both providers must return a completed
+            # search and links matched against the tool's sources below.
+            if not claude:
+                request["tool_choice"] = "required"
         conversation = str(uuid4())
         headers = {"Authorization": f"Bearer {PROXY_TOKEN}", "session_id": conversation}
         record = {
@@ -221,14 +294,20 @@ class Meter:
             "tools_hash": metering.fingerprint(request["tools"]),
             "schema_hash": metering.fingerprint(shape),
         }
+        if fallback:
+            record["fallback"] = fallback
         start = time.monotonic()
         held = None
         try:
             async with (
-                asyncio.timeout(100 if search else 75),
+                asyncio.timeout(seconds),
                 httpx.AsyncClient(timeout=95, trust_env=False, follow_redirects=False) as client,
             ):
-                if subscription_model(self.app, task) != chosen or channel is not llm.opencodex:
+                if (
+                    channel is not llm.opencodex
+                    or instructions(llm, task) != prompt
+                    or (not search and subscription_model(self.app, task) != chosen)
+                ):
                     raise Unavailable("route changed")
                 if search and not (
                     settings["events"]["native_search"]
@@ -240,8 +319,8 @@ class Meter:
                     "burst" if search else "verify", task, 0, max_calls=SEARCH_LIMIT if search else 100
                 )
                 res = await client.post(base + "/v1/responses", headers=headers, json=request)
-                if res.status_code == 429:
-                    raise Unavailable(wording.say("订阅通道正在限流，本次查证未完成。"))
+                if res.status_code in (429, 502, 503, 504, 529):
+                    raise _Transient(wording.say("订阅通道正在限流，本次查证未完成。"), "primary_busy")
                 if res.status_code != 200 or len(res.content) > 4_000_000:
                     raise Unavailable(wording.say("订阅通道没有返回可核验的答案。"))
                 body = json.loads(res.content, object_pairs_hook=_unique)
@@ -249,7 +328,7 @@ class Meter:
                     not isinstance(body, dict)
                     or body.get("status") != "completed"
                     or body.get("error")
-                    or body.get("model") not in {chosen, "openai/" + chosen}
+                    or body.get("model") not in {bare, f"{vendor}/{bare}"}
                 ):
                     raise Unavailable("unexpected model or status")
                 calls = [item for item in body["output"] if item.get("type") == "web_search_call"]
@@ -286,6 +365,14 @@ class Meter:
                 return parsed, SimpleNamespace(model=chosen, tokens=record.get("tokens"))
         except Unavailable:
             raise
+        except (httpx.TransportError, TimeoutError) as err:
+            timed_out = isinstance(err, (httpx.TimeoutException, TimeoutError))
+            if timed_out:
+                record["state"] = "timeout"
+            raise _Transient(
+                wording.say("订阅通道没有返回可核验的答案。"),
+                "primary_timeout" if timed_out else "primary_failed",
+            ) from err
         except (
             ValueError,
             TypeError,
@@ -293,7 +380,6 @@ class Meter:
             AttributeError,
             httpx.HTTPError,
             RecursionError,
-            TimeoutError,
         ) as err:
             raise Unavailable(wording.say("订阅通道没有返回可核验的答案。")) from err
         finally:

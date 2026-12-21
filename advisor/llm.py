@@ -260,6 +260,7 @@ AUTO_BACKUP_TASKS = frozenset(
         "review",
         "research",
         "reading",
+        "event_search",
         "compaction",
         "discussion",
         "draft_check",
@@ -1906,8 +1907,8 @@ PREFERENCES: dict[str, tuple[str, ...]] = {
     "checkpoint": _BALANCED,
     "checkpoint_fast": _BALANCED,
     "checkpoint_source": _BALANCED,
-    "event_search": (_SOL, _TERRA, _ASTRA),
-    "event_corroboration": (_ASTRA, _SOL, _TERRA),
+    "event_search": (_ASTRA_63, _OPUS_56, _SOL, _TERRA, _ASTRA, _OPUS, _SONNET),
+    "event_corroboration": (_ASTRA_63, _ASTRA, _SOL, _TERRA),
     "event_review": _STRONG,
     "event_criteria": _STRONG,
     "event_judge": _BALANCED,  # its yes or no may send a signed order: not the very cheapest
@@ -2006,13 +2007,13 @@ def on_offer(rows: list[dict[str, Any]]) -> tuple[list[str], dict[str, str]]:
         ):
             continue
         direct.append(name)
-        if _subscription(row):
+        if direct_subscription(row):
             subscribed.append(name)
     # Older proxies and local-only installations may have no billing metadata.
     return subscribed or direct, heads
 
 
-def _subscription(row: dict[str, Any]) -> str:
+def direct_subscription(row: dict[str, Any]) -> str:
     """Return a verified direct provider, never an alias, relay, or unknown billing channel."""
     vendor = row.get("provider")
     family = {"openai": "gpt-", "anthropic": "claude-"}.get(vendor)
@@ -2022,15 +2023,17 @@ def _subscription(row: dict[str, Any]) -> str:
     return vendor if name.startswith(family) and "/" not in name and not choice_problem(name) else ""
 
 
+def standard_subscription(row: dict[str, Any]) -> str:
+    return "" if row["id"].endswith("--fast") else direct_subscription(row)
+
+
 def backup_candidates(task: str, rows: list[dict[str, Any]]) -> dict[str, str]:
     """Only direct, standard-tier subscriptions, confirmed in this catalogue snapshot."""
     if task not in AUTO_BACKUP_TASKS:
         return {}
     candidates = {}
     for vendor in ("openai", "anthropic"):
-        names = [
-            row["id"] for row in rows if _subscription(row) == vendor and not row["id"].endswith("--fast")
-        ]
+        names = [row["id"] for row in rows if standard_subscription(row) == vendor]
         if names:
             candidates[vendor] = _automatic(names, task)[0]
     return candidates
@@ -2354,6 +2357,7 @@ class LLM:
             | {
                 "efforts": list(model_options.efforts(_head(row["id"], heads), self.harness)),
                 "providers": sorted(model_options.providers(row["id"], models)),
+                "standard_subscription": bool(standard_subscription(row)),
             }
             for row in models
         ]
@@ -2368,7 +2372,12 @@ class LLM:
 
     def backup_problem(self, task: str, model: str, backup: str) -> str | None:
         model, backup = self.backup_for(task, model, backup)
-        return fallback_problem(model, backup, self.opencodex.last_catalogue)
+        rows = self.opencodex.last_catalogue
+        if task == "event_search":
+            rows = [row for row in rows if standard_subscription(row)]
+            if model not in {row["id"] for row in rows} or backup not in {row["id"] for row in rows}:
+                return wording.say("没有可确认的订阅直连，已阻止按量后备。")
+        return fallback_problem(model, backup, rows)
 
     async def plan(self) -> list[dict[str, Any]]:
         """Which model does which task on the backend in use, and how each has been doing."""

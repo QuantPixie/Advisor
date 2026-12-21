@@ -292,20 +292,22 @@ def test_plan_hints_can_select_a_recipe_without_becoming_trade_evidence():
             policy.clean_query(private)
 
 
-async def test_triggered_subscription_only_accepts_verified_links_and_holds_daily_limit(active, monkeypatch):
-    import json
-
+@pytest.fixture
+def native_search(active, monkeypatch):
     d = active
     d.app.settings.update({"events": {"native_search": True, "daily_cents": 0, "paid": False}})
     add(d, methods=["news", "deep"])
-    model = "gpt-6.3-astra"
-    seen = []
+    ledger = []
+    billing = {"openai", "anthropic"}
 
     async def providers():
-        return {"openai"}
+        return billing
 
     async def models():
-        return [{"id": model, "provider": "openai", "metered": False}]
+        return [
+            {"id": "gpt-6.3-astra", "provider": "openai", "metered": False},
+            {"id": "anthropic/claude-opus-5-6", "provider": "anthropic", "metered": False},
+        ]
 
     async def base():
         return "http://127.0.0.1:50000"
@@ -313,7 +315,19 @@ async def test_triggered_subscription_only_accepts_verified_links_and_holds_dail
     channel = SimpleNamespace(subscription_providers=providers, models=models, ensure=base)
     monkeypatch.setattr(d.app.llm, "opencodex", channel, raising=False)
     monkeypatch.setattr(d.app.llm, "told", lambda task: task, raising=False)
-    monkeypatch.setattr(d.app.llm, "ledger", lambda row: None, raising=False)
+    monkeypatch.setattr(d.app.llm, "ledger", ledger.append, raising=False)
+    return d._meter(d.store.monitors()[0]), ledger, billing
+
+
+async def test_triggered_subscription_only_accepts_verified_links_and_holds_daily_limit(
+    native_search, monkeypatch
+):
+    import json
+
+    meter, _, billing = native_search
+    billing.remove("anthropic")
+    model = "gpt-6.3-astra"
+    seen = []
     public = "https://www.example.test/public"
 
     async def send(client, url, **kw):
@@ -346,7 +360,6 @@ async def test_triggered_subscription_only_accepts_verified_links_and_holds_dail
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "post", send)
-    meter = d._meter(d.store.monitors()[0])
 
     async def ask():
         return await meter.subscription(
@@ -358,7 +371,100 @@ async def test_triggered_subscription_only_accepts_verified_links_and_holds_dail
         assert result.urls == [public]
     with pytest.raises(Unavailable):
         await ask()
-    assert len(seen) == d.summary()["subscription_calls"] == 12 and d.summary()["remaining"] == 0
+    summary = meter.app.discovery.summary()
+    assert len(seen) == summary["subscription_calls"] == 12 and summary["remaining"] == 0
+
+
+@pytest.mark.parametrize("failure", ["busy", "timeout", "connection"])
+async def test_public_search_switches_once_with_separate_effort_and_two_reservations(
+    native_search, monkeypatch, failure
+):
+    meter, ledger, _ = native_search
+    meter.app.settings.update({"llm": {"fallback_efforts": {"event_search": "medium"}}})
+
+    async def send(client, url, **kw):
+        req = kw["json"]
+        if not ledger:
+            assert req["model"] == "gpt-6.3-astra" and req["reasoning"]["effort"] == "low"
+            if failure == "timeout":
+                raise httpx.ReadTimeout("timeout")
+            if failure == "connection":
+                raise httpx.ConnectError("connection")
+            return httpx.Response(429)
+        assert len(ledger) == 1 and "tool_choice" not in req
+        assert req["model"] == "anthropic/claude-opus-5-6" and req["reasoning"]["effort"] == "medium"
+        return httpx.Response(
+            200,
+            json={
+                "model": req["model"],
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "web_search_call",
+                        "status": "completed",
+                        "action": {"sources": [{"url": "https://example.test/1"}]},
+                    },
+                    {
+                        "type": "message",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": '{"urls":["https://example.test/1","https://example.test/2"]}',
+                            }
+                        ],
+                    },
+                ],
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", send)
+    answer, receipt = await meter.subscription(
+        event_monitor.Leads, task="event_search", user="EXM earnings", research=True
+    )
+    assert answer.urls == ["https://example.test/1"] and receipt.model == "anthropic/claude-opus-5-6"
+    assert (
+        ledger[1]["fallback"]
+        == {
+            "busy": "primary_busy",
+            "timeout": "primary_timeout",
+            "connection": "primary_failed",
+        }[failure]
+    )
+    assert ledger[0]["conversation"] != ledger[1]["conversation"]
+    assert meter.app.discovery.summary()["subscription_calls"] == len(ledger) == 2
+
+
+@pytest.mark.parametrize(
+    "case", ["disabled", "revoked", "billing", "prompt", "refusal", "invalid", "limit", "signed"]
+)
+async def test_no_second_request_on_invalid_search_or_signed_judgment(native_search, monkeypatch, case):
+    meter, ledger, billing = native_search
+    search = case != "signed"
+    task = "event_search" if search else "event_judge"
+    if not search:
+        meter.app.settings.update({"llm": {"fallbacks": {task: "anthropic/claude-opus-5-6"}}})
+    if case == "limit":
+        for _ in range(11):
+            meter.reserve("burst", task, 0, max_calls=12)
+
+    async def send(client, url, **kw):
+        assert not ledger and kw["json"]["model"] == "gpt-6.3-astra"
+        if case == "disabled":
+            meter.app.settings.update({"llm": {"fallbacks": {task: ""}}})
+        if case == "revoked":
+            meter.app.settings.update({"events": {"native_search": False}})
+        if case == "billing":
+            billing.clear()
+        if case == "prompt":
+            monkeypatch.setattr(meter.app.llm, "told", lambda _: "changed")
+        if case == "invalid":
+            return httpx.Response(200, json={"status": "completed", "model": "gpt-6.3-astra", "output": []})
+        return httpx.Response(400 if case == "refusal" else 503)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", send)
+    with pytest.raises(Unavailable):
+        await meter.subscription(event_monitor.Leads, task=task, user="EXM earnings", research=search)
+    assert len(ledger) == 1
 
 
 @pytest.mark.parametrize("free_first", [False, True])

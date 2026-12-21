@@ -597,7 +597,7 @@ def test_tasks_are_allocated_across_the_models_on_offer():
         "checkpoint_fast": "gpt-6.2-sol",
         "checkpoint_source": "gpt-6.2-sol",
         "draft_check": "gpt-6.3-astra",
-        "event_search": "gpt-6.2-sol",
+        "event_search": "gpt-6.3-astra",
         "event_corroboration": "gpt-6.3-astra",
         "event_review": "anthropic/claude-opus-5-5",
         "event_criteria": "anthropic/claude-opus-5-5",

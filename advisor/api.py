@@ -2051,7 +2051,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             prior_effort = current_llm["fallback_efforts"][task]
             effort = backup_efforts.get(task, prior_effort).strip()
             if (backup == AUTO_BACKUP and task not in AUTO_BACKUP_TASKS) or (
-                task in ("intraday", "calibration_judge") and (backup or effort)
+                task in ("intraday", "calibration_judge", "event_corroboration") and (backup or effort)
             ):
                 raise HTTPException(400, wording.say("备用模型设置无效，请按任务选择模型。"))
             if not backup:

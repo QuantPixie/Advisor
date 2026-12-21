@@ -185,6 +185,7 @@ function BackupModel({ row, form, catalog, primary, saved }) {
   const selected = catalog.find((model) => model.id === name);
   const main = catalog.find((model) => model.id === primary);
   const choices = catalog.filter((model) => main?.providers?.length && model.providers?.length &&
+    (task !== "event_search" || model.standard_subscription && main.standard_subscription) &&
     !model.providers.some((id) => main.providers.includes(id)));
   const invalid = value && !automatic && !choices.includes(selected);
   const problem = current && row.backup_problem || (invalid ? t("请从另一家提供商选择备用模型") : "");
@@ -283,7 +284,7 @@ function TaskTable({ form, saved, plan, catalog, results, testing, probing, savi
         ${row.fallback && html`<div class="small down">${t`回退原因：${FALLBACK_REASON[row.fallback] || row.fallback}`}</div>`}
         ${hint && html`<div class="small muted">${hint}</div>`}
         ${row.problem && html`<div class="small down">${row.problem}</div>`}
-        ${form.draft.fallbacks && html`<${BackupModel} saved=${saved} row=${row} form=${form} catalog=${catalog} primary=${primary} />`}</td>
+        ${row.task !== "event_corroboration" && form.draft.fallbacks && html`<${BackupModel} saved=${saved} row=${row} form=${form} catalog=${catalog} primary=${primary} />`}</td>
       <td role="cell" data-label="主模型推理强度"><div class="stack tight">
         ${row.has_effort ? html`<select class="select" aria-label=${t`${row.label}的推理强度`}
           value=${draft.effort} onChange=${choose(row, "effort")}>

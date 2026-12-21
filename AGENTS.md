@@ -718,8 +718,10 @@ not in `preferences.CATALOGUE`.
     Models page. The request receipt decides which model and tier actually served the call.
     A standard task can have one fallback (`llm.fallbacks`) and its own `llm.fallback_efforts`.
     An empty fallback explicitly disables switching. The automatic option (`llm.AUTO_BACKUP`)
-    only accepts verified standard-tier subscriptions from another provider. Keep the opt-in
-    list in `AUTO_BACKUP_TASKS` clear of gate, checkpoints, disclosure tasks, intraday and calibration.
+    only accepts verified standard-tier subscriptions from another provider. Keep the default list
+    in `AUTO_BACKUP_TASKS` clear of gate, checkpoints, disclosure judgments, corroboration, intraday
+    and calibration. Only the public lead search in `event_meter.Meter` may retry a transient error.
+    Count both attempts against the daily limit and keep every signed evidence check on its bound model.
     Leave the effort blank to follow task defaults on automatic backups and the primary step's
     effort on a named backup. Check all combo legs for
     disjoint providers at save and at execution. Retry only the failed model step, once in sequence

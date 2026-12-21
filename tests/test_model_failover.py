@@ -54,7 +54,6 @@ def test_default_backups_require_a_second_direct_subscription_and_exclude_order_
         "checkpoint",
         "checkpoint_fast",
         "checkpoint_source",
-        "event_search",
         "event_corroboration",
         "event_criteria",
         "event_judge",
@@ -103,6 +102,10 @@ def test_backup_effort_validation_and_persistent_opt_out(tmp_path):
         ):
             assert save(fallback_efforts=invalid).status_code == 400
         assert save(fallbacks={"event_judge": llm.AUTO_BACKUP}).status_code == 400
+        assert save(fallbacks={"event_corroboration": DIRECT_OPUS}).status_code == 400
+        assert save(fallbacks={"event_search": DIRECT_OPUS + "--fast"}).status_code == 400
+        assert save(fallbacks={"event_search": "anthropic-apikey/claude-opus-5-6"}).status_code == 400
+        assert save(fallbacks={"event_search": DIRECT_OPUS}).status_code == 200
         assert (
             save(
                 fallbacks={"event_judge": DIRECT_OPUS},
