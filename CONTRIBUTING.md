@@ -37,7 +37,24 @@ uv run ruff format --check advisor paper_demo public_research tests
 ```
 
 [CI](.github/workflows/ci.yml) runs these checks on Python 3.12 and 3.13 and runs
-`(cd website && npm ci && npm test)` on Node.js 24. All three jobs should pass on the latest commit.
+`(cd website && npm ci && npm test)` on Node.js 24. It also runs every Advisor scenario in
+`tests/browser/*.mjs`. On Linux, after `uv sync --locked`, install the browser once with the first
+command below. The second command runs the suite offline.
+
+```bash
+(cd website && npm ci --ignore-scripts && ./node_modules/.bin/playwright install --with-deps chromium)
+uv run --offline --no-sync python tests/browser/run.py
+```
+
+The suite covers desktop and phone layouts, Chinese and English, and both themes. It intercepts
+requests or starts a fresh fake dashboard for each scenario that needs one. Leave four consecutive
+loopback ports free (default 18730–18733, or pass `--port 18800` to change the first). No account,
+model or existing dashboard is needed. A failed or timed-out scenario fails the run.
+
+[Dependency checks](.github/workflows/dependencies.yml) run on PRs that change a lockfile,
+`pyproject.toml` or the workflow itself, and on manual request.
+They query public advisory services. Known vulnerabilities or incomplete checks for the locked
+Python packages on Linux fail the audit. Review the npm and RustSec reports for warnings.
 
 CI listens for new commits on a PR and for PRs being opened, reopened or marked ready for review.
 Resolve any merge conflicts first. If no run appears for a branch in this repository, a maintainer
@@ -52,7 +69,7 @@ For the optional Portfolio monitor, verify the login requirement, integrity chec
 
 For Parallel strategies, run `uv run pytest tests/test_parallel_portfolios.py` as well. With isolated broker doubles, exercise independent approval, same-symbol priority, shared buying power, partial fills, ambiguous replies, restart and a single residual exit. Inspect the bilingual approval preview on desktop and mobile. A private feed must never be able to grant itself trading authority.
 
-For Local replay, run `node tests/browser/local-replay.mjs` with the Playwright setup from `tests/browser/allocation.mjs`. Use `--engine-only` for the numerical checks alone. Test with fictional snapshots. Keep the calculation independent of the connected desk, including its foreground heartbeat.
+For Local replay, run the browser suite above, or `node tests/browser/local-replay.mjs --engine-only` for numerical checks alone. Test with fictional snapshots. Keep the calculation independent of the connected desk, including its foreground heartbeat.
 
 Use generic examples and demo screenshots only. Keep private research and renamed exports outside the checkout or in `private-intraday/`. Before publishing, inspect the Git archive, source distribution and wheel for private exports, database files and strategy details. Check the wheel built directly from source too, as the desktop app uses it.
 

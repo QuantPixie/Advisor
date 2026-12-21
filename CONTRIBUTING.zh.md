@@ -33,7 +33,21 @@ uv run ruff format --check advisor paper_demo public_research tests
 ```
 
 [CI](.github/workflows/ci.yml) 在 Python 3.12 和 3.13 上运行以上检查，另用 Node.js 24 运行
-`(cd website && npm ci && npm test)`。最新提交需要通过全部三个任务。
+`(cd website && npm ci && npm test)`。CI 还会运行 `tests/browser/*.mjs` 中的所有看板用例。
+在 Linux 上执行 `uv sync --locked` 后，用下面第一条命令安装浏览器，只需安装一次。第二条命令离线运行整套测试。
+
+```bash
+(cd website && npm ci --ignore-scripts && ./node_modules/.bin/playwright install --with-deps chromium)
+uv run --offline --no-sync python tests/browser/run.py
+```
+
+测试覆盖桌面和手机宽度、中英文及深浅主题。各用例会拦截请求，或按需启动独立的模拟看板。
+请留出连续四个本机端口，默认使用 18730–18733，可加 `--port 18800` 更改起始端口。
+无需账户、模型或已有看板。任一用例失败或超时，整套检查就会报错。
+
+PR 改动锁文件、`pyproject.toml` 或[依赖检查工作流](.github/workflows/dependencies.yml)时，CI 会查询公开的漏洞通报。
+也可以手动运行。Linux 上锁定的 Python 依赖有已知漏洞或检查不完整时，审计失败。
+npm 和 RustSec 的报告会列出警告，请逐项核对。
 
 CI 监听创建 PR、推送新提交、重新打开 PR 和将草稿转为待审这四类事件。
 如有合并冲突，请先解决。如果本仓库的分支没有出现运行记录，维护者可以将
@@ -48,7 +62,7 @@ CI 监听创建 PR、推送新提交、重新打开 PR 和将草稿转为待审�
 
 改动并行策略时，加跑 `uv run pytest tests/test_parallel_portfolios.py`。使用隔离的券商替身核验独立授权、同股优先级、共享购买力、部分成交、回执不明、重启和一次余股退出。用桌面和手机尺寸检查中英文授权预览。私有信号源不能自行授予交易权限。
 
-改动本地模拟时，按照 `tests/browser/allocation.mjs` 配置 Playwright，运行 `node tests/browser/local-replay.mjs`。加 `--engine-only` 可单独检查计算。使用虚构快照，确保模拟和交易台的在线功能完全分开，包括前台盯盘回执。
+改动本地模拟时，运行上面的浏览器测试，或用 `node tests/browser/local-replay.mjs --engine-only` 单独检查计算。使用虚构快照，确保模拟和交易台的在线功能完全分开，包括前台盯盘回执。
 
 只用通用示例和演示截图。私人研究和改过文件名的导出文件放在仓库之外或 `private-intraday/` 目录。发布前核对 Git 归档、源码包和 wheel，排查私人导出、数据库和策略细节。桌面端直接从源目录构建 wheel，也要单独检查。
 

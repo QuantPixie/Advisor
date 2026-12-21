@@ -1,0 +1,63 @@
+name: Dependency advisories
+
+on:
+  pull_request:
+    paths:
+      - uv.lock
+      - pyproject.toml
+      - website/package-lock.json
+      - desktop/**/package-lock.json
+      - desktop/Cargo.lock
+      - .github/workflows/dependencies.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Audit pinned Python dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+      - name: Fail on known vulnerabilities or incomplete checks
+        run: |
+          uv export --locked --no-emit-project --no-hashes --format requirements-txt > "$RUNNER_TEMP/locked.txt"
+          uvx pip-audit==2.9.0 --strict --disable-pip --no-deps -r "$RUNNER_TEMP/locked.txt"
+
+  npm:
+    name: npm report (${{ matrix.directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        directory: [website, desktop, desktop/ocx]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: Report npm advisories without installing packages
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --package-lock-only --ignore-scripts || echo "::warning::npm audit found issues or could not complete. Check the report above."
+
+  cargo:
+    name: RustSec report
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-audit --locked --version 0.21.2
+      - name: Report RustSec advisories without building the desktop app
+        working-directory: desktop
+        run: cargo audit || echo "::warning::cargo audit found issues or could not complete. Check the report above."
