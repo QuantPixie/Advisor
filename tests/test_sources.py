@@ -8,6 +8,7 @@ import json
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+import httpcore
 import httpx
 import pytest
 
@@ -1259,6 +1260,42 @@ def test_a_page_is_reduced_to_the_words_a_person_would_read():
     assert not any(noise in text for noise in ("track(", "color: red", "Markets", "Terms of use"))
     # A page that is nothing but navigation is still read, rather than reported as empty.
     assert "Markets" in words("<nav><a href='/markets'>Markets</a></nav>", "https://news.example.com/")
+
+
+async def test_issuers_sharing_a_public_address_never_share_tls_or_cookies(monkeypatch):
+    # Exercise actual HTTP pooling. A MockTransport would see the right Host header even
+    # when no new handshake took place for the second issuer.
+    names, headers = [], []
+    page = (
+        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Type: text/plain\r\n"
+        b"Set-Cookie: example=one; Path=/\r\n\r\nnews"
+    )
+
+    class Issuer(httpcore.AsyncMockStream):
+        async def start_tls(self, ssl_context, server_hostname=None, **kwargs):
+            names.append(server_hostname)
+            return self
+
+        async def write(self, buffer, **kwargs):
+            if buffer:
+                headers.append(buffer.lower())
+
+    async def connect(self, host, port, **kwargs):
+        assert host == "93.184.216.34" and port == 443
+        return Issuer([page, page])
+
+    async def lookup(host):
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", connect)
+    reader = PageReader(None, "http://advisor.test/pages", lambda: "test", lookup=lookup)
+    try:
+        for host in ("first.example.com", "second.example.com"):
+            assert (await reader.fetch(f"https://{host}/news")).text == "news"
+    finally:
+        await reader.close()
+    assert names == ["first.example.com", "second.example.com"]
+    assert b"cookie:" not in b"".join(headers)
 
 
 async def test_the_page_reader_fetches_only_from_the_public_web():
