@@ -514,7 +514,13 @@ function PositionModal({ symbol, watch, synced, onClose, onSaved }) {
 }
 
 function PastAdvisory({ id, current = false, onClose }) {
-  const { data } = useAsync(() => api.get(`/advisories/${id}`), [id]);
+  const { data, error, reload } = useAsync(() => api.get(`/advisories/${id}`), [id]);
+  useLive(["advisory"], detail => {
+    if (api.readOnly && detail?.edition) reload();
+  }, 0);
+  useEffect(() => {
+    if (api.readOnly && error?.status === 404) onClose();
+  }, [error]);
   const follow = (_, source) => source.url && window.open(source.url, "_blank", "noopener");
   return html`<${Drawer} title=${current ? t("这次研判的依据") : t("历史研判", "one analysis")} onClose=${onClose}>
     ${!data ? html`<div class="row muted"><span class="spinner"></span>加载中</div>` : html`<${Sources.Provider}

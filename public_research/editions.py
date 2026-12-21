@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -105,17 +106,44 @@ def record(stage: Path, database: Path, info: dict, candidate: Path | None) -> N
     write(stage, ".reviewed", {**info, "database": fingerprint(database)})
 
 
-def accept(state: Path, source: Path, directory: Path, manifest: dict) -> None:
+def _rules() -> str:
+    """A code, interpreter or Unicode rules change requires fresh phrase checks."""
+    policy = hashlib.sha256(sys.version.encode())
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        policy.update(path.name.encode())
+        policy.update(fingerprint(path).encode())
+    return policy.hexdigest()
+
+
+def approved_phrases(state: Path, directory: Path) -> frozenset[str]:
+    """A cache miss costs a full recheck. No text or model input is stored here."""
+    try:
+        current = fingerprint(directory / "current.json")
+        prior = read(state, "accepted")
+        if prior["manifest"] != current or prior.get("rules") != _rules():
+            return frozenset()
+        data = (state / "phrases.json").read_bytes()
+        if digest(data) == prior.get("phrases"):
+            return frozenset(json.loads(data))
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return frozenset()
+
+
+def accept(state: Path, source: Path, directory: Path, manifest: dict, verified: set[str]) -> None:
     info = read(source, ".reviewed")
     current = (directory / "current.json").read_bytes()
     if json.loads(current) != manifest:
         raise ValueError("superseded review")
+    write(state, "phrases", sorted(verified))
     write(
         state,
         "accepted",
         {
             "database": info["database"],
             "manifest": digest(current),
+            "rules": _rules(),
+            "phrases": fingerprint(state / "phrases.json"),
             "since": info.get("since", {}),
         },
     )

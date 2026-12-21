@@ -62,6 +62,12 @@ uv run --offline --no-project --python "$TRANSLATOR_PYTHON" python -m public_res
 
 The model sees only already reviewed display text and runs on new phrases. Opening a page or changing languages makes no model request. Check the final output in both languages. Numeric magnitudes, source links, condition wording and private information need review even after the automatic checks. A complete release includes both languages and all original news buckets. An incomplete batch never replaces the current display.
 
+### When new reports and articles arrive
+
+The hosted reader checks the three featured symbols for new reports, articles and recent classification changes every five seconds while idle. It checks again after a release and periodically reviews the full archive for older edits. Private review, translation and publication take additional time. A visible demo tab checks for a new edition every ten seconds. The first page of news refreshes in place at the top. When you scroll down, open a story or load more, a refresh button lets you keep your place.
+
+Only an accepted edition can supply reusable phrase checks. The private state stores digests bound to the source, translation, language, privacy scope, active edition and validation code. A change or a missing record requires fresh checks. Final documents still go through disclosure checks on every release.
+
 ### When a translation needs review
 
 The hosted demo updates independent articles and reports while a translation is pending. A notice gives the number of articles and reports affected, the first pending time and separate sync times for research and market data in New York time. A report that cites a pending article waits with it. A report's own translation problem leaves the underlying news available. An earlier verified version can remain visible with its original date. New material with no verified version waits in private. Both languages, original excerpts, links, history, plans, chart markers and totals switch together. Each refresh starts from the full reviewed database, so a verified correction clears the hold automatically.

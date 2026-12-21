@@ -1,7 +1,7 @@
 // Only linked into the website build. The Worker denies all dashboard requests,
 // including writes made without clicking these controls.
 import { html } from "./i18n.js";
-import { reviewNotice } from "./api.js";
+import { api, reviewNotice } from "./api.js";
 import { useLayoutEffect, useState } from "./lib.js";
 import { home, names, tr } from "./market.js";
 import { Icon, Modal } from "./ui.js";
@@ -112,6 +112,11 @@ function Host({ blocked }) {
 }
 
 function Offline() {
+  useLayoutEffect(() => {
+    const resume = () => api.get("/meta").then(() => location.reload(), () => {});
+    window.addEventListener("qp:verified", resume);
+    return () => window.removeEventListener("qp:verified", resume);
+  }, []);
   return html`<main class="empty" style="min-height:100vh; justify-content:center">
     <h1>QuantPixie Advisor</h1>
     <div role="status">${tr("Waiting for a verified update.", "正在等待核验后的更新。")}</div>

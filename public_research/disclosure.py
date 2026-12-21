@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Any
 
 HINT = re.compile(
@@ -164,6 +165,10 @@ GENERIC = frozenset(
 )
 
 
+# The same evidence occurs across reports, plans, captions and alerts.
+# Each isolated process uses one policy. Only pure, exact-text checks
+# are shared in memory, never model decisions or account-specific logic.
+@lru_cache(maxsize=65536)
 def normalized(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     text = "".join(c for c in text if unicodedata.category(c) not in {"Cc", "Cf"})
@@ -224,6 +229,7 @@ TRANCHE = re.compile(
 )
 
 
+@lru_cache(maxsize=65536)
 def completed(text: str) -> bool:
     """Read execution shorthand across separators or a reference, too."""
     s = normalized(text)
@@ -348,6 +354,7 @@ def presupposed(text: str) -> bool:
     )
 
 
+@lru_cache(maxsize=65536)
 def exposed(text: str) -> bool:
     """Check a single fragment, regardless of any confidence score."""
     s = normalized(text)
@@ -480,6 +487,7 @@ def payoff_details(text: str, fragments: list[str]) -> set[str]:
     }
 
 
+@lru_cache(maxsize=32768)
 def check_output(text: str) -> None:
     fragments = re.split(r"[。！？!?；;\n，]|(?<!\d),|,(?!\d)|\.(?=\s+[A-Z])", text)
     if (
@@ -491,6 +499,21 @@ def check_output(text: str) -> None:
         or any(exposed(part) for part in fragments)
     ):
         raise ValueError("unresolved transaction exposure")
+
+
+@lru_cache(maxsize=65536)
+def _check_field(item: str) -> None:
+    if (
+        HINT.search(item)
+        or private_math(normalized(item))
+        or PAST.search(item)
+        or IMPLIED.search(item)
+        or RESTING.search(item)
+        or ROLL.search(item)
+        or completed(item)
+        or PRESUPPOSED.search(item)
+    ):
+        check_output(item)
 
 
 def check_document(name: str, value: Any) -> None:
@@ -509,17 +532,7 @@ def check_document(name: str, value: Any) -> None:
             for child in item:
                 visit(child)
         elif isinstance(item, str) and not item.startswith(("https://", "http://")):
-            if (
-                HINT.search(item)
-                or private_math(normalized(item))
-                or PAST.search(item)
-                or IMPLIED.search(item)
-                or RESTING.search(item)
-                or ROLL.search(item)
-                or completed(item)
-                or PRESUPPOSED.search(item)
-            ):
-                check_output(item)
+            _check_field(item)
 
     # These are direct views of the licensed vendor tables, independent
     # of the reader. "Just sold" in an issuer headline is not a trade receipt.

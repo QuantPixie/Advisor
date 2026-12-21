@@ -113,10 +113,16 @@ function FactHistory({ facts, onOpen }) {
 export function NewsDrawer({ id, onClose }) {
   const meta = useMeta();
   const [sourceId, showSource] = useState(null);
-  const { data: item } = useAsync(() => api.get(`/news/${id}`), [id]);
+  const { data: item, reload, error } = useAsync(() => api.get(`/news/${id}`), [id]);
+  useLive(["news"], detail => {
+    if (api.readOnly && detail?.edition) reload();
+  }, 0);
+  useEffect(() => {
+    if (api.readOnly && error?.status === 404) onClose();
+  }, [error]);
   // The analysis the story set off, in full: its reading of the story and its findings are shown here.
   const judged = item?.advisories[0]?.id;
-  const { data: advisory } = useAsync(() => (judged ? api.get(`/advisories/${judged}`) : Promise.resolve(null)), [judged]);
+  const { data: advisory } = useAsync(() => (judged ? api.get(`/advisories/${judged}`) : Promise.resolve(null)), [judged, api.readOnly && item]);
   const follow = (_, source) => source.url && window.open(source.url, "_blank", "noopener");
   const cited = { sources: advisory?.context.sources || {}, open: follow };
   return html`<${Drawer} title="新闻详情" onClose=${onClose}>
@@ -240,6 +246,7 @@ export function NewsPage({ params }) {
   const [sources, setSources] = useState([]);
   const [busy, setBusy] = useState(true);
   const [fresh, setFresh] = useState(0);
+  const [published, setPublished] = useState(false);
   const [wire, resetWire] = useState(0);
   // Forget signed links immediately on a key or watchlist change, including a change in another tab.
   useLive(["rtpr"], (detail) => { if (detail.reset) resetWire((n) => n + 1); }, 0);
@@ -247,17 +254,34 @@ export function NewsPage({ params }) {
   const { data: overview } = useAsync(() => api.get("/overview"), []);
   const set = (key) => (value) => setFilters((current) => ({ ...current, [key]: value?.target ? value.target.value : value }));
 
-  const load = async (offset) => {
+  const load = async (offset, background = false) => {
     const request = ++ticket.current;
     setError("");
-    setBusy(true);
+    if (!background) setBusy(true);
     try {
       const page = await api.get(`/news${query({ ...filters, limit: PAGE, offset })}`);
       if (request !== ticket.current) return;
-      setItems((current) => (offset ? [...current, ...page.items] : page.items));
-      setMore(page.has_more);
       if (page.sources) setSources(page.sources);
-      setFresh(0);
+      // A public edition can include many new or revised stories, or just
+      // a report. Keep a reader's place in an expanded or scrolled list.
+      if (background && items.length && (window.scrollY > 0 || items.length > PAGE || document.querySelector(".drawer"))) {
+        const old = new Map(items.map(row => [row.id, row]));
+        const changes = page.items.filter(row => JSON.stringify(old.get(row.id)) !== JSON.stringify(row));
+        // A shorter final page can also mean that a story was withdrawn.
+        if (page.has_more || page.items.length >= items.length) {
+          setFresh(changes.length);
+          return;
+        }
+      }
+      if (api.readOnly && offset) {
+        // Additions to the head may have pushed a row across a page boundary.
+        const seen = new Set(items.map(row => row.id));
+        setItems([...items, ...page.items.filter(row => !seen.has(row.id))]);
+      } else {
+        setItems((current) => (offset ? [...current, ...page.items] : page.items));
+        setFresh(0);
+      }
+      setMore(page.has_more);
     } catch (failure) {
       if (request === ticket.current) setError(failure.message);
     } finally {
@@ -269,7 +293,15 @@ export function NewsPage({ params }) {
     const timer = setTimeout(() => load(0), filters.q ? 250 : 0);
     return () => { clearTimeout(timer); ticket.current += 1; };
   }, [JSON.stringify(filters)]);
-  useLive(["news"], (detail) => setFresh((count) => count + (detail.count || 1)), 0);
+  useLive(["news"], (detail) => {
+    if (api.readOnly && detail?.edition) setPublished(true);
+    else setFresh(count => count + (detail.count || 1));
+  }, 0);
+  useEffect(() => {
+    if (!published || busy) return;
+    setPublished(false);
+    load(0, true);
+  }, [published, busy]);
 
   return html`<div class="news-page">
     <div class="page-head">

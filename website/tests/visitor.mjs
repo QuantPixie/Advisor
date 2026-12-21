@@ -295,12 +295,59 @@ export async function checkRefresh(browser, base, widths) {
     data.view.index.asof += 3;
     await refresh();
     await banner.waitFor({state:"detached"});
+    const publish = async () => {
+      data.view.index.asof++;
+      await refresh();
+    };
+    const home=data.view["zh-home"];
+    const latest=home.watchlist.find(row=>row.symbol==="NVDA").advisory;
+    latest.headline="模拟研判已经更新";
+    await publish();
+    await at(".watchlist-row").filter({hasText:latest.headline}).waitFor();
+    await page.goto(base+"/zh/demo/#/news");
+    const feed=at(".news-page .feed:not(.stale) .feed-item");
+    await feed.first().waitFor();
+    const rows=home.news_page.items;
+    rows[0].summary_zh="已同步的最新报道";
+    await publish();
+    await feed.first().filter({hasText:rows[0].summary_zh}).waitFor();
+    await feed.first().click();
+    await at(".drawer").filter({hasText:"模拟业绩摘要"}).waitFor();
+    const story=data.view["zh-stories-"+rows[0].id%128].find(row=>row.id===rows[0].id);
+    story.content="这份公开报道的详情已更新";
+    for (const row of rows.slice(0,2)) row.summary_zh+="（更新）";
+    await publish();
+    await at(".drawer").filter({hasText:story.content}).waitFor();
+    await page.keyboard.press("Escape");
+    const more=at(".news-page button").filter({hasText:"有 2 条新内容"});
+    await more.waitFor();
+    assert.ok(!(await feed.first().innerText()).includes("（更新）"));
+    await more.click();
+    await feed.first().filter({hasText:"（更新）"}).waitFor();
+    await Promise.all([
+      page.waitForResponse(response=>response.url().endsWith("/api/view/zh-home")), publish()
+    ]);
+    assert.equal(await at(".news-page button").filter({hasText:"点击刷新"}).count(),0);
+    await feed.first().click();
+    await at(".drawer").filter({hasText:story.content}).waitFor();
+    const bucket="zh-stories-"+rows[0].id%128;
+    data.view[bucket]=data.view[bucket].filter(row=>row.id!==rows[0].id);
+    const removed=rows.shift();
+    home.news_page.has_more=false;
+    await publish();
+    await at(".drawer").waitFor({state:"detached"});
+    await feed.first().filter({hasText:rows[0].summary_zh}).waitFor();
+    assert.equal(await feed.filter({hasText:removed.summary_zh}).count(),0);
     // An explicit withdrawal clears already displayed reports and quotes.
-    await page.route("**/api/view/*",route=>route.fulfill({status:503,body:""}));
+    const withdrawn=route=>route.fulfill({status:503,body:""});
+    await page.route("**/api/view/*",withdrawn);
     await refresh();
     await at("main.empty [role=status]").waitFor();
     assert.equal(await at(".watchlist-row").count(),0);
     assert.equal(await at(".portfolio-card .mini").count(),0);
+    await page.unroute("**/api/view/*",withdrawn);
+    await refresh();
+    await at(".news-page .feed-item").first().waitFor();
   }
   reads(requests);
   await page.close();

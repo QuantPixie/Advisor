@@ -15,6 +15,7 @@ export const promptDownload = () => window.dispatchEvent(new Event("qp:download"
 const emit = (kind, detail={}) => window.dispatchEvent(new CustomEvent("qp:"+kind, {detail}));
 const seconds = () => Math.floor(Date.now()/1000);
 let paper=null, tape=null, catalog=null, starting=null, started=false, disconnected=false;
+let missedIndex=false;
 async function sample() {
   try {
     const value = await documentFor("pulse",0);
@@ -62,15 +63,18 @@ async function refresh() {
     location.reload();
     return;
   }
-  const update = Boolean(catalog && index && index.asof>catalog.asof);
+  const update = Boolean(index && (catalog ? index.asof>catalog.asof : missedIndex));
+  missedIndex=!index;
   const previous=catalog;
   if (index && (!catalog || index.asof>=catalog.asof)) catalog=index;
   if (previous?.review_pending!==catalog?.review_pending ||
       (previous?.held || catalog?.held) && previous?.asof!==catalog?.asof) emit("review");
   if (update) {
     revision();
-    emit("advisory"); emit("news"); emit("delivered"); emit("activity");
+    const edition={edition:index.asof};
+    emit("advisory",edition); emit("news",edition); emit("delivered"); emit("activity");
   }
+  if (index?.symbols?.length) emit("verified");
 }
 const begin = () => starting ||= Promise.all([sample(),refresh()]);
 export function connectLive() {
@@ -85,7 +89,7 @@ export function connectLive() {
   const resume = () => { if (!document.hidden) { sample(); refresh(); } };
   document.addEventListener("visibilitychange",resume);
   window.addEventListener("pageshow",e => { if (e.persisted) resume(); });
-  setInterval(() => { if (!document.hidden) refresh(); },30000);
+  setInterval(() => { if (!document.hidden) refresh(); },10000);
 }
 function quoteStatus() {
   const status=tape?.stream;

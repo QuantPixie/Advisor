@@ -75,6 +75,9 @@ TOKEN = re.compile(
     r"|(?:[0-9]{4}年)?\d{1,2}月\d{1,2}日"
     r"|(?:[0-9]{4}[-/])?[0-9]{1,2}[-/][0-9]{1,2}(?![0-9])"
     r"|\b(?:10-[QK]|8-K|Q[1-4]|FY\d{2,4})\b"
+    # A filing's party labels must survive as a unit. Moving just the
+    # suffix into translated text can turn it into a negative quantity.
+    r"|\b(?:Company|Individual|Entity)[-‑]\d+\b"
     rf"|(?:[+±−-]\s*)?(?:US\$|\$|€|£)?{NUMBER}(?:\s+{SCALE_WORD}|万亿|亿|万)?"
     r"(?:美元|元人民币|欧元|港元|英镑|人民币|%|％)?"
 )
@@ -113,6 +116,7 @@ EXPRESSIONS = {
     "看涨持仓": "call open interest",
     "看跌持仓": "put open interest",
     "现价不追": "do not chase at current prices",
+    "已售设备": "equipment previously purchased by customers",
     "国防授权法案": "NDAA",
     "國防授權法案": "NDAA",
 }
