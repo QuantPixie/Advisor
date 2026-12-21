@@ -608,9 +608,8 @@ def test_tasks_are_allocated_across_the_models_on_offer():
         "assistant": "anthropic/claude-fable-5-2",  # it decides for itself what to look up, and when to stop
     }
     assert allocate(["gpt-5.6-luna", "gpt-6-luna"])["triage"] == "gpt-6-luna"  # the newest of a family
-    assert allocate(["combo/claude-opus-5-5--fast", "combo/gpt-6.2-sol--fast"])["comparison"] == (
-        "combo/gpt-6.2-sol--fast"
-    )
+    assert allocate(["combo/claude-opus-5-5--fast", "combo/gpt-6.2-sol--fast"]) == {}
+    assert allocate(["jev-auto", "anthropic-apikey/claude-opus-5-6"]) == {}
     assert set(allocate(["some-local-model"]).values()) == {"some-local-model"}  # whatever there is
     assert allocate(["cursor/kimi-k3", "x--fast"])["analysis"] == "cursor/kimi-k3" and allocate([]) == {}
 

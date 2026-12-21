@@ -321,7 +321,7 @@ REUSED_RESEARCH_NOTE = (
     "其中没有涉及的新说法，请在 caveats 里说明没能核实。"
     "这一步不能再联网检索，research 字段据此填写。\n"
 )
-CLAUDE_DEFAULT_MODEL = "claude-opus-5-5"
+CLAUDE_DEFAULT_MODEL = "claude-opus-5-6"
 # Models whose safety classifiers may decline a request and that support a server-side retry.
 REFUSAL_FALLBACK_PREFIXES = ("claude-fable-5", "claude-opus-5", "claude-sonnet-5-5")
 
@@ -1946,6 +1946,13 @@ def _direct(models: list[str]) -> list[str]:
     """What automatic choices are made from: priority-tier rows cost more for the same answer, and
     models relayed through another product's agent (Cursor) fumble the structured answer, so neither
     is picked unless nothing else is on offer."""
+    models = [
+        name
+        for name in models
+        if not name.startswith("combo/")
+        and name.removesuffix("--fast") != "jev-auto"
+        and not name.partition("/")[0].endswith("-apikey")
+    ]
     plain = [name for name in models if not name.endswith("--fast")]
     return [name for name in plain if not name.startswith("cursor/")] or plain or models
 
@@ -1969,6 +1976,7 @@ def _automatic(models: list[str], task: str) -> tuple[str, str]:
 
 def allocate(models: list[str]) -> dict[str, str]:
     """A model for every task out of what the proxy offers, by PREFERENCES."""
+    models = _direct(models)
     return {task: _automatic(models, task)[0] for task in PREFERENCES} if models else {}
 
 

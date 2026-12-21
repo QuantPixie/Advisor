@@ -221,8 +221,8 @@ AI review has its own preview and confirmation. Check the two OpenCodex routes a
 before sending evidence. Astra and Claude Opus each receive only the title and evidence in a fresh
 session. Neither sees labels or the other's answer. Each gets one request per case without tools, web
 search or a retry by the dashboard. Both require the relevant built-in prompts and role permissions.
-The dashboard prefers direct subscriptions. A named combo may switch from subscription to pay-per-use
-for the same model. Check each billing option in the preview.
+Both reviewers require a verified direct subscription at the standard tier. Review stops if
+either route becomes unavailable. A combo cannot substitute for a missing subscription.
 
 **Models → Usage & performance → Usage and cost** records replay and AI review separately. The AI estimate uses about three
 UTF-8 bytes per input token, a budget of 1,024 output tokens per request and uncached API prices.
@@ -341,7 +341,7 @@ reads at most twelve pages, and the tokens each costs are counted in that adviso
 
 **Advisors.** On opencodex, full analysis, scheduled review and the global assistant may ask stronger
 models for their view before concluding (by default the flagship of each provider on offer, e.g.
-`anthropic/claude-fable-5-2` and `gpt-6.2-astra`). How readily is set by "When to consult", which has
+`anthropic/claude-opus-5-6` and `gpt-6.3-astra`). How readily is set by "When to consult", which has
 three levels:
 - **On hard cases only**: when the principal question is itself hard to judge (conflicting evidence, two
   defensible conclusions, a costly mistake). In practice this level hardly ever asks: a model seldom
