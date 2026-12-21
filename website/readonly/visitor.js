@@ -1,7 +1,7 @@
 // Only linked into the website build. The Worker denies all dashboard requests,
 // including writes made without clicking these controls.
 import { html } from "./i18n.js";
-import { quoteFeed, reviewNotice } from "./api.js";
+import { api, quoteFeed, reviewNotice } from "./api.js";
 import { useLayoutEffect, useState } from "./lib.js";
 import { home, names, tr } from "./market.js";
 import { Icon, Modal } from "./ui.js";
@@ -160,6 +160,11 @@ function Host({ blocked }) {
 }
 
 function Offline() {
+  useLayoutEffect(() => {
+    const resume = () => api.get("/meta").then(() => location.reload(), () => {});
+    window.addEventListener("qp:verified", resume);
+    return () => window.removeEventListener("qp:verified", resume);
+  }, []);
   return html`<main class="empty public-waiting">
     <a class="brand" href=${home}><img src="/static/mark.svg" alt="" width="36" height="36"/>QuantPixie</a>
     <section>

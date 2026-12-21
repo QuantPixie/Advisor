@@ -401,6 +401,7 @@ async def stories(engine, output, metadata):
     # bounded reads, even when the search index has thousands of articles.
     groups = 32 if len(articles) > 500 else 1
     details, listing = defaultdict(list), defaultdict(list)
+    signals = {}
     for item in articles:
         item.pop("plan_note", None)
         key = item["id"]
@@ -418,10 +419,16 @@ async def stories(engine, output, metadata):
             detail.update(signals=latest["context"].get("signals"), signals_at=latest["created_at"])
         else:
             symbol = item["symbols"][0]
-            snapshot = await engine.research.snapshot({"symbol": symbol}, options=False)
-            detail["signals"] = await engine.analyst.signals(
-                symbol, snapshot, [item], clusters[item["cluster_id"]], "news"
-            )
+            # In this one immutable market reading, Analyst.signals uses the
+            # full cluster and the trigger's day. Syndicated copies often
+            # share all three inputs. A report's own signals always win above.
+            group = (symbol, item["cluster_id"], item["published_at"][:10])
+            if group not in signals:
+                snapshot = await engine.research.snapshot({"symbol": symbol}, options=False)
+                signals[group] = await engine.analyst.signals(
+                    symbol, snapshot, [item], clusters[item["cluster_id"]], "news"
+                )
+            detail["signals"] = signals[group]
         details[key % 128].append(detail)
         listing[bucket].append(flags_said(item))
     for n, items in details.items():

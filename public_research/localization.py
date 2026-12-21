@@ -8,6 +8,7 @@ for explicit comparison. No inference is performed in the browser.
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import re
 import sqlite3
@@ -154,6 +155,12 @@ def static(text: str, lang: str) -> str | None:
         return contract_title(text)
     if m := re.fullmatch(r"(\d+(?:\.\d+)?)再补", text):
         return f"Add to the position at {m[1]}"
+    if re.fullmatch(r"市值约 \d+(?:\.\d+)? (?:万亿|亿|万)?美元", text):
+        source = prepare(text)
+        amount = source.removeprefix("市值约").strip()
+        result = wording.table("en")["市值约 {amount}"].format(amount=amount)
+        if not issue(source, result, "en"):
+            return checked(result)
     exact = vocabulary().get(text)
     if exact and "{" not in exact and not HAN.search(exact):
         return exact
@@ -194,8 +201,10 @@ def needs(text: str, lang: str, field: str) -> bool:
 class Languages:
     """Cache by phrase, but attribute every rejected occurrence to its own item."""
 
-    def __init__(self, targets: dict[str, str]):
+    def __init__(self, targets: dict[str, str], *, prior: frozenset[str] = frozenset()):
         self.targets = targets
+        self.prior = prior
+        self.verified: set[str] = set()
         self.pending: dict[str, tuple[str, str, bool]] = {}
         self.errors: dict[str, str] = {}
         self.resolved: dict[tuple[str, str, bool, str], str] = {}
@@ -208,7 +217,10 @@ class Languages:
     def fragment(self, text: str, lang: str, private: bool) -> str:
         key = identity(text, lang)
         target = self.targets.get(key, "")
-        if key not in self.used or private:
+        # identity binds the exact source, language and translator policy.
+        # A vendor headline cannot confer approval on a report caption.
+        receipt = hashlib.sha256(f"{key}:{int(private)}:{target}".encode()).hexdigest()
+        if receipt not in self.verified and (not target or receipt not in self.prior):
             reason = issue(text, target, lang)
             if not reason and private:
                 try:
@@ -220,6 +232,7 @@ class Languages:
                 self.errors[key] = reason
                 self.pending[key] = (lang, text, private or (key in self.pending and self.pending[key][2]))
                 return ""
+        self.verified.add(receipt)
         self.used.add(key)
         return target
 

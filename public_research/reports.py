@@ -17,8 +17,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from advisor.analyst import TRIGGERS
-
 from .projection import SYMBOLS
 
 
@@ -366,6 +364,9 @@ def library(path: Path):
 
 
 def reports(db: sqlite3.Connection) -> list[dict]:
+    # The isolated change reader only needs library(), not the analyst.
+    from advisor.analyst import TRIGGERS
+
     records = []
     for symbol in SYMBOLS:
         if not db.execute("SELECT symbol FROM watchlist WHERE symbol=?", (symbol,)).fetchone():

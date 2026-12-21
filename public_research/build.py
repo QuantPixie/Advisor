@@ -153,7 +153,8 @@ def localize(
         info = read(source, ".reviewed")
     elif attempted or "held" in read(source, "index"):
         raise ValueError("item review needs private state")
-    languages = Languages(read_targets(cache))
+    prior_phrases = editions.approved_phrases(state, directory) if state else frozenset()
+    languages = Languages(read_targets(cache), prior=prior_phrases)
     with tempfile.TemporaryDirectory() as stage:
         audit = catalogue(source, Path(stage), languages, rejected=rejected)
         if state:
@@ -182,7 +183,7 @@ def localize(
             audit["held"] = read(source, "index")["held"]
         result = seal(Path(stage), directory)
         if state:
-            editions.accept(state, source, directory, result)
+            editions.accept(state, source, directory, result, languages.verified)
         return {**audit, "documents": len(result["files"]), "asof": result["asof"]}
 
 
