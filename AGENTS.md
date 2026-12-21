@@ -524,8 +524,13 @@ not in `preferences.CATALOGUE`.
    orders, never conditional lines. The reader sees every conflicting authorization before signing.
    Recheck the exact set and revoke it in the same transaction that creates the replacement. Never
    supersede an order already in flight or change a broker order in this path.
-   Event Sniper discovery (`event_monitor.py`) may observe public leads, share work, and
-   alert. Only the reader enables the budget, and `event_meter.py` reserves the shared cost
+   Event Sniper discovery (`event_monitor.py`) may observe public leads and share work.
+   Require fresh quotes or a confirming trade before recording a price move (`event_moves.py`).
+   Keep market-wide moves out of individual stock research. Filter headlines per event only,
+   leaving newsroom processing intact. Keep moves, ordinary headlines, limits and source failures
+   on the page. Send a notice only for a new original, a change on a chosen page or a clear fast
+   match for a temporary monitor, at most once per stock in ten minutes. Keep order notices separate.
+   Only the reader enables the budget, and `event_meter.py` reserves the shared cost
    before a paid request. A discovery recipe cannot settle a plan, sign a grant or reach the
    desk. Role permissions, pauses and the global switches always apply. Keep the first version
    of a report distinct from corrections and from any copy of the same wire.

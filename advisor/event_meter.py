@@ -13,7 +13,7 @@ import httpx
 from pydantic import BaseModel
 
 from . import consult, metering, model_options, roles, wording
-from .event_policy import BRAVE, BUDGETS, CENT, RATES
+from .event_policy import BRAVE, BUDGETS, CENT, RATES, USD
 from .jev import _unique
 from .llm import (
     AUTO_BACKUP,
@@ -48,6 +48,10 @@ BUNDLE_INSTRUCTION = (
 
 class Unavailable(ValueError):
     pass
+
+
+class Repeated(Unavailable):
+    """The same request is already out. Its answer serves both, and no limit has been reached."""
 
 
 class _Transient(Unavailable):
@@ -125,8 +129,36 @@ class Meter:
             ceiling=cap * CENT * BUDGETS[category] // 100,
             max_calls=max_calls,
         ):
-            raise Unavailable(wording.say("今日额度不足或同一次请求已预留，继续监听免费来源。"))
+            raise self._refused(key, category, source, amount, cap, max_calls)
         return key
+
+    def _refused(self, key, category, source, amount, cap, max_calls):
+        """Which limit the request ran into. Read after the refusal, and for its wording alone."""
+        if self.app.store.event_receipt(key):
+            return Repeated(wording.say("同一次查询已经发出，等它的结果。"))
+        spent = self.app.store.event_spending(str(market_day()))
+
+        def used(field, value):
+            return amount + sum(r["spent"] + r["held"] for r in spent if r[field] == value)
+
+        ceiling = cap * CENT * BUDGETS[category] // 100
+        if max_calls and sum(r["calls"] for r in spent if r["source"] == source) >= max_calls:
+            reason = wording.say("今天的 {n} 次订阅查证已用完，美东零点恢复。免费来源照常监测。", n=max_calls)
+        elif amount + sum(r["spent"] + r["held"] for r in spent) > cap * CENT:
+            reason = wording.say(
+                "今天的监测预算 {usd} 美元已用完，美东零点恢复。免费来源照常监测。", usd=f"{cap / 100:.2f}"
+            )
+        elif used("monitor_id", self.ident) > self.limit * CENT:
+            reason = wording.say(
+                "这一项今天的 {usd} 美元上限已用完，美东零点恢复。免费来源照常监测。",
+                usd=f"{self.limit / 100:.2f}",
+            )
+        else:
+            reason = wording.say(
+                "今天留给这类查询的 {usd} 美元已用完，美东零点恢复。免费来源照常监测。",
+                usd=f"{ceiling / USD:.2f}",
+            )
+        return Unavailable(reason)
 
     async def decision(self, use, state, questions):
         category = "screen" if use == "event_match" else "verify"

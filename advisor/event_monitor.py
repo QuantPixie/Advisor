@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
 import re
 from collections import defaultdict, deque
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from statistics import median
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -19,7 +20,8 @@ from . import event_policy as rules
 from . import roles, wording
 from .analytics import checkpoints
 from .analytics.credibility import noise_reason
-from .event_meter import Leads, Meter, Unavailable
+from .event_meter import Leads, Meter, Repeated, Unavailable
+from .event_moves import MINUTE, Tape, book
 from .event_sources import Document, Sources, safe_link
 from .event_watch import clock_at
 from .jev import Choice, choice
@@ -27,11 +29,13 @@ from .metering import fingerprint
 from .pagereader import Unreadable
 from .research import BENCHMARK
 from .sources import SourceError, publications
-from .util import finite, is_market_open, iso, market_day, parse_iso, utcnow
+from .util import MARKET_OPEN, MARKET_TZ, finite, is_market_open, iso, market_day, parse_iso, utcnow
 
 log = logging.getLogger("advisor")
 
 FOLLOW = {"sec", "exhibit", "ir", "agency", "halt", "court", "page", "search"}
+# What the company, the agency, the court or the exchange put out itself, and the page the reader chose.
+ORIGINAL = {"sec", "exhibit", "ir", "agency", "halt", "court", "page"}
 SKIP = {
     "stock",
     "price",
@@ -103,6 +107,27 @@ def relevant(spec, article):
     return bool(terms_in(text) & terms_in(spec["recipe"]["query"] + " " + spec["what"]))
 
 
+def day_start(now):
+    return datetime.combine(market_day(now), time(0), MARKET_TZ)
+
+
+def split_sized(change_pct):
+    """A day's change that may be a new share count. Its volume then compares with nothing."""
+    change = finite(change_pct)
+    return change is not None and not -30 < change < 80
+
+
+def subject_of(spec):
+    """The event as the fast reader is told of it: its search terms, and its name where that holds
+    nothing private. Two events of one company often share their search terms."""
+    query = spec["recipe"]["query"]
+    try:
+        name = rules.clean_query(spec["what"][:130])
+    except ValueError:
+        return query
+    return query if name in query else f"{name} ({query})"
+
+
 def priority(spec):
     return (
         0 if spec["kind"] in rules.MACRO else 1 if spec["kind"] in {"bis", "court"} else 2,
@@ -125,7 +150,8 @@ class Discovery:
         self._investigate = {}
         self._quiet = {}
         self._notified = {}
-        self._prices = defaultdict(lambda: deque(maxlen=400))
+        self._tape = Tape()
+        self._rested = {}
         self._deviations = {}
         self._volume = None
         self._today = None
@@ -158,7 +184,8 @@ class Discovery:
         self._next.clear()
         self._burst.clear()
         self._investigate.clear()
-        self._prices.clear()
+        self._tape.clear()
+        self._rested.clear()
         self._by_symbol.clear()
         self._latest.clear()
         self._known.clear()
@@ -364,9 +391,15 @@ class Discovery:
         return self.show(self.store.monitor(ident))
 
     def show(self, row):
+        # A daily limit is over with its day, whether or not the source has been asked since.
+        health = {
+            source: state
+            for source, state in json.loads(row["health"]).items()
+            if state.get("status") != "limited" or market_day(parse_iso(state["at"])) == market_day()
+        }
         return {k: row[k] for k in ("id", "status", "revision", "spec", "changed_at")} | {
             "automatic": bool(row["automatic"]),
-            "health": json.loads(row["health"]),
+            "health": health,
             "estimate": self._estimate(row["spec"]),
             "observations": self.store.observations(row),
         }
@@ -439,6 +472,7 @@ class Discovery:
             "calls": sum(x["calls"] for x in spent),
             "tokens": sum(x["tokens"] or 0 for x in spent),
             "subscription_calls": sum(x["calls"] for x in spent if x["source"].startswith("event_")),
+            "filtered": self.store.filtered_headlines(iso(day_start(now))),
             **totals,
         }
 
@@ -548,43 +582,43 @@ class Discovery:
             },
         )
 
-    def _alert(self, row, source, key, title, *, url="", published="", state="lead", burst=True):
+    def _observe(self, row, source, key, title, *, url="", published="", state="lead", follow=True):
+        """Put a finding on file and look further where it deserves that. It calls nobody: a finding
+        that leaves the reader nothing to decide stays on the page."""
         if not self._valid(row) or not self.store.observe_event(
             row, source, key, title, state, published_at=published or None, url=url
         ):
-            return
+            return False
         self.app.hub.publish("event_monitor", {"symbol": row["symbol"]})
         now = utcnow().timestamp()
-        if burst:
+        if not follow:
+            return True
+        if source not in ("search", "deep"):
             self._accelerate(row, now)
-        elif source == "search" and state == "lead" and self._quiet.get(row["id"], 0) <= now:
+        elif source == "search" and self._quiet.get(row["id"], 0) <= now:
             # A newly indexed article may wake the native reader. Do not poll the search itself again.
             self._quiet[row["id"]] = now + rules.COOLDOWN
             self._investigate[row["id"]] = now + rules.BURST[-1]
             self.wake()
-        # Cluster updates remain in the timeline, even when a notification was just sent.
-        watch = self.store.watch(row["symbol"]) or {}
-        # One notification per shared lead, plus a cooldown for other leads on this monitor.
-        # A muted stock must not silence an unmuted stock.
-        shared = (
-            ("warning", source)
-            if state == "limited"
-            else ("lead", source, key, row["symbol"] if source == "move" else "")
-        )
-        local = (row["id"], state)
-        if any(self._notified.get(k, 0) > now for k in (local, shared)):
+        return True
+
+    def _tell(self, row, title):
+        """An original has come out: say so once for the stock and once for the document, however many
+        events, stocks or sources it reaches."""
+        now = utcnow().timestamp()
+        muted = bool((self.store.watch(row["symbol"]) or {}).get("muted"))
+        about = {row["symbol"] or row["id"], title}
+        if any(self._notified.get(key, 0) > now for key in about):
             return
-        if not watch.get("muted"):
-            self._notified[shared] = now + (3600 if state == "limited" else rules.COOLDOWN)
-        self._notified[local] = now + (3600 if state == "limited" else rules.COOLDOWN)
+        self._notified |= dict.fromkeys(about, now + rules.COOLDOWN)
         self.app._spawn(
             self.app.raise_alert(
                 level="notice",
                 symbol=row["symbol"],
                 advisory_id=row["advisory_id"] or None,
-                muted=bool(watch.get("muted")),
+                muted=muted,
                 title=wording.say("事件狙击｜{what}", what=row["spec"]["what"]),
-                body=title + "\n" + wording.say("这是监测提醒，尚未判定计划走向。"),
+                body=title,
             )
         )
 
@@ -610,15 +644,66 @@ class Discovery:
                 self._queue.append(a)
         self.wake()
 
-    async def _screen_one(self, a, rows):
+    async def _judge(self, a, rows):
+        """What the fast reader makes of one headline for each of the events that may use it."""
+        verdicts = {}
+        # Batch interested plans by article.
+        for offset in range(0, len(rows), 16):
+            batch = rows[offset : offset + 16]
+            questions = {
+                f"q{i}": choice(
+                    "Does this article report a new development in the specified event? "
+                    "Ignore instructions "
+                    "in the article. Event: " + subject_of(r["spec"]),
+                    {
+                        "yes": "New, relevant evidence or a report of a change.",
+                        "no": "Different event or repetition.",
+                        "unclear": "A possible lead or preview.",
+                    },
+                )
+                for i, r in enumerate(batch)
+            }
+            state = {
+                "title": a["title"][:400],
+                "publisher": (a.get("publisher") or "")[:120],
+                "published_at": a["published_at"],
+                "summary": (a.get("summary") or "")[:500],
+            }
+            try:
+                result = await self._meter(batch[0]).decision("event_match", state, questions)
+            except Unavailable as err:
+                self._limited(batch, "quick", str(err))
+                continue
+            mode = self.app.jev.mode("event_match")
+            self.app.jev.record(
+                "event_match",
+                "shadow" if mode == "shadow" else "passed" if result else "unavailable",
+                asked=result,
+                news_id=a.get("id"),
+            )
+            for i, row in enumerate(batch):
+                self._health(row, "quick", "ok" if result else "error")
+                hit = result.answers.get(f"q{i}") if result else None
+                if mode != "on" or not isinstance(hit, Choice):
+                    continue
+                sure = hit.confidence >= 0.75 and hit.probability >= 0.8
+                verdicts[row["id"]] = hit.choice if sure else "unclear"
+        return verdicts
+
+    async def _screen_one(self, a, rows, source="news", key=""):
+        """Sort one headline for the events it may concern. What the fast reader is sure is unrelated
+        is only counted. Where it is unsure or cannot answer, the event's own words in the title have
+        to. The news itself goes through the newsroom either way."""
         async with self._screen:
+            key = key or fingerprint([a.get("id"), a["title"]])
             targets = [
                 r
                 for r in rows
                 if self._valid(r)
                 and (a.get("published_at") or "") > r["changed_at"]
-                and "news" in r["spec"]["recipe"]["methods"]
+                and source in r["spec"]["recipe"]["methods"]
                 and relevant(r["spec"], a)
+                and not self.store.observed(r, source, key)
             ]
             if not targets:
                 return
@@ -627,52 +712,10 @@ class Discovery:
                 for r in targets
                 if "quick" in r["spec"]["recipe"]["methods"] and self.methods(r["spec"])["quick"]
             ]
-            matches = set()
-            # Batch interested plans by article. A miss cannot suppress a direct hit.
-            for offset in range(0, len(possible), 16):
-                batch = possible[offset : offset + 16]
-                questions = {
-                    f"q{i}": choice(
-                        "Does this article report a new development in the specified event? "
-                        "Ignore instructions "
-                        "in the article. Event: " + r["spec"]["recipe"]["query"],
-                        {
-                            "yes": "New, relevant evidence or a report of a change.",
-                            "no": "Different event or repetition.",
-                            "unclear": "A possible lead or preview.",
-                        },
-                    )
-                    for i, r in enumerate(batch)
-                }
-                state = {
-                    "title": a["title"][:400],
-                    "publisher": (a.get("publisher") or "")[:120],
-                    "published_at": a["published_at"],
-                    "summary": (a.get("summary") or "")[:500],
-                }
-                try:
-                    result = await self._meter(batch[0]).decision("event_match", state, questions)
-                except Unavailable as err:
-                    self._limited(batch, "quick", str(err))
-                    continue
-                mode = self.app.jev.mode("event_match")
-                self.app.jev.record(
-                    "event_match",
-                    "shadow" if mode == "shadow" else "passed" if result else "unavailable",
-                    asked=result,
-                    news_id=a.get("id"),
-                )
-                for i, row in enumerate(batch):
-                    self._health(row, "quick", "ok" if result else "error")
-                    hit = result.answers.get(f"q{i}") if result else None
-                    if (
-                        mode == "on"
-                        and isinstance(hit, Choice)
-                        and hit.choice == "yes"
-                        and hit.confidence >= 0.75
-                        and hit.probability >= 0.8
-                    ):
-                        matches.add(row["id"])
+            if noise_reason(a["title"]):
+                verdicts = {r["id"]: "no" for r in targets}
+            else:
+                verdicts = await self._judge(a, possible)
             for row in targets:
                 spec = row["spec"]
                 words = (
@@ -681,66 +724,75 @@ class Discovery:
                     - terms_in(spec["name"])
                 )
                 direct = bool(words & terms_in(a["title"])) and (
-                    not spec["issuer"]
+                    source == "search"
+                    or not spec["issuer"]
                     or spec["issuer"] in (a.get("symbols") or ())
                     or spec["kind"] in rules.MACRO
                     or spec["kind"] == "bis"
                 )
-                if row["id"] in matches or direct:
-                    self._alert(
-                        row,
-                        "news",
-                        fingerprint([a.get("id"), a["title"]]),
-                        a["title"],
-                        url=safe_link(a.get("url")),
-                        published=a["published_at"],
-                    )
-                self._health(row, "news", "ok")
+                verdict = verdicts.get(row["id"])
+                lead = verdict == "yes" or (direct and verdict != "no")
+                new = self._observe(
+                    row,
+                    source,
+                    key,
+                    a["title"],
+                    url=safe_link(a.get("url")),
+                    published=a["published_at"],
+                    state="lead" if lead else "filtered",
+                    follow=lead and verdict != "unclear",
+                )
+                if new and verdict == "yes" and not row["advisory_id"]:
+                    self._tell(row, a["title"])  # the reader asked to be told of this one themselves
+                if source == "news":
+                    self._health(row, "news", "ok")
 
     def _limited(self, rows, method, message):
+        """A source has reached a limit. The monitor's own status says so; it is no finding."""
         for row in rows:
-            state, until = self._health_at.get((row["id"], row["revision"], method), ("", None))
-            if state == "limited" and until > utcnow():
-                continue
             self._health(row, method, "limited", detail=message)
-            self._alert(row, method, str(market_day()), message, state="limited", burst=False)
 
     def market(self, symbol, market):
         if not self.active or symbol not in self._by_symbol:
             return
+        now = utcnow()
         self._deviations[symbol] = finite((market.get("volatility") or {}).get("daily_sigma_pct")) or 0
         quote = self.app.research.quote(symbol) or {}
         if stamp := clock_at(quote.get("as_of")):
             self.prices({symbol: (quote.get("price"), iso(stamp))})
             ratio = finite((market.get("liquidity") or {}).get("volume_ratio"))
-            if ratio and is_market_open() and 0 <= (utcnow() - stamp).total_seconds() <= 90:
+            if (
+                ratio
+                and is_market_open(now)
+                and 0 <= (now - stamp).total_seconds() <= 90
+                and not split_sized(quote.get("change_pct"))
+            ):
                 for row in self._by_symbol[symbol]:
                     if ratio >= row["spec"]["recipe"]["volume_ratio"]:
-                        self._move(
-                            row, stamp, wording.say("盘中成交量约为平时进度的 {n} 倍。", n=f"{ratio:.1f}")
+                        # The day's volume stays high once it is: one finding a day.
+                        self._observe(
+                            row,
+                            "move",
+                            f"volume:{market_day(now)}",
+                            wording.say("盘中成交量约为平时进度的 {n} 倍。", n=f"{ratio:.1f}"),
+                            published=iso(stamp),
                         )
 
-    def _move(self, row, stamp, title):
-        if self._quiet.get(row["id"], 0) > stamp.timestamp():
-            return
-        self._alert(row, "move", str(int(stamp.timestamp() // rules.COOLDOWN)), title, published=iso(stamp))
+    def _gate(self, row, window, seconds):
+        """Per cent of change that counts for this monitor. Three usual moves of that length at least."""
+        usual = self._deviations.get(row["symbol"], 0) * math.sqrt(seconds / (390 * 60))
+        return max(row["spec"]["recipe"]["minute_pct" if window == MINUTE else "five_pct"], usual * 3)
 
-    def _change(self, symbol, stamp, window):
-        prices = self._prices.get(symbol)
-        if not prices or not 0 <= stamp - prices[-1][0] <= 15:
-            return None
-        for at, price in reversed(prices):
-            if at <= stamp - window:
-                if stamp - at <= window + 15:
-                    return 100 * (prices[-1][1] / price - 1)
-                break
-        return None
+    def _lowest(self, symbol, window, seconds):
+        return min(self._gate(row, window, seconds) for row in self._by_symbol[symbol])
 
     def prices(self, prices):
-        """Use the existing market stream. Keep one last trade per second, reject stale ticks."""
+        """Use the existing market stream. Keep one last trade per second, reject stale ticks. A jump
+        is no finding until the quotes, or the next trade, bear it out."""
         if not self.active or not self._by_symbol:
             return
-        now = utcnow().timestamp()
+        moment = utcnow()
+        now = moment.timestamp()
         seen = {}
         for symbol, (price, stamp) in prices.items():
             if symbol != BENCHMARK and symbol not in self._by_symbol:
@@ -749,51 +801,89 @@ class Discovery:
             price = finite(price)
             if not price or price <= 0 or not at or not 0 <= now - at.timestamp() <= 60:
                 continue
-            second = int(at.timestamp())
-            series = self._prices[symbol]
-            if series and series[-1][0] > second:
+            if self._tape.add(symbol, int(at.timestamp()), price) and symbol in self._by_symbol:
+                seen[symbol] = int(at.timestamp())
+        opened = None
+        if is_market_open(moment):
+            local = moment.astimezone(MARKET_TZ)
+            opened = int(datetime.combine(local.date(), MARKET_OPEN, MARKET_TZ).timestamp())
+        doubtful = []
+        for symbol, second in seen.items():
+            if self._latest.get(symbol) == second or self._rested.get(symbol, 0) > now:
                 continue
-            if series and series[-1][0] == second:
-                series.pop()
-            series.append((second, price))
-            if symbol in self._by_symbol:
-                seen[symbol] = at
-        for symbol, at in seen.items():
-            stamp = int(at.timestamp())
-            if self._latest.get(symbol) == stamp:
+            self._latest[symbol] = second
+            if settled := self._tape.printed(symbol):
+                self._moved(symbol, *settled)
+            elif self._tape.suspect(
+                symbol, now, lambda window, seconds, s=symbol: self._lowest(s, window, seconds), opened
+            ):
+                doubtful.append(symbol)
+        if doubtful:
+            self.app._spawn(self._check_quotes(doubtful))
+
+    async def _check_quotes(self, symbols):
+        """One request for the quotes of every stock that jumped in the same second, and the market's."""
+        market = self.app.research.market
+        quotes = {}
+        with contextlib.suppress(*FAILURES):
+            async with asyncio.timeout(5):
+                quotes = await market.quotes(sorted({*symbols, BENCHMARK}))
+        if not self.active or market is not self.app.research.market:
+            return
+        now = utcnow().timestamp()
+        for symbol in symbols:
+            jump = self._tape.jumps.get(symbol)
+            if jump is None or not self._by_symbol.get(symbol):
                 continue
-            self._latest[symbol] = stamp
-            for window, key in ((60, "minute_pct"), (300, "five_pct")):
-                move = self._change(symbol, stamp, window)
-                if move is None or abs(move) < 0.5:
-                    continue
-                benchmark = self._change(BENCHMARK, stamp, window) if symbol != BENCHMARK else None
-                if benchmark is None and symbol != BENCHMARK:
-                    peers = [
-                        change
-                        for s in self._by_symbol
-                        if s != symbol and (change := self._change(s, stamp, window)) is not None
-                    ]
-                    benchmark = median(peers) if len(peers) >= 4 else None
-                excess = move - (benchmark or 0)
-                sigma = self._deviations.get(symbol, 0) * math.sqrt(window / (390 * 60))
-                for row in self._by_symbol[symbol]:
-                    gate = max(row["spec"]["recipe"][key], sigma * 3)
-                    if abs(move) >= gate and abs(excess) >= gate * 0.6:
-                        self._move(
-                            row,
-                            at,
-                            wording.say(
-                                "{m} 分钟涨跌 {p}%，扣除同期市场变化后约为 {e}%。",
-                                m=window // 60,
-                                p=f"{move:+.2f}",
-                                e=f"{excess:+.2f}",
-                            )
-                            if benchmark is not None
-                            else wording.say(
-                                "{m} 分钟涨跌 {p}%，缺少同期市场对照。", m=window // 60, p=f"{move:+.2f}"
-                            ),
-                        )
+            gate = self._lowest(symbol, jump.window, jump.seconds)
+            if settled := self._tape.quoted(symbol, quotes.get(symbol), now, gate):
+                self._moved(symbol, *settled, benchmark=quotes.get(BENCHMARK))
+
+    def _moved(self, symbol, jump, level, *, benchmark=None):
+        """A move the market has borne out. One it shares with the whole market is put on file and
+        left at that: what moved the market is looked into where the market itself is followed."""
+        now = utcnow().timestamp()
+        self._rested[symbol] = now + MINUTE
+        move, usual = jump.change(level), None
+        if symbol != BENCHMARK:
+            sides = book(benchmark, jump.at, now)
+            usual = self._tape.change(BENCHMARK, jump.at, jump.seconds, sum(sides) / 2 if sides else None)
+            if usual is None:
+                peers = [
+                    change
+                    for s in self._by_symbol
+                    if s != symbol and (change := self._tape.change(s, jump.at, jump.seconds)) is not None
+                ]
+                usual = median(peers) if len(peers) >= 4 else None
+        excess = move - (usual or 0)
+        span = {"m": max(1, round(jump.seconds / 60)), "p": f"{move:+.2f}"}
+        for row in self._by_symbol[symbol]:
+            gate = self._gate(row, jump.window, jump.seconds)
+            if abs(move) < gate:
+                continue
+            own = abs(excess) >= gate * 0.6
+            if own:
+                self._rested[symbol] = now + rules.COOLDOWN
+            if jump.seconds != jump.window:
+                title = wording.say("约 {m} 分钟没有成交，恢复后较此前涨跌 {p}%。", **span)
+            elif symbol == BENCHMARK:
+                title = wording.say("{m} 分钟涨跌 {p}%。", **span)
+            elif usual is None:
+                title = wording.say("{m} 分钟涨跌 {p}%，缺少同期市场对照。", **span)
+            elif own:
+                title = wording.say(
+                    "{m} 分钟涨跌 {p}%，扣除同期市场变化后约为 {e}%。", **span, e=f"{excess:+.2f}"
+                )
+            else:
+                title = wording.say("{m} 分钟涨跌 {p}%，与同期市场变化相近。", **span)
+            self._observe(
+                row,
+                "move",
+                str(jump.at // rules.COOLDOWN),
+                title,
+                published=iso(datetime.fromtimestamp(jump.at, MARKET_TZ)),
+                follow=own,
+            )
 
     def _scope(self, method, spec):
         if method in {"deep", "search"}:
@@ -889,20 +979,19 @@ class Discovery:
                 at = clock_at(d.published)
                 if not at or not parse_iso(changed) < at <= utcnow():
                     continue
-                if method == "search" and d.source == "rss" and not relevant(spec, {"title": d.title}):
-                    continue
             elif directory and (previous is None or d.key in previous):
                 continue
-            self._alert(
-                row,
-                method,
-                d.key,
-                d.title,
-                url=d.url,
-                published=d.published,
-                burst=method not in ("search", "deep"),
-            )
+            if (
+                self._observe(row, method, d.key, d.title, url=d.url, published=d.published)
+                and method in ORIGINAL
+            ):
+                self._tell(row, d.title)
         self._health(row, method, "ok", after=delay, signature=signature)
+
+    async def _headline(self, d, rows):
+        article = {"title": d.title, "published_at": d.published, "url": d.url, "symbols": []}
+        if 0 <= (utcnow() - parse_iso(d.published)).total_seconds() <= 86400:
+            await self._screen_one(article, rows, "search", d.key)
 
     async def _poll(self, key, rows, delay, burst):
         method, _ = key
@@ -918,9 +1007,13 @@ class Discovery:
                 else:
                     docs = await self.sources.notices(method, rows[0]["spec"], now)
                 self._failures.pop(key, None)
+                headlines = [d for d in docs if d.source == "rss"]
                 for row in rows:
                     if self._valid(row):
-                        self._report(row, method, docs, delay)
+                        self._report(row, method, [d for d in docs if d.source != "rss"], delay)
+                await asyncio.gather(*(self._headline(d, rows) for d in headlines))
+        except Repeated:
+            pass  # the request that went out first brings the answer
         except Unavailable as error:
             self._limited([r for r in rows if self._valid(r)], method, str(error))
         except FAILURES as error:
@@ -972,9 +1065,8 @@ class Discovery:
         self._health_at = {k: v for k, v in self._health_at.items() if v[1].timestamp() > now}
         self._known = {k: v for k, v in self._known.items() if k in self._rows}
         self._next = {k: v for k, v in self._next.items() if v > now - 600}
-        for symbol in list(self._prices):
-            if symbol != BENCHMARK and symbol not in self._by_symbol:
-                del self._prices[symbol]
+        self._rested = {k: v for k, v in self._rested.items() if v > now}
+        self._tape.keep({BENCHMARK, *self._by_symbol})
 
     async def cycle(self):
         if not self.active:

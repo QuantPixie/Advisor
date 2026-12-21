@@ -2,7 +2,7 @@
 
 Languages: [English](models.md) | [中文](zh/models.md)　·　[Back to the README](../README.md)
 
-[Event Sniper](event-sniper.md) adds fast screening (`event_match`) and subscription research (`event_search`) for the researcher. Screening can add a lead at 80% probability and 75% confidence. It cannot suppress a report or decide a plan. With the extra media switch and a signed grant, the trader checks two independent reports (`event_corroboration`) before both readings of each original. New channels require a verified direct subscription for standard-model tasks.
+[Event Sniper](event-sniper.md) adds fast screening (`event_match`) and subscription research (`event_search`) for the researcher. At 80% probability and 75% confidence or higher, a “yes” adds a lead and a “no” filters the headline for that event. Screening leaves newsroom coverage and plan decisions unchanged. With the extra media switch and a signed grant, the trader checks two independent reports (`event_corroboration`) before both readings of each original. New channels require a verified direct subscription for standard-model tasks.
 
 The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. GPT-6.3 Astra Fast uses the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for Astra. News calibration and intraday backtests keep separate records.
 
