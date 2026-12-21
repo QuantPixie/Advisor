@@ -54,10 +54,14 @@ outside `dist/` to record previews.
   views switch to a stacked layout on smaller screens. Keep screenshots in the documentation only.
   Keep credentials, account data, the Advisor database and private project files out of the public directory.
 - The [brand page](https://quantpixie.com/brand/) has SVG logos and downloadable artwork.
-  `assets/mark.svg` and the outlined `assets/wordmark.svg` form the logo. `assets/style.css` defines type,
-  colors and motion. `scripts/hero.mjs` generates inline SVG paths, `contours.svg` and motion keyframes
-  at build time. Only the marker moves. Run `npm run social` to refresh the two share images after
-  visual changes, with Chinese fonts installed. Rebuild and check both before publishing.
+  The Q and spark in `assets/mark.svg` share one ink, black or white, with the outlined
+  `assets/wordmark.svg`. Keep the symbol in sync with the dashboard, desktop setup and app icons.
+  Use blue for actions and links. `assets/style.css` defines type, colors and motion.
+- At build time, `scripts/terrain.mjs` renders the particle ridge at two widths. `scripts/hero.mjs`
+  draws the candles, moving point and drifting particles along the same fictional price path.
+  The homepage pauses animation off screen or in a hidden tab and starts still when reduced motion
+  is enabled. Check all three event links by touch and keyboard with motion paused. After artwork
+  changes, run `npm run social` with Chinese fonts installed, then rebuild and check both share cards.
 
 ## Publish and verify
 

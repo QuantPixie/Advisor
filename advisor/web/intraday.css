@@ -75,6 +75,11 @@
 .day-desk .day-guide { padding: clamp(18px, 2.6vw, 32px); }
 .day-desk .day-guide .card-title { font-size: 19px; letter-spacing: -.03em; }
 .day-desk .day-guide .card-title svg { color: var(--accent); width: 20px; height: 20px; }
+.day-guide .btn.day-manual {
+  background: var(--accent-blue-soft); border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent); min-height: 36px; padding-inline: 14px; border-radius: 20px; font-weight: 600;
+}
+.day-guide .btn.day-manual:hover { border-color: var(--accent); }
 .day-guide .day-instruction { min-height: 132px; padding: 17px; font-size: 15px; border-radius: 10px; }
 .day-guide .day-instruction:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-blue-soft); }
 .day-guide .parallel-bar { margin-block: 7px 3px; }

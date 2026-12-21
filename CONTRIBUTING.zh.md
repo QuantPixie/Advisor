@@ -28,11 +28,17 @@ ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600，模拟行情，不需
 
 ```bash
 uv run pytest
-uv run ruff check advisor tests
-uv run ruff format --check advisor tests
+uv run ruff check advisor paper_demo public_research tests
+uv run ruff format --check advisor paper_demo public_research tests
 ```
 
-CI 在 Python 3.12 和 3.13 上跑同样的三项，pull request 需要它们全部通过。
+[CI](.github/workflows/ci.yml) 在 Python 3.12 和 3.13 上运行以上检查，另用 Node.js 24 运行
+`(cd website && npm ci && npm test)`。最新提交需要通过全部三个任务。
+
+CI 监听创建 PR、推送新提交、重新打开 PR 和将草稿转为待审这四类事件。
+如有合并冲突，请先解决。如果本仓库的分支没有出现运行记录，维护者可以将
+`gh workflow run ci.yml --ref BRANCH` 中的 `BRANCH` 换成 PR 的源分支名，
+执行后在 Actions 中核对提交。手动运行检查源分支，PR 自动运行检查与目标分支合并后的代码。
 
 改动财报复核时，运行 `uv run pytest tests/test_stockanalysis.py tests/test_call_source.py tests/test_checkpoint_reviews.py tests/test_closing_stop.py`。用虚构实录和模拟 HTTP，在隔离看板上用 `tests/browser/agent-checks.mjs` 核对回答与发言人的对应关系，以及单独显示的收盘止损依据。测试样本不得收录第三方实录。
 

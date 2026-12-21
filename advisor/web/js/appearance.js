@@ -41,7 +41,8 @@ export function useAppearance() {
   }, []);
   const choose = (key, value) => {
     try {
-      if (value) localStorage.setItem(`qp.${key}`, value);
+      // Empty means System. Only a missing theme may inherit the public site's preference.
+      if (value || key === "theme") localStorage.setItem(`qp.${key}`, value);
       else localStorage.removeItem(`qp.${key}`);
     } catch { /* private mode: apply in this tab */ }
     apply(key, value);

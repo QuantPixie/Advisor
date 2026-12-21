@@ -1,6 +1,6 @@
 import { sizes } from "./views.mjs";
 
-// The tickers follow the public demo. The changes, questions and explanations are fictional.
+// These examples are fictional and independent of the public demo’s current watchlist.
 export function cases(t) {
   return [
     [
@@ -131,7 +131,7 @@ export function research({ t, stocks, icon }) {
   </section>`;
 }
 
-export function gallery({ t, icon, lang }) {
+export function gallery({ t, icon, lang, home }) {
   const views = [
     [
       "overview",
@@ -183,6 +183,7 @@ export function gallery({ t, icon, lang }) {
     </figure>`,
       )
       .join("")}
+    <a class="text-link" href="${home}demo/">${t("Open the read-only dashboard", "进入只读研究台")}${icon("arrow-right")}</a>
     <dialog aria-label="${t("Product preview", "产品预览")}"><button class="icon-btn" aria-label="${t("Close", "关闭")}">${icon("x")}</button><div></div></dialog>
   </section>`;
 }

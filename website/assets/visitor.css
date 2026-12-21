@@ -1,0 +1,110 @@
+/* Loaded only by the public build. The desktop and the local dashboard keep
+   their own simulation and warning colours. */
+.sidebar .brand-sub, .mobile-bar .demo-tag { color: var(--accent); }
+.mobile-bar .demo-tag {
+  border-color: currentColor;
+  background: var(--accent-blue-soft);
+  border-radius: 10px;
+  padding-inline: 7px;
+}
+.sidebar .mode-dot { background: var(--accent); }
+.public-home {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: -8px 0 -8px auto;
+  font-size: 12px;
+}
+@media (min-width: 366px) and (max-width: 760px) {
+  .mobile-menu-btn { gap: 5px; color: var(--ink-strong); letter-spacing: -.05em; font-weight: 700; }
+  .mobile-menu-btn > svg { order: -1; margin-right: 3px; }
+  .mobile-menu-btn::before {
+    content: "";
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    background: currentColor;
+    mask: url("/assets/mark.svg") center / contain no-repeat;
+  }
+}
+.sidebar .public-download { border-radius: 18px; color: var(--accent); background: var(--accent-blue-soft); }
+/* The reviewed document and the independently updated market feed can have
+   different timestamps. Keep each label attached to its own reading. */
+.banner[data-review-pending] {
+  padding: 10px 14px;
+  gap: 6px 24px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  background: var(--accent-blue-soft);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.review-title, [data-review-pending] dl, [data-review-pending] dl > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.review-title strong, .review-title svg { color: var(--accent); }
+.review-title strong { font-size: 13px; text-wrap: balance; }
+.review-title span { white-space: nowrap; }
+[data-review-pending] dl { margin: 0; flex-wrap: wrap; gap: 4px 22px; }
+[data-review-pending] dd { margin: 0; font-variant-numeric: tabular-nums; color: var(--ink-strong); }
+@media (max-width: 1050px) {
+  [data-review-pending] dl { display: grid; width: 100%; }
+  [data-review-pending] dl > div { justify-content: space-between; flex-wrap: wrap; row-gap: 0; }
+  [data-review-pending] dd { margin-left: auto; }
+  .review-title { width: 100%; }
+  .review-title span { margin-left: auto; }
+}
+@media (max-width: 760px) {
+  /* Allow a third timestamp and a simultaneous edition notice without crowding the watchlist. */
+  .sheet:has(> [data-review-pending]) { gap: 12px; }
+  .banner[data-review-pending] { padding: 7px 12px; row-gap: 2px; line-height: 1.4; }
+  [data-review-pending] dl { row-gap: 1px; }
+}
+.public-explainer { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.65; }
+.modal .public-download { height: 42px; border-radius: 22px; }
+.empty.public-waiting {
+  min-height: 100vh;
+  min-height: 100svh;
+  position: relative;
+  isolation: isolate;
+  align-items: start;
+  justify-content: center;
+  gap: 42px;
+  text-align: left;
+  padding: 40px max(6vw, (100vw - 1120px) / 2);
+  background: var(--bg-sheet);
+}
+.public-waiting::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url("/assets/range-sm.webp") right bottom / 100% auto no-repeat;
+  filter: invert(1) hue-rotate(180deg);
+  mask-image: linear-gradient(110deg, transparent 40%, #000 90%);
+}
+:root:is([data-theme="dark"], [data-system-theme="dark"]:not([data-theme])) .public-waiting { background: #000; }
+:root:is([data-theme="dark"], [data-system-theme="dark"]:not([data-theme])) .public-waiting::before { filter: none; }
+.public-waiting .brand { margin: 0; padding: 0; color: var(--ink-strong); font-size: 22px; font-weight: 700; letter-spacing: -.05em; }
+.public-waiting section { max-width: min(49%, 480px); }
+.public-label { color: var(--accent); font-weight: 600; font-size: 14px; }
+.public-waiting h1 {
+  font-size: clamp(32px, 4.2vw, 54px);
+  letter-spacing: -.05em;
+  line-height: 1.1;
+  text-wrap: balance;
+  color: var(--ink-strong);
+  margin: 16px 0;
+}
+.public-waiting h1:lang(zh) { line-height: 1.25; }
+.public-waiting p { color: var(--ink-2); font-size: 16px; line-height: 1.65; margin: 0 0 28px; }
+.public-waiting .btn { min-height: 44px; padding: 0 18px; border-radius: 24px; }
+.public-source { display: inline-flex; align-items: center; gap: 4px; margin-top: 24px; min-height: 32px; }
+@media (max-width: 760px) {
+  .empty.public-waiting { padding-block: 32px max(240px, 54vw); gap: 40px; }
+  .public-waiting section { max-width: 480px; }
+  .public-waiting::before { background-size: 156% auto; mask-image: linear-gradient(transparent calc(100% - 82vw), #000 92%); }
+}

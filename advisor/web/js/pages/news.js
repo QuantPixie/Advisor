@@ -156,10 +156,11 @@ export function NewsDrawer({ id, onClose }) {
         <div class="muted" style="line-height:1.7">${(item.content || item.summary).slice(0, 1800)}${(item.content || "").length > 1800 ? "…" : ""}</div>
       </div>`}
       ${item.original && html`<div class="stack tight">
-        <button type="button" class="btn small ghost" aria-expanded=${sourceId === id}
+        <button type="button" class="btn small source-toggle" aria-expanded=${sourceId === id}
           onClick=${() => showSource(sourceId === id ? null : id)}>
-          ${sourceId === id ? t("收起原文") : t("对照原文")}</button>
-        ${sourceId === id && html`<div class="advice" dir="auto">
+          ${sourceId === id ? t("收起原文") : t("对照原文")}
+          <${Icon} name="chevron" size=${14} rotate=${sourceId === id ? -90 : 90} /></button>
+        ${sourceId === id && html`<div class="advice source-excerpt" dir="auto">
           <b>${item.original.title}</b>
           ${item.original.excerpt && html`<p>${item.original.excerpt.slice(0, 1800)}${item.original.excerpt.length > 1800 ? "…" : ""}</p>`}
         </div>`}

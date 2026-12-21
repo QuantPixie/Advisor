@@ -1,14 +1,22 @@
 // Only linked into the website build. The Worker denies all dashboard requests,
 // including writes made without clicking these controls.
 import { html } from "./i18n.js";
-import { api, reviewNotice } from "./api.js";
+import { api, quoteFeed, reviewNotice } from "./api.js";
 import { useLayoutEffect, useState } from "./lib.js";
 import { home, names, tr } from "./market.js";
 import { Icon, Modal } from "./ui.js";
 import * as overview from "./public-overview.js";
 
+// The viewer has its own theme switch and can follow the system preference.
+function syncBrowserColor() {
+  const { theme, systemTheme } = document.documentElement.dataset;
+  document.querySelector('meta[name="theme-color"]').content = (theme || systemTheme) === "light" ? "#ffffff" : "#000000";
+}
+syncBrowserColor();
+window.addEventListener("qp:theme", syncBrowserColor);
 
 const label = tr("Read only", "只读演示");
+const brand = tr("Advisor · Read only", "Advisor · 只读演示");
 const pages = ["", "stock", "news", "alerts", "activity", "team", "settings", "intraday", "models"];
 function allows({path, params}) {
   const [page = "", sub] = path;
@@ -47,10 +55,28 @@ function protectedControl(target) {
 }
 
 const download = tr("Download & try", "下载并尝试");
+
+// Keep the status dot and pause warning in step with Review. The normal page
+// reload is batched and can also wait on an unrelated research request.
+export function useQuoteFeed() {
+  const [, redraw] = useState(0);
+  useLayoutEffect(() => {
+    const update = () => redraw(n => n + 1);
+    window.addEventListener("qp:quotes", update);
+    return () => window.removeEventListener("qp:quotes", update);
+  }, []);
+  return quoteFeed();
+}
+
 function Review() {
   const [notice, set] = useState(reviewNotice);
   useLayoutEffect(() => {
-    const update = () => set(reviewNotice());
+    // Price pulses can arrive more often than the displayed minute changes.
+    const update = () => {
+      const next = reviewNotice();
+      set(old => old?.research === next?.research && old?.prices === next?.prices &&
+        old?.counts === next?.counts && old?.first === next?.first && old?.pending === next?.pending ? old : next);
+    };
     window.addEventListener("qp:review", update);
     window.addEventListener("qp:quotes", update);
     update();
@@ -59,14 +85,32 @@ function Review() {
       window.removeEventListener("qp:quotes", update);
     };
   }, []);
-  return notice && html`<div class="banner info" role="status" data-review-pending>
-    <${Icon} name="info" /><span class="grow">${notice}</span>
+  if (!notice) return null;
+  const title = notice.counts
+    ? tr(notice.counts + " under review", notice.counts + "待复核")
+    : tr("Update under review", "新内容待复核");
+  const synced = notice.pending ? tr("Last verified edition", "上次核验版本")
+    : notice.counts ? tr("Other content synced", "其余内容同步") : tr("Verified research", "已核验研判");
+  return html`<div class="banner info" role="status" data-review-pending>
+    <div class="review-title"><${Icon} name="info" />
+      <strong>${title}</strong>
+      <span>${tr("ET", "美东时间")}</span>
+    </div>
+    ${notice.pending && html`<span>${tr("New edition under review", "新一批内容复核中")}</span>`}
+    <dl>
+      ${notice.first && html`<div><dt>${tr("First flagged", "最早提交")}</dt><dd>${notice.first}</dd></div>`}
+      <div><dt>${synced}</dt><dd>${notice.research}</dd></div>
+      <div><dt>${tr("Market sync", "行情同步")}</dt>
+        <dd>${notice.prices || tr("Paused", "暂停")}</dd></div>
+    </dl>
   </div>`;
 }
 
 function Footer() {
-  return html`<div class="mode-indicator"><span class="mode-dot"></span>Alpaca Paper · ${label}</div>
-    <a class="btn small" href=${home + "open-source/"}>${download}<${Icon} name="chevron" size=${13} /></a>`;
+  return html`<div class="mode-indicator"><span class="mode-dot"></span>Alpaca Paper
+      <a class="public-home" href=${home}>${tr("Main site", "返回官网")}<${Icon} name="chevron" size=${12}/></a>
+    </div>
+    <a class="btn small public-download" href=${home + "open-source/"}>${download}<${Icon} name="chevron" size=${13} /></a>`;
 }
 
 function Host({ blocked }) {
@@ -107,7 +151,11 @@ function Host({ blocked }) {
   }, []);
   if (!visible) return null;
   return html`<${Modal} title=${tr("Read-only demo", "只读演示")} onClose=${() => show(false)}>
-    <a class="btn primary" data-download href=${home + "open-source/"}>${download}<${Icon} name="chevron" /></a>
+    <p class="public-explainer">${tr(
+      "You can explore charts, research and paper holdings here. Run Advisor on your device to edit a watchlist, ask questions or change a plan.",
+      "这里可以查看行情、研判和模拟持仓。如需编辑自选股、向助理提问或调整计划，请在自己的设备上运行 Advisor。"
+    )}</p>
+    <a class="btn primary public-download" data-download href=${home + "open-source/"}>${download}<${Icon} name="chevron" /></a>
   <//>`;
 }
 
@@ -117,14 +165,24 @@ function Offline() {
     window.addEventListener("qp:verified", resume);
     return () => window.removeEventListener("qp:verified", resume);
   }, []);
-  return html`<main class="empty" style="min-height:100vh; justify-content:center">
-    <h1>QuantPixie Advisor</h1>
-    <div role="status">${tr("Waiting for a verified update.", "正在等待核验后的更新。")}</div>
-    <div class="row between"><button class="btn" onClick=${() => location.reload()}>${tr("Retry","重试")}</button>
-      <a class="btn primary" href=${home+"open-source/"}>${download}</a></div>
+  return html`<main class="empty public-waiting">
+    <a class="brand" href=${home}><img src="/static/mark.svg" alt="" width="36" height="36"/>QuantPixie</a>
+    <section>
+      <div class="public-label">${brand}</div>
+      <h1><span role="status">${tr("Research is unavailable.", "研究数据暂不可用")}</span></h1>
+      <p>${tr(
+        "The dashboard is waiting for a verified update. Try again in a moment or explore a simulated research example.",
+        "看板正在等待通过核验的数据。你可以稍后重试，或先用模拟案例体验研究流程。"
+      )}</p>
+      <div class="row wrap">
+        <button class="btn primary" onClick=${() => location.reload()}>${tr("Retry", "重试")}</button>
+        <a class="btn" href=${home + "#features"}>${tr("Explore examples", "查看模拟案例")}</a>
+      </div>
+      <a class="public-source" href=${home + "open-source/"}>${download}<${Icon} name="chevron" size=${14}/></a>
+    </section>
   </main>`;
 }
 
 const disclaimer = tr("Holdings and fills come from the paper account. AI analysis and translations can be wrong.",
   "持仓和成交仅来自独立模拟盘。AI 研判和翻译可能出错，不构成投资建议。");
-export const visitor = { pages, allows, label, disclaimer, Host, Footer, Review, Offline, ...overview };
+export const visitor = { pages, allows, label, brand, disclaimer, Host, Footer, Review, Offline, ...overview };

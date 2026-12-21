@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import test from "node:test";
+import sharp from "sharp";
 import { relative, join } from "node:path";
 import worker from "../worker.mjs";
 
@@ -109,7 +110,7 @@ test("the public directory includes only approved site and dashboard assets", ()
     }
     assert.match(
       file.name,
-      /^(?:index\.html|404\.html|_headers|licenses\.txt|robots\.txt|sitemap\.xml|(?:theme|site|sources)\.js|(?:style|sources)\.css|[a-z0-9-]+\.(?:png|svg|woff2|webp))$/,
+      /^(?:index\.html|404\.html|_headers|licenses\.txt|robots\.txt|sitemap\.xml|(?:theme|site|sources)\.js|(?:style|sources|visitor)\.css|[a-z0-9-]+\.(?:png|svg|woff2|webp))$/,
     );
   }
 });
@@ -144,15 +145,60 @@ test("English and Chinese feature tables cover the same sources and capabilities
   }
 });
 
+test("both share cards and the responsive, generated ridge have bounded dimensions", async () => {
+  for (const [asset, width, height, budget] of [
+    ["social.png", 1200, 630, 450],
+    ["social-zh.png", 1200, 630, 450],
+    ["range.webp", 2880, 1800, 650],
+    ["range-sm.webp", 1440, 900, 180],
+  ]) {
+    const file = readFileSync("dist/assets/" + asset);
+    const info = await sharp(file).metadata();
+    assert.deepEqual([info.width, info.height], [width, height], asset);
+    assert.ok(file.length < budget * 1024, asset);
+  }
+  for (const path of ["/", "/zh/"]) {
+    const html = read(path + "index.html");
+    assert.match(html, /<source media="\(max-width: 840px\)" srcset="\/assets\/range-sm.webp">/);
+    assert.match(html, /fetchpriority="high" src="\/assets\/range.webp"/);
+    assert.equal(html.match(/data-stock=/g).length, 3);
+    assert.equal(html.match(/data-result\b/g).length, 6);
+  }
+});
+
+test("the Q and spark share the same ink in the downloadable marks and icons", async () => {
+  for (const [tone, ink] of [["dark", "#ffffff"], ["light", "#000000"]]) {
+    const logo = read("/assets/quantpixie-" + tone + ".svg");
+    assert.deepEqual([...logo.matchAll(/fill="([^"]+)"/g)].map((m) => m[1]), [ink, ink]);
+  }
+  // Website, dashboard and desktop shells use different margins around the same symbol.
+  const paths = (svg) => [...svg.matchAll(/<path\b[^>]* d="([^"]+)"/g)].map((m) => m[1]);
+  const mark = paths(read("/assets/mark.svg"));
+  assert.equal(mark.length, 2);
+  for (const file of ["../advisor/web/mark.svg", "../desktop/ui/assets/mark.svg", "../desktop/assets/icon.svg"]) {
+    const svg = readFileSync(file, "utf8");
+    assert.deepEqual(paths(svg), mark, file);
+    assert.deepEqual([...svg.matchAll(/fill="([^"]+)"/g)].map((m) => m[1]), ["#000000", "#ffffff", "#ffffff"], file);
+  }
+  for (const n of [32, 180, 512]) {
+    const rgb = await sharp("dist/assets/icon-" + n + ".png").removeAlpha().raw().toBuffer();
+    for (let i = 0; i < rgb.length; i += 3)
+      assert.ok(rgb[i] === rgb[i+1] && rgb[i+1] === rgb[i+2]);
+  }
+});
+
 test("product views are vector drawings with readable text and no screenshot or bitmap", () => {
-  for (const file of readdirSync("dist", { recursive: true })) {
+  for (const path of readdirSync("dist", { recursive: true })) {
+    const file = path.replaceAll("\\", "/");
     if (!file.endsWith(".html")) continue;
     const html = read("/" + file);
-    assert.doesNotMatch(html, /docs\/images|\.webp|data:image/);
+    // Only the two procedural background sizes are allowed in homepage content.
+    const page = /^(?:zh\/)?index\.html$/.test(file) ? html.replace(/\/assets\/range(?:-sm)?\.webp/g, "") : html;
+    assert.doesNotMatch(page, /docs\/images|\.webp|data:image/);
     for (const [, name] of html.matchAll(/(?:src|srcset)="\/assets\/([^"]+\.png)"/g))
       assert.match(name, /^icon-\d+\.png$/);
   }
-  assert.deepEqual(readdirSync("dist/assets").filter((name) => /\.(webp|jpe?g|gif)$/.test(name)), []);
+  assert.deepEqual(readdirSync("dist/assets").filter((name) => /\.(webp|jpe?g|gif)$/.test(name)).sort(), ["range-sm.webp", "range.webp"]);
   for (const path of ["/", "/zh/"]) {
     const drawings = [...read(path + "index.html").matchAll(/(?:src|srcset)="(\/assets\/(?:overview|stock|phone)-[^"]+\.svg)"/g)];
     assert.equal(drawings.length, 10);
@@ -161,6 +207,8 @@ test("product views are vector drawings with readable text and no screenshot or 
       assert.doesNotMatch(svg, /<image|data:|href=|<foreignObject/);
       assert.match(svg, path === "/" ? /Illustration · simulated data/ : /示意图 · 模拟数据/);
       assert.match(svg, /NVDA|AMZN/);
+      if (drawing.includes("overview-") && !drawing.endsWith("-compact.svg"))
+        assert.equal(svg.match(/>(?:Assistant|助理)<\/text>/g)?.length, 1, drawing);
       const sizes = [...svg.matchAll(/font-size="([\d.]+)"/g)].map(([, size]) => Number(size));
       const width = Number(svg.match(/viewBox="0 0 (\d+)/)[1]);
       // On a 390 pixel screen the compact drawings fill a 342 pixel column. The phone is shown at its own size.
@@ -188,6 +236,8 @@ test("the demo runs Advisor's shell, pages and styles with an isolated transport
     assert.match(html, /<div id="app"><\/div>/);
     assert.match(html, /src="\/static\/js\/app\.js"/);
     assert.match(html, /href="\/static\/styles\.css"/);
+    assert.match(html, /href="\/assets\/visitor\.css"/);
+    assert.ok(html.indexOf("/assets/theme.js") > 0 && html.indexOf("/assets/theme.js") < html.indexOf("/static/boot.js"));
     assert.doesNotMatch(html, /<script>|\/assets\/(site|style|demo)\./);
     assert.match((await fetchSite(path)).headers.get("Content-Security-Policy"), /script-src 'self';/);
   }

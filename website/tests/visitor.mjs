@@ -31,6 +31,9 @@ export async function fixtures(page) {
         : {...row,content:code==="en"?"Illustrative results":"模拟业绩摘要"});
     }
   }
+  // The fixture renderer uses the same source text for both locales. Give the
+  // watchlist distinct headlines so a language mix-up is visible during review.
+  for (const row of view["en-home"].watchlist) row.advisory.headline = "Buy dips in stages";
   // Fresh fixtures otherwise have no completed trading day, skipping the
   // scorecard whose column names are wider in English on a phone.
   for (const locale of ["zh","en"]) {
@@ -73,6 +76,11 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.equal(await at("html").getAttribute("lang"), home === "/" ? "en" : "zh-CN");
   assert.equal(await at(".sidebar .repo-link").getAttribute("href"),"https://github.com/QuantPixie/Advisor");
   assert.equal(await at(".sidebar .nav-link").count(), 10);
+  assert.equal(await at(".sidebar .public-home").getAttribute("href"), home);
+  assert.equal(await at(".sidebar .brand").getAttribute("href"), "#/");
+  const indicator = at(width <= 760 ? ".mobile-bar .demo-tag" : ".sidebar .brand-sub");
+  assert.ok(await indicator.isVisible());
+  assert.match(await indicator.innerText(), home === "/" ? /Read only/ : /只读演示/);
   assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL","NVDA","TSLA"]);
   assert.ok(await at(".portfolio-card").isVisible());
   if (local) await at(".score-table tbody td").first().waitFor();
@@ -85,13 +93,60 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     const banner=at("[data-review-pending]");
     const index=fixture.view.index;
     const refresh = async () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    index.held={news:1,reports:2,since:index.asof-7200};
+    // Cross a New York date boundary so a time alone would be ambiguous.
+    index.held={news:1,reports:2,since:index.asof-90000};
     index.asof++;
     await refresh();
     await banner.filter({hasText:home==="/"?"1 news item and 2 reports under review":"1 条新闻、2 份研判待复核"}).waitFor();
-    assert.match(await banner.innerText(),home==="/"?/ET.*Other content synced.*Market sync/:/美东时间.*其余内容同步.*行情同步/);
+    assert.deepEqual(await banner.locator("dt").allTextContents(), home === "/"
+      ? ["First flagged", "Other content synced", "Market sync"] : ["最早提交", "其余内容同步", "行情同步"]);
+    assert.equal(await banner.locator(".review-title span").innerText(), home === "/" ? "ET" : "美东时间");
+    const published = fixture.view[home === "/" ? "en-home" : "zh-home"].watchlist;
+    assert.deepEqual((await at(".watchlist-row .note-main").allTextContents()).sort(),
+      published.map(row => row.advisory.headline).sort());
+    const times = await banner.locator("dd").allTextContents();
+    assert.equal(times.length, 3);
+    for (const time of times) assert.match(time, /\d{4}.*\d{2}:\d{2}/);
     await fit();
+    if (width === 390) {
+      await page.evaluate(() => document.fonts.ready);
+      const visible = await at(".watchlist-row").evaluateAll(rows => rows.filter(row => {
+        const {top, bottom} = row.getBoundingClientRect();
+        return top >= 0 && bottom <= innerHeight;
+      }).length);
+      assert.equal(visible, 3, label + " watchlist during review");
+      await audit(page, label + " item review");
+    }
     await snap("item-review");
+
+    // A whole edition can enter review without changing the last published items.
+    index.review_pending = index.asof + 1;
+    await refresh();
+    await banner.getByText(home === "/" ? "New edition under review" : "新一批内容复核中", {exact:true}).waitFor();
+    assert.deepEqual(await banner.locator("dt").allTextContents(), home === "/"
+      ? ["First flagged", "Last verified edition", "Market sync"] : ["最早提交", "上次核验版本", "行情同步"]);
+    assert.deepEqual(await banner.locator("dd").allTextContents(), times);
+    await fit();
+    await snap("edition-review");
+
+    // Reject an older pulse. The live dot and warning must agree with the
+    // review panel immediately, even before the next page reload.
+    const live = at(".market-status .dot.live");
+    const warning = at(".banners").getByText(/Quote feed paused|行情同步暂时中断/);
+    assert.ok(await live.isVisible());
+    const pulse = fixture.view.pulse;
+    const latest = pulse.asof;
+    pulse.asof -= 120;
+    await refresh();
+    await banner.locator("dd").last().filter({hasText:/Paused|暂停/}).waitFor();
+    assert.equal(await live.count(), 0);
+    assert.ok(await warning.isVisible());
+    pulse.asof = latest;
+    await refresh();
+    await banner.locator("dd").last().filter({hasText:/\d\d:\d\d/}).waitFor();
+    assert.ok(await live.isVisible());
+    assert.equal(await warning.count(), 0);
+    delete index.review_pending;
     delete index.held;
     index.asof++;
     await refresh();
@@ -103,6 +158,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   async function restricted(selector) {
     if (selector) await at(selector).first().click();
     await dialog.waitFor();
+    assert.ok(await dialog.locator(".public-explainer").isVisible());
     assert.equal(await dialog.locator("a").count(), 1);
     assert.equal(await dialog.locator("a").getAttribute("href"),home + "open-source/");
     assert.equal(await dialog.locator("input,textarea,form").count(), 0);
@@ -110,18 +166,42 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     await dialog.waitFor({state:"hidden"});
   }
   for (const target of [".suggest-btn", ".add-symbol input", ".ask input", ".ask button",
-    width < 800 ? ".quick-nav button" : ".sidebar button.nav-link"]) await restricted(target);
+    width <= 760 ? ".quick-nav button" : ".sidebar button.nav-link"]) await restricted(target);
+  // The simple view puts attention and the list ahead of the chart, in keyboard
+  // order too. The full view keeps its large chart, all metrics and the same state.
+  const chart = at(".closes select");
+  const periods = at(".periods button");
+  const sort = at(".watch-tools select");
+  const simpleRows = at(".daily-board.simple .watchlist-card ~ .closes");
+  await simpleRows.waitFor();
+  if (local && width === 390) {
+    await page.evaluate(() => { window.scrollTo(0, 0); });
+    assert.ok(await at(".watchlist-row").last().evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  }
+  await chart.selectOption("NVDA");
+  // A short published history may have only the 5-day interval available.
+  const selectedPeriod = (local || await periods.nth(1).isEnabled()) ? periods.nth(1) : periods.first();
+  await selectedPeriod.click();
+  await sort.selectOption("gainers");
   await at(".view-switch button").nth(1).click();
-  await at(".watchlist-table.full").waitFor();
+  await at(".daily-board.full .closes ~ .watchlist-card .watchlist-table.full").waitFor();
+  assert.equal(await chart.inputValue(), "NVDA");
+  assert.equal(await selectedPeriod.getAttribute("aria-pressed"), "true");
+  assert.equal(await sort.inputValue(), "gainers");
   await fit();
   await at(".view-switch button").first().click();
-  await at(".watch-tools select").selectOption("gainers");
+  await simpleRows.waitFor();
+  assert.equal(await chart.inputValue(), "NVDA");
+  assert.equal(await selectedPeriod.getAttribute("aria-pressed"), "true");
+  assert.equal(await sort.inputValue(), "gainers");
   await at(".watch-tools [role=tab]").nth(1).click();
   if (local) assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL"]);
   await at(".watch-tools [role=tab]").first().click();
   await at(".watch-tools select").selectOption("");
-  await at(".closes select").selectOption("AAPL");
-  await at(".periods button").first().click();
+  await chart.selectOption("AAPL");
+  await periods.last().click();
+  assert.equal(await periods.last().getAttribute("aria-pressed"), "true");
+  await periods.first().click();
   await at(".close-chart input").press("Home");
   assert.equal(await at(".close-chart input").inputValue(),"0");
   await at(".watchlist-row a[href=\"#/stock/NVDA\"]").click();
@@ -134,11 +214,11 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.ok((await at(".hero-price").innerText()).match(/\d/));
   if (local) assert.match(await at(".verdict").first().innerText(), /171\.75/);
   assert.equal(await at(".pos-inline").count(),0);
-  const periods = at(".tv-bar").first().locator(":scope > button");
-  await periods.first().click();
+  const intervals = at(".tv-bar").first().locator(":scope > button");
+  await intervals.first().click();
   await page.waitForFunction(()=>document.querySelector(".tv-bar > button")?.classList.contains("on"));
   await at(".tv-bar").first().locator("button[title]").first().click();
-  await periods.nth(6).click();
+  await intervals.nth(6).click();
   await at(".chart-card").scrollIntoViewIfNeeded();
   await snap("candles");
   await at("[data-open-plan]").click();
@@ -183,11 +263,15 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     const english=home==="/";
     const button=page.getByRole("button",{name:english?"Show original":"对照原文",exact:true});
     await button.waitFor();
+    assert.equal(await button.getAttribute("aria-expanded"), "false");
     assert.ok((await at(".drawer").innerText()).includes(english?"Illustrative results":"模拟业绩摘要"));
     assert.ok(!(await at(".drawer").innerText()).includes("Fictional earnings statement"));
     await button.click();
     await page.getByText("Fictional earnings statement",{exact:true}).waitFor();
-    await page.getByRole("button",{name:english?"Hide original":"收起原文",exact:true}).click();
+    const collapse = page.getByRole("button",{name:english?"Hide original":"收起原文",exact:true});
+    assert.equal(await collapse.getAttribute("aria-expanded"), "true");
+    await collapse.click();
+    assert.equal(await button.getAttribute("aria-expanded"), "false");
     assert.ok(!(await at(".drawer").innerText()).includes("Fictional earnings statement"));
   }
   await page.keyboard.press("Escape");
@@ -215,6 +299,12 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     await at(".main-band h1").first().waitFor();
     await fit();
   }
+  if (await at(".mobile-menu-btn").isVisible()) await at(".mobile-menu-btn").click();
+  await at(".sidebar .public-home").click();
+  await page.waitForURL(base + home);
+  await at(".hero .start").click();
+  await page.waitForURL(url);
+  await at(".watchlist-row").first().waitFor();
   await page.goto(url + "#/stock/NVDA?act=1");
   await restricted();
   await page.goto(url+"#/");
@@ -232,7 +322,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
 }
 
 export async function checkRefresh(browser, base, widths) {
-  const page = await browser.newPage({ reducedMotion:"reduce" });
+  const page = await browser.newPage({ reducedMotion:"reduce", colorScheme:"dark" });
   const at = selector => page.locator(selector);
   const requests = [];
   page.on("request", r => {
@@ -240,12 +330,43 @@ export async function checkRefresh(browser, base, widths) {
   });
   const local = ["localhost","127.0.0.1"].includes(new URL(base).hostname);
   const data = local && await fixtures(page);
+  // An older reviewed batch and a paused quote feed recover independently.
+  if (local) {
+    data.view.index.asof -= 600;
+    data.view.pulse.asof -= 120;
+  }
+  await page.addInitScript(() => localStorage.setItem("qp.site.theme", "light"));
   await page.goto(base + "/demo/");
   await at(".watchlist-row").first().waitFor();
+  assert.equal(await at("html").getAttribute("data-theme"), "light");
+  const toolbar = at('meta[name="theme-color"]');
+  assert.equal(await toolbar.getAttribute("content"), "#ffffff");
+  if (local) {
+    // The site supplies the initial choice only. An explicit System preference must survive reload.
+    await page.goto(base + "/demo/#/settings?group=display");
+    const system = page.getByRole("tab", { name: "System", exact: true });
+    await system.click();
+    await page.reload();
+    await system.waitFor();
+    assert.equal(await system.getAttribute("aria-selected"), "true");
+    assert.equal(await toolbar.getAttribute("content"), "#000000");
+    await page.goto(base + "/demo/#/");
+    await at(".watchlist-row").first().waitFor();
+  }
   for (const width of widths) {
     await page.setViewportSize({width,height:width < 768 ? 780 : 900});
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
     assert.equal(overflow, false, "demo width " + width);
+    if (width > 760 && width <= 1024) {
+      const wrapped = await at(".sidebar .nav-link").evaluateAll(links => links
+        .filter(link => [...link.childNodes].some(node => {
+          if (node.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) return false;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().height > 24;
+        })).map(link => link.innerText));
+      assert.deepEqual(wrapped, [], "wrapped navigation at " + width);
+    }
   }
   await page.keyboard.press("Control+k");
   await at("#jump-choices").waitFor();
@@ -259,6 +380,7 @@ export async function checkRefresh(browser, base, widths) {
   assert.equal(await at("html").getAttribute("lang"),"zh-CN");
   await at(".sidebar .pref-row button[aria-label]").last().click();
   assert.equal(await at("html").getAttribute("data-theme"),"dark");
+  assert.equal(await toolbar.getAttribute("content"), "#000000");
   await at(".back-link").click();
   await at(".overview-page #status").waitFor();
   if (local) {
@@ -269,11 +391,15 @@ export async function checkRefresh(browser, base, widths) {
     data.view.index.asof+=1;
     await refresh();
     await banner.filter({hasText:"2 条新闻、1 份研判待复核"}).waitFor();
-    assert.match(await banner.innerText(), /美东时间.*其余内容同步.*行情同步/);
+    assert.match(await banner.textContent(), /美东时间[\s\S]*其余内容同步[\s\S]*行情同步/);
     data.view.index.held.news=0;
     data.view.index.asof+=1;
     await refresh();
     await banner.filter({hasText:/^1 份研判待复核/}).waitFor();
+    data.view.index.held={news:1,reports:0,since:data.view.index.held.since};
+    data.view.index.asof+=1;
+    await refresh();
+    await banner.filter({hasText:/^1 条新闻待复核/}).waitFor();
     delete data.view.index.held;
     data.view.index.asof+=1;
     await refresh();
@@ -281,16 +407,38 @@ export async function checkRefresh(browser, base, widths) {
     data.view.index.review_pending = data.view.index.asof + 1;
     await refresh();
     await banner.waitFor();
-    assert.match(await banner.innerText(), /待复核.*美东时间.*行情同步/);
+    assert.match(await banner.textContent(), /待复核[\s\S]*美东时间[\s\S]*行情同步/);
+    const times = banner.locator("dd");
+    const verified = await times.first().innerText();
+    assert.match(verified, /\d\d:\d\d/);
+    assert.equal(await times.last().innerText(), "暂停");
     data.demo.asof += 1;
     data.demo.state = "paused";
     await refresh();
     await at("#status[data-state=paused]").waitFor();
-    data.view.pulse.asof += 1;
+    data.view.pulse.asof = Math.floor(Date.now() / 1000);
     data.view.pulse.ticks.NVDA.quote.price=432.17;
     await refresh();
     await at(".watchlist-row").filter({hasText:"NVDA"}).filter({hasText:"432.17"}).waitFor();
     assert.ok(await banner.isVisible());
+    assert.equal(await times.first().innerText(), verified);
+    const marketTime = await times.last().innerText();
+    assert.match(marketTime, /\d\d:\d\d/);
+    assert.notEqual(marketTime, verified);
+
+    // With no pulse at startup, the first successful read must clear the warning.
+    const pulse = data.view.pulse;
+    data.view.pulse = null;
+    await page.reload();
+    await at(".banners").getByText(/行情同步暂时中断/).waitFor();
+    assert.equal(await times.last().innerText(), "暂停");
+    pulse.ticks.NVDA.quote.price = 382.46;
+    data.view.pulse = pulse;
+    await refresh();
+    await times.last().filter({hasText:/\d\d:\d\d/}).waitFor();
+    assert.ok(await at(".market-status .dot.live").isVisible());
+    assert.match(await at(".watchlist-row").filter({hasText:"NVDA"}).innerText(), /382\.46/);
+    assert.equal(await at(".banners").getByText(/行情同步暂时中断/).count(), 0);
     delete data.view.index.review_pending;
     data.view.index.asof += 3;
     await refresh();
@@ -338,17 +486,36 @@ export async function checkRefresh(browser, base, widths) {
     await at(".drawer").waitFor({state:"detached"});
     await feed.first().filter({hasText:rows[0].summary_zh}).waitFor();
     assert.equal(await feed.filter({hasText:removed.summary_zh}).count(),0);
-    // An explicit withdrawal clears already displayed reports and quotes.
-    const withdrawn=route=>route.fulfill({status:503,body:""});
-    await page.route("**/api/view/*",withdrawn);
+    const withdrawn = route => route.fulfill({status:503, body:""});
+    const withdraw = async () => {
+      await page.route("**/api/view/*", withdrawn);
+      await refresh();
+      await at("main.empty [role=status]").waitFor();
+    };
+    // A verified edition restores the news route without a manual retry.
+    await withdraw();
+    assert.equal(await feed.count(), 0);
+    await page.unroute("**/api/view/*", withdrawn);
     await refresh();
-    await at("main.empty [role=status]").waitFor();
+    await feed.first().filter({hasText:rows[0].summary_zh}).waitFor();
+
+    // Withdraw the overview separately to check that visible positions and prices disappear.
+    await page.goto(base + "/zh/demo/#/");
+    await at(".watchlist-row").first().waitFor();
+    await at(".portfolio-card .mini").first().waitFor();
+    await withdraw();
+    assert.equal(await at("html").getAttribute("data-theme"), "dark");
     assert.equal(await at(".watchlist-row").count(),0);
     assert.equal(await at(".portfolio-card .mini").count(),0);
-    await page.unroute("**/api/view/*",withdrawn);
-    await refresh();
-    await at(".news-page .feed-item").first().waitFor();
+    assert.equal(await at(".public-waiting .brand").getAttribute("href"), "/zh/");
+    assert.equal(await at(".public-waiting .btn:not(.primary)").getAttribute("href"), "/zh/#features");
+    assert.equal(await at(".public-waiting .public-source").getAttribute("href"), "/zh/open-source/");
   }
   reads(requests);
+  if (local) {
+    await at(".public-waiting .btn:not(.primary)").click();
+    await page.waitForURL(base + "/zh/#features");
+    await at("#features [data-case]").first().waitFor();
+  }
   await page.close();
 }

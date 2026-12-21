@@ -13,6 +13,7 @@ import { pageList, escapeText, repo } from "./pages.mjs";
 import { lockup, symbol } from "./brand.mjs";
 import { cases } from "./product.mjs";
 import { contours, travel } from "./hero.mjs";
+import { terrain } from "./terrain.mjs";
 import { buildViewer } from "./demo.mjs";
 import { views } from "./views.mjs";
 
@@ -38,7 +39,7 @@ if (lstatSync("dist").isSymbolicLink()) throw new Error("The website build needs
 for (const entry of readdirSync("dist")) rmSync("dist/" + entry, { recursive: true, force: true });
 mkdirSync("dist/assets", { recursive: true });
 const viewer = buildViewer();
-for (const name of ["sources.css", "sources.js", "mark.svg", "theme.js", "site.js", "social.png", "social-zh.png"])
+for (const name of ["sources.css", "sources.js", "visitor.css", "mark.svg", "theme.js", "site.js", "social.png", "social-zh.png"])
   asset("assets/" + name, name);
 asset("node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2", "geist.woff2");
 emit(
@@ -50,13 +51,18 @@ emit(
     .join("\n\n"),
 );
 const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" fill="#0a0c12"/><g transform="translate(152,152) scale(18)" fill="#f4f1ea">${symbol()}</g></svg>`;
+  <rect width="1024" height="1024" fill="#000000"/><g transform="translate(152,152) scale(18)" fill="#ffffff">${symbol()}</g></svg>`;
 emit("assets/juice-mark.svg", favicon);
-// The stylesheet ends with the keyframes that walk the gold point along the ridge.
+// Static relief stays visible without JavaScript or motion. The waiting page reuses the small image.
+const range = await terrain();
+await Promise.all([
+  range.clone().webp({ quality: 88 }).toFile("dist/assets/range.webp"),
+  range.clone().resize(1440).webp({ quality: 85 }).toFile("dist/assets/range-sm.webp"),
+]);
 emit("assets/style.css", read("assets/style.css") + "\n" + travel());
 emit(
   "assets/contours.svg",
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 280 1440 520" preserveAspectRatio="none" fill="none" stroke="#4f6bff">${contours()}</svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 280 1440 520" preserveAspectRatio="none" fill="none" stroke="#285bf0">${contours()}</svg>`,
 );
 emit("assets/quantpixie-dark.svg", lockup(true));
 emit("assets/quantpixie-light.svg", lockup(false));
@@ -68,7 +74,7 @@ for (const lang of ["en", "zh"]) {
   const t = (en, zh) => (lang === "zh" ? zh : en);
   const home = t("/", "/zh/");
   for (const [name, svg] of Object.entries(views(t, lang === "zh"))) emit(`assets/${name.replace("-", "-" + lang + "-")}.svg`, svg);
-  const action = `<a class="button start" href="${home}demo/">${icon("play", "fill")}${t("View paper portfolio", "查看模拟盘")}</a>`;
+  const action = `<a class="button start" href="${home}demo/">${icon("play", "fill")}${t("Read-only demo", "体验只读演示")}</a>`;
   const ctx = { lang, t, home, icon, action, stocks: cases(t) };
   const pages = pageList(ctx);
   for (const [key, [title, description, body]] of Object.entries(pages)) {
@@ -80,7 +86,7 @@ for (const lang of ["en", "zh"]) {
     const brand = `<a class="brand" href="${home}" aria-label="QuantPixie">${mark.replace("<svg ", '<svg aria-hidden="true" ')}QuantPixie</a>`;
     const links = [
       ["#views", t("Product", "产品")],
-      ["demo/", t("Paper portfolio", "模拟盘")],
+      ["demo/", t("Demo", "在线演示")],
       ["open-source/", t("Open source", "开源项目")],
     ];
     const nav = links
@@ -93,7 +99,7 @@ for (const lang of ["en", "zh"]) {
     const seoTitle = title + " | QuantPixie";
     const metadata = `<title>${seoTitle}</title>
 <meta name="description" content="${escapeText(description)}">
-<meta name="theme-color" content="#0a0c12">
+<meta name="theme-color" content="#000000">
 ${
   missing
     ? '<meta name="robots" content="noindex">'

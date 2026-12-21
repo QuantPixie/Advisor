@@ -90,7 +90,7 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
     <div>
       <a class="brand" href="#/" onClick=${onClose}>
         <img src="/static/mark.svg" alt="" width="37" height="37" />
-        <div><div class="brand-name">QuantPixie</div><div class="brand-sub">Advisor · 投研助理</div></div>
+        <div><div class="brand-name">QuantPixie</div><div class="brand-sub">${visitor ? visitor.brand : t("Advisor · 投研助理")}</div></div>
       </a>
       <button class="jump-key" type="button" onClick=${find} aria-keyshortcuts="Control+k Meta+k">
         <${Icon} name="search" size=${16} />快速前往<kbd>${/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>

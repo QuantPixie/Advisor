@@ -23,17 +23,18 @@ async function sample() {
       tape && tape.asof > value.asof) throw new Error();
     const old = tape, wasOut = disconnected;
     tape = value;
-    if (catalog?.review_pending || catalog?.held) emit("review");
     disconnected = seconds()-value.asof > 90;
-    if (!old) return;
-    if (wasOut !== disconnected || tape.open !== old.open || tape.stream?.state !== old.stream?.state ||
+    if (catalog?.review_pending || catalog?.held) emit("review");
+    // A first pulse after an outage must also update prices on an already open page.
+    if (!old && !wasOut) return;
+    if (!old || wasOut !== disconnected || tape.open !== old.open || tape.stream?.state !== old.stream?.state ||
       tape.stream?.feed !== old.stream?.feed) emit("quotes");
-    if (value.asof === old.asof) return;
+    if (value.asof === old?.asof) return;
     const prices = {}, bars = {};
     let reset = false;
     for (const [symbol, {quote, live}] of Object.entries(value.ticks)) {
       if (!(Object.hasOwn(names,symbol) || symbol === "SPY")) continue;
-      const before = old.ticks[symbol];
+      const before = old?.ticks[symbol];
       if (Number.isFinite(quote.price)) prices[symbol] = [quote.price, quote.change_pct];
       if (before?.live?.e !== live.e) reset = true;
       if (before?.live?.n !== live.n) bars[symbol] = live;
@@ -91,6 +92,10 @@ export function connectLive() {
   window.addEventListener("pageshow",e => { if (e.persisted) resume(); });
   setInterval(() => { if (!document.hidden) refresh(); },10000);
 }
+// Connection state can change while a research document is still downloading.
+export function quoteFeed() {
+  return {stream:quoteStatus(), publicNotice:notices()};
+}
 function quoteStatus() {
   const status=tape?.stream;
   if (!status?.state || disconnected || seconds()-tape.asof>90) return null;
@@ -110,8 +115,6 @@ export function reviewNotice() {
   const stamp = t => (firstDay && easternDay.format(t*1000)===firstDay ? easternTime : eastern).format(t*1000);
   const research=stamp(catalog.asof);
   const prices=tape && !disconnected && seconds()-tape.asof<=90 ? stamp(tape.asof) : "";
-  const market=prices ? tr("Market sync " + prices + " ET", "行情同步于美东时间 " + prices)
-    : tr("Market sync paused", "行情同步暂停");
   if (catalog.held) {
     const {news,reports,since}=catalog.held;
     const first=eastern.format(since*1000);
@@ -119,14 +122,9 @@ export function reviewNotice() {
       news && tr(news+(news===1?" news item":" news items"), news+" 条新闻"),
       reports && tr(reports+(reports===1?" report":" reports"), reports+" 份研判"),
     ].filter(Boolean).join(tr(" and ","、"));
-    const sync=catalog.review_pending
-      ? tr("New edition under review. Last verified edition ","新一批内容复核中。上次同步于美东时间 ")
-      : tr("Other content synced ","其余内容同步于美东时间 ");
-    return tr(counts+" under review. The first was flagged on "+first+" ET. "+sync+research+" ET. "+market+".",
-      counts+"待复核，最早提交于美东时间 "+first+"。"+sync+research+"。"+market+"。");
+    return { research, prices, first, counts, pending: Boolean(catalog.review_pending) };
   }
-  return tr("Update under review. Verified research as of " + research + " ET. " + market + ".",
-    "新内容待复核。已核验研判截至美东时间 " + research + "。" + market + "。");
+  return { research, prices };
 }
 function notices() {
   if (!tape || disconnected || seconds()-tape.asof > 90)
@@ -175,7 +173,7 @@ async function get(path) {
       const quote=tape?.ticks[row.symbol]?.quote;
       return !Number.isFinite(quote?.price) ? row : {...row,price:quote.price,change_pct:quote.change_pct};
     };
-    return {...home,paper,state,stream:quoteStatus(),publicNotice:notices(),market_open:tape?.open ?? home.market_open,
+    return {...home,paper,state,market_open:tape?.open ?? home.market_open,
       benchmark:tick(home.benchmark), watchlist:home.watchlist.map(row=>{
         const holding=paper?.holdings?.find(h=>h[0]===row.symbol);
         return {...tick(row), paperHolding:!!holding, paperGain:holding ? holding[3]/100 : null};
@@ -200,7 +198,7 @@ async function get(path) {
       const item=structuredClone(await localized("stock-"+symbol));
       // Size controls work on an empty, disposable example. No private budget leaves the server.
       if (item.plan?.budget) Object.assign(item.plan.budget,{held_shares:0,held_cost:null,held_value:0,equity:null});
-      return {...item,quote:tape?.ticks[symbol]?.quote || item.quote, publicNotice:notices()};
+      return {...item,quote:tape?.ticks[symbol]?.quote || item.quote};
     }
   }
   throw new ApiError(404,tr("No public record","暂无公开记录"));

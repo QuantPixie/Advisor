@@ -8,7 +8,7 @@ const theme = $(".theme");
 const reflectTheme = () => {
   const light = root.dataset.theme === "light";
   theme.setAttribute("aria-pressed", String(light));
-  $('meta[name="theme-color"]').content = light ? "#f6f3ec" : "#0a0c12";
+  $('meta[name="theme-color"]').content = light ? "#ffffff" : "#000000";
 };
 theme.onclick = () => {
   root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
@@ -129,12 +129,24 @@ if (dialog) {
 const motion = $(".motion");
 if (motion) {
   let paused = reduced.matches;
+  let visible = false;
   const update = () => {
-    body.classList.toggle("moving", !paused);
+    body.classList.toggle("moving", !paused && visible && !document.hidden);
     motion.toggleAttribute("data-paused", paused);
     motion.setAttribute("aria-label", paused ? motion.dataset.on : motion.dataset.off);
   };
-  motion.onclick = () => update((paused = !paused));
-  reduced.addEventListener("change", () => update((paused = reduced.matches)));
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    update();
+  }).observe($(".scene"));
+  document.addEventListener("visibilitychange", update);
+  motion.onclick = () => {
+    paused = !paused;
+    update();
+  };
+  reduced.addEventListener("change", () => {
+    paused = reduced.matches;
+    update();
+  });
   update();
 }
