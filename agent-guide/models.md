@@ -77,6 +77,11 @@
     (invariant 11) and leans on what Anthropic does not document - under a strict tool the properties
     come out in the reverse of the schema's order. Adding one is the owner's decision to take, not a
     refactoring.
+    Attribute calls to the job and attempt when known, including failed attempts. Keep missing
+    usage and unpriced tokens visible. List-price estimates are distinct from billed costs.
+    The daily budget is an optional reminder once per New York date. It cannot stop analysis
+    or reroute tasks. Use the paired synthetic checks in `tests/support/promptcheck.py` when
+    comparing saved outputs. They cannot establish real-world accuracy.
 11. **opencodex is used, never worked around.** Models reach us through its documented endpoint with
     Codex's Python SDK under a home of our own (`codex/` in the data directory, `CODEX_HOME` and `HOME`
     both), or Claude Code under a profile of our own (`CLAUDE_CONFIG_DIR`), so the user's Codex and Claude

@@ -74,3 +74,24 @@ WantedBy=timers.target
 ```
 
 示例默认不启用。验证时可改用独立的空目录，运行两次检查命令，应只收到一次心跳缺失提醒。不要让第二个看板实例打开同一份数据。整机断电或定时器自身停止需要由其他主机监测。
+
+### 更改权限或 systemd 限制前
+
+以下按用户级服务举例。把 shell 变量 `env_file`、`data_dir`、`backup_dir` 分别设为环境文件、数据目录和备份目录的绝对路径，`unit` 设为看板服务名。未使用的路径可从列表移除。以下只读命令只查元数据。路径和账号名也要保密，报告中不要粘贴环境变量、完整单元文件或日志。
+
+```sh
+for path in "${env_file:?}" "${data_dir:?}" "${backup_dir:?}"; do
+  namei -l "$path"
+  getfacl -p "$path"
+done
+systemctl --user show "${unit:?}" \
+  -p FragmentPath -p DropInPaths -p NeedDaemonReload -p ActiveState \
+  -p MemoryCurrent -p MemoryPeak -p MemoryHigh -p MemoryMax -p EffectiveMemoryMax \
+  -p Restart -p RestartUSec -p StartLimitIntervalUSec -p StartLimitBurst \
+  -p TimeoutStopUSec -p NRestarts -p Result
+```
+
+- **访问权限。** 对各级父目录、数据库、现有的 WAL、SHM 和快照也逐一运行 `getfacl -p`。核对指定用户、组、ACL 掩码下的实际权限和新文件继承的默认权限。可以共用主机，前提是不受信任的用户无法读取秘密，也无法通过可写父目录替换路径。保留必要的目录穿越权限和服务访问权。`.env` 建议只允许所有者读写（0600）。[在线备份](backup.md)要求运行用户拥有数据和备份目录（0700）及文件（0600），不使用符号链接。确认加密卷已挂载，避免递归改权限。
+- **重复覆盖。** 将已加载的属性与预期值比较。按主文件和列出的 drop-in 顺序排查重复的单值指令，只记录文件名、指令名和行号。最后一条适用的赋值生效。先处理待重载的配置和冲突的覆盖项，再调限额。缺失指标按未知处理，另查上级 slice 的限制。
+- **确定限额。** 实测启动、繁忙时段和故障恢复时的内存峰值，给系统和其他服务留足内存。在隔离环境试验高于正常峰值的 `MemoryHigh`，再将 `MemoryMax` 设得更高且不超过可用预算。限速可能延误检查，硬上限可能导致进程被终止，余量不足时先解决容量问题。根据实测恢复耗时和可容忍的中断时间确定重启间隔 `RestartSec` 及每个 `StartLimitIntervalSec` 窗口允许的启动次数 `StartLimitBurst`，达到上限时告警。`TimeoutStopSec` 至少留 15 秒，实测需要更久时相应延长。
+- **变更窗口。** 先私下保存原权限、ACL 和覆盖配置，通过[恢复演练](backup.md)，记录[独立检查](#可选的-linux-独立检查)基线。获准后选在没有活跃交易、没有在途提交的时段变更。重载配置并按需重启后复查上述各项，确认只有一个实例运行、三个循环都有进展、重启次数稳定、没有因内存不足被终止，且备份成功。验收失败时只把本次改动恢复到上次安全配置，再次验证。保留当前数据，恢复运行前向券商核对结果不明的订单。

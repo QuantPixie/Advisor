@@ -83,6 +83,9 @@ For example, a new option order touches the desk, providers, plans, options and 
    or redirect. Stop a submission batch at the first failure, unknown or pending approval.
    A missed lookup proves nothing. Keep unknowns and pending approvals blocking further orders
    for the symbol across account changes. Reconcile original receipts and alert the reader.
+   Recheck new matching orders under the submission lock, even for independent previews.
+   Preserve the reader's later actions through shutdown and receipt recovery. Suspend stale
+   price plans and invalidate affected previews on evidence of a split. Never scale an order.
    Read the full rule for standing order inheritance and expiry, protected shares, partial fills,
    overnight restrictions and separate intraday grants. Keep real strategies, replay IDs and
    private records out of fixtures, screenshots, tracked files and releases.
@@ -97,9 +100,12 @@ For example, a new option order touches the desk, providers, plans, options and 
 4. **Analyze events.** Filter noise, group retellings and grade filings by rule. Preserve source
    records and reasons. A failed quick check must never suppress a material event. A news
    interpretation alone cannot trigger an advance order. Preserve admission slots, retry accounting
-   and cleanup across failures and New York midnight.
+   and cleanup across failures and New York midnight. Track triage failure and recovery
+   independently of analysis. Missing results do not establish that a story was immaterial.
 5. **One process, one SQLite file.** Keep work local to the service. Protect the data directory,
    database and side files as secrets. Back up committed state with SQLite's online backup API.
+   Refuse a newer schema. Restore only into isolation. Never revive saved consent or replay
+   queued sends from a snapshot. For notifications, retry only a confirmed failure to connect.
 6. **Every SQL statement lives in `advisor/store.py`.** Keep atomic claims, checks and state
    changes together. Use Store methods everywhere else.
 7. **Settings store overrides only.** Persist the difference from defaults so untouched fields
@@ -108,9 +114,11 @@ For example, a new option order touches the desk, providers, plans, options and 
    Preserve the reader's own notes and their precedence. Exclude future notes from consolidation.
 9. **The password stays on the server.** Keep only the salted scrypt digest in the private access
    section. Exclude it from Settings and every response. Preserve first-password account proof.
+   Check sessions on the server. Logout revokes that session and password rotation revokes all.
 10. **Every model call names its task.** Register the task, owner, prompt, lane, effort, web policy
     and permitted consultations. Bound research separately from judgment. Keep interrupted leads
     unverified. Reuse only eligible, dated and validated memos. Preserve per-task usage records.
+    Include retries in job totals. Budget reminders do not change routes, tasks or trading.
 11. **Use documented OpenCodex interfaces.** Isolate managed profiles and homes. Leave personal
     settings, sign-ins and consent decisions alone. Keep the dashboard on loopback, unproxied
     and unframed. Preserve argument validation and the reader's choice of harness.
@@ -122,6 +130,7 @@ For example, a new option order touches the desk, providers, plans, options and 
     Reanalysis still passes all guardrails. A handoff to the assistant requires the reader's click.
 14. **Every citation resolves.** Verify marks against evidence actually supplied, retain the
     evidence snapshot, check quotations against the research memo and strip marks in plain text.
+    Keep signs, decimals, percentages and currency units significant in every quotation.
 15. **Prompts are editable.** Resolve the effective task prompt through the designated API.
     Enforce required behavior in code and schemas independently of prompt wording.
 16. **Only the main quote can move a plan.** A pushed crossing must persist. Keep chart feeds
@@ -140,6 +149,7 @@ For example, a new option order touches the desk, providers, plans, options and 
     Recheck eligibility at dispatch. Require the relevant confirmation for every order.
 21. **Slow indicators are evidence only.** Preserve source, measurement date, coverage and missing
     readings. Respect reader overrides. Advisory metrics must never trigger orders.
+    Separate current prices, fixed horizons, retained trigger times and recorded verdicts.
 22. **Imported copies stay private and separate.** Preserve legacy callers and eligible undo.
     No forum bridge, export to the public website or trading authority follows an import.
 23. **Suggestions are ephemeral.** Bound comparisons, recheck holdings and plan identity, deduct
@@ -213,6 +223,8 @@ uv run advisor                      # serve
 uv run advisor opencodex status     # talk to the standalone opencodex instance (install, login, status ...)
 ADVISOR_DEMO=1 uv run advisor       # simulated market data until keys are set, for UI work without them
 uv run pytest
+uv run --offline --no-sync mypy    # the modules listed in pyproject.toml
+uv run --offline --no-sync python tests/browser/run.py  # browser setup in CONTRIBUTING.md
 uv run ruff check advisor tests && uv run ruff format advisor tests
 ```
 

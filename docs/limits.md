@@ -95,3 +95,45 @@ WantedBy=timers.target
 ```
 
 These examples are inactive by default. To test, use a separate empty directory and run the command twice. Expect one missing-heartbeat alert. Never run a second Advisor against the same data. The timer cannot report a host outage or its own failure. Use an off-host monitor for those.
+
+### Before changing permissions or systemd limits
+
+For a user service, set shell variables `env_file`, `data_dir` and `backup_dir` to absolute paths
+and `unit` to the Advisor service name. Omit unused paths. These read-only checks show metadata.
+Keep paths and account names private. Never paste the environment, full unit or logs into a report.
+
+```sh
+for path in "${env_file:?}" "${data_dir:?}" "${backup_dir:?}"; do
+  namei -l "$path"
+  getfacl -p "$path"
+done
+systemctl --user show "${unit:?}" \
+  -p FragmentPath -p DropInPaths -p NeedDaemonReload -p ActiveState \
+  -p MemoryCurrent -p MemoryPeak -p MemoryHigh -p MemoryMax -p EffectiveMemoryMax \
+  -p Restart -p RestartUSec -p StartLimitIntervalUSec -p StartLimitBurst \
+  -p TimeoutStopUSec -p NRestarts -p Result
+```
+
+- **Access.** Repeat `getfacl -p` for each parent, database, WAL, SHM and snapshot present.
+  Check named users, groups, effective masks and inherited defaults. A shared host is fine if
+  untrusted users cannot read secrets or replace paths through writable parents. Retain necessary
+  traversal and service access. Prefer owner-only `.env` (0600). [Online backup](backup.md)
+  requires the running user's own data and backup directories (0700) and files (0600), without
+  symlinks. Verify the encrypted mount. Avoid recursive permission changes.
+- **Overrides.** Compare the loaded properties with the intended settings. Trace repeated scalar
+  directives from the main file through the listed drop-ins in order, recording only filenames,
+  directive names and line numbers. The last applicable assignment wins. Resolve pending reloads
+  and conflicting overrides before tuning. Missing metrics are unknown. Check parent slice limits too.
+- **Sizing.** Measure peak memory across startup, busy sessions and recovery, reserving RAM for
+  the OS and other services. Test `MemoryHigh` above normal peaks and a higher `MemoryMax` within
+  available capacity in isolation. Throttling can delay checks and a hard cap can kill the service.
+  If headroom is insufficient, address capacity first. Fit `RestartSec` and the number of starts
+  (`StartLimitBurst` per `StartLimitIntervalSec`) to measured recovery time and tolerable downtime.
+  Alert on exhausted retries. Allow at least 15 seconds for `TimeoutStopSec` and more if measured.
+- **Change window.** First preserve prior modes, ACLs and overrides privately, pass a
+  [restore drill](backup.md) and record the [independent check](#optional-independent-check-on-linux)
+  baseline. Schedule authorized changes outside active trading and pending submissions.
+  After reload and any required restart, repeat the checks. Verify one active instance, progress
+  in all three loops, stable restart counts, no memory kills and a successful backup. If checks
+  fail, revert only the changed settings to the last safe configuration and verify again.
+  Preserve current data and reconcile uncertain orders with the broker before resuming.

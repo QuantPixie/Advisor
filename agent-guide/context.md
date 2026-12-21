@@ -5,6 +5,11 @@
     public before each (`market.large_moves`, `newsflow.explained`), and how it answered its last results
     beside what the chain prices for the next (`market.earnings_reactions`, `research.earnings_outlook`).
     The idea was taken from services that sell "thematic" signals; their data was not. Keep these true:
+    - The scorecard separates unadjusted latest prices from same-series fixed horizons. Omit
+      split comparisons, retain ties without a directional verdict and report missing endpoints,
+      sample sizes and overlaps. Compare trigger times only inside one version of a plan. Score
+      only matching, dated event verdicts with valid probabilities and identify the source.
+      A Brier score against recorded verdicts cannot establish real-world accuracy.
     - Every figure is worked out by rule from a source already sanctioned (invariant 3): the market
       source's daily bars, EDGAR's company facts and the hour a filing was accepted - and, for the day
       the next results are due, a connected earnings calendar's listing where there is one, named as

@@ -21,6 +21,8 @@
     quote it: when a separate research run did the reading, `cite.quoted` keeps a quote only if that
     run's memo (`Receipt.memo`) carries those words. The page always says the passage is the model's
     copy; nothing here fetches the source to check it.
+    Verify a quotation with its source, URL and original passage. Preserve numeric punctuation,
+    signs, currency, percentages and units. A textual match does not establish factual truth.
 15. **The reader may reword any prompt, so nothing may rest on one.** Every prompt in
     `prompts.SYSTEM` can be read and reworded on the Models page. No caller passes a system prompt:
     `LLM.answer` looks up the one its task is told (`llm.PROMPT_OF`) in the wording in force

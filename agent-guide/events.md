@@ -7,6 +7,14 @@
    event turned out moves the plan on (invariant 12) and is then analysed; an outcome read off the
    news never sends an order confirmed in advance (that order is voided and the reader told). An
    event that one of the slower indicators answers is not news's to settle at all (invariant 21).
+
+   Deliver finished provider pages promptly. Optional short batching starts with the first
+   ordinary arrival and cannot postpone priority sources, revisions or a ready backlog.
+   Preserve differing parties, dates and filing identities in clustering. A missing model
+   answer gets one focused retry, then remains visible as incomplete. `Engine._triage_round`
+   reports two fully failed rounds with unresolved work waiting at least 60 seconds. Idle
+   wakes do not count as successful rounds. Announce recovery on recorded progress after
+   the failed backlog clears. Keep this incident independent of analysis-channel health.
    The optional decision-model side channel (`jev.py`, named after Jev, its first provider) asks the
    one decision model the reader chose - TypeSafe Jev (`jev-latest`), OpenAI Decisions (`gpt-6-luna`)
    or Liquid (`d1.3-ultra`, `d1.2-ultra`, `d1.2`) - closed questions through one wire mapping

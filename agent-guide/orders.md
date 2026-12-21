@@ -330,6 +330,26 @@
    orders for that stock and leave the plan step open. An App approval request stops a batch. It
    cannot be dismissed or resent.
 
+   Independent equity and batch previews remember matching orders already disclosed to the
+   reader. Under the account and stock lock, compare those identities just before dispatch.
+   A new match means another preview. Preserve single-token replay and only exempt earlier
+   legs actually accepted from that same batch.
+
+   A corporate action or reciprocal change in a continuous holding's quantity and cost or
+   price can suspend a plan (`Research.check_units`, `Store.pause_for_split`). Preserve the
+   comparison across restarts and out-of-order readings. Do not treat a price move alone as
+   a split. Retire unsubmitted instructions and old previews, alert urgently, and keep following
+   pending broker receipts. Only a fresh manual review and new confirmation can replace them.
+
+   On shutdown close the claim gate first (`Desk.begin_shutdown`). Use one bounded drain.
+   Do not settle an unfinished event verdict as a mismatch during shutdown. On restart honour
+   the original deadlines and manual decisions. Only a unique current claim in the intact
+   database known to predate the pending order can establish a pre-dispatch interruption.
+   Reconcile each other attempt by its original identifiers. Missing or conflicting receipts
+   retain their block. Keep operator resolution limited to verifiable original-account cases.
+   Persist terminal follow-up and attribute automatic step changes to the original order.
+   Only a confirmed zero fill may undo that order's completion, never a reader's later mark.
+
    Never add a path that trades on a loop's, an alert's or a model's own initiative. A plan step, a
    checkpoint's verdict and a discussion are advice; the one thing that turns a step into an order is
    the reader's confirmation of that order, given now or in advance.
