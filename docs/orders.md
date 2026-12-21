@@ -2,7 +2,7 @@
 
 Languages: [English](orders.md) | [中文](zh/orders.md)　·　[Back to the README](../README.md)
 
-[Single orders](#single-orders) · [Missing receipts](#missing-receipts-and-broker-approval) · [Batch submission](#batch-submission) · [Advance confirmation](#advance-confirmation) · [Options](#option-orders) · [Disclosure Sniper](#disclosure-sniper)
+[Single orders](#single-orders) · [Missing receipts](#missing-receipts-and-broker-approval) · [Interrupted orders](#after-an-interruption) · [Share splits](#when-a-split-may-have-changed-the-share-count) · [Batch submission](#batch-submission) · [Advance confirmation](#advance-confirmation) · [Options](#option-orders) · [Disclosure Sniper](#disclosure-sniper)
 
 The [intraday desk](intraday.md) needs your advance approval for a complete plan or, separately, for recurring rules on a completed Alpaca replay. Applying a study alone only starts observation. Recurring approval allows whole-share day limit brackets, cancellation of their own unfilled or protective orders and exits of incremental shares under the signed terms, including when the page is closed. Be ready to take over. A timely fill after cancelling protection is uncertain.
 
@@ -121,6 +121,39 @@ to send that order once.
   the new price: what has filled stays filled, and the order's place in the queue starts again. An
   order still queued for the open cannot be given another price: Alpaca refuses, and the dashboard
   says so and what to do instead.
+
+## After an interruption
+
+The dashboard checks its records and looks up each interrupted order
+in the original account without waiting for you to open the stock page. Each interrupted
+advance confirmation gets its own alert. Only an intact original database can establish
+that the attempt stopped before the order was recorded for dispatch. That confirmation is spent.
+While an outcome is unknown or App approval is pending, new orders for the stock are blocked.
+Check the original account and avoid resubmitting. Missing or conflicting identifiers cannot
+clear the block automatically. Switching accounts, a lookup miss or a long wait proves nothing.
+After approval the dashboard keeps checking by the approval reference. Acceptance does not
+establish a fill or mark an open step complete. If you restored a backup or lost a database
+journal, keep trading off and verify the orders with your broker. Later records may be missing.
+
+**Missing local order.** On the stock page, check unresolved orders for the advance confirmation
+number, account suffix and next steps. Only ordinary stock orders with a verifiable tastytrade
+account and mode, confirmed within the last 101 days, with a unique, uncontested original client
+order ID qualify. With trading enabled on that account, select **I verified non-delivery with the
+original broker** only after the broker confirms non-delivery. A missing fill or search result
+proves nothing. The dashboard checks the account and order again. If still absent, your confirmation
+records the order as unsent with an urgent alert. It never rearms or resends. A match, incomplete
+search, unresolved approval or insufficient records keeps the block. Request a receipt from the
+original broker and compare it with the original records.
+
+**Following the order.** The dashboard reads the original receipt every few minutes and
+whenever the account stream reports a change. For a cancellation, expiry or rejection with
+verified zero fills, an urgent alert explains the result. Only a completion recorded by that
+order can be undone. Price steps return to waiting and immediate actions in the original
+event plan return to “needs you”. Your own marks and older steps without reliable attribution
+stay as they are. Partial fills are reported without changing the step. Missing quantities
+remain under review. A second interruption leaves any unfinished step change and local alert
+for the next restart. Orders are never resent. Confirm again for a new automatic submission.
+Once you change an order's price, follow the replacement yourself.
 
 ## Batch submission
 
@@ -250,36 +283,6 @@ to send that order once.
   What goes out is the same limit order marked for extended hours (good till cancelled, its limit
   the confirmed margin past the night's bid or offer and never further from the limit you confirmed
   than that margin), without a stop.
-  **After a restart.** The dashboard checks its records and looks up each interrupted order
-  in the original account without waiting for you to open the stock page. Each interrupted
-  advance confirmation gets its own alert. Only an intact original database can establish
-  that the attempt stopped before the order was recorded for dispatch. That confirmation is spent.
-  While an outcome is unknown or App approval is pending, new orders for the stock are blocked.
-  Check the original account and avoid resubmitting. Missing or conflicting identifiers cannot
-  clear the block automatically. Switching accounts, a lookup miss or a long wait proves nothing.
-  After approval the dashboard keeps checking by the approval reference. Acceptance does not
-  establish a fill or mark an open step complete. If you restored a backup or lost a database
-  journal, keep trading off and verify the orders with your broker. Later records may be missing.
-
-  **Missing local order.** On the stock page, check unresolved orders for the advance confirmation
-  number, account suffix and next steps. Only ordinary stock orders with a verifiable tastytrade
-  account and mode, confirmed within the last 101 days, with a unique, uncontested original client
-  order ID qualify. With trading enabled on that account, select **I verified non-delivery with the
-  original broker** only after the broker confirms non-delivery. A missing fill or search result
-  proves nothing. The dashboard checks the account and order again. If still absent, your confirmation
-  records the order as unsent with an urgent alert. It never rearms or resends. A match, incomplete
-  search, unresolved approval or insufficient records keeps the block. Request a receipt from the
-  original broker and compare it with the original records.
-
-  **Following the order.** The dashboard reads the original receipt every few minutes and
-  whenever the account stream reports a change. For a cancellation, expiry or rejection with
-  verified zero fills, an urgent alert explains the result. Only a completion recorded by that
-  order can be undone. Price steps return to waiting and immediate actions in the original
-  event plan return to “needs you”. Your own marks and older steps without reliable attribution
-  stay as they are. Partial fills are reported without changing the step. Missing quantities
-  remain under review. A second interruption leaves any unfinished step change and local alert
-  for the next restart. Orders are never resent. Confirm again for a new automatic submission.
-  Once you change an order's price, follow the replacement yourself.
   The order to confirm is the one the plan gives: pick a line or an outcome on
   the plan's graph and it is laid out as a ticket (how many, at what price, good for how long), to be
   adjusted before you confirm. Two things about resting orders are said beforehand: a sale is a share
@@ -482,7 +485,12 @@ continuing holding and a matching inverse change in price or per-share cost can
 also raise the warning. For a quantity ratio of 1.15 or more (larger divided
 by smaller), total cost must match within 1.5%. A price comparison on its own
 requires a ratio of at least 1.25 and market value within 1.5% (6% from 2:1).
-A price drop without a quantity change cannot trigger this check. Late data, missing positions and simultaneous
+A price drop without a quantity change cannot trigger this check. If the share count
+changes first, the old basis survives a restart. A new comparison needs a different
+price stamped at least five minutes after the count changed. Another read of the same
+old quote is insufficient. Material price moves are saved so a later sale is compared
+with a recent price. A large gap needs a later matching broker and market reading.
+Late data, missing positions and simultaneous
 trades can hide a split or cause a false alarm. A separate intraday or parallel
 mandate and orders resting at the broker have their own rules.
 

@@ -1,17 +1,19 @@
 """The price lines of a plan cannot survive a change in the unit of a share."""
 
-from datetime import date, timedelta
+import time
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
 import test_service as svc
+from test_standing_recovery import reopened
 
-from advisor.analytics.splits import reciprocal
+from advisor.analytics.splits import advance, reciprocal
 from advisor.llm import DraftRejected
 from advisor.sources import Http, SourceError
 from advisor.sources.alpaca import Alpaca
 from advisor.trading import TradingRefused
-from advisor.util import trade_day
+from advisor.util import iso, trade_day
 
 engine = svc.engine
 session_open = svc.session_open
@@ -192,17 +194,70 @@ async def test_share_unit_comparison_never_crosses_accounts(engine, session_open
 
 
 async def test_an_ordinary_resize_and_a_much_later_drop_do_not_void_a_plan(engine, session_open, monkeypatch):
-    import time
-
     broker, _, _, old = await svc.a_live_plan(engine)
     broker.shares["NVDA"] *= 2
     await engine.research.refresh_portfolio()
     later = time.time() + 360
     monkeypatch.setattr(time, "time", lambda: later)
+    # New trades after the resize establish a new price basis. Advancing only the clock cannot.
+    monkeypatch.setattr(svc, "utcnow", lambda: datetime.fromtimestamp(later, UTC))
+    broker.last_trade = old["price"] * 1.01
     await engine.research.refresh_quotes(["NVDA"])
     broker.last_trade = old["price"] / 2
     await engine.research.refresh_quotes(["NVDA"])
     assert not engine.store.split_hold("NVDA")
+
+
+@pytest.mark.parametrize("wait", [60, 360, 13 * 3600])
+@pytest.mark.parametrize("missing_cost", [True, False])
+async def test_share_adjustment_survives_a_late_price_and_a_restart(
+    engine, session_open, monkeypatch, wait, missing_cost
+):
+    broker, desk, watch, old = await svc.a_live_plan(engine)
+    engine.settings.update({"trading": {"standing": True}})
+    await svc.confirmed_for(engine, desk, watch, (await engine.stock("NVDA"))["plan"]["stop"])
+    if missing_cost:
+        positions = broker.positions
+
+        async def without_cost():
+            return [p | {"cost_basis": None} for p in await positions()]
+
+        monkeypatch.setattr(broker, "positions", without_cost)
+    broker.shares["NVDA"] *= 4
+    await engine.research.refresh_portfolio()
+    later = time.time() + wait
+    monkeypatch.setattr(time, "time", lambda: later)
+    await engine.research.refresh_portfolio()  # Still yesterday's price.
+    assert not engine.store.split_hold("NVDA")
+    async with reopened(engine.config, broker) as (fresh, _):
+        await fresh.research.refresh_portfolio()
+        await fresh.research.refresh_quotes(["NVDA"])
+        svc.priced(fresh, old["price"] / 4)
+        await fresh.planner.watch(["NVDA"])
+        assert fresh.store.split_hold("NVDA")
+        assert fresh.store.standing("NVDA")[0]["status"] == "void"
+        assert len([row for row in fresh.store.alerts() if "合股" in row["title"]]) == 1
+        assert not broker.sent
+
+
+def test_a_price_gap_needs_later_corroboration_before_it_replaces_the_anchor():
+    before = {"shares": 20, "price": 50}
+    at = datetime(2026, 1, 5, 15, tzinfo=UTC)
+    later = at + timedelta(minutes=10)
+    held = {"shares": 20, "price": 100}
+    quote = {"price": 100, "as_of": iso(at)}
+    gap = advance(before, held, quote, iso(at), at.timestamp())
+    assert gap["price"] == 50
+    fresh = quote | {"as_of": iso(later)}
+    assert advance(gap, held, fresh, iso(at), later.timestamp())["price"] == 50
+    assert advance(gap, held, quote, iso(later), later.timestamp())["price"] == 50
+    assert advance(gap, held, fresh, iso(later), later.timestamp())["price"] == 100
+    resized = advance(before, {"shares": 80}, quote, iso(at), at.timestamp())
+    for stamp in (None, "invalid", iso(at), iso(later + timedelta(days=1))):
+        assert (
+            advance(resized, {"shares": 80}, {"price": 49, "as_of": stamp}, iso(later), later.timestamp())
+            == resized
+        )
 
 
 @pytest.mark.parametrize("bad", [42, ["bad"], [{"symbol": "X", "new_rate": 2}]])
@@ -261,14 +316,31 @@ async def test_missing_book_cannot_rearm_a_claim_after_the_desk_finds_a_split(en
     assert not any("继续有效" in row["message"] for row in engine.store.activity(limit=5))
 
 
-async def test_a_gradual_rise_and_partial_sale_are_not_a_reverse_split(engine, session_open):
-    broker, _, _, old = await svc.a_live_plan(engine)
-    for factor in (1.08, 1.17, 1.25):
+@pytest.mark.parametrize("path, remaining", [((1.08, 1.17, 1.25), 32), ((1.2, 1.35, 1.5, 1.7, 1.85, 2), 20)])
+@pytest.mark.parametrize("restart", [False, True])
+async def test_a_gradual_rise_and_partial_sale_are_not_a_reverse_split(
+    engine, session_open, path, remaining, restart
+):
+    broker, desk, watch, old = await svc.a_live_plan(engine)
+    engine.settings.update({"trading": {"standing": True}})
+    await svc.confirmed_for(engine, desk, watch, (await engine.stock("NVDA"))["plan"]["stop"])
+    for factor in path:
         broker.last_trade = old["price"] * factor
         await engine.research.refresh_quotes(["NVDA"])
-    broker.shares["NVDA"] = 32
-    await engine.research.refresh_portfolio()
-    assert not engine.store.split_hold("NVDA")
+
+    async def trim(active):
+        broker.shares["NVDA"] = remaining
+        await active.research.refresh_portfolio()
+        await active.research.refresh_quotes(["NVDA"])
+        assert not active.store.split_hold("NVDA")
+        assert active.store.standing("NVDA")[0]["status"] == "armed"
+        assert not broker.sent
+
+    if restart:
+        async with reopened(engine.config, broker) as (fresh, _):
+            await trim(fresh)
+    else:
+        await trim(engine)
 
 
 async def test_an_adjustment_during_dispatch_never_voids_a_pending_receipt(engine, session_open):
