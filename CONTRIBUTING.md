@@ -32,11 +32,17 @@ filings. A model channel is needed only to write analyses; see [Models and OpenC
 
 ```bash
 uv run pytest
-uv run ruff check advisor tests
-uv run ruff format --check advisor tests
+uv run ruff check advisor paper_demo public_research tests
+uv run ruff format --check advisor paper_demo public_research tests
 ```
 
-CI runs the same three on Python 3.12 and 3.13, and a pull request needs them green.
+[CI](.github/workflows/ci.yml) runs these checks on Python 3.12 and 3.13 and runs
+`(cd website && npm ci && npm test)` on Node.js 24. All three jobs should pass on the latest commit.
+
+CI listens for new commits on a PR and for PRs being opened, reopened or marked ready for review.
+Resolve any merge conflicts first. If no run appears for a branch in this repository, a maintainer
+can run `gh workflow run ci.yml --ref BRANCH` with the PR's branch name and verify the commit in Actions.
+A manual run tests the branch itself. A pull request run tests it combined with the base branch.
 
 For earnings review changes run `uv run pytest tests/test_stockanalysis.py tests/test_call_source.py tests/test_checkpoint_reviews.py tests/test_closing_stop.py`. Use fictional transcripts and mock HTTP. Check the attributed answers and separate closing-stop evidence in `tests/browser/agent-checks.mjs` with a disposable dashboard. Never include third-party transcripts in fixtures.
 
