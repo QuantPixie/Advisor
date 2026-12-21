@@ -2987,5 +2987,12 @@
   "在空目录中生成已核验的 recovered.sqlite3。": "Write a verified recovered.sqlite3 in an empty directory.",
   "此工具需要支持 Unix 权限和硬链接的文件系统。": "This tool needs a filesystem with Unix permissions and hard links.",
   "请检查路径、权限、可用空间、硬链接支持和锁等待。": "Check paths, permissions, free space, hard link support and lock waits.",
-  "无法读取或验证数据库，请检查源库、锁和备份完整性。": "Cannot read or verify the database. Check the source, locks and snapshot integrity."
+  "无法读取或验证数据库，请检查源库、锁和备份完整性。": "Cannot read or verify the database. Check the source, locks and snapshot integrity.",
+  "新闻初筛返回了批次以外的编号，已忽略这些结果。": "News triage returned numbers outside this batch. Those results were ignored.",
+  "该版本已不在待复核列表中，请刷新新闻库。": "This version is no longer awaiting review. Refresh the news page.",
+  "标准新闻初筛已恢复": "Standard news triage has resumed",
+  "此前失败的新闻已不再等待处理。当前还有 {count} 件新闻待初筛。": "Previously failed stories are no longer pending. {count} {count|story remains|stories remain} in the triage queue.",
+  "标准新闻初筛连续失败": "Standard news triage has failed repeatedly",
+  "有 {count} 件新闻初筛失败，最早已等满一分钟。将自动重试，请检查模型通道。": "Triage failed for {count} {count|story|stories}. The oldest has waited at least a minute. Retries are automatic. Check your model connection.",
+  "普通新闻初筛合批等待（秒，0 表示关闭）": "Wait to group routine news for triage (seconds, 0 disables)"
 }

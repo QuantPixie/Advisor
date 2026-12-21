@@ -1616,7 +1616,15 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             "items": [flags_said(row) for row in rows],
             "has_more": len(rows) == limit,
             "sources": store.news_sources() if offset == 0 else None,
+            **({"triage_gaps": gaps} if not offset and (gaps := store.triage_gaps()) else {}),
         }
+
+    @router.post("/news/{news_id}/retry-triage")
+    async def retry_triage(news_id: int, version: int) -> dict:
+        if not store.retry_gap(news_id, version):
+            raise HTTPException(409, wording.say("该版本已不在待复核列表中，请刷新新闻库。"))
+        engine.hub.publish("news", {"count": 1})
+        return {"ok": True}
 
     @router.get("/wire/rtpr")
     async def press_releases(

@@ -89,11 +89,17 @@ CREATE TABLE IF NOT EXISTS news (
     summary_zh   TEXT NOT NULL DEFAULT '',
     flags        TEXT NOT NULL DEFAULT '[]'
 );
+CREATE TABLE IF NOT EXISTS triage_batches (
+    started_at TEXT NOT NULL, finished_at TEXT NOT NULL, stories INTEGER NOT NULL,
+    saved INTEGER NOT NULL, error TEXT
+);
 CREATE INDEX IF NOT EXISTS news_by_time ON news (published_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS news_by_status ON news (status, published_at DESC);
 CREATE INDEX IF NOT EXISTS news_by_cluster ON news (cluster_id);
 CREATE INDEX IF NOT EXISTS news_by_story ON news (COALESCE(cluster_id, id));
 CREATE INDEX IF NOT EXISTS news_by_source ON news (source, published_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS news_by_title ON news (title COLLATE NOCASE, published_at DESC);
 
 CREATE TABLE IF NOT EXISTS decision_replays (
     id          INTEGER PRIMARY KEY,
@@ -145,6 +151,13 @@ CREATE TABLE IF NOT EXISTS news_versions (
     legacy        INTEGER NOT NULL,
     previous_text TEXT,
     UNIQUE(news_id, digest)
+);
+-- A missing result is neither noise nor a decision. NULL retry_at requires reader review.
+CREATE TABLE IF NOT EXISTS triage_gaps (
+    news_id INTEGER PRIMARY KEY REFERENCES news(id) ON DELETE CASCADE,
+    version_id INTEGER NOT NULL REFERENCES news_versions(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    retry_at TEXT
 );
 CREATE TABLE IF NOT EXISTS rtpr_symbol_receipts (
     version_id INTEGER NOT NULL REFERENCES news_versions(id) ON DELETE CASCADE,
@@ -739,6 +752,8 @@ ADDED_COLUMNS = (
     ("orders", "held_at", "TEXT"),
     ("orders", "over_at", "TEXT"),
     # What a story meant for the plan in force when it arrived, where it was weighed and not analysed.
+    ("news", "pending_since", "TEXT"),
+    ("news", "triage_failed_at", "TEXT"),
     ("news", "plan_note", "TEXT NOT NULL DEFAULT ''"),
     # The companies the reader compares a stock with, and the sector ETF they chose over the rule's.
     ("watchlist", "peers", "TEXT NOT NULL DEFAULT '[]'"),
@@ -1929,6 +1944,8 @@ class Store:
             after = batch[-1]["id"]
 
     def _record_version(self, article: dict, received: str, *, legacy=False, previous=None) -> None:
+        if previous is not None:
+            self.execute("DELETE FROM triage_gaps WHERE news_id=?", (article["id"],))
         title, body = article["title"], article.get("content") or ""
         revision = fact_history.revision_kind(title)
         if previous is None and revision == "updated":
@@ -2020,7 +2037,8 @@ class Store:
         # An index entry has no text to revise. The first headline is a new observation,
         # including for historical replay, and uses the normal age, noise and cluster rules.
         first = current["source"] == "rtpr" and not current["title"]
-        self._record_version(updated, iso(utcnow()), previous=None if first else current)
+        received = iso(utcnow())
+        self._record_version(updated, received, previous=None if first else current)
         self.execute(
             "UPDATE news SET title=?, summary=?, content=?, published_at=?, url=? WHERE id=?",
             tuple(updated[key] for key in ("title", "summary", "content", "published_at", "url", "id")),
@@ -2029,7 +2047,10 @@ class Store:
             updated["status"] = "new"
             first_title(updated)
             updated["cluster_id"] = updated.get("cluster_id") or current["id"]
-            self.execute("UPDATE news SET cluster_id=? WHERE id=?", (updated["cluster_id"], current["id"]))
+            self.execute(
+                "UPDATE news SET cluster_id=?, pending_since=?, triage_failed_at=NULL WHERE id=?",
+                (updated["cluster_id"], received, current["id"]),
+            )
             self.save_triage(current["id"], updated)
             return updated
         if (
@@ -2047,10 +2068,19 @@ class Store:
             # presenting a historic article as breaking news or reopening a settled decision.
             return
         if current["source"] != "sec":
+            # A revised head is a new story. Keep the former retellings together under their
+            # own oldest member so a prior decision cannot cover the revision or vice versa.
+            if current["cluster_id"] == current["id"]:
+                self.execute(
+                    "UPDATE news SET cluster_id=(SELECT MIN(id) FROM news WHERE cluster_id=? AND id!=?) "
+                    "WHERE cluster_id=? AND id!=?",
+                    (current["id"],) * 4,
+                )
             self.execute(
                 "UPDATE news SET status='new', summary_zh='', importance=NULL, sentiment=NULL, "
-                "event_type='', flags='[]', plan_note='', cluster_id=id WHERE id=?",
-                (current["id"],),
+                "event_type='', flags='[]', plan_note='', cluster_id=id, "
+                "pending_since=?, triage_failed_at=NULL WHERE id=?",
+                (received, current["id"]),
             )
             self.execute("DELETE FROM story_links WHERE news_id=?", (current["id"],))
             # Existing articles stay out of the new-arrivals list. Signal the triage loop
@@ -2067,13 +2097,14 @@ class Store:
             (json.dumps(versions),),
         )
 
-    def pending_versions(self, versions: dict) -> bool:
-        """A newer revision, removal or independent decision supersedes an in-flight triage."""
+    def pending_versions(self, versions: dict, symbols: dict | None = None) -> bool:
+        """A new tag, revision, removal or independent decision supersedes an in-flight triage."""
         return not self.scalar(
             "SELECT 1 FROM json_each(?) v LEFT JOIN news n ON n.id=v.key "
             "WHERE n.status IS NOT 'new' OR v.value IS NOT "
-            "(SELECT MAX(id) FROM news_versions WHERE news_id=n.id) LIMIT 1",
-            (json.dumps(versions),),
+            "(SELECT MAX(id) FROM news_versions WHERE news_id=n.id) "
+            "OR (? AND json(n.symbols) IS NOT json_extract(?, '$.' || v.key)) LIMIT 1",
+            (json.dumps(versions), symbols is not None, json.dumps(symbols)),
         )
 
     def company_facts(
@@ -2170,7 +2201,8 @@ class Store:
             cursor = self._conn.execute(
                 "INSERT OR IGNORE INTO news (uid, source, publisher, tier, title, summary, content, url, "
                 "published_at, fetched_at, symbols, cluster_id, status, importance, sentiment, event_type, "
-                "summary_zh, flags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "summary_zh, flags, pending_since) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     item["uid"],
                     item["source"],
@@ -2190,6 +2222,7 @@ class Store:
                     item.get("event_type", ""),
                     item.get("summary_zh", ""),
                     json.dumps(item.get("flags", []), ensure_ascii=False),
+                    received,
                 ),
             )
             self._news_attachments(item)
@@ -2283,6 +2316,8 @@ class Store:
                     [(symbol, stamp, row["id"]) for symbol in merged if symbol not in row["symbols"]],
                 )
             self.execute("UPDATE news SET symbols = ? WHERE id = ?", (json.dumps(merged), row["id"]))
+            if row["status"] == "new" and self.on_triage_reopened:
+                self.on_triage_reopened()  # an in-flight judgment has the earlier tags
             self._reopen_jev_noise(row)
 
     def _reopen_jev_noise(self, row: dict[str, Any]) -> None:
@@ -2290,7 +2325,8 @@ class Store:
         if row["status"] == "noise" and JEV_UNRELATED in row["flags"]:
             flags = [flag for flag in row["flags"] if flag != JEV_UNRELATED]
             self.execute(
-                "UPDATE news SET status = 'new', flags = ? WHERE id = ?", (json.dumps(flags), row["id"])
+                "UPDATE news SET status='new', flags=?, pending_since=?, triage_failed_at=NULL WHERE id=?",
+                (json.dumps(flags), iso(utcnow()), row["id"]),
             )
             if self.on_triage_reopened:
                 self.on_triage_reopened()
@@ -2302,14 +2338,95 @@ class Store:
             (symbol, since),
         )
 
+    def earlier_headline(self, row: dict, before: str) -> dict | None:
+        """Only supply prior evidence. A recurring headline does not prove a repeated event."""
+        return self.one(
+            "SELECT n.published_at, substr(n.summary,1,400) AS summary, substr(n.content,1,400) AS excerpt "
+            "FROM news n INDEXED BY news_by_title JOIN news_symbols s ON s.news_id=n.id "
+            "WHERE n.title=? COLLATE NOCASE AND n.published_at<? AND s.symbol=? "
+            "AND (n.summary!='' OR n.content!='') ORDER BY n.published_at DESC LIMIT 1",
+            (row["title"], before, row["symbols"][0]),
+        )
+
+    def note_triage_gap(self, versions: dict, reason: str, retry_at: str) -> None:
+        """One delayed retry per version, even across restarts or changes of representative."""
+        with self.transaction():
+            if self.pending_versions(versions):
+                self._conn.executemany(
+                    "INSERT INTO triage_gaps VALUES (?,?,?,?) ON CONFLICT(news_id) DO UPDATE "
+                    "SET reason=excluded.reason, retry_at=NULL",
+                    [(key, version, reason, retry_at) for key, version in versions.items()],
+                )
+
+    def next_gap_retry(self) -> str | None:
+        return self.scalar(
+            "SELECT MIN(g.retry_at) FROM triage_gaps g JOIN news n ON n.id=g.news_id "
+            "WHERE n.status='new' AND g.retry_at>?",
+            (iso(utcnow()),),
+        )
+
+    def triage_gaps(self) -> list[dict]:
+        """Keep a bounded review list independent of the news page's search and date filters."""
+        return self.query(
+            "SELECT n.id, n.title, n.symbols, g.version_id, g.reason, g.retry_at "
+            "FROM triage_gaps g JOIN news n ON n.id=g.news_id WHERE n.status='new' "
+            "ORDER BY g.retry_at, n.published_at DESC, n.id DESC LIMIT 10"
+        )
+
+    def retry_gap(self, news_id: int, version: int) -> bool:
+        with self.transaction():
+            if not self.pending_versions({news_id: version}):
+                return False
+            changed = self.execute(
+                "DELETE FROM triage_gaps WHERE news_id=? AND version_id=? AND retry_at IS NULL",
+                (news_id, version),
+            )
+            if changed.rowcount and self.on_triage_reopened:
+                self.on_triage_reopened()
+            return bool(changed.rowcount)
+
+    def triage_backlog(self) -> dict:
+        """Count stories across the entire queue, including articles reopened long after publication."""
+        return (
+            self.one(
+                "SELECT COUNT(*) AS articles, COUNT(DISTINCT COALESCE(cluster_id,id)) AS stories, "
+                "MIN(pending_since) AS oldest, COUNT(DISTINCT CASE WHEN triage_failed_at IS NOT NULL "
+                "THEN COALESCE(cluster_id,id) END) AS failed, "
+                "MIN(CASE WHEN triage_failed_at IS NOT NULL THEN COALESCE(pending_since,triage_failed_at) "
+                "END) "
+                "AS waiting_since FROM news WHERE status='new'"
+            )
+            or {}
+        )
+
+    def mark_triage_failure(self, versions: dict, symbols: dict, now: str) -> bool:
+        if not self.pending_versions(versions, symbols):
+            return False
+        self.execute(
+            "UPDATE news SET triage_failed_at=COALESCE(triage_failed_at,?) "
+            "WHERE id IN (SELECT CAST(key AS INTEGER) FROM json_each(?))",
+            (now, json.dumps(versions)),
+        )
+        return True
+
+    def record_triage_batch(
+        self, started: str, finished: str, stories: int, saved: int, error: str | None
+    ) -> None:
+        self.execute(
+            "INSERT INTO triage_batches (started_at,finished_at,stories,saved,error) VALUES (?,?,?,?,?)",
+            (started, finished, stories, saved, error),
+        )
+
     def pending_triage(self, limit: int, *, before: tuple[str, int] | None = None) -> list[dict[str, Any]]:
         earlier = " AND (published_at, id) < (?, ?)" if before else ""
         return self.query(
             "SELECT id, source, publisher, tier, title, summary, published_at, symbols, cluster_id, "
             "content != '' AS has_content, substr(content,1,1600) AS content, "
-            "(SELECT MAX(id) FROM news_versions WHERE news_id=news.id) AS version_id "
-            f"FROM news WHERE status = 'new'{earlier} ORDER BY published_at DESC, id DESC LIMIT ?",
-            (*before, limit) if before else (limit,),
+            "(SELECT MAX(id) FROM news_versions WHERE news_id=news.id) AS version_id, "
+            "g.reason AS triage_gap FROM news LEFT JOIN triage_gaps g ON g.news_id=news.id "
+            f"WHERE status = 'new'{earlier} AND (g.news_id IS NULL OR g.retry_at<=?) "
+            "ORDER BY published_at DESC, id DESC LIMIT ?",
+            (*(before or ()), iso(utcnow()), limit),
         )
 
     def triage_story_members(
@@ -2323,6 +2440,7 @@ class Store:
         return self.query(
             "SELECT id, source, publisher, tier, title, summary, published_at, symbols, cluster_id, status, "
             "(SELECT MAX(id) FROM news_versions WHERE news_id=news.id) AS version_id, "
+            "EXISTS(SELECT 1 FROM triage_gaps WHERE news_id=news.id) AS triage_gap, "
             f"content != '' AS has_content, CASE WHEN id IN ({leads}) "
             "THEN substr(content, 1, ?) ELSE '' END AS content "
             f"FROM news WHERE cluster_id IN ({stories}) OR (cluster_id IS NULL AND id IN ({stories})) "
@@ -2344,6 +2462,7 @@ class Store:
                 news_id,
             ),
         )
+        self.execute("DELETE FROM triage_gaps WHERE news_id=?", (news_id,))
 
     def set_news_status(self, news_ids: list[int], status: str) -> None:
         if news_ids:

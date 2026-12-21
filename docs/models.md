@@ -418,6 +418,40 @@ If both calls fail, the stories stay pending. Retries wait 30, 60, then 120 seco
 seconds each. A revised article wakes triage immediately, even when a poll adds no new headlines.
 An unchanged copy leaves the queue alone.
 
+A matching headline alone cannot establish a repeat. Within the grouping window the newsroom
+compares each headline with the first report, allowing a limited set of paraphrases. It keeps
+different dates, people, proposals, directions and amounts apart. New or changed excerpts also get
+a separate reading. This conservative comparison can split retellings and cannot verify the facts.
+Outside that window, triage can compare an earlier same-title excerpt for the stock. The title
+alone never rules out new information.
+
+When a batch omits a number or uses it twice, other unique results still count. The affected story
+waits 30 seconds for a separate retry. A second numbering error pauses that version, including
+after restart. **News → Incomplete news triage** lists up to ten affected articles across the archive.
+Open a headline to check the source, then choose **Retry triage** to requeue that version.
+A revision starts fresh. Neither numbering error archives a story.
+
+**Two separate waits.** After a qualifying story enters the analysis queue, the default wait for
+further reports is now 90 seconds. Later reports for that stock do not restart the clock. Saved
+overrides still apply. An installation with no stored override uses the new default, including
+one that used the old 180-second default. A report arriving during analysis can still require a
+new check or rewrite.
+
+Before standard triage, advanced setting `triage_wait_seconds` can group routine arrivals for
+up to 3 seconds from the first arrival. The default is 0 (off). A full batch of distinct stories,
+SEC or RTPR news, protected disclosures, reopened articles, onboarding, due retries and work
+already queued bypass this wait. After six productive rounds by default, the scheduler yields
+and continues if standard triage can still run. The local batch record counts distinct stories
+sent and saved, including verdicts of noise, with a fallback counted in the same batch.
+
+**If standard triage stalls**, Overview shows pending stories, failures, the last result saved
+by standard triage and the next scheduled retry when known. Two consecutive entirely failed
+rounds and an affected story waiting at least one minute produce one notice. Parallel batches
+form one round. Partial success, idle time and the optional noise screen cannot establish a
+total failure. Recovery requires a saved standard verdict and no failed versions still pending.
+Each notice is recorded once across restarts. External delivery follows the usual quiet hours
+and channel settings.
+
 **Subscription first, the API when it runs out.** This is opencodex's to do; the dashboard only reads
 what is set up there. In opencodex, give a model a combo that is tried in order: the subscription line
 first, then the same model on the API line. For example:

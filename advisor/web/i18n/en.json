@@ -4332,5 +4332,20 @@
   "仅未成交或暂时查不到，都不能证明券商未收到。仍在挂单或无法确定时，请取消操作，保留锁定。": "An unfilled order or a missing lookup does not prove non-receipt. If the order is working or you are unsure, cancel to keep new orders blocked.",
   "已标记为券商未收到": "Marked as not received by the broker",
   "先向 {0} 核实，确认券商没有收到这笔订单再点": "Check with {0} first. Click only if the broker never received the order.",
-  "已核对，券商未收到": "Checked, broker did not receive it"
+  "已核对，券商未收到": "Checked, broker did not receive it",
+  "初筛结果不完整": "Incomplete news triage",
+  "全库最多显示 10 篇。重试仍无有效结果时，系统会暂停该版本的初筛。": "Up to 10 articles from the entire archive. If the retry returns no valid result, triage pauses for that version.",
+  "模型漏答了这篇报道": "The model skipped this article",
+  "模型重复使用了这篇报道的编号": "The model repeated this article’s number",
+  "等待单独重试": "Waiting for a separate retry",
+  "已暂停，待复核": "Paused for review",
+  "重新初筛": "Retry triage",
+  "标准初筛等待恢复确认": "Standard triage awaits a successful result",
+  "标准初筛连续失败": "Standard triage has failed repeatedly",
+  "部分新闻待重试": "News awaiting another attempt",
+  "共 {0} 件新闻待初筛，其中 {1} 件调用失败。": "{0} {0|story awaits|stories await} triage, including {1} with failed calls.",
+  "上次标准初筛成功于 {0}": "Last successful standard triage {0}",
+  "尚无标准初筛成功记录": "No successful standard triage recorded yet",
+  "最早等待时间 {0}": "Oldest failure waiting since {0}",
+  "下次重试 {0}": "Next retry at {0}"
 }

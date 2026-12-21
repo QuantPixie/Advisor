@@ -553,38 +553,54 @@ class Moomoo:
     async def news(self, symbols: list[str], since: datetime, max_pages: int = 10) -> list[dict[str, Any]]:
         """News linked by moomoo to the requested stocks, once per article with all its matching symbols."""
         articles: dict[str, dict[str, Any]] = {}
+        async for batch in self.news_pages(symbols, since, max_pages, whole_symbol=True):
+            for item in batch:
+                existing = articles.setdefault(item["uid"], item)
+                for symbol in item["symbols"]:
+                    if symbol not in existing["symbols"]:
+                        existing["symbols"].append(symbol)
+        return sorted(articles.values(), key=lambda item: item["published_at"], reverse=True)
+
+    async def news_pages(
+        self, symbols: list[str], since: datetime, max_pages: int, *, whole_symbol: bool = False
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        """Poll page by page. A historical read still omits an unavailable symbol as a whole."""
         since_ms = since.timestamp() * 1000
         answered, unavailable = False, None
         for symbol in dict.fromkeys(symbols):
+            found = []
             try:
-                found = await self._security_news(symbol, since_ms, max_pages)
+                async for page in self._security_news(symbol, since_ms, max_pages):
+                    if whole_symbol:
+                        found.extend(page)
+                    else:
+                        yield page
             except Unavailable as error:
                 unavailable = error
+                if not whole_symbol:
+                    yield []  # the poller can stop here if this connection was replaced
                 continue
             answered = True
-            for item in found:
-                existing = articles.setdefault(item["uid"], item)
-                if symbol not in existing["symbols"]:
-                    existing["symbols"].append(symbol)
+            if found:
+                yield found
         if unavailable and not answered:
             raise unavailable
-        return sorted(articles.values(), key=lambda item: item["published_at"], reverse=True)
 
-    async def _security_news(self, symbol: str, since_ms: float, max_pages: int) -> list[dict[str, Any]]:
+    async def _security_news(
+        self, symbol: str, since_ms: float, max_pages: int
+    ) -> AsyncIterator[list[dict[str, Any]]]:
         query = {"code": _code(symbol)}
         seen_flags: set[str] = set()
-        articles: list[dict[str, Any]] = []
         for _ in range(max_pages):
             body = await self._send("GET", NEWS_PATH, query)
             if isinstance(body, dict) and body.get("ret_code") == NO_DATA:
+                yield []
                 break
             data = body.get("data") if isinstance(body, dict) else None
             if not isinstance(data, dict) or not isinstance(data.get("items"), list):
                 raise SourceError(self.name, wording.say("个股新闻接口没有返回可识别的新闻列表"))
             # An older story may precede a newer one, even on the same page.
-            for row in data["items"]:
-                if item := _article(row, symbol, since_ms):
-                    articles.append(item)
+            yield [item for row in data["items"] if (item := _article(row, symbol, since_ms))]
             paging = body.get("pagination")
             if not isinstance(paging, dict) or paging.get("completed") is not False:
                 break
@@ -593,7 +609,6 @@ class Moomoo:
                 break
             seen_flags.add(flag)
             query["page_flag"] = flag
-        return articles
 
     async def _listing(self, endpoint: str, **query: Any) -> list[dict[str, Any]]:
         body = await self._send("GET", f"{API}/quote/{endpoint}", {"market": MARKET, **query})

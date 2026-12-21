@@ -76,6 +76,11 @@ are spaced at least 2 seconds apart. After a rate limit, the dashboard waits at 
 To see those articles, choose "moomoo stock news"
 under "Source" on the News page.
 
+During a poll, screening can start as each moomoo page arrives or each Google News or SEC
+query returns for a stock. An article found under several stocks keeps one record with all its
+tags. If a later request fails, earlier results stay in the news library. The last successful
+poll time does not advance when the source reports an error.
+
 **System status** separates the main quote, chart stream, news and broker updates. The dashboard
 can show a connected socket before the first event. Poll times also include successful queries with
 no new articles.

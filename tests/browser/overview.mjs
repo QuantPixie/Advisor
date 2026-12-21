@@ -25,7 +25,7 @@ try {
   });
   const article = (title) => ({ items: [{ id: 1, symbols: [], tier: 1, title, published_at: "2026-01-01T00:00Z" }] });
   page.on("pageerror", e => errors.push(e.message));
-  let failed = false;
+  let failed = false, paused = true;
   await page.route("**/*", async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname;
     const q = url.searchParams.get("q");
@@ -40,6 +40,11 @@ try {
         additions.push(req.postDataJSON());
         return route.fulfill({ json: {} });
       }
+      if (path === "/api/news/12/retry-triage" && req.method() === "POST" && url.searchParams.get("version") === "15") {
+        assert.ok(paused);
+        paused = false;
+        return route.fulfill({ json: { ok: true } });
+      }
       if (path === "/api/symbols" || path === "/api/news") {
         if (q === "slow") { pending.set(path, route); return; }
         if (path === "/api/symbols") return route.fulfill({ json: [{ symbol: "AB" }, { symbol: "ABC" }] });
@@ -47,13 +52,20 @@ try {
           failed = true;
           return route.fulfill({ status: 503, json: { detail: "Try later" } });
         }
-        return route.fulfill({ json: article(q || "Initial") });
+        const triage_gaps = paused ? [{ id: 12, version_id: 15, symbols: ["ZXQQ"],
+          title: "Quillwave shareholders approve a new board resolution", reason: "duplicate", retry_at: null }] : [];
+        return route.fulfill({ json: { ...article(q || "Initial"), triage_gaps } });
       }
     }
     errors.push(req.method() + " " + path);
     return route.abort();
   });
   await page.goto("http://demo.invalid/");
+  const retry = page.getByRole("button", { name: "重新初筛" });
+  await page.getByText(/模型重复使用了这篇报道的编号/).waitFor();
+  await retry.click();
+  await retry.waitFor({ state: "detached" });
+  assert.ok(!paused);
   const box = page.locator(".add-symbol input"), options = page.getByRole("option").and(page.locator(".menu-item"));
   const race = async (input, path, latest, old) => {
     const slow = nextSearch(path, "slow");

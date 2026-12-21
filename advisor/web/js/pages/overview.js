@@ -448,7 +448,7 @@ export function OverviewPage() {
   const [view] = useView();
   if (error && !data) return html`<${Empty} icon="alert" title=${error.message}><button class="btn" onClick=${reload}>重试</button><//>`;
   if (!data) return html`<div class="empty"><span class="spinner"></span></div>`;
-  const { stats, watchlist } = data;
+  const { stats, watchlist, triage } = data;
   const { stream } = feed;
   const fresh = (symbol) => ticks(symbol, at);  // a price pushed since this page's data arrived
   const index = data.benchmark && fresh(data.benchmark.symbol);
@@ -507,6 +507,15 @@ export function OverviewPage() {
     ${data.account_error && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>券商账户读取失败：</b>${data.account_error}</div>
       <a class="btn small" href="#/settings?group=broker">检查券商账户</a></div>`}
+    ${(triage?.failed || triage?.told) ? html`<div class="banner model" role="status"><${Icon} name="alert" />
+      <div class="grow"><b>${!triage.failed ? t("标准初筛等待恢复确认") : triage.failures >= 2 ? t("标准初筛连续失败") : t("部分新闻待重试")}</b>
+        <div>${t`共 ${triage.stories} 件新闻待初筛，其中 ${triage.failed} 件调用失败。`}</div>
+        <div class="small muted">${[
+          triage.progress ? t`上次标准初筛成功于 ${ago(triage.progress)}` : t("尚无标准初筛成功记录"),
+          triage.waiting_since && t`最早等待时间 ${dateTime(triage.waiting_since)}`,
+          triage.retry_at && data.llm_ready && t`下次重试 ${new Date(triage.retry_at).toLocaleTimeString()}`,
+        ].filter(Boolean).join(" · ")}</div></div>
+      <a class="btn small" href="#/models?group=channel">查看模型通道</a></div>` : null}
     ${data.analysis_outage && html`<div class="banner model"><${Icon} name="alert" />
       <div class="grow"><b>研判中断：</b>${data.analysis_outage.hint || t("模型调用接连失败。")}
         <div class="small muted">已连续失败 ${data.analysis_outage.failures} 次，第一次在${ago(data.analysis_outage.since)}：${data.analysis_outage.error}</div>

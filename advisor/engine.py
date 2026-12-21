@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from . import brief as quick_read
-from . import comparison, decision_cutoffs, health, riskbook, timing, tuning, wording
+from . import comparison, decision_cutoffs, fact_history, health, riskbook, timing, tuning, wording
 from . import team as roles
 from .analyst import TRIGGERS, Analyst
 from .analytics import cite, credibility, newsflow, track
@@ -53,7 +53,7 @@ from .jev import KEY_FIELDS, OUTCOMES, USES, Jev
 from .livebars import FINAL, LiveBars, fold_minutes, in_night
 from .llm import EFFORTS, LLM, DraftRejected, LLMError, ReviewConflict
 from .narration import Progress, narrated
-from .newsroom import POLL_LOOKBACK, Newsroom
+from .newsroom import POLL_LOOKBACK, Newsroom, TriageRound
 from .notify import LEVELS, Message, channel_defaults, dispatch, push_decision
 from .opencodex import HARNESSES, MODES
 from .pagereader import PageReader
@@ -437,7 +437,9 @@ class Engine:
                 "intraday",
             )
         }
-        self.store.on_triage_reopened = self._wakes["triage"].set
+        self._triage_due = 0.0
+        self.store.on_triage_reopened = self._wake_triage
+        self.newsroom.on_triage_round = self._triage_round
         self._robinhood_binding = self.store.load_settings().get("robinhood_broker") or {}
         self._oauth_bindings = {
             name: self.store.load_settings().get(f"{name}_broker_binding") or {}
@@ -998,6 +1000,7 @@ class Engine:
                     break
         finally:
             self._onboarding.discard(symbol)
+            self._wake_triage()  # also schedule retries and any remaining backlog
         self.hub.publish("news", {"symbol": symbol})
         if self.store.watch(symbol):
             self.request_analysis(symbol, trigger="initial", delay=0)
@@ -1885,16 +1888,105 @@ class Engine:
             if symbol not in restated and self.store.watch(symbol):
                 self.request_analysis(symbol, trigger="news", news_ids=[row["id"]])
 
+    def _wake_triage(self) -> None:
+        self._triage_due = 0.0
+        self._wakes["triage"].set()
+
+    def _triage_status(self) -> dict:
+        state = self.store.cache_get("triage:health") or {}
+        backlog = self.store.triage_backlog()
+        retry = self.newsroom.next_triage(float("inf"))
+        return (
+            state
+            | backlog
+            | {
+                "retry_at": iso(utcnow() + timedelta(seconds=retry))
+                if backlog["failed"] and retry < float("inf")
+                else None,
+            }
+        )
+
+    def _triage_round(self, outcome: TriageRound | None = None) -> float:
+        """Commit one transition per whole round. An idle wake can announce, never prove recovery."""
+        state = self.store.cache_get("triage:health") or {}
+        if outcome is None and (state.get("told") or not state.get("failures")):
+            return float("inf")
+        now = utcnow()
+        notice = None
+        check = float("inf")
+        with self.store.transaction():
+            backlog = self.store.triage_backlog()
+            if not backlog["failed"]:
+                state["failures"] = 0
+            if outcome:
+                failures = sum(
+                    self.store.mark_triage_failure(retry.versions, retry.symbols, iso(now))
+                    for retry in outcome.failures
+                )
+                if failures:
+                    state["error"] = outcome.error
+                    backlog = self.store.triage_backlog()
+                if outcome.progress:
+                    state.update(progress=outcome.progress, failures=0)
+                    if state.get("told") and not backlog["failed"]:
+                        state["told"] = False
+                        notice = {
+                            "title": wording.say("标准新闻初筛已恢复"),
+                            "body": wording.say(
+                                "此前失败的新闻已不再等待处理。当前还有 {count} 件新闻待初筛。",
+                                count=backlog["stories"],
+                            ),
+                        }
+                elif failures and not outcome.incomplete and failures == len(outcome.failures):
+                    state["failures"] = state.get("failures", 0) + 1
+                elif outcome.incomplete:
+                    state["failures"] = 0
+            if not state.get("told") and state.get("failures", 0) >= 2 and backlog["waiting_since"]:
+                left = 60 - (now - parse_iso(backlog["waiting_since"])).total_seconds()
+                if left > 0:
+                    check = left
+                else:
+                    state["told"] = True
+                    notice = {
+                        "title": wording.say("标准新闻初筛连续失败"),
+                        "body": wording.say(
+                            "有 {count} 件新闻初筛失败，最早已等满一分钟。将自动重试，请检查模型通道。",
+                            count=backlog["failed"],
+                        ),
+                    }
+            if notice:
+                alert_id = self.store.add_alert(notice | {"created_at": iso(now), "level": "notice"})
+            if outcome or notice or not backlog["failed"]:
+                self.store.cache_put("triage:health", state)
+        if notice:
+            self._spawn(
+                self._deliver_alert(alert_id=alert_id, level="notice", symbol="", advisory_id=None, **notice)
+            )
+        if outcome and (outcome.error or outcome.incomplete):
+            self.hub.publish("news", {"count": 0, "triage_gaps": outcome.incomplete})
+        return check
+
     async def _triage_cycle(self) -> float:
         def finished(batch: list[dict[str, Any]]) -> None:
             for row in batch:
                 self._consider(row)
             self.hub.publish("news", {"count": len(batch)})
 
-        for _ in range(self.settings["tuning"]["triage_rounds"]):
+        tuning = self.settings["tuning"]
+        wait = min(self._triage_due - time.monotonic(), tuning["triage_wait_seconds"])
+        if wait > 0:
+            delay = self.newsroom.next_triage(wait)
+            if delay > 0:
+                return min(delay, self._triage_round())
+        self._triage_due = 0.0
+        for _ in range(tuning["triage_rounds"]):
             if not await self.newsroom.triage(on_judged=finished):
                 break
-        return self.newsroom.next_triage(self.settings["tuning"]["triage_idle_seconds"])
+        else:
+            if self.newsroom.ready_backlog():
+                await asyncio.sleep(0)
+                return 0.0
+        return min(self.newsroom.next_triage(tuning["triage_idle_seconds"]), self._triage_round())
 
     def _news_arrived(self, stored: list[dict[str, Any]]) -> None:
         if stored:
@@ -1903,8 +1995,22 @@ class Engine:
             for article in stored:
                 self._consider(article)
             self.hub.publish("news", {"count": len(stored)})
-            if any(article["status"] == "new" for article in stored):
-                self._wakes["triage"].set()
+            fresh = sum(article["status"] == "new" for article in stored)
+            if fresh or self._triage_due:
+                tuning = self.settings["tuning"]
+                wait = tuning["triage_wait_seconds"]
+                if wait and not any(
+                    row["source"] in ("sec", "rtpr") or fact_history.protected(row) for row in stored
+                ):
+                    backlog = self.store.triage_backlog()
+                    if backlog["stories"] < tuning["triage_batch"] and (
+                        self._triage_due or backlog["articles"] == fresh
+                    ):
+                        # Further arrivals may fill the batch but never move its first deadline.
+                        self._triage_due = self._triage_due or time.monotonic() + wait
+                        self._wakes["triage"].set()
+                        return
+                self._wake_triage()
 
     async def _poll_news_source(self, name: str) -> float:
         settings = self.settings["sources"]
@@ -1925,17 +2031,36 @@ class Engine:
             self._news_poll_started.pop(name, None)
             return interval
         self._news_poll_started[name] = started
-        if feed is not None:
-            articles = await self.newsroom.recent_feed_articles(
-                feed, [watch["symbol"] for watch in watchlist]
-            )
-            stored = None
-            if articles is not None and self.newsroom.feed(provider) is feed:  # type: ignore[arg-type]
-                stored = self.newsroom.ingest_watched(articles)
-        else:
-            stored = await self.newsroom.poll_public(name, watchlist)
-        if stored is not None:
+
+        arrivals: dict[str, dict[str, Any]] = {}
+
+        def receive(page: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            stored = self.newsroom.ingest_watched(page)
             self._news_arrived(stored)
+            # A shared story may already have passed triage before the next stock answers.
+            # Consider only its new tags, without publishing another arrival.
+            for item in page:
+                prior = arrivals.get(item["uid"])
+                if not prior or set(item["symbols"]).issubset(prior["symbols"]):
+                    continue
+                latest = self.store.news(prior["id"])
+                if not latest:
+                    continue
+                added = [s for s in latest["symbols"] if s not in prior["symbols"]]
+                if not added:
+                    continue
+                if self.planner.reviews:
+                    self.reviews.arrived([item | {"symbols": added}])
+                self._consider(latest | {"symbols": added})
+                arrivals[item["uid"]] = latest
+            arrivals.update((row["uid"], row) for row in stored)
+            return stored
+
+        if feed is not None:
+            stored = await self.newsroom.poll_feed(feed, [watch["symbol"] for watch in watchlist], receive)
+        else:
+            stored = await self.newsroom.poll_public(name, watchlist, ingest=receive)
+        if stored is not None:
             error_key = provider or {"sec_filings": "sec"}.get(name, name)
             if error_key not in self.newsroom.source_errors:
                 self._last_poll[name] = self._last_poll["news"] = time.time()
@@ -3043,6 +3168,7 @@ class Engine:
             },
             "llm_ready": self.llm.ready,
             "analysis_outage": self.outage(),
+            "triage": self._triage_status(),
             # Every analysis asked for and not yet written: where it stands and what it waits for.
             "queue": self.queue(),
         }

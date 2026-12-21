@@ -1131,6 +1131,172 @@ async def test_each_finished_news_batch_reaches_the_engine_once_before_slow_batc
     assert seen == [fast, slow]
 
 
+async def test_a_reworded_headline_can_inherit_only_the_same_facts(engine):
+    desk = engine.newsroom
+
+    def story(uid, title, **fields):
+        return article(uid, title, symbols=["ZXQQ"], publisher="Synthetic Wire", **fields)
+
+    original = "Quillwave and Starpond abandon merger talks"
+    rewritten = "Quillwave and Starpond call off merger talks"
+    [head] = desk._store_articles([story("head", original)])
+    await desk.triage()
+    [retold, added, detail] = desk._store_articles(
+        [
+            story("retold", rewritten),
+            story("added", rewritten + " and announce a supply agreement"),
+            story("detail", rewritten, summary="The parties agreed to pay a termination fee."),
+        ]
+    )
+    assert retold["cluster_id"] == head["id"] and retold["status"] == "triaged"
+    assert all(row["cluster_id"] == row["id"] and row["status"] == "new" for row in (added, detail))
+
+    desk._store_articles([story("head", "Quillwave and Starpond resume merger talks")])
+    assert engine.store.news(retold["id"])["cluster_id"] == retold["id"]
+    assert engine.store.news(head["id"])["status"] == "new"
+
+    for index, (left, right) in enumerate(
+        (
+            (
+                "Quillwave files annual ownership report on April 1",
+                "Quillwave files annual ownership report on April 2",
+            ),
+            (
+                "Quillwave investors re-elect director Arden Vale",
+                "Quillwave investors re-elect director Arden Lake",
+            ),
+            (
+                "Quillwave shareholders approve proposal A on warrants",
+                "Quillwave shareholders approve proposal B on warrants",
+            ),
+            ("Quillwave raises full year sales guidance", "Quillwave lowers full year sales guidance"),
+            ("Quillwave changes target from $8 to $9", "Quillwave changes target from $9 to $8"),
+            ("Quillwave quarterly earnings growth +15%", "Quillwave quarterly earnings growth -15%"),
+        )
+    ):
+        [first] = desk._store_articles([story(f"fact-{index}", left)])
+        await desk.triage()
+        [second] = desk._store_articles([story(f"other-{index}", right)])
+        assert second["status"] == "new" and second["cluster_id"] != first["cluster_id"]
+
+
+async def test_an_old_matching_title_supplies_evidence_without_deciding_novelty(engine):
+    desk = engine.newsroom
+    title = "Quillwave updates quarterly shipment figures"
+    older = article(
+        "old",
+        title,
+        symbols=["ZXQQ"],
+        summary="Orders are expected.",
+        published_at=iso(utcnow() - timedelta(days=10)),
+    )
+    desk._store_articles([older])
+    [current] = desk._store_articles(
+        [older | {"uid": "current", "summary": "Orders are confirmed.", "published_at": iso(utcnow())}]
+    )
+    assert current["status"] == "new" and current["id"] == current["cluster_id"]
+    [saved] = await desk.triage()
+    assert saved["status"] == "triaged"
+    assert all(text in engine.llm.prompts[-1] for text in (older["summary"], current["summary"]))
+
+
+async def test_bad_triage_numbers_pause_by_version_survive_restart_and_can_be_retried(engine, monkeypatch):
+    now = utcnow()
+    for module in ("advisor.store", "advisor.newsroom"):
+        monkeypatch.setattr(module + ".utcnow", lambda: now)
+    desk, store = engine.newsroom, engine.store
+
+    def story(key):
+        return article(key, f"Quillwave report {key}", symbols=["ZXQQ"], published_at=iso(now))
+
+    missed = store.add_news(story("missing"))
+    sibling = store.add_news(story("retelling") | {"cluster_id": missed})
+    duplicate = store.add_news(story("duplicate"))
+    good = store.add_news(story("matched"))
+    original = engine.llm.structured
+
+    async def incomplete(*args, **kwargs):
+        batch = await original(*args, **kwargs)
+        if len(batch.items) == 3:
+            valid, doubled, _ = batch.items
+            batch.items = [
+                doubled,
+                valid,
+                doubled.model_copy(update={"relevant": False}),
+                valid.model_copy(update={"id": 99}),
+            ]
+        else:
+            assert len(batch.items) == 1
+            batch.items = []
+        return batch
+
+    monkeypatch.setattr(engine.llm, "structured", incomplete)
+    assert [row["id"] for row in await desk.triage()] == [good]
+    assert {r["id"]: r["reason"] for r in store.triage_gaps()} == {
+        missed: "missing",
+        sibling: "missing",
+        duplicate: "duplicate",
+    }
+    assert 0 < desk.next_triage(60) <= 30
+    assert not await desk.triage() and engine.llm.calls == ["triage"]
+    now += timedelta(seconds=31)
+    assert not await desk.triage() and len(engine.llm.calls) == 3
+    with closing(Store(engine.config.data_dir / "advisor.sqlite3")) as restarted:
+        assert not restarted.pending_triage(50)
+        assert len(restarted.triage_gaps()) == 3
+        assert all(
+            not g["retry_at"] and restarted.news(g["id"])["status"] == "new" for g in restarted.triage_gaps()
+        )
+    now += timedelta(days=1)
+    assert not await desk.triage() and len(engine.llm.calls) == 3
+    monkeypatch.setattr("advisor.api.Engine", lambda config: engine)
+    transport = httpx.ASGITransport(app=create_app(engine.config))
+    async with httpx.AsyncClient(transport=transport, base_url="http://advisor.test") as client:
+        gaps = (await client.get("/api/news")).json()["triage_gaps"]
+        versions = {row["id"]: row["version_id"] for row in gaps}
+        engine._wakes["triage"].clear()
+        path = f"/api/news/{duplicate}/retry-triage?version={versions[duplicate]}"
+        assert (await client.post(path, json={})).is_success and engine._wakes["triage"].is_set()
+        assert (await client.post(path, json={})).status_code == 409
+        monkeypatch.setattr(engine.llm, "structured", original)
+        assert [r["id"] for r in await desk.triage()] == [duplicate]
+        store.refresh_news(story("missing") | {"summary": "A new factory opened."})
+        assert (
+            await client.post(f"/api/news/{missed}/retry-triage?version={versions[missed]}", json={})
+        ).status_code == 409
+        monkeypatch.setattr(engine.llm, "structured", incomplete)
+        assert not await desk.triage()
+        by_id = {g["id"]: g for g in store.triage_gaps()}
+        assert by_id[missed]["retry_at"] and not by_id[sibling]["retry_at"]
+        assert by_id[missed]["version_id"] != versions[missed]
+
+
+async def test_an_empty_triage_reply_costs_at_most_one_extra_wave_per_round(engine, monkeypatch):
+    now = utcnow()
+    for module in ("advisor.store", "advisor.newsroom"):
+        monkeypatch.setattr(module + ".utcnow", lambda: now)
+    engine.settings.update({"tuning": {"triage_lanes": 1, "triage_batch": 4}})
+    for key in ("a", "b", "c"):
+        engine.store.add_news(article(key, f"Quillwave {key}", symbols=["ZXQQ"]))
+    original = engine.llm.structured
+
+    async def empty(*args, **kwargs):
+        batch = await original(*args, **kwargs)
+        batch.items = []
+        return batch
+
+    monkeypatch.setattr(engine.llm, "structured", empty)
+    assert not await engine.newsroom.triage()
+    monkeypatch.setattr(engine.llm, "structured", original)
+    now += timedelta(seconds=31)
+    fresh = engine.store.add_news(
+        article("fresh", "Starpond reports", symbols=["ZXQQ"], published_at=iso(now))
+    )
+    saved = await engine.newsroom.triage()
+    assert len(saved) == 2 and saved[0]["id"] == fresh
+    assert len(engine.store.triage_gaps()) == 2 and len(engine.llm.calls) == 3
+
+
 async def test_failed_batch_waits_without_blocking_new_stories_or_overwriting_independent_results(
     engine, monkeypatch
 ):
@@ -1149,7 +1315,7 @@ async def test_failed_batch_waits_without_blocking_new_stories_or_overwriting_in
 
     monkeypatch.setattr(engine.llm, "structured", attempt)
     assert 0 < await engine._triage_cycle() <= 30
-    assert engine.store.news(first)["status"] == "new" and not engine.newsroom._misses
+    assert engine.store.news(first)["status"] == "new" and not engine.store.triage_gaps()
     second = engine.store.add_news(
         article("other", "Other story", published_at=iso(utcnow() - timedelta(hours=4)))
     )

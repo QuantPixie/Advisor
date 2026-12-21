@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
@@ -43,6 +45,7 @@ POLL_PAGES = 2
 TRIAGE_BATCH = 12
 TRIAGE_RETRY_SECONDS = 30
 TRIAGE_MAX_RETRY_SECONDS = 180
+Ingest = Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
 OnJudged = Callable[[list[dict[str, Any]]], None]
 SOURCE_CONCURRENCY = 4
 # On 2026-12-05, these cutoffs screened out none of the 645 important stories in a replay of 3,743.
@@ -182,8 +185,18 @@ def _matched(story: dict[str, Any]) -> dict[str, Any]:
 
 class _Deferred(NamedTuple):
     versions: dict[int, int | None]
+    symbols: dict[int, list[str]]
     until: float
     delay: int
+
+
+@dataclass
+class TriageRound:
+    # A logical batch includes any fallback. Count only verdicts committed by standard triage.
+    failures: list[_Deferred] = field(default_factory=list)
+    error: str | None = None
+    progress: str | None = None
+    incomplete: bool = False
 
 
 class Newsroom:
@@ -207,8 +220,8 @@ class Newsroom:
         self._jev_retry_at = 0.0
         self._jev_reviewed: dict[int, float] = {}
         self._jev_before: tuple[str, int] | None = None
-        self._misses: dict[int, int] = {}
         self._deferred: dict[int, _Deferred] = {}
+        self.on_triage_round: Callable[[TriageRound], None] | None = None
         self._triage_lock = asyncio.Lock()  # the news loop and an onboarding symbol share one queue
         self.source_errors: dict[str, str] = {}
 
@@ -264,7 +277,13 @@ class Newsroom:
         return [row for row in self.ingest_watched(articles) if row["status"] == "triaged"]
 
     async def _public_articles(
-        self, source: str, watchlist: list[dict[str, Any]], since: datetime, *, polling: bool = False
+        self,
+        source: str,
+        watchlist: list[dict[str, Any]],
+        since: datetime,
+        *,
+        polling: bool = False,
+        ingest: Ingest | None = None,
     ) -> list[dict[str, Any]] | None:
         """Read one public source for the watchlist, preserving successes and any partial error."""
         limit = asyncio.Semaphore(self._settings["tuning"]["source_parallel"])
@@ -293,11 +312,17 @@ class Newsroom:
                     return []
                 try:
                     if source == "google_news":
-                        return await self._rss.google_news(watch["symbol"], watch["name"], since, days)
-                    company = await self._sec.company(watch["symbol"], watch["cik"], since, refresh=polling)
-                    return company["articles"]
+                        rows = await self._rss.google_news(watch["symbol"], watch["name"], since, days)
+                    else:
+                        company = await self._sec.company(
+                            watch["symbol"], watch["cik"], since, refresh=polling
+                        )
+                        rows = company["articles"]
                 except SourceError as failure:
                     return failure
+                if not self._current(source, None):
+                    return []
+                return ingest(rows) if ingest else rows
 
         batch = await asyncio.gather(
             *(read(watch) for watch in watchlist if source == "google_news" or watch.get("cik"))
@@ -315,14 +340,34 @@ class Newsroom:
             self._store.track_error(self.source_errors, key, error)
         return [article for articles in received for article in articles] if received else None
 
-    async def poll_public(self, source: str, watchlist: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-        articles = await self._public_articles(
+    async def poll_public(
+        self, source: str, watchlist: list[dict[str, Any]], *, ingest: Ingest | None = None
+    ) -> list[dict[str, Any]] | None:
+        return await self._public_articles(
             source,
             watchlist,
             utcnow() - timedelta(days=self._settings["tuning"]["news_poll_lookback_days"]),
             polling=True,
+            ingest=ingest or self.ingest_watched,
         )
-        return self.ingest_watched(articles) if articles is not None else None
+
+    async def poll_feed(self, feed: Any, symbols: list[str], ingest: Ingest) -> list[dict[str, Any]] | None:
+        """Commit each page only while the same connection owns this poll."""
+        if not hasattr(feed, "news_pages"):
+            rows = await self.recent_feed_articles(feed, symbols)
+            return ingest(rows) if rows is not None and self._current(feed.name, feed) else None
+
+        async def read() -> list[dict[str, Any]]:
+            tuning = self._settings["tuning"]
+            since = utcnow() - timedelta(days=tuning["news_poll_lookback_days"])
+            stored = []
+            async for page in feed.news_pages(symbols, since, tuning["news_poll_pages"]):
+                if not self._current(feed.name, feed):
+                    break
+                stored.extend(ingest(page))
+            return stored
+
+        return await self._guarded(feed.name, read(), feed)
 
     async def recent_feed_articles(
         self, feed: Any, symbols: list[str], since: datetime | None = None
@@ -451,13 +496,35 @@ class Newsroom:
         if reason := noise_reason(article["title"]):
             article.update(status="noise", importance=5, sentiment=0, flags=[reason])
             return
-        cluster_floor = iso(
-            parse_iso(article["published_at"]) - timedelta(hours=self._settings["tuning"]["cluster_hours"])
-        )
+        # Match the actual head, never a chain of increasingly distant retellings. Backfills can
+        # arrive after a newer article and must respect the window in both directions.
+        window = timedelta(hours=self._settings["tuning"]["cluster_hours"])
+        stamp = parse_iso(article["published_at"])
+        earliest, latest = iso(stamp - window), iso(stamp + window)
+
+        def compatible(row: dict) -> bool:
+            candidate = self._store.news(row["id"])
+            return bool(
+                candidate
+                and _matched(candidate)["title"] == row["title"]
+                and set(article["symbols"]) <= set(candidate["symbols"])
+                and not fact_history.protected(candidate)
+                and all(
+                    not (article.get(field) or "").strip()
+                    or fact_history.fingerprint(article[field]) == fact_history.fingerprint(candidate[field])
+                    for field in ("summary", "content")
+                )
+            )
+
         article["cluster_id"] = find_cluster(
             article["title"],
-            [_matched(row) for row in candidates if row["published_at"] >= cluster_floor],
+            [
+                _matched(row)
+                for row in candidates
+                if earliest <= row["published_at"] <= latest and row["cluster_id"] in (None, row["id"])
+            ],
             self._settings["tuning"]["cluster_similarity"],
+            compatible=compatible,
         )
         if article["published_at"] < triage_floor:
             article["status"] = "archived"
@@ -474,8 +541,26 @@ class Newsroom:
                 flags=head["flags"],
             )
 
+    def ready_backlog(self) -> bool:
+        """After a full run, continue only for work the ordinary model can take now."""
+        if not self._llm.ready:
+            return False
+        limit = 1 + sum(len(retry.versions) for retry in self._deferred.values())
+        for row in self._store.pending_triage(limit):
+            retry = self._deferred.get(row["cluster_id"] or row["id"])
+            if (
+                not retry
+                or retry.until <= time.monotonic()
+                or retry.versions.get(row["id"]) != row["version_id"]
+                or retry.symbols.get(row["id"]) != row["symbols"]
+            ):
+                return True
+        return False
+
     def next_triage(self, idle: float) -> float:
         """Wake for the earliest retry, even when no more headlines arrive."""
+        if retry := self._store.next_gap_retry():
+            idle = min(idle, max(0, (parse_iso(retry) - utcnow()).total_seconds()))
         if not self._deferred:
             return idle
         due = min(retry.until for retry in self._deferred.values())
@@ -515,8 +600,11 @@ class Newsroom:
         for row in pending:
             stories.setdefault(row["cluster_id"] or row["id"], []).append(row)
         for key in stories.keys() & self._deferred.keys():
-            versions = self._deferred[key].versions
-            if all(m["id"] in versions and versions[m["id"]] == m["version_id"] for m in stories[key]):
+            retry = self._deferred[key]
+            if all(
+                retry.versions.get(m["id"]) == m["version_id"] and retry.symbols.get(m["id"]) == m["symbols"]
+                for m in stories[key]
+            ):
                 del stories[key]
             else:
                 del self._deferred[key]  # changed material can be judged immediately
@@ -525,43 +613,62 @@ class Newsroom:
             min(members, key=lambda row: (row["tier"], -len(row["summary"]))) for members in stories.values()
         ][:size]
         names = {row["symbol"]: row["name"] for row in self._store.watchlist()}
+        # Give an omitted story its own standard-model request, without repeating the noise screen.
+        retry_keys = {key for key, members in stories.items() if any(m["triage_gap"] for m in members)}
+        singles = [lead for lead in leads if (lead["cluster_id"] or lead["id"]) in retry_keys]
+        leads = [lead for lead in leads if (lead["cluster_id"] or lead["id"]) not in retry_keys]
         leads, rows = await self._screen_round(leads, names, mode) if mode != "off" else (leads, [])
         screened = bool(rows)
         if screened and on_judged:
             on_judged(rows.copy())
 
+        outcome = TriageRound()
+
         async def judge(batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            started = iso(utcnow())
             try:
                 result = await self._judge(batch, stories, names)
             except LLMError as error:
                 failed_at = time.monotonic()
+                outcome.error = type(error).__name__
+                self._store.record_triage_batch(started, iso(utcnow()), len(batch), 0, outcome.error)
                 for lead in batch:
                     key = lead["cluster_id"] or lead["id"]
                     versions = {m["id"]: m["version_id"] for m in stories[key]}
+                    symbols = {m["id"]: m["symbols"] for m in stories[key]}
                     prior = previous.get(key)
                     delay = TRIAGE_RETRY_SECONDS
-                    if prior and prior.versions == versions:
+                    if prior and prior.versions == versions and prior.symbols == symbols:
                         delay = min(prior.delay * 2, TRIAGE_MAX_RETRY_SECONDS)
-                    self._deferred[key] = _Deferred(versions, failed_at + delay, delay)
+                    self._deferred[key] = _Deferred(versions, symbols, failed_at + delay, delay)
+                    outcome.failures.append(self._deferred[key])
                 self._store.log_error("triage", wording.say("新闻初筛失败：{error}", error=error))
                 return []
+            saved = len({row["cluster_id"] or row["id"] for row in result})
+            finished = iso(utcnow())
+            self._store.record_triage_batch(started, finished, len(batch), saved, None)
+            if saved:
+                outcome.progress = finished
+            if saved < len(batch):
+                outcome.incomplete = True  # missing verdicts and superseded versions are not channel failures
             if result and on_judged:
                 on_judged(result)
             return result
 
-        # Pack the survivors first; only then send up to TRIAGE_PARALLEL ordinary batches at once.
-        wave = self._settings["tuning"]["triage_batch"] * self._settings["tuning"]["triage_lanes"]
-        for start in range(0, len(leads), wave):
+        batch_size = self._settings["tuning"]["triage_batch"]
+        lanes = self._settings["tuning"]["triage_lanes"]
+        batches = [leads[i : i + batch_size] for i in range(0, len(leads), batch_size)]
+        # Bound the cost of an entirely empty reply to one extra wave per round.
+        batches.extend([lead] for lead in singles[:lanes])
+        for start in range(0, len(batches), lanes):
             if not self._llm.ready:
                 break
-            batch_size = self._settings["tuning"]["triage_batch"]
             # Finish each batch independently. On cancellation join every child before unlocking.
             async with asyncio.TaskGroup() as group:
-                judged = [
-                    group.create_task(judge(leads[i : i + batch_size]))
-                    for i in range(start, min(start + wave, len(leads)), batch_size)
-                ]
+                judged = [group.create_task(judge(batch)) for batch in batches[start : start + lanes]]
             rows.extend(row for batch in judged for row in batch.result())
+        if self.on_triage_round and (outcome.progress or outcome.error or outcome.incomplete):
+            self.on_triage_round(outcome)
         if screened:
             rows.sort(key=lambda row: (row["published_at"], row["id"]), reverse=True)
         return rows
@@ -611,6 +718,7 @@ class Newsroom:
             if (
                 rep is None
                 or rep["status"] != "new"
+                or any(member["triage_gap"] for member in stories[story_id])
                 or (rep["cluster_id"] or rep["id"]) != story_id
                 or loop.time() >= deadline
             ):
@@ -713,23 +821,32 @@ class Newsroom:
             }
             for number, row in enumerate(leads, start=1)
         ]
+        window = timedelta(hours=self._settings["tuning"]["cluster_hours"])
+        for row, item in zip(leads, payload, strict=True):
+            if prior := self._store.earlier_headline(row, iso(parse_iso(row["published_at"]) - window)):
+                item["earlier_same_title_compare_facts_only"] = prior
         batch = await self._llm.structured(
             TriageBatch,
             task="triage",
             user="请判断以下新闻：\n" + json.dumps(payload, ensure_ascii=False, indent=1),
         )
-        verdicts = {verdict.id: verdict for verdict in batch.items}
+        counts = Counter(verdict.id for verdict in batch.items)
+        verdicts = {verdict.id: verdict for verdict in batch.items if counts[verdict.id] == 1}
+        if any(number < 1 or number > len(leads) for number in counts):
+            self._store.log_error("triage", wording.say("新闻初筛返回了批次以外的编号，已忽略这些结果。"))
         for number, lead in enumerate(leads, start=1):
             members = stories[lead["cluster_id"] or lead["id"]]
-            if not self._store.pending_versions({m["id"]: m["version_id"] for m in members}):
+            if not self._store.pending_versions(
+                {m["id"]: m["version_id"] for m in members}, {m["id"]: m["symbols"] for m in members}
+            ):
                 continue
             verdict = verdicts.get(number)
             if verdict is None:
-                self._misses[lead["id"]] = self._misses.get(lead["id"], 0) + 1
-                if self._misses[lead["id"]] >= 2:  # the model keeps skipping it; stop asking
-                    self._store.set_news_status(
-                        [member["id"] for member in stories[lead["cluster_id"] or lead["id"]]], "archived"
-                    )
+                self._store.note_triage_gap(
+                    {m["id"]: m["version_id"] for m in members},
+                    "duplicate" if counts[number] else "missing",
+                    iso(utcnow() + timedelta(seconds=TRIAGE_RETRY_SECONDS)),
+                )
                 continue
             record = {
                 "status": "triaged" if verdict.relevant else "noise",

@@ -75,7 +75,7 @@ async def test_google_and_sec_keep_independent_start_to_start_schedules(engine, 
     calls: list[tuple[str, float]] = []
     google_started, release_google = asyncio.Event(), asyncio.Event()
 
-    async def poll(name: str, watchlist: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def poll(name: str, watchlist: list[dict[str, Any]], *, ingest) -> list[dict[str, Any]]:
         assert [watch["symbol"] for watch in watchlist] == ["NVDA"]
         calls.append((name, clock.now))
         if name == "google_news" and not google_started.is_set():
@@ -518,3 +518,52 @@ async def test_alpaca_ack_recovers_recent_history_once_without_delaying_push(eng
         listener.cancel()
         await asyncio.gather(listener, return_exceptions=True)
         await http.close()
+
+
+@pytest.mark.parametrize("source", ["google_news", "sec_filings"])
+async def test_public_poll_saves_first_stock_while_another_is_waiting(engine, monkeypatch, source):
+    engine.store.remove_watch("NVDA")
+    for symbol in ("DEMA", "DEMB"):
+        engine.store.add_watch(symbol, "Demo", "0000000001")
+    release = asyncio.Event()
+    wake = engine._wakes["triage"]
+    wake.clear()
+
+    async def read(symbol, *args, **kwargs):
+        if symbol == "DEMB":
+            await release.wait()
+        rows = [article(symbol, "Demo raises guidance", symbols=[symbol])]
+        return rows if source == "google_news" else {"articles": rows}
+
+    monkeypatch.setattr(engine.newsroom._rss, "google_news", read)
+    monkeypatch.setattr(engine.newsroom._sec, "company", read)
+    poll = asyncio.create_task(engine._poll_news_source(source))
+    try:
+        await asyncio.wait_for(wake.wait(), 2)
+        assert not poll.done()
+        assert [row["symbols"] for row in engine.store.search_news()] == [["DEMA"]]
+        engine.store.remove_watch("DEMB")
+    finally:
+        release.set()
+        await poll
+    assert len(engine.store.search_news()) == 1
+
+
+async def test_inflight_triage_cannot_settle_a_story_for_a_later_tag(engine, monkeypatch):
+    engine.store.add_watch("DEMB", "Demo", None)
+    original = article("shared", "Demo raises guidance")
+    [saved] = engine.newsroom.ingest_watched([original])
+    judge = engine.newsroom._llm.structured
+    wake = engine._wakes["triage"]
+    wake.clear()
+
+    async def add_tag(*args, **kwargs):
+        assert not engine.newsroom.ingest_watched([original | {"symbols": ["DEMB"]}])
+        return await judge(*args, **kwargs)
+
+    monkeypatch.setattr(engine.newsroom._llm, "structured", add_tag)
+    assert await engine.newsroom.triage() == []
+    assert wake.is_set() and engine.store.news(saved["id"])["status"] == "new"
+    wake.clear()
+    [judged] = await engine.newsroom.triage()
+    assert "DEMB" in judged["symbols"] and not wake.is_set()
