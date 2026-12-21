@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
@@ -28,10 +28,17 @@ CURRENT_WATCHES = ("sec_event", "rtpr_wire")
 
 log = logging.getLogger("advisor")
 
+# Version zero covers databases from before schema numbering. Never migrate a newer file backwards.
+SCHEMA_VERSION = 1
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
     section TEXT PRIMARY KEY,
     value   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dashboard_sessions (
+    digest TEXT PRIMARY KEY,
+    expires_at REAL NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS community_library (
@@ -779,6 +786,84 @@ def _decode(row: sqlite3.Row) -> dict[str, Any]:
     return record
 
 
+def online_backup(source: Path, target: Path) -> None:
+    """Copy committed pages, including WAL, without opening a Store or running migrations."""
+    deadline = time.monotonic() + 600
+
+    def progress(status: int, remaining: int, total: int) -> None:
+        if time.monotonic() > deadline:
+            raise TimeoutError
+
+    with closing(sqlite3.connect(source.absolute().as_uri() + "?mode=ro", uri=True)) as reader:
+        target.touch(mode=0o600, exist_ok=False)
+        with closing(sqlite3.connect(target.absolute().as_uri() + "?mode=rw", uri=True)) as writer:
+            reader.backup(writer, pages=256, progress=progress)
+            # Only the snapshot changes journal mode. It must stand alone after closing.
+            if writer.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
+                raise sqlite3.DatabaseError
+
+
+def _version(db: sqlite3.Connection) -> int:
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if not 0 <= version <= SCHEMA_VERSION:
+        raise sqlite3.DatabaseError(wording.say("数据库版本不兼容，请用创建该库的版本或更高版本。"))
+    return version
+
+
+def isolate_recovery(path: Path) -> None:
+    """Operate only on a verified, private working copy. Preserve all broker evidence."""
+    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)) as db, db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        _version(db)
+        if (
+            db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dashboard_sessions'"
+            ).fetchone()
+            and db.execute("SELECT 1 FROM dashboard_sessions LIMIT 1").fetchone()
+        ):
+            db.execute("DELETE FROM dashboard_sessions")
+        row = db.execute("SELECT value FROM settings WHERE section='trading'").fetchone()
+        if row:
+            switches = json.loads(row[0])
+            if not isinstance(switches, dict):
+                raise sqlite3.DatabaseError
+            for key in (
+                "enabled",
+                "standing",
+                "standing_on_model",
+                "standing_on_source",
+                "standing_on_wire",
+                "overnight",
+                "options",
+            ):
+                if key in switches:
+                    switches[key] = False
+            db.execute("UPDATE settings SET value=? WHERE section='trading'", (json.dumps(switches),))
+
+
+def check_snapshot(path: Path) -> dict[str, Any]:
+    """Read a closed, standalone snapshot only. Never apply immutable mode to the live DB."""
+    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        version = _version(db)
+        if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise sqlite3.DatabaseError
+        if db.execute("PRAGMA foreign_key_check").fetchone():
+            raise sqlite3.DatabaseError
+        counts = {
+            table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            for table in ("settings", "advisories", "alerts", "standing_orders", "orders")
+        }
+        latest = db.execute("SELECT max(updated_at) FROM orders").fetchone()[0]
+        if latest is not None and not isinstance(latest, str):
+            raise sqlite3.DatabaseError
+        return {
+            "schema_version": version,
+            "rows": counts,
+            "last_order_update": iso(parse_iso(latest)) if latest else None,
+        }
+
+
 class Store:
     def __init__(self, path: Path | str, on_activity: Callable[[], None] | None = None) -> None:
         if path != ":memory:":
@@ -794,6 +879,11 @@ class Store:
         self._model_calls_written = 0
         self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
+        try:
+            version = _version(self._conn)
+        except sqlite3.DatabaseError:
+            self._conn.close()
+            raise
         for pragma in ("journal_mode=WAL", "synchronous=NORMAL", "foreign_keys=ON", "busy_timeout=5000"):
             self._conn.execute(f"PRAGMA {pragma}")
         self._conn.executescript(SCHEMA)
@@ -801,6 +891,8 @@ class Store:
             if column not in {row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})")}:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         self._backfill_versions()
+        if version < SCHEMA_VERSION:
+            self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         if path != ":memory:":
             # The file keeps the credentials entered on the Settings page, and so do the two SQLite
             # writes beside it: nobody but the owner reads them, whatever the umask was.
@@ -1618,6 +1710,25 @@ class Store:
             "ON CONFLICT (section) DO UPDATE SET value = excluded.value",
             (section, json.dumps(value, ensure_ascii=False)),
         )
+
+    def add_dashboard_session(self, digest: str, lifetime: int) -> None:
+        now = time.time()
+        with self.transaction():
+            self.execute("DELETE FROM dashboard_sessions WHERE expires_at <= ?", (now,))
+            self.execute("INSERT INTO dashboard_sessions VALUES (?, ?)", (digest, now + lifetime))
+
+    def dashboard_session_active(self, digest: str) -> bool:
+        return bool(
+            self.scalar(
+                "SELECT 1 FROM dashboard_sessions WHERE digest = ? AND expires_at > ?", (digest, time.time())
+            )
+        )
+
+    def revoke_dashboard_session(self, digest: str) -> None:
+        self.execute("DELETE FROM dashboard_sessions WHERE digest = ?", (digest,))
+
+    def clear_dashboard_sessions(self) -> None:
+        self.execute("DELETE FROM dashboard_sessions")
 
     def cache_get(self, key: str, max_age_seconds: float | None = None) -> Any | None:
         row = self.one("SELECT value, fetched_at FROM cache WHERE key = ?", (key,))

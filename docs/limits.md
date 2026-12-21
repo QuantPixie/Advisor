@@ -59,3 +59,39 @@ The personal RTPR view returned 15 links with caching disabled. None entered the
 - The new sources cover the body of a company's original Form 8-K, [SEC civil litigation releases](https://www.sec.gov/enforcement-litigation/litigation-releases) and, when separately enabled, RTPR press-release headlines. BIS, SEC administrative releases and other regulators are outside this coverage. Only the headline of a press release is read because the API provides no body, and any condition the headline does not state counts as undetermined. A litigation release must name the issuer as a defendant. Exhibits, news reports, silence and documents without a verifiable publication time cannot trigger orders.
 - On December 12, 2026, initial requests for the SEC's litigation release pages and feed returned HTTP 403. The application's public SEC client subsequently read 25 releases with timestamps. Its dual-source rehearsal path parsed [an NVIDIA 8-K](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000100/nvda-20261207.htm) and [LR-26715 about a different case](https://www.sec.gov/enforcement-litigation/litigation-releases/lr-26715). Each original had the same SHA-256 on a second read. Actual discovery latency for newly published disclosures remains unmeasured. The 90-second discovery limit is an eligibility rule. Rate limits, outages and review delays can cause the system to miss a disclosure.
 - Order trigger tests use offline disclosure fixtures, simulated model results and a simulated broker. As of December 12, 2026, it has not been deployed or exercised end to end with a real brokerage account. Historical rehearsals show how a checklist performed on the examples used. See [Placing orders](orders.md#disclosure-sniper) for the workflow and trigger conditions.
+
+## Service interruptions
+
+A restart can miss a brief crossing. If you have a watchlist and a previous healthy heartbeat, a notice gives the last check and restart times in UTC. They bound a possible gap. Check market history and the original broker receipts. Advisor never places catch-up orders on historical crossings.
+
+On normal shutdown the server closes dashboard event streams and stops taking new order claims. Requests already sent share up to ten seconds to record their replies, including time spent draining HTTP. A forced exit can interrupt this. An unanswered submission stays uncertain. Do not send it again. Allow at least five more seconds for cleanup in the service manager.
+
+### Optional independent check on Linux
+
+The event loop writes `advisor-health.json` in the private data directory every 15 seconds. A separate one-shot check treats a missing or invalid heartbeat, one older than 60 seconds, or a market, plan or news triage cycle overdue by more than five minutes as a fault. Scheduled sleep does not count. A failed quote poll with a watchlist does not count as progress. Recovery requires progress from all three loops after startup. This checks scheduling and quote reads, without establishing that every quote is current, that a model works or that a broker received an order.
+
+Example user units follow. Replace both absolute paths. Run the check as the service user, with no dashboard credentials. It writes only the transition marker `advisor-probe.json` and prints fault and recovery messages to the journal. The optional `--desktop` flag requires a graphical user session and `notify-send`. Omit it on a headless host and route the journal to your alert system. A failed notification command is tried at the next check. Exit codes are 0 for no fault detected, 1 for a fault and 2 for a probe error.
+
+`advisor-probe.service`
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/opt/advisor/.venv/bin/python -m advisor.health /srv/advisor/data --language en --desktop
+SuccessExitStatus=1
+TimeoutStartSec=15
+```
+
+`advisor-probe.timer`
+
+```ini
+[Timer]
+OnStartupSec=90
+OnUnitActiveSec=30
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target
+```
+
+These examples are inactive by default. To test, use a separate empty directory and run the command twice. Expect one missing-heartbeat alert. Never run a second Advisor against the same data. The timer cannot report a host outage or its own failure. Use an off-host monitor for those.

@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from . import brief as quick_read
-from . import comparison, decision_cutoffs, riskbook, timing, tuning, wording
+from . import comparison, decision_cutoffs, health, riskbook, timing, tuning, wording
 from . import team as roles
 from .analyst import TRIGGERS, Analyst
 from .analytics import cite, credibility, newsflow, track
@@ -265,24 +265,37 @@ class Hub:
     """In-process fan-out of dashboard events (server-sent events)."""
 
     def __init__(self) -> None:
+        self.closed = False
         self._subscribers: set[asyncio.Queue[str]] = set()
 
     def publish(self, kind: str, data: dict[str, Any] | None = None) -> None:
         frame = f"event: {kind}\ndata: {json.dumps(data or {}, ensure_ascii=False)}\n\n"
+        self._broadcast(frame)
+
+    def close(self) -> None:
+        self.closed = True
+        self.recheck_sessions()  # wake idle subscribers; even a full queue sees closed before yielding
+
+    def recheck_sessions(self) -> None:
+        """Wake idle streams for an access check without sending application data."""
+        self._broadcast(": keep-alive\n\n")
+
+    def _broadcast(self, frame: str) -> None:
         for queue in self._subscribers:
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(frame)
 
-    async def stream(self) -> AsyncIterator[str]:
+    async def stream(self, allowed: Callable[[], bool] | None = None) -> AsyncIterator[str]:
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=200)
         self._subscribers.add(queue)
         try:
-            yield "event: hello\ndata: {}\n\n"
-            while True:
+            frame = "event: hello\ndata: {}\n\n"
+            while not self.closed and (allowed is None or allowed()):
+                yield frame
                 try:
-                    yield await asyncio.wait_for(queue.get(), timeout=20)
+                    frame = await asyncio.wait_for(queue.get(), timeout=20)
                 except TimeoutError:
-                    yield ": keep-alive\n\n"
+                    frame = ": keep-alive\n\n"
         finally:
             self._subscribers.discard(queue)
 
@@ -393,6 +406,7 @@ class Engine:
         self._work: dict[str, Progress] = {}  # what other model work a page waits on has said (``following``)
         self._onboarding: set[str] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._heartbeat = health.Heartbeat(config.data_dir)
         self._discussing: dict[int, asyncio.Task[Any]] = {}  # each answer to the reader in the making
         self._discussion_steered: set[int] = set()  # answers stopped because the reader steered
         self._startup_alerts: list[dict[str, Any]] = []
@@ -747,12 +761,32 @@ class Engine:
                 operation, wording.say("后台任务异常终止（{kind}）", kind=type(error).__name__)
             )
 
+    async def _report_health(self) -> None:
+        while not self.hub.closed:
+            self._heartbeat.write()
+            await asyncio.sleep(health.INTERVAL)
+
     async def start(self) -> None:
         self.store.on_standing_alert = lambda alert: self._spawn(self._deliver_alert(**alert))
         for alert in self._startup_receipts:
             self.store.on_standing_alert(alert)
         self._startup_receipts.clear()
         await self.planner.restore_ends()
+        last = self._heartbeat.healthy
+        if last and self.store.watchlist():
+            self._startup_alerts.append(
+                dict(
+                    level="notice",
+                    title=wording.say("服务已重启，请核对监测空窗"),
+                    body=wording.say(
+                        "上次正常心跳为 {last}，本次启动为 {now}。期间可能漏掉短暂触线。"
+                        "请核对行情和券商回执，看板不会根据历史触线补下单。",
+                        last=iso(datetime.fromtimestamp(last, MARKET_TZ)),
+                        now=iso(utcnow()),
+                    ),
+                )
+            )
+        self._spawn(self._report_health())
         for notice in self._startup_alerts:
             self._spawn(self.raise_alert(**notice))
         self._startup_alerts.clear()
@@ -798,7 +832,12 @@ class Engine:
         self._spawn(self._selected_stream("rtpr", self._read_wire))
         self._spawn(self._order_stream())
 
+    def begin_shutdown(self) -> None:
+        self.planner.stopping = True
+        self.hub.close()
+
     async def stop(self) -> None:
+        self.begin_shutdown()
         await self.intraday.close()
         await self.calibration.close()
         for task in list(self._tasks):
@@ -884,10 +923,13 @@ class Engine:
     async def _forever(self, name: str, cycle: Any) -> None:
         """Run one loop for the life of the process; a failed cycle is logged, never fatal."""
         wake = self._wakes[name]
-        while True:
+        while not self.hub.closed:
             wake.clear()  # cleared before the cycle so a wake-up arriving mid-cycle is not lost
+            self._heartbeat.begin(name)
             try:
                 delay = await cycle()
+                if name != "market" or "quotes" not in self.research.errors or not self.store.watchlist():
+                    self._heartbeat.completed(name, delay)
             except asyncio.CancelledError:
                 raise
             except Exception as error:

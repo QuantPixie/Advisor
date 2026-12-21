@@ -7,6 +7,7 @@ codex``, ``status``, ``gui`` ...) is handed to that instance's own command line.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import shutil
@@ -18,6 +19,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import FrameType
 
 import uvicorn
 
@@ -86,6 +88,19 @@ def data_lock(directory: Path) -> Iterator[None]:
         yield  # the OS releases the lock when the file closes, including after a crash
 
 
+class AdvisorServer(uvicorn.Server):
+    """Wake streams and freeze the desk before uvicorn waits for requests, including on desktop."""
+
+    def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        super().handle_exit(sig, frame)
+        # A signal can interrupt a synchronous transaction. Finish that turn first.
+        asyncio.get_running_loop().call_soon_threadsafe(self.config.app.state.begin_shutdown)
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        self.config.app.state.begin_shutdown()
+        await super().shutdown(sockets=sockets)
+
+
 def serve(config: Config, sockets: list[socket.socket], *, desktop: bool = False) -> None:
     log = logging.getLogger("advisor")
     app = create_app(config)
@@ -100,9 +115,7 @@ def serve(config: Config, sockets: list[socket.socket], *, desktop: bool = False
         log.warning("ADVISOR_DEMO=1: prices and option chains are simulated until market keys are set.")
     addresses = "  ".join(f"http://{host}:{config.port}" for host in config.hosts)
     log.info("Dashboard: %s  (data: %s)", addresses, config.data_dir)
-    # An open event stream never ends by itself, so a shutdown that waited for every connection would
-    # wait until it was killed. Requests in flight get a moment; then the engine is stopped properly.
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=10))
+    server = AdvisorServer(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=10))
     if desktop:
 
         def quit_on_parent_exit() -> None:

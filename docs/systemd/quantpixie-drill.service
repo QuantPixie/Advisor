@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantPixie Advisor database drill
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/QuantPixie
+EnvironmentFile=%h/.config/quantpixie/backup.conf
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=30min
+ExecStart=/usr/bin/env .venv/bin/python -I -m advisor.backup --language en drill ${VAULT} --max-age-hours 36

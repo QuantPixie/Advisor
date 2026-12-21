@@ -53,7 +53,8 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from time import monotonic
 from typing import Any, NamedTuple, Protocol
@@ -383,6 +384,9 @@ class Desk:
         self._day_sources: dict[str, tuple] = {}
         # A short-lived display of already verified receipts, one per watch. Not an execution input.
         self._day_receipts: dict[str, tuple] = {}
+        self._shutdown_at: float | None = None
+        self._writers: set[asyncio.Task[Any]] = set()
+        self._idle = asyncio.Event()
         self._dispatching: set[str] = set()  # broker writes in flight, including individual plan orders
         self._turns: dict[tuple[str, str], asyncio.Lock] = {}  # one order at a time per account and stock
         self._asked: dict[
@@ -399,6 +403,48 @@ class Desk:
                 ),
                 "warning",
             )
+
+    def begin_shutdown(self) -> None:
+        """Close the claim gate synchronously, before the server waits on HTTP requests."""
+        if self._shutdown_at is None:
+            self._shutdown_at = monotonic()
+
+    def _accepting(self) -> None:
+        if self._shutdown_at is not None:
+            raise TradingRefused([wording.say("服务正在停止，本次请求未发出。重启后请先核对原订单。")], 503)
+
+    @contextmanager
+    def _writing(self) -> Iterator[None]:
+        # No task switch between the final check, the durable claim and the broker call.
+        # Track the task only through recording its answer, not the loop which owns it.
+        task = asyncio.current_task()
+        assert task is not None
+        self._writers.add(task)
+        self._idle.clear()
+        try:
+            yield
+        finally:
+            self._writers.discard(task)
+            if not self._writers:
+                self._idle.set()
+
+    async def drain(self, seconds: float = 10) -> None:
+        """One shared deadline including HTTP shutdown. Never retry an interrupted write."""
+        self.begin_shutdown()
+        assert self._shutdown_at is not None
+        if self._writers:
+            try:
+                await asyncio.wait_for(self._idle.wait(), self._shutdown_at + seconds - monotonic())
+            except TimeoutError:
+                log.warning("Shutdown interrupted %d broker request(s)", len(self._writers))
+        # _once can outlive the HTTP request that started it, including during preflight.
+        remaining = {*self._writers, *self._sending.values()}
+        for task in remaining:
+            task.cancel()
+        if remaining:
+            _, pending = await asyncio.wait(remaining, timeout=1)
+            if pending:
+                raise RuntimeError("Broker tasks still active: refusing to close shared resources")
 
     @property
     def _at(self) -> str:
@@ -540,6 +586,7 @@ class Desk:
         return hashlib.sha256(said.encode()).hexdigest()[:16]
 
     def _require_enabled(self) -> None:
+        self._accepting()
         state = self.state()
         if not state["enabled"]:
             raise TradingRefused([state["reason"]], status=403)
@@ -1098,6 +1145,7 @@ class Desk:
         A review may have awaited a broker while another symbol spent the buying
         power we read. Reject a stale purchasing snapshot without holding up sales.
         """
+        self._accepting()
         self._portfolio_guard(record["symbol"])
         if not self._shares_power():
             return
@@ -1437,7 +1485,8 @@ class Desk:
                 return
             # Any interruption from this point, including before the HTTP request,
             # leaves the claim on file. Only an original receipt can release it.
-            await snap.provider.cancel_order(k["order"])
+            with self._writing():
+                await snap.provider.cancel_order(k["order"])
             return
         if c != self._store.portfolio_position(row["id"])["context"] or state != row["state"]:
             self._store.portfolio_step(row, state, c)
@@ -3284,6 +3333,7 @@ class Desk:
     # --- an order in listed options: confirmed at the moment, or in advance for the next session ---
 
     def _require_options(self) -> None:
+        self._accepting()
         state = self.state()
         if not state["options"]:
             raise TradingRefused([state["options_reason"]], status=403)
@@ -3904,6 +3954,7 @@ class Desk:
                 }
             else:
                 try:
+                    self._accepting()
                     placed = await self._place(symbol, ticket, held, request=request)
                     if placed["status"] == "awaiting_approval":
                         outcome |= {"status": "awaiting_approval", "detail": approval_wait()}
@@ -4482,7 +4533,7 @@ class Desk:
             ),
             None,
         )
-        if row is None:
+        if row is None or self._shutdown_at is not None:
             return None
         in_options = "legs" in row["ticket"]
         if in_options and not await self._session_open():
@@ -4542,7 +4593,7 @@ class Desk:
         if provider is None or account.get("id") != row["account_id"]:
             return stood_down(wording.say("当前券商账户与预授权时的账户不同"), "void")
         client_order_id = f"advisor-auto-{uuid.uuid4().hex[:20]}"
-        if not self._store.claim_standing(row["id"], client_order_id):
+        if self._shutdown_at is not None or not self._store.claim_standing(row["id"], client_order_id):
             return None  # another caller has it
         confirmed = {
             "market_revision": self._research.market_revision,
@@ -5900,6 +5951,7 @@ class Desk:
                 [wording.say("首单的成交数量在你确认之后有变化，请重新预览纠偏。")], status=409
             )
         self._require_market(held["market_revision"])
+        self._accepting()
         if not self._store.bind_correction(order["id"], request["client_order_id"], held["previous"]):
             raise TradingRefused([wording.say("这笔订单已经纠偏过一次，不能再纠偏。")], status=409)
         return await self._place(symbol, ticket, held, request=request)
@@ -5916,6 +5968,23 @@ class Desk:
         A request that ``replaces`` an order asks for that order's prices to be changed; it is one
         request like any other, known afterwards by its own id.
         """
+        with self._writing():
+            placed = await self._write_order(provider, account, symbol, request)
+        if placed["status"] != "awaiting_approval" and self._shutdown_at is None:
+            try:
+                await self._research.refresh_portfolio()
+            except Exception:
+                log.exception(
+                    "order %s is placed, but the portfolio refresh failed", request["client_order_id"]
+                )
+                self._store.log_error(
+                    "trade", wording.say("{symbol} 订单已提交，更新本地记录失败", symbol=symbol)
+                )
+        return placed
+
+    async def _write_order(
+        self, provider: Broker, account: dict[str, Any], symbol: str, request: dict[str, Any]
+    ) -> dict[str, Any]:
         confirmation, changing = request["client_order_id"], "replaces" in request
         self._dispatching.add(confirmation)
         try:
@@ -6011,7 +6080,6 @@ class Desk:
             self._store.log(
                 "trade", _sent_line(provider.label, account["paper"], changing, describe(request))
             )
-            await self._research.refresh_portfolio()  # what is held may just have changed
         except Exception:
             log.exception("order %s is placed, but noting it down failed", confirmation)
             self._store.log_error(
@@ -6273,6 +6341,10 @@ class Desk:
 
     async def _cancel_verified(self, order_id: str) -> None:
         self._require_enabled()
+        with self._writing():
+            await self._write_cancel(order_id)
+
+    async def _write_cancel(self, order_id: str) -> None:
         try:
             await self._research.broker.cancel_order(order_id)  # type: ignore[union-attr]
         except SourceError as error:

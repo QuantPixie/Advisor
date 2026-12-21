@@ -2,6 +2,8 @@
 
 Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to the README](../README.md)
 
+**Signing out.** With a dashboard password, each sign-in lasts up to 30 days. Choose **Sign out** in Settings to end this session, including any copies of its cookie and live updates on tabs using it. Other sign-ins stay active. Changing the password ends all previous sessions. After upgrading from a version without server-side sessions, sign in again. Signing out does not cancel orders or revoke separate trading authorisations.
+
 **AI stock picks.** From the overview, compare the watchlist and, when available, the most active stocks, gainers and losers. The model can return up to three names. An unwatched stock stays a research idea until you add it. Open an existing plan to try the suggested size.
 
 **Exact share targets.** Under a plan’s target holding, ask for an AI size suggestion, drag the slider or type a whole number. The model sees per-stock quotes, holdings, research summaries and calculated limits. Advisor checks additions against the position cap, cash, buying power and risk at the stop. It withholds a positive size if holdings, working orders, prices or the stop cannot be verified. The model may also suggest waiting.

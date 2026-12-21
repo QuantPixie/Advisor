@@ -302,6 +302,7 @@ class Planner:
         # Asked how the orders so sent ended at the broker (``follow``); answers with those that are
         # over and have not been told yet. Whoever supplies ``execute`` supplies this: it only reads.
         self.ended: Callable[..., Awaitable[list[dict[str, Any]]]] | None = None
+        self.stopping = False
         self._lines: dict[str, Lines] = {}  # by stock: what pushed prices are compared with, in memory
         self._turns: dict[str, asyncio.Lock] = {}  # a stock's price steps are judged by one caller at a time
         self._checking: set[tuple[int, str]] = set()
@@ -3644,6 +3645,9 @@ class Planner:
     ) -> None:
         """A line's price has come. ``night``: it came in the night session that began then, by
         the night's own reading - the desk is told so, and judges that night for itself."""
+        if self.stopping:
+            # A final price push must not consume a still-armed order after the desk closed.
+            return
         symbol, now = advisory["symbol"], iso(utcnow())
         due: dict[str, Any] = {"status": "due", "due_at": now}
         said = (self._store.plan_states(advisory["id"]).get(step["id"]) or {}).get("verdict")

@@ -608,6 +608,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             gate.set_password(body.new)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
+        engine.hub.recheck_sessions()
         store.portfolio_suspend()
         engine.intraday.suspend_tracks()
         if not gate.required:  # no password, no trading
@@ -621,7 +622,9 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         return signed_in(request, {"ok": True, "auth_required": True})
 
     @router.post("/logout")
-    async def logout() -> JSONResponse:
+    async def logout(request: Request) -> JSONResponse:
+        gate.revoke(request.cookies.get(SESSION_COOKIE))
+        engine.hub.recheck_sessions()
         response = JSONResponse({"ok": True})
         response.delete_cookie(SESSION_COOKIE)
         return response
@@ -656,9 +659,11 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         }
 
     @router.get("/events")
-    async def events() -> StreamingResponse:
+    async def events(request: Request) -> StreamingResponse:
+        token = request.cookies.get(SESSION_COOKIE)
+        protected = gate.required
         return StreamingResponse(
-            engine.hub.stream(),
+            engine.hub.stream(lambda: protected == gate.required and gate.valid(token)),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
@@ -2935,7 +2940,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                 again[track] = ((current or {}).get("id", ""), asyncio.get_running_loop().time() + delay)
                 jobs.pop(track, None)
 
-        while True:
+        while not engine.hub.closed:
             try:
                 now = asyncio.get_running_loop().time()
                 scopes = {r["context"].get("track", ""): r for r in engine.store.intraday_positions()}
@@ -3047,7 +3052,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                 again[name] = monotonic() + delay
                 engine._spawn(follow(row))
 
-        while True:
+        while not engine.hub.closed:
             delay = 1.0
             try:
                 now = utcnow()
@@ -3104,6 +3109,10 @@ def create_app(config: Config | None = None) -> FastAPI:
                 delay = 0.5
             await asyncio.sleep(delay)
 
+    def begin_shutdown() -> None:
+        desk.begin_shutdown()
+        engine.begin_shutdown()
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
         await engine.start()
@@ -3113,8 +3122,12 @@ def create_app(config: Config | None = None) -> FastAPI:
             from .display import capture
 
             engine._spawn(capture(engine, Path(directory)))
-        yield
-        await engine.stop()
+        try:
+            yield
+        finally:
+            begin_shutdown()
+            await desk.drain()
+            await engine.stop()
 
     app = FastAPI(
         title="QuantPixie Advisor",
@@ -3125,6 +3138,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         openapi_url=None,
     )
     app.state.engine, app.state.gate = engine, gate
+    app.state.begin_shutdown = begin_shutdown
 
     @app.exception_handler(community.CommunityError)
     async def community_error(request: Request, error: community.CommunityError) -> JSONResponse:

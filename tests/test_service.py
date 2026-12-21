@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from pagetext import CHINESE
 
 from advisor import wording
-from advisor.access import Gate
+from advisor.access import SESSION_SECONDS, Gate
 from advisor.analyst import ACCOUNT_SHOWN, expiry_rules
 from advisor.analytics.cite import SECTIONS
 from advisor.analytics.credibility import find_cluster
@@ -27,7 +27,7 @@ from advisor.analytics.overlays import delivery as delivery_of
 from advisor.analytics.plan import EXTENDED_PAST_PCT, PUSH_HOLD_SECONDS
 from advisor.analytics.plan import events as plan_events
 from advisor.analytics.ticket import contract_terms
-from advisor.api import create_app
+from advisor.api import SESSION_COOKIE, create_app
 from advisor.config import Config
 from advisor.engine import OWED_FOR, RETRY_AFTER, Engine
 from advisor.jev import Asked, Choice
@@ -682,6 +682,73 @@ def test_dashboard_requires_a_session_when_a_password_is_set(tmp_path):
         for _ in range(6):
             client.post("/api/login", json={"password": "guess"})
         assert client.post("/api/login", json={"password": "open-sesame"}).status_code == 429  # throttled
+
+
+async def test_logout_revokes_only_this_session_and_ends_its_live_stream(tmp_path):
+    app = create_app(config(tmp_path, password="fixture-password"))
+    hello = asyncio.Event()
+
+    async def observe(scope, receive, send):
+        async def forward(message):
+            if message.get("body", b"").startswith(b"event: hello"):
+                hello.set()
+            await send(message)
+
+        await app(scope, receive, forward)
+
+    transport = httpx.ASGITransport(app=observe)
+    engine, gate = app.state.engine, app.state.gate
+    try:
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="https://advisor.test") as first,
+            httpx.AsyncClient(transport=transport, base_url="https://advisor.test") as second,
+            asyncio.timeout(5),
+        ):
+            for client in (first, second):
+                assert (await client.post("/api/login", json={"password": "fixture-password"})).is_success
+            old = first.cookies[SESSION_COOKIE]
+            assert old != second.cookies[SESSION_COOKIE]
+            seal = gate.approval_seal("example", "terms")
+            events = asyncio.create_task(first.get("/api/events"))
+            await hello.wait()
+            assert (await first.post("/api/logout")).is_success
+            assert SESSION_COOKIE not in first.cookies
+            assert (await events).text == "event: hello\ndata: {}\n\n"
+            assert not engine.hub._subscribers
+            first.cookies.set(SESSION_COOKIE, old)
+            assert not (await first.get("/api/session")).json()["authenticated"]
+            assert (await first.get("/api/meta")).status_code == 401
+            assert (await second.get("/api/meta")).is_success
+            assert gate.approval_seal("example", "terms") == seal
+    finally:
+        await engine.stop()
+
+
+def test_session_lifetime_password_rotation_and_restart(tmp_path, monkeypatch):
+    path = tmp_path / "fixture.sqlite3"
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    with closing(Store(path)) as store:
+        gate = Gate(store)
+        gate.set_password("fixture-password")
+        old, other = gate.issue(), gate.issue()
+        assert old != other
+        gate.revoke(old)
+    with closing(Store(path)) as store:
+        gate = Gate(store)
+        assert not gate.valid(old) and gate.valid(other)
+        now += SESSION_SECONDS
+        assert not gate.valid(other)
+        fresh = gate.issue()
+        now -= SESSION_SECONDS  # a clock correction cannot revive the pruned session
+        assert not gate.valid(other) and gate.valid(fresh)
+        previous = Gate(store)
+        gate.set_password("replacement-password")
+        assert not gate.valid(fresh) and not previous.valid(fresh)
+        fixed = Gate(store, "fixture-fixed")
+        token = fixed.issue()
+        assert Gate(store, "fixture-fixed").valid(token)
+        assert not Gate(store, "fixture-different").valid(token)
 
 
 def test_without_a_password_the_api_is_open(tmp_path):
