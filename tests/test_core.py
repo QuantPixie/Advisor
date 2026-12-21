@@ -586,10 +586,10 @@ def test_tasks_are_allocated_across_the_models_on_offer():
     ]  # fmt: skip
     assert allocate(offered) == {
         "comparison": "gpt-6.3-astra",
-        "triage": "gpt-6.2-sol",
+        "triage": "gpt-6.3-astra",
         "analysis": "gpt-6.3-astra",
         "review": "gpt-6.3-astra",
-        "research": "gpt-6.2-sol",  # looking things up is many quick turns, unlike the judgment
+        "research": "gpt-6.3-astra",
         "reading": "gpt-6.3-astra",
         "compaction": "gpt-6.3-astra",
         "discussion": "gpt-6.3-astra",
@@ -602,7 +602,7 @@ def test_tasks_are_allocated_across_the_models_on_offer():
         "event_review": "gpt-6.3-astra",
         "event_criteria": "gpt-6.3-astra",
         "event_judge": "gpt-6.3-astra",  # its yes or no may send a signed order: not the cheapest model's job
-        "gate": "gpt-6.2-sol",  # what it waves through is never analysed: not the cheapest model's job
+        "gate": "gpt-6.3-astra",
         "allocation": "gpt-6.3-astra",
         "brief": "gpt-6.3-astra",
         "assistant": "gpt-6.3-astra",

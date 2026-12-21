@@ -83,6 +83,30 @@ def test_default_backups_require_a_second_direct_subscription_and_exclude_order_
     assert llm.strongest(llm.on_offer(rows)[0]) == [DIRECT_OPUS, DIRECT_ASTRA]
 
 
+async def test_assignment_and_standby_do_not_depend_on_catalogue_order(tmp_path):
+    rows = subscriptions()
+    # A full catalogue contains other models by the same vendors as well as priority aliases.
+    rows = [
+        rows[1] | {"id": "anthropic/claude-sonnet-5-6"},
+        rows[0] | {"id": "gpt-6.2-sol"},
+        *rows,
+    ]
+    defaults = settings.DEFAULTS["llm"]
+    proxy = AsyncMock()
+    backend = llm.OpencodexBackend(proxy, defaults["tasks"], tmp_path, fallbacks=defaults["fallbacks"])
+    for snapshot in (rows, rows[::-1]):
+        proxy.models.return_value = snapshot
+        for task in llm.PREFERENCES:
+            model, effort = await backend.assign(task)
+            opus = task in {"discussion", "reading", "draft_check", "brief", "assistant"}
+            assert model == (DIRECT_OPUS if opus else DIRECT_ASTRA), task
+            standby = await backend.standby(llm.Job(task, model, effort, False))
+            if task in llm.AUTO_BACKUP_TASKS:
+                assert standby and standby.model == (DIRECT_ASTRA if opus else DIRECT_OPUS), task
+            else:
+                assert standby is None, task
+
+
 def test_backup_effort_validation_and_persistent_opt_out(tmp_path):
     config = Config("127.0.0.1", 0, tmp_path, "", "http://demo.invalid", True)
     app = create_app(config)

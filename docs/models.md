@@ -252,11 +252,11 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Task | What it does | Chosen automatically when left empty |
 | --- | --- | --- |
 | Historical news review | Review the evidence independently after confirmation on the calibration page | Astra and Claude Opus, medium, outside normal task routing |
-| News triage | Is each story relevant, and how much does it matter | Sol, medium |
+| News triage | Is each story relevant, and how much does it matter | Astra 6.3, medium |
 | Full analysis | The judgment on material news, unexplained moves, a first look, a manual request | Astra 6.3, high with a medium plan on Codex |
 | Scheduled review | A periodic look when nothing has happened | Astra 6.3, high with a medium plan on Codex |
 | Draft check | Check whether the proposed steps match the conditions and are feasible | Opus 5.6, medium |
-| Web research | Find original sources, check claims and write a sourced memo | Sol, medium |
+| Web research | Find original sources, check claims and write a sourced memo | Astra 6.3, medium |
 | Web reading | Read a page for the researcher and quote the evidence | Opus 5.6, medium. Astra 6.3 uses low |
 | Peer comparison | Find listed peers, industry and theme ETFs | Astra 6.3, medium |
 | Background tidying | Merge and trim the background notes | Astra 6.3, low |
@@ -266,7 +266,7 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Fast checkpoint | Read fresh evidence for an unsigned event on a separate queue | Astra 6.3, low |
 | Find the main earnings call transcript | Look for original sources on the issuer's website on a separate background queue. No verdict | Astra 6.3, low |
 | Checkpoint | Assess an event with advance confirmation or investigate an unresolved first reading | Astra 6.3, medium |
-| News against the plan | Decide whether a story settles an event or calls for fresh analysis | Sol, medium |
+| News against the plan | Decide whether a story settles an event or calls for fresh analysis | Astra 6.3, medium |
 | Brief | Summarize the plan and the latest news when you act | Opus 5.6, medium |
 | Allocation | Compare candidates within position and risk limits | Astra 6.3, medium |
 | Global assistant | Look up evidence and answer questions across the dashboard | Opus 5.6, high |
