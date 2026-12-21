@@ -1,4 +1,5 @@
 {
+  "预览后发现拆股或合股迹象。请核实股数和价格，重新预览。": "A possible stock split or reverse split was detected after this preview. Check quantities and prices, then preview again.",
   "选股与仓位建议": "Stock picks and sizing",
   "比较自选股和异动榜，结合当前计划、持仓与止损风险建议目标股数": "Compare watched stocks and movers, then suggest holdings using the plan, position and risk at the stop.",
   "如何比较候选股票、说明风险并给出可复核的目标股数": "How to rank candidates, explain risk and propose a share target for review",
@@ -2945,5 +2946,13 @@
   "下单时刻卖一价已高于授权限价，未发出委托。": "At the order time the ask was above the approved limit. No order was sent.",
   "下单时刻盘口挂单量不足，未发出委托。": "At the order time the displayed size was too small. No order was sent.",
   "可用资金不足或无法核实，未发出委托。": "Buying power was insufficient or could not be verified. No order was sent.",
-  "已错过本批的下单时间窗。": "The order window for this slice was missed."
+  "已错过本批的下单时间窗。": "The order window for this slice was missed.",
+  "旧计划已暂停，请核实股数与报价后手动重新研判。": "The old plan is paused. Verify the share count and quote, then request a fresh analysis.",
+  "疑似拆股或合股，旧计划已暂停。请先核对股数和报价，重新研判后再确认。": "Possible split or reverse split. The old plan is paused. Verify the share count and quote, request a fresh analysis, then review again.",
+  "行情源记录的拆股或合股生效日为 {day}。": "The market data provider lists a split or reverse split effective {day}.",
+  "疑似拆股或合股，旧价位不能沿用。请核实后重新研判并重新授权。": "Possible split or reverse split. Old prices no longer apply. Verify the change and request a new analysis before giving fresh approval.",
+  "股数与每股成本或股价出现相反方向的成比例变化。": "The share count and either the unit cost or the quote moved in opposite directions by reciprocal factors.",
+  "{symbol}｜疑似拆股或合股，已暂停旧计划": "{symbol} | Possible split or reverse split. Old plan paused",
+  "旧计划不再判断价位，未触发的 {count} 条预授权已失效。请立即核对持仓、保护措施和券商挂单。已提交的订单未撤销，回执仍会跟踪。核实后请重新研判，按新计划另行授权。": "The old price levels are inactive. Advance approvals retired: {count}. Check your position, protection and working broker orders now. Submitted orders have not been cancelled. Receipt tracking continues. Request a fresh analysis and approve any new orders separately.",
+  "拆股与合股记录不完整。": "The split records are incomplete."
 }

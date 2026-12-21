@@ -4328,5 +4328,9 @@
   "可用资金不足或无法核实，未发出委托": "Buying power insufficient or unverified. No order sent",
   "已错过本批的下单时间窗": "The order window for this slice was missed",
   "按现价计算，目标持仓总市值约 {0}。": "The target position is worth about {0} at the current price.",
-  "正股，按股数": "Shares, by quantity"
+  "正股，按股数": "Shares, by quantity",
+  "疑似拆股或合股，旧计划已暂停。": "Possible split or reverse split. The old plan is paused.",
+  "请立即核对股数、报价、保护措施和券商挂单。已提交的订单未撤销。核实后请重新研判并按新计划重新授权。": "Check the share count, quote, protection and working orders with your broker now. Submitted orders have not been cancelled. Request a new analysis and approve new orders separately.",
+  "查看挂单和回执": "Review working orders and receipts",
+  "请先向券商核实股数、报价和未结订单。已核实并要生成新计划吗？旧预授权不会恢复。": "Check the share count, quote and open orders with your broker. Have you verified them and want a new plan? Old approvals will not be restored."
 }

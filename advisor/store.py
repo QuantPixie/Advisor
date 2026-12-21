@@ -265,6 +265,7 @@ CREATE TABLE IF NOT EXISTS advisories (
     plan_lots       INTEGER NOT NULL DEFAULT 0,
     plan_target_shares INTEGER NOT NULL DEFAULT 0,
     research_memo   TEXT NOT NULL DEFAULT '',
+    split_at        TEXT,                    -- units changed, never reuse this plan's prices
     plan_ways       TEXT NOT NULL DEFAULT '{}'  -- how the reader chose to carry out a step
 );
 CREATE INDEX IF NOT EXISTS advisories_by_symbol ON advisories (symbol, id DESC);
@@ -677,7 +678,7 @@ NEWS_LIST_COLUMNS = (
 ADVISORY_COLUMNS = (
     "id, symbol, created_at, trigger, news_ids, stance, conviction, importance, headline, "
     "price, benchmark_price, analysis, context, model, plan_multiplier, plan_starting_shares, "
-    "plan_starting_settled, plan_lots, plan_target_shares, plan_ways"
+    "plan_starting_settled, plan_lots, plan_target_shares, plan_ways, split_at"
 )
 ACTIVITY_KEEP = 400
 ACTIVITY_PRUNE_EVERY = 50
@@ -696,6 +697,7 @@ STANDING_REPLACED = "计划已更新，这条预授权随旧计划一起作废"
 # Columns added after their table first shipped. CREATE TABLE covers a new database; these bring an
 # existing file up to date.
 ADDED_COLUMNS = (
+    ("advisories", "split_at", "TEXT"),
     ("alerts", "plan_step", "TEXT"),
     ("news_versions", "asof_symbols", "TEXT"),
     ("advisories", "plan_multiplier", "INTEGER NOT NULL DEFAULT 1"),
@@ -2676,6 +2678,80 @@ class Store:
 
     # --- advisories -------------------------------------------------------------------
 
+    def price_basis(self, symbol: str) -> dict | None:
+        """Only the price and position a plan used, without decoding the entire analysis."""
+        return self.one(
+            "SELECT id, price, split_at, created_at, json_extract(context, '$.data_mode') AS data_mode, "
+            "json_extract(context, '$.share_scope') AS scope, "
+            "json_extract(context, '$.share_epoch') AS epoch, "
+            "json_extract(context, '$.position.shares') AS shares, "
+            "json_extract(context, '$.position.cost_basis') AS cost_basis, "
+            "COALESCE(json_extract(context, '$.price_day'), substr(created_at, 1, 10)) AS price_day "
+            "FROM advisories WHERE symbol = ? ORDER BY id DESC LIMIT 1",
+            (symbol,),
+        )
+
+    def has_standing_for(self, ident: int, account: str, paper: bool) -> bool:
+        return bool(
+            self.scalar(
+                "SELECT 1 FROM standing_orders WHERE advisory_id=? AND account_id=? AND paper=? "
+                "AND status IN ('armed','firing') LIMIT 1",
+                (ident, account, int(paper)),
+            )
+        )
+
+    def split_hold(self, symbol: str) -> str | None:
+        return self.scalar(
+            "SELECT split_at FROM advisories WHERE symbol = ? ORDER BY id DESC LIMIT 1", (symbol,)
+        )
+
+    def last_split(self, symbol: str) -> int | None:
+        """A preview taken before a pause stays invalid after a new plan replaces it."""
+        return self.scalar(
+            "SELECT max(id) FROM advisories WHERE symbol = ? AND split_at IS NOT NULL", (symbol,)
+        )
+
+    def pause_for_split(self, symbol: str, advisory_id: int, evidence: str) -> dict | None:
+        """Retire only unsent instructions for this plan, with one durable alert.
+
+        Already claimed writes must recheck the plan. Nothing here touches a
+        pending, submitted or unresolved order, even if all shares changed.
+        """
+        stamp = iso(utcnow())
+        with self.transaction():
+            changed = self.execute(
+                "UPDATE advisories SET split_at = ? WHERE id = ? AND split_at IS NULL "
+                "AND id = (SELECT max(id) FROM advisories WHERE symbol = ?)",
+                (stamp, advisory_id, symbol),
+            )
+            if not changed.rowcount:
+                return None
+            reason = wording.say("疑似拆股或合股，旧价位不能沿用。请核实后重新研判并重新授权。")
+            ended = self.execute(
+                "UPDATE standing_orders SET status='void', detail=?, settled_at=? "
+                "WHERE advisory_id=? AND status='armed'",
+                (reason, stamp, advisory_id),
+            ).rowcount
+            self._end_event_watches("void", reason, "advisory_id = ?", (advisory_id,))
+            note = {
+                "level": "urgent",
+                "symbol": symbol,
+                "advisory_id": advisory_id,
+                "title": wording.say("{symbol}｜疑似拆股或合股，已暂停旧计划", symbol=symbol),
+                "body": evidence
+                + " "
+                + wording.say(
+                    "旧计划不再判断价位，未触发的 {count} 条预授权已失效。"
+                    "请立即核对持仓、保护措施和券商挂单。"
+                    "已提交的订单未撤销，回执仍会跟踪。核实后请重新研判，按新计划另行授权。",
+                    count=ended,
+                ),
+            }
+            ident = self.add_alert(note | {"created_at": stamp})
+        self._standing_written += ended
+        self._plan_written(symbol)
+        return note | {"alert_id": ident}
+
     def add_advisory(
         self, record: dict[str, Any], standing: dict[int, tuple[str, str] | str] | None = None
     ) -> int:
@@ -2689,6 +2765,9 @@ class Store:
         """
         symbol, now = record["symbol"], iso(utcnow())
         with self.transaction():
+            # Changed units invalidate *all* old prices, even a numerical match.
+            if self.split_hold(symbol):
+                standing = None
             # A watch never goes on from plan to plan: how many this plan ends is kept with it
             # (``context.watches_voided``), so that the reader can be told at once.
             ended = self._conn.execute(

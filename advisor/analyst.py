@@ -48,7 +48,7 @@ from .sources import SourceError
 from .sources.sec import FILING_TEXT_CHARS, LEGACY_FILING_CHARS, Sec
 from .store import STANDING_REPLACED, Store
 from .tuning import DEFAULTS as DEFAULT_TUNING
-from .util import iso, market_day, parse_iso, utcnow
+from .util import iso, market_day, parse_iso, trade_day, utcnow
 
 TRIGGERS = {
     "news": "重要新闻",
@@ -363,6 +363,22 @@ class Analyst:
         ``availability`` says when the reader can act by hand; the plan is written to fit it.
         """
         symbol = watch["symbol"]
+        split_at = self._store.split_hold(symbol)
+        if split_at:
+            if trigger != "manual":
+                raise DraftRejected(wording.say("旧计划已暂停，请核实股数与报价后手动重新研判。"))
+            previous_quote = self._research.quote(symbol)
+            await self._research.refresh_quotes([symbol])
+            refreshed = self._research.quote(symbol) or {}
+            price_day = self._research.share_context(symbol, refreshed)["price_day"]
+            if (
+                refreshed is previous_quote
+                or not refreshed.get("price")
+                or not price_day
+                or self._research.errors.get("quotes")
+                or price_day < trade_day(parse_iso(split_at)).isoformat()
+            ):
+                raise DraftRejected(wording.say("旧计划已暂停，请核实股数与报价后手动重新研判。"))
         searching = web_research and self._llm.can_research
         tuning = self._settings["tuning"].copy() if self._settings is not None else None
         tell("stage", wording.say("读取行情、财报、期权和相关新闻"))
@@ -370,6 +386,8 @@ class Analyst:
             broker, market_sources = self._research.broker, self._research.evidence_sources
             if self._research.account_mode == "live":
                 await self._research.refresh_portfolio()
+                if split_at and (not self._research.account or self._research.errors.get("account")):
+                    raise DraftRejected(wording.say("旧计划已暂停，请核实股数与报价后手动重新研判。"))
 
             def identity():
                 current = self._research.account or {}
@@ -395,7 +413,9 @@ class Analyst:
         )
         with timing.stage("preparation"):
             previous = self._store.latest_advisory(symbol)
-            if previous and previous["context"]["data_mode"] != snapshot["data_mode"]:
+            if previous and (
+                previous.get("split_at") or previous["context"]["data_mode"] != snapshot["data_mode"]
+            ):
                 previous = (
                     None  # written from another market source: its prices and stance are not comparable
                 )
@@ -868,6 +888,8 @@ class Analyst:
                 else ({}, [])
             )
         with timing.stage("save"):
+            if split_at != self._store.split_hold(symbol) or (split_at and not (market or {}).get("price")):
+                raise DraftRejected(wording.say("旧计划已暂停，请核实股数与报价后手动重新研判。"))
             if not same_account() or (checked_position is not None and position_state() != checked_position):
                 raise DraftRejected(wording.say("研判期间账户或持仓已变更，请按最新持仓重新研判。"))
             versions = {
@@ -892,6 +914,7 @@ class Analyst:
                     "analysis": result,
                     "plan_ways": ways,
                     "context": {
+                        **self._research.share_context(symbol, spot_quote),
                         "trigger_label": TRIGGERS.get(trigger, trigger),
                         "news_versions": versions,
                         "observations": [

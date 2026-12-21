@@ -18,7 +18,7 @@ from . import community, wording
 from .analytics import fundamentals as fundamental_metrics
 from .analytics import funds as fund_metrics
 from .analytics import peers as around
-from .analytics import replacement, stops
+from .analytics import replacement, splits, stops
 from .analytics.market import (
     annual_volatility,
     earnings_reactions,
@@ -244,6 +244,10 @@ class Research:
     def use(self, market: MarketProvider | None) -> None:
         """Switch market source. Nothing fetched from the previous one is ever reused."""
         self.market = market
+        self._split_check: tuple[object, float] = (None, 0.0)
+        self._split_days: dict[str, str] = {}
+        self._unit_plans: dict[str, tuple[int, dict | None]] = {}
+        self._checking_splits = asyncio.Lock()
         self.market_revision = getattr(self, "market_revision", 0) + 1
         # A crossing must be observed on one price connection for one account, including
         # when a reader switches away and back while another line is being processed.
@@ -416,6 +420,130 @@ class Research:
 
     # --- prices -----------------------------------------------------------------------
 
+    def share_context(self, symbol: str, quote: dict) -> dict:
+        """The share unit belongs to this account and this uninterrupted holding."""
+        result: dict[str, Any] = {"price_day": _quoted_on(quote)}
+        if self.account and self.broker:
+            result["share_scope"] = community.account_key(self.broker.name, self.account)
+            result["share_epoch"] = self._store.exit_epoch(self.account["id"], self.account["paper"], symbol)
+        return result
+
+    async def refresh_splits(self, symbols: list[str]) -> None:
+        """One read for the watchlist, not a provider call for each quote or order."""
+        provider = self.market
+        read = getattr(provider, "stock_splits", None)
+        if not read or not symbols:
+            return
+        day = trade_day()
+        key = day, tuple(sorted(symbols))
+        async with self._checking_splits:
+            if provider is not self.market:
+                return
+            checked, until = self._split_check
+            if checked == key and time.monotonic() < until:
+                return
+            try:
+                async with asyncio.timeout(5):
+                    days = await read(symbols, day - timedelta(days=90), day)
+            except (SourceError, TimeoutError) as error:
+                if provider is self.market:
+                    self._split_check = key, time.monotonic() + 300
+                    self._note(
+                        "splits", error if str(error) else TimeoutError(wording.say("拆股与合股记录不完整。"))
+                    )
+                return
+            if provider is self.market:
+                self._split_check = key, time.monotonic() + 3600
+                self._note("splits", None)
+                self._split_days.update(days)
+                for symbol in days:
+                    self.check_units(symbol, self.quote(symbol))
+
+    def check_units(self, symbol: str, quote: dict | None) -> bool:
+        """Block an old price plan on a split or two independent indications of one.
+
+        Account and quote updates may arrive in either order. Keep the pre-change
+        share count through the next quote, scoped to this account and position.
+        """
+        action = self._split_days.get(symbol)
+        held = self.holdings.get(symbol)
+        if not action and not held:
+            return False
+        stamp = self._store.plan_stamp(symbol)
+        if symbol not in self._unit_plans or self._unit_plans[symbol][0] != stamp:
+            self._unit_plans[symbol] = stamp, self._store.price_basis(symbol)
+        fact = self._unit_plans[symbol][1]
+        if not fact or fact["data_mode"] != self.data_mode:
+            return False
+        if fact["split_at"]:
+            return True
+        evidence = ""
+        if action and fact["price_day"] < action <= trade_day().isoformat():
+            evidence = wording.say("行情源记录的拆股或合股生效日为 {day}。", day=action)
+        if not evidence and held and self.account and self.broker:
+            account = self.account
+            scope = community.account_key(self.broker.name, account)
+            epoch = self._store.exit_epoch(account["id"], account["paper"], symbol)
+            key = f"share-units:{scope}:{symbol}"
+            basis = self._store.cache_get(key)
+            if not basis or basis["id"] != fact["id"] or basis["epoch"] != epoch:
+                # For a pre-upgrade plan only use its old position with a matching
+                # confirmation in this account. Never compare two different accounts.
+                use_plan = fact["scope"] == scope and fact["epoch"] == epoch
+                if not fact["scope"] and not epoch:
+                    use_plan = self._store.has_standing_for(fact["id"], account["id"], account["paper"])
+                basis = {
+                    "id": fact["id"],
+                    "epoch": epoch,
+                    "shares": (fact["shares"] if use_plan else None) or held["shares"],
+                    "cost_basis": fact["cost_basis"] if use_plan else held.get("cost_basis"),
+                    "price": fact["price"] if use_plan and fact["shares"] else held.get("price"),
+                    "price_day": fact["price_day"] if use_plan else None,
+                }
+                self._store.cache_put(key, basis)
+            price = finite((quote or {}).get("price"))
+            if splits.reciprocal(basis, held, price) or splits.reciprocal(basis, held, held.get("price")):
+                evidence = wording.say("股数与每股成本或股价出现相反方向的成比例变化。")
+            elif held["shares"] != basis["shares"]:
+                # Account, trade and cost updates are not simultaneous. Keep the
+                # last basis briefly, then accept an ordinary resize. Without an
+                # expiry an unrelated later drawdown could look like a split.
+                if basis.get("next_shares") != held["shares"]:
+                    self._store.cache_put(key, basis | {"next_shares": held["shares"], "since": time.time()})
+                elif time.time() - basis["since"] >= 300:
+                    self._store.cache_put(
+                        key,
+                        {
+                            "id": fact["id"],
+                            "epoch": epoch,
+                            "shares": held["shares"],
+                            "price": price or held.get("price"),
+                            "cost_basis": held.get("cost_basis"),
+                            "price_day": _quoted_on(quote),
+                        },
+                    )
+            elif "next_shares" in basis:
+                self._store.cache_put(
+                    key, {k: v for k, v in basis.items() if k not in ("next_shares", "since")}
+                )
+        if not evidence:
+            return False
+        alert = self._store.pause_for_split(symbol, fact["id"], evidence)
+        if alert:
+            self.pricing_session = object()
+            self.stop_observations.pop(symbol, None)
+            self._store.cache_put("event-stop:" + symbol, None)
+            self._history.pop(symbol, None)
+            self._store.cache_put(self._key("bars", symbol), None)
+            self._chains.pop(symbol, None)
+            self._store.cache_put(self._options_key(symbol), None)
+            for key_pair in list(self._charts):
+                if key_pair[0] == symbol:
+                    del self._charts[key_pair]
+            if self.on_exit_alert:
+                self.on_exit_alert(alert)
+        return True
+
     async def refresh_quotes(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
         provider = self.market
         if provider is None or not symbols:
@@ -439,6 +567,7 @@ class Research:
                     }  # the stream is ahead of this answer
                     quote["change_pct"] = pct_change(quote["price"], quote["prev_close"])
                 self._quotes[symbol] = quote
+                self.check_units(symbol, quote)
         return self._quotes
 
     def observing(self, symbol: str, *, recorded: bool = False) -> bool:
@@ -483,6 +612,8 @@ class Research:
             held = self._night.get(symbol)
             if held is None or _book_changed(held) <= _book_changed(reading):
                 self._night[symbol] = reading
+        for symbol, reading in fresh.items():
+            self.check_units(symbol, reading)
         return fresh
 
     def night_quote(self, symbol: str) -> dict[str, Any] | None:
@@ -1061,6 +1192,8 @@ class Research:
         self.option_holdings = {}
         for row in getattr(provider, "held_options", list)():
             self.option_holdings.setdefault(row["underlying"], []).append(row)
+        for symbol in self.holdings:
+            self.check_units(symbol, self.quote(symbol))
         self._fills_current = False  # a new picture of the account: something may have been traded
         moment = time.monotonic()
         for symbol in self.holdings:  # the broker's picture is a moment old; prices pushed since are newer

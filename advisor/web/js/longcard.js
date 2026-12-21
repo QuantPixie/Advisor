@@ -574,6 +574,11 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
     ${problem ? html`<div class="note" role="alert"><${Icon} name="alert" /><div>${problem.status === 404 ? t`${symbol} 不在自选中，没有可以处理的计划。` : problem.message}</div></div>
       <div class="row wrap"><button type="button" class="btn" onClick=${() => { view.reload(); recent.reload(); }}>重试</button>
         <a class="btn" href="#/alerts" onClick=${onClose}>查看全部提醒</a></div>`
+      : data?.split_at ? html`<div class="note" role="alert"><div>
+          <b>疑似拆股或合股，旧计划已暂停。</b>
+          <p>请立即核对股数、报价、保护措施和券商挂单。已提交的订单未撤销。核实后请重新研判并按新计划重新授权。</p>
+          <a class="btn" href=${`#/stock/${symbol}`} onClick=${onClose}>查看个股</a>
+        </div></div>`
       : !loaded ? html`<${ReadOnlyFinding} plan=${matching ? early.plan : null} step=${earlyStep} checking />`
       : html`<${Sources.Provider} value=${cited}>
           <${Decisions} key=${JSON.stringify([plan?.advisory_id, plan?.budget?.multiplier, plan?.budget?.lots, plan?.budget?.target_shares])}

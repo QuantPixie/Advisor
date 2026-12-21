@@ -420,6 +420,27 @@ to send that order once.
   is working at the broker (with a cancel button that says so when the order is a position's stop),
   what is still unaccounted for, and the last few orders sent from the dashboard with what became of each.
 
+## When a split may have changed the share count
+
+**Check the broker first.** Verify shares, unit price, open orders and protection.
+An urgent warning stops the old plan's price checks and retires its unused advance
+confirmations. The service never rescales them. It does not cancel an order already
+sent or guess its outcome. It continues checking the original receipts. A preview
+from before the warning also needs a fresh review. Check the new basis, request a
+new analysis on the stock page and confirm any orders you still want separately.
+Restoring a step to waiting does not restore authority.
+
+With Alpaca as the main quote source, the service checks the last 90 days of
+[split and reverse split notices](https://docs.alpaca.markets/us/reference/corporateactions-1)
+for the watchlist, normally once an hour. An effective date after the plan's
+price date can stop a plan even with no holding. A failure is recorded and tried
+again after five minutes. With a connected broker, a substantial change in a
+continuing holding and a matching inverse change in price or per-share cost can
+also raise the warning. A price drop alone cannot. This is a precaution, not a
+complete corporate action feed. Late data, missing positions and simultaneous
+trades can hide a split or cause a false alarm. A separate intraday or parallel
+mandate and orders resting at the broker have their own rules.
+
 ## Waiting out a brief drop on an event day
 
 Open a touch stop in the stock plan. Before confirming it in advance, select **Use an event stop on one date**. Enter a New York weekday within the authorization period or choose a date from the plan or earnings calendar. A calendar estimate can change. The date you sign stays fixed. For a release outside the regular session, select extended hours separately in the ticket and review the limit offset.

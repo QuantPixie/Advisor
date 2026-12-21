@@ -623,6 +623,7 @@ class Desk:
             "covering": min(covering, shares),
             "counted": free is not None,  # whether ``sellable`` is the broker's own count
         }
+        self._research.check_units(symbol, quote)
         return Snapshot(
             provider,
             account,
@@ -2585,9 +2586,26 @@ class Desk:
             )
         return cautions
 
+    def _require_price_units(self, symbol: str) -> None:
+        if self._store.split_hold(symbol):
+            raise TradingRefused(
+                [wording.say("疑似拆股或合股，旧计划已暂停。请先核对股数和报价，重新研判后再确认。")],
+                status=409,
+            )
+
+    def _check_preview_units(self, symbol: str, preview: dict) -> None:
+        if "last_split" in preview and preview["last_split"] != self._store.last_split(symbol):
+            raise TradingRefused(
+                [wording.say("预览后发现拆股或合股迹象。请核实股数和价格，重新预览。")], status=409
+            )
+
     def _hold(self, confirmation: str, kind: str, now: Snapshot, **shown: Any) -> None:
         """Keep what the reader was shown until they confirm it, tied to the account it was checked for."""
         self._require_current(now)
+        if kind in {"plan", "standing", "watch", "correction"} or shown.get("filed"):
+            self._require_price_units(shown["symbol"])
+        if kind in {"order", "plan", "option", "change", "correction"}:
+            shown["last_split"] = self._store.last_split(shown["symbol"])
         moment = time.monotonic()
         self._prepared = {key: held for key, held in self._prepared.items() if held["expires"] > moment}
         self._prepared[confirmation] = shown | {
@@ -2809,6 +2827,9 @@ class Desk:
         self._require_enabled()
         if confirmed.get("expires", float("inf")) < time.monotonic():
             raise TradingRefused([wording.say("这次确认已经过期，请重新预览订单。")], status=409)
+        self._check_preview_units(symbol, confirmed)
+        if confirmed.get("kind") in {"plan", "correction"} or ticket.get("position_review"):
+            self._require_price_units(symbol)
         if confirmed.get("standing"):
             self._require_still_standing(symbol, confirmed)
             # A tranche is bought one way: not in shares while an option order stands for it.
@@ -2886,6 +2907,8 @@ class Desk:
             raise NotYet(wording.say("读不到夜盘的行情（{error}）", error=type(error).__name__)) from error
         if market is not self._research.market:
             raise NotYet(wording.say("行情来源刚刚变更"))
+        self._research.check_units(symbol, reading)
+        self._require_price_units(symbol)
         moment = utcnow()
         book = night_book(reading, began=night, now=moment)
         if book is None or not night_reached(step, reading, ticket["extended_pct"], began=night, now=moment):
@@ -3166,6 +3189,7 @@ class Desk:
         options, the step its use is the counterpart of - not dealt with, and its date not passed."""
         standing = confirmed["standing"]
         self._require_standing()
+        self._require_price_units(symbol)
         self._check_exit_life(standing)
         if (
             standing["ticket"].get("side") == "buy" or standing["branch"] in ("long_call", "cash_secured_put")
@@ -3379,7 +3403,9 @@ class Desk:
             raise TradingRefused([wording.say("这次确认已经过期，请重新预览委托。")], status=409)
         record = {"symbol": symbol, "client_order_id": request["client_order_id"], "request": request}
         record |= {"paper": now.account["paper"], "account_id": now.account["id"]}
+        self._check_preview_units(symbol, held)
         if filed := held.get("filed"):  # for a step of the plan: as it stands this instant, like the rest
+            self._require_price_units(symbol)
             record["step"] = self._for_its_step(filed)
             self._one_way(symbol, filed, now.account, now.options, now.working)
         self._shared_order(now, record)
@@ -3679,6 +3705,7 @@ class Desk:
                 ],
                 status=409,
             )
+        self._check_preview_units(symbol, held)
         change = self._changed(order, held["prices"], now)  # the account may have moved since
         self._require_current(now)
         self._require_enabled()
@@ -4134,6 +4161,7 @@ class Desk:
             raise TradingRefused(
                 [wording.say("这一步所属的计划已替换，或这一步已处理，预授权没有保存。")], status=409
             )
+        self._require_price_units(symbol)
         self._never_on_a_reading(record["advisory_id"], record["step_id"])
         self._not_a_watched_event(record["advisory_id"], record["step_id"])
         # The way of its step may have been changed since it was checked: by the account as last read.
@@ -5101,6 +5129,7 @@ class Desk:
             or (account.get("id"), account.get("paper")) != (held["account_id"], held["paper"])  # type: ignore[index]
         ):
             raise TradingRefused([wording.say("账户在你确认之后有过变动，这条预授权没有保存。")], status=409)
+        self._require_price_units(symbol)
         record, orders = held["record"], held["orders"]  # type: ignore[index]
         if self._wire_for(record["spec"]) is not held.get("wire"):
             raise TradingRefused([wording.say("RTPR 来源已更换或关闭，请重新核对触发条件。")], status=409)
@@ -5536,6 +5565,7 @@ class Desk:
             or parse_iso(row["expires_at"]) <= utcnow()
         ):
             raise TradingRefused([wording.say("预授权条件已经变化，这笔订单没有提交。")], status=409)
+        self._require_price_units(symbol)
         if review is not None and review["outcome"] != current["decided"]:
             raise TradingRefused(
                 [wording.say("独立复核刚刚给出了不同的结论或没有结论，订单没有提交。")], status=409

@@ -416,7 +416,7 @@ class Planner:
     def table(self, advisory: dict[str, Any] | None) -> dict[str, Any] | None:
         """An advisory's plan as it stands now: the steps live after the outcomes on record for it."""
         plan = ((advisory or {}).get("analysis") or {}).get("plan")
-        if not plan or "stop" not in plan:
+        if not plan or "stop" not in plan or (advisory or {}).get("split_at"):
             return None
         states = self._store.plan_states(advisory["id"])  # type: ignore[index]
         table = plan_rules.table(plan, plan_rules.happened(plan, states))
@@ -2943,6 +2943,8 @@ class Planner:
         current, reading = self._current(symbol), self._research.night_quote(symbol)
         if current is None or not reading:
             return
+        if self._research.check_units(symbol, reading):
+            return
         advisory, plan = current
         armed = self._early(symbol, advisory["id"])
         try:
@@ -3018,6 +3020,8 @@ class Planner:
         current = self._current(symbol)
         quote = self._research.quote(symbol)
         if current is None or not quote or not quote.get("price") or not quote.get("as_of"):
+            return
+        if self._research.check_units(symbol, quote):
             return
         advisory, plan = current
         session = self._research.pricing_session
@@ -3607,6 +3611,9 @@ class Planner:
         if night is None and not touch:
             self._store.mark_step(advisory["id"], symbol, step["id"], **due)
         outcome = await self._report_due(advisory, step["id"], "due", night=night)
+        if self._store.last_split(symbol) == advisory["id"] and not (outcome or {}).get("fired"):
+            # The desk's account read was newer. No trigger or follow-up on the old unit.
+            return
         if touch and outcome and outcome.get("deferred"):
             record_followup(self._store, advisory, step, "unconfirmed", quote, now=utcnow())
             if outcome.get("first"):

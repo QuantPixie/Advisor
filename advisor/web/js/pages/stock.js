@@ -834,7 +834,7 @@ export function StockPage({ symbol }) {
       detail: order.shares != null ? [t`拟单数量 ${integer(order.shares)} 股`, ...line.detail] : line.detail })),
     ...planMarks(data.plan, working, { drafting: sizingBusy || !order ? null : orderSteps, onDraft: !sizingBusy && ((step) => draftStep(step)), onOrders: toOrders,
       onMove: data.trading.enabled && data.trading.replaces && changePrice, onCancel: data.trading.enabled && cancelWorking }),
-    ...(data.plan || order ? [] : [  // an older advisory has a zone, not a plan
+    ...(data.split_at || data.plan || order ? [] : [  // an older advisory has a zone, not a plan
       { key: "zoneHigh", price: action.entry_high, tag: t("区间上沿"), title: t("买入区间上沿"), tone: "--up", layer: "plan" },
       { key: "zoneLow", price: action.entry_low, tag: t("区间下沿"), title: t("买入区间下沿"), tone: "--up", layer: "plan" },
       { key: "invalid", price: action.invalidation_price, tag: t("失效位"), title: t("失效位"), tone: "--down", layer: "plan" },
@@ -853,6 +853,7 @@ export function StockPage({ symbol }) {
   const analyze = () => {
     if (api.readOnly) return api.promptDownload();
     if (job) return;
+    if (data.split_at && !confirm(t("请先向券商核实股数、报价和未结订单。已核实并要生成新计划吗？旧预授权不会恢复。"))) return;
     setRequestedJob("requesting");
     api.post(`/stocks/${symbol}/analyze`).then((result) => {
       setRequestedJob(result.state);
@@ -998,7 +999,11 @@ export function StockPage({ symbol }) {
       <div class="stock-main">
         ${tab === "plan" && html`
           <${Card}>
-            ${advisory ? html`<${Verdict} advisory=${advisory} position=${data.position} onEvidence=${() => setPast(advisory.id)} onAnalyse=${analyze} job=${job} />`
+            ${data.split_at ? html`<div class="note" role="alert"><${Icon} name="alert" /><div>
+              <b>疑似拆股或合股，旧计划已暂停。</b>
+              <p>请立即核对股数、报价、保护措施和券商挂单。已提交的订单未撤销。核实后请重新研判并按新计划重新授权。</p>
+              <button type="button" class="btn small" onClick=${toOrders}>查看挂单和回执</button>
+            </div></div>` : advisory ? html`<${Verdict} advisory=${advisory} position=${data.position} onEvidence=${() => setPast(advisory.id)} onAnalyse=${analyze} job=${job} />`
               : html`<${Empty} icon="spark" title=${job ? JOB_LABEL[job] : t("还没有研判", "one stock")}>
                 ${job ? progressLine(progress) || waits || t("系统正在读取新闻、财报和期权数据。") : t("点“生成首份研判”，计划专家会写好结论和计划。")}<//>`}
             ${status}

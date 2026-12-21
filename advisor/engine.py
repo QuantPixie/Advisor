@@ -1090,6 +1090,8 @@ class Engine:
             }
         # Requests merge under the foremost trigger; one that may not be skipped keeps the merged job alive.
         job["uncapped"] = job["uncapped"] or trigger in UNCAPPED
+        if trigger == "manual":
+            job["checked_split"] = self.store.split_hold(symbol)
         if TRIGGER_PRIORITY.index(trigger) < TRIGGER_PRIORITY.index(job["trigger"]):
             job["trigger"], job["note"] = trigger, note or job["note"]
         job["news_ids"] = list(dict.fromkeys([*job["news_ids"], *news_ids]))
@@ -1570,7 +1572,11 @@ class Engine:
         try:
             # An owed job already passed the news gate and owns its place in the daily allowance.
             with timing.stage("admission"):
-                called_for = "owed" in job or await self._called_for(symbol, job)
+                # A paused plan must not be replaced by a queued or automated job.
+                paused = self.store.split_hold(symbol)
+                called_for = (not paused or job.get("checked_split") == paused) and (
+                    "owed" in job or await self._called_for(symbol, job)
+                )
             if not called_for:
                 attempt.state = "skipped"
                 self.hub.publish("job", {"symbol": symbol, "state": "done"})
@@ -1987,6 +1993,7 @@ class Engine:
         if self.research.market is None or not symbols:
             self.hub.publish("quotes", {"at": time.time()})  # an account may be connected before any prices
             return interval
+        await self.research.refresh_splits(symbols)
         await self.research.refresh_quotes(symbols)
         self._last_poll["market"] = time.time()
         self.hub.publish("quotes", {"at": self._last_poll["market"]})
@@ -2051,6 +2058,7 @@ class Engine:
         and a push that hears one trade never settles a line by itself."""
         symbols = self.planner.early_symbols() if is_extended_hours() and self.research.market else []
         if symbols:
+            await self.research.refresh_splits([w["symbol"] for w in self.store.watchlist()])
             await self.research.refresh_quotes(symbols)
             await self.planner.watch(symbols)
         else:
@@ -2096,6 +2104,7 @@ class Engine:
         symbols = self.planner.early_symbols() if symbols is None else symbols
         if symbols:
             unread = self.research.night_problem
+            await self.research.refresh_splits([w["symbol"] for w in self.store.watchlist()])
             await self.research.refresh_night(symbols)
             if (problem := self.research.night_problem) and problem != unread:
                 # Said once for each reason: without the night's readings nothing is judged at night.
@@ -2882,6 +2891,8 @@ class Engine:
             )
             if shown
         }
+        context.pop("share_scope", None)
+        context.pop("share_epoch", None)
         if sections:
             context["sources"] = context["sources"] | sections
         return advisory | {
@@ -2915,7 +2926,10 @@ class Engine:
                     if position
                     else None,  # so a pushed price can restate the gain
                     "short": bool(position and position["shares"] < 0),
-                    "advisory": self.advisory_card(advisory) if advisory else None,
+                    "advisory": self.advisory_card(advisory)
+                    if advisory and not advisory.get("split_at")
+                    else None,
+                    "split_at": (advisory or {}).get("split_at"),
                     "job": self.job_state(symbol),
                 }
             )
@@ -2985,6 +2999,7 @@ class Engine:
             "quote": quote,
             "position": position,
             "account": self.research.account,
+            "split_at": self.store.split_hold(symbol),
             "plan": self.planner.view(symbol, position),
             "advisory": self.advisory_shown(self.store.latest_advisory(symbol)),
             "job": self.job_state(symbol),
@@ -3009,7 +3024,10 @@ class Engine:
             "holdability": _holdability_said(snapshot["holdability"]),
             "quote": quote,
             "account": self.research.account,
-            "ticket": draft_order(
+            "split_at": (advisory or {}).get("split_at"),
+            "ticket": None
+            if (advisory or {}).get("split_at")
+            else draft_order(
                 advisory,
                 quote=quote,
                 market=snapshot["market"],
