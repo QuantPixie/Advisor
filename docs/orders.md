@@ -26,7 +26,7 @@ to send that order once.
   closed: it would fill at whatever the open brings, so no cap could be held to it.
 - What the dialog tells you first, without blocking the order: that it will wait for the next open;
   that exits on a day order lapse with it at the close; that a stop triggers only in regular hours and
-  promises no price; that the limit is far through the market; that the same order is already working or
+  promises no price; that the limit is far through the market; that a similar order is already working or
   was submitted minutes ago; and how much of the account the stock will be after a buy.
 - The preview is tied to the current account and main quote connection. Changing the main quote
   requires a fresh preview. Changing brokerage accounts or trading credentials also switches
@@ -34,11 +34,16 @@ to send that order once.
 - One confirmation is one order. It is acted on once, as one piece of work, and the order is written
   to the `orders` table before it is sent: a second click, a lost response or a restart is answered by
   that work or from its record instead of making another. A submission is sent once and never retried.
+- For single stock orders and batches of plan buys, the desk checks open orders and the past
+  ten minutes of dashboard submissions on the same account. A possible duplicate that appeared
+  after preview stops that order and the rest of its batch. Earlier orders remain submitted.
+  Check the original orders, then preview and confirm again if you still want another order.
+  The desk cannot see orders placed elsewhere after its last broker check.
 - A submission without a broker response stays marked "Outcome unknown". A missing lookup cannot
   establish that the order failed. The dashboard checks the original receipt with the original
   account and blocks further orders for that symbol even if you switch accounts.
-  Where manual resolution is available, verify the outcome at that broker before choosing
-  "Checked, not filled" on the stock page. The dashboard queries the broker again before accepting
+  Choose "Checked, broker did not receive it" on the stock page only after the original broker
+  confirms non-receipt. If the order is unfilled, missing or still working, keep the block in place. The dashboard queries the broker again before accepting
   your answer. A request that never established a connection is recorded as unsent and may be tried
   again. A cancellation without a response may have taken effect.
 - **Robinhood.** The dashboard supports whole-share buy and sell orders for individual stocks and ETFs,
@@ -230,16 +235,26 @@ to send that order once.
   What goes out is the same limit order marked for extended hours (good till cancelled, its limit
   the confirmed margin past the night's bid or offer and never further from the limit you confirmed
   than that margin), without a stop.
-  **Followed to its end.** An order sent as confirmed in advance is followed until it is over at the
-  broker (looked up by its id, read-only: at once when the account stream says something happened to
-  it, every few minutes otherwise). Filled in full, its step is carried out. Ended with nothing
-  filled - cancelled, a day order expired, turned down by the broker - its step is set back to
-  waiting (a step an outcome called for at once: back to "needs you"), and you are told by an urgent
-  alert; the confirmation is used up and the dashboard does not send the order again, so to have it
-  sent when the price comes, confirm it in advance again in the plan. Ended with a part filled, the
-  step still stands as carried out and the alert says how much was filled. Once you have given that
-  order another price, the repriced order is yours to follow. A step you have dealt with yourself
-  since the order went out, or one the plan in force no longer has, is left alone, and the alert says so.
+  **After a restart.** The dashboard checks its records and looks up each interrupted order
+  in the original account without waiting for you to open the stock page. Each interrupted
+  advance confirmation gets its own alert. Only an intact original database can establish
+  that the attempt stopped before the order was recorded for dispatch. That confirmation is spent.
+  While an outcome is unknown or App approval is pending, new orders for the stock are blocked.
+  Check the original account and avoid resubmitting. Missing or conflicting identifiers cannot
+  clear the block automatically. Switching accounts, a lookup miss or a long wait proves nothing.
+  After approval the dashboard keeps checking by the approval reference. Acceptance does not
+  establish a fill or mark an open step complete. If you restored a backup or lost a database
+  journal, keep trading off and verify the orders with your broker. Later records may be missing.
+
+  **Following the order.** The dashboard reads the original receipt every few minutes and
+  whenever the account stream reports a change. For a cancellation, expiry or rejection with
+  verified zero fills, an urgent alert explains the result. Only a completion recorded by that
+  order can be undone. Price steps return to waiting and immediate actions in the original
+  event plan return to “needs you”. Your own marks and older steps without reliable attribution
+  stay as they are. Partial fills are reported without changing the step. Missing quantities
+  remain under review. A second interruption leaves any unfinished step change and local alert
+  for the next restart. Orders are never resent. Confirm again for a new automatic submission.
+  Once you change an order's price, follow the replacement yourself.
   The order to confirm is the one the plan gives: pick a line or an outcome on
   the plan's graph and it is laid out as a ticket (how many, at what price, good for how long), to be
   adjusted before you confirm. Two things about resting orders are said beforehand: a sale is a share

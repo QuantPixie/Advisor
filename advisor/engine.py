@@ -353,6 +353,11 @@ class Engine:
             reanalyse=self.request_analysis,
             publish=self.hub.publish,
         )
+        self.planner.deliver = self._deliver_alert
+        self._receipt_account = None
+        self._startup_receipts: list[dict] = []
+        self.store.on_standing_alert = self._startup_receipts.append
+        self.store.on_restore_source = self.planner.restore_source
         self.reviews = Reviews(self)
         self.planner.position_reviews = self.position_reviews = PositionReviews(self)
         if not config.demo:
@@ -743,6 +748,11 @@ class Engine:
             )
 
     async def start(self) -> None:
+        self.store.on_standing_alert = lambda alert: self._spawn(self._deliver_alert(**alert))
+        for alert in self._startup_receipts:
+            self.store.on_standing_alert(alert)
+        self._startup_receipts.clear()
+        await self.planner.restore_ends()
         for notice in self._startup_alerts:
             self._spawn(self.raise_alert(**notice))
         self._startup_alerts.clear()
@@ -1990,6 +2000,11 @@ class Engine:
             float(self.settings["sources"]["quote_poll_seconds"]) if is_market_open() else IDLE_QUOTE_SECONDS
         )
         await self.research.refresh_portfolio()  # positions are worth showing before anything is watched
+        account = self.research.account or {}
+        identity = (self.research.broker, account.get("id"), account.get("paper"))
+        if account.get("id") and identity != self._receipt_account:
+            self._receipt_account = identity
+            self._spawn(self.planner.follow())
         if self.research.market is None or not symbols:
             self.hub.publish("quotes", {"at": time.time()})  # an account may be connected before any prices
             return interval
@@ -2533,19 +2548,23 @@ class Engine:
         muted: bool = False,
         plan_step: str | None = None,
         prompt: bool = False,
+        standing_id: int | None = None,
     ) -> dict[str, Any]:
         """Record an alert, push it if the rules allow, and tell every open dashboard."""
         now = utcnow()
-        alert_id = self.store.add_alert(
-            {
-                "created_at": iso(now),
-                "level": level,
-                "symbol": symbol or None,
-                "advisory_id": advisory_id,
-                "plan_step": plan_step,
-                "title": title,
-                "body": body,
-            }
+        record = {
+            "created_at": iso(now),
+            "level": level,
+            "symbol": symbol or None,
+            "advisory_id": advisory_id,
+            "plan_step": plan_step,
+            "title": title,
+            "body": body,
+        }
+        alert_id = (
+            self.store.add_standing_alert(standing_id, record)
+            if standing_id
+            else self.store.add_alert(record)
         )
         return await self._deliver_alert(
             alert_id=alert_id,

@@ -1486,7 +1486,8 @@ class Alpaca:
             if missing.status == 404:
                 return None
             raise
-        return _order(found)
+        # A missing cumulative quantity cannot prove zero execution on a terminal receipt.
+        return _order(found) | {"filled": finite(found.get("filled_qty"))}
 
     async def open_orders(self, symbol: str) -> list[dict[str, Any]]:
         """Orders still working for one symbol, newest first; with no symbol, for every one.

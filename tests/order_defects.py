@@ -185,7 +185,7 @@ DEFECTS: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
         [
             (
                 "advisor/trading.py",
-                '        if not before.get("id") == after.get("id") == row["account_id"]:',
+                "        if not self._same_account(row, before) or not self._same_account(row, after):",
                 "        if False:",
             )
         ],
@@ -195,7 +195,7 @@ DEFECTS: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
         [
             (
                 "advisor/store.py",
-                """            "WHERE client_order_id = ? AND status = 'unknown'",
+                """            "WHERE client_order_id = ? AND status IN ('unknown','awaiting_approval')",
             (status, detail[:500], iso(utcnow()), client_order_id),
 """,
                 """            "WHERE client_order_id = ? AND status = 'no such'",

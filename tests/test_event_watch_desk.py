@@ -720,3 +720,20 @@ async def test_draft_reads_period_of_delayed_report_not_the_notice_date():
     rows = await filing_rows(Source(), "1045810", event)
     assert draft(event, rows, None)["spec"]["period"] == "2026-10-25"
     assert draft(event, await Source().event_rows("1045810"), None)["spec"]["period"] == ""
+
+
+@pytest.mark.parametrize("manual", [False, True])
+async def test_interrupted_disclosure_restores_only_the_signed_outcome_once(engine, manual):  # noqa: F811
+    broker, desk, _, advisory, watch, _, _ = await armed(engine)
+    response = await desk.on_verdict(watch["id"], "fast", finding("a"))
+    assert response["fired"]
+    event = watch["event_id"]
+    if manual:
+        engine.planner.resolve("NVDA", event, "b")
+    for _ in range(2):
+        engine.store.orphan_firing_standing()
+        state = engine.store.plan_states(advisory["id"])[event]
+        assert state["verdict"]["answer"] == ("b" if manual else "a")
+        assert statuses(engine, watch["id"]) == {"a": "fired", "b": "void"}
+        assert len(broker.sent) == 1
+        assert len([alert for alert in engine.store.alerts() if alert["level"] == "urgent"]) == 1

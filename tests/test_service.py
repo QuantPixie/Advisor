@@ -2204,6 +2204,86 @@ async def test_one_confirmation_is_one_order_however_often_it_is_sent(engine: En
     broker.account = read_account  # type: ignore[method-assign]
 
 
+async def test_independent_confirmations_recheck_new_duplicates_inside_the_account_turn(engine: Engine):
+    broker = Broker()
+    desk, _, watch = await trading_desk(engine, broker)
+    first, second = [await desk.prepare(watch, BUY) for _ in range(2)]
+    results = await asyncio.gather(
+        *(desk.submit(watch, shown["confirmation"]) for shown in (first, second, first, second)),
+        return_exceptions=True,
+    )
+    assert len(broker.sent) == 1 and results[0] == results[2]
+    assert results[0]["id"] == "order-1" and results[0]["client_order_id"] == first["confirmation"]
+    for refusal in (results[1], results[3]):
+        assert isinstance(refusal, TradingRefused) and refusal.status == 409 and "重新预览" in str(refusal)
+    assert engine.store.order(second["confirmation"]) is None
+
+    # A fill can disappear from the book. The receipt counts once, even when both sources see it.
+    broker.working = [broker.sent[0] | {"id": "order-1", "status": "new"}]
+    seen, stale = [await desk.prepare(watch, BUY) for _ in range(2)]
+    assert "有 1 笔" in seen["cautions"][0] and "其中 1 笔可能" in seen["cautions"][0]
+    broker.working.clear()
+    assert (await desk.submit(watch, seen["confirmation"]))["id"] == "order-2"
+    for n in range(21):
+        key = f"other-{n}"
+        engine.store.open_order(
+            {
+                "symbol": watch["symbol"],
+                "account_id": broker.account_id,
+                "paper": True,
+                "client_order_id": key,
+                "request": broker.sent[0] | {"qty": "5", "client_order_id": key},
+            }
+        )
+        engine.store.settle_order(key, "submitted", broker_order_id=f"other-order-{n}")
+    with pytest.raises(TradingRefused, match="重新预览"):
+        await desk.submit(watch, stale["confirmation"])
+    assert len(broker.sent) == 2
+
+
+async def test_duplicate_review_distinguishes_receipts_and_exit_terms(engine: Engine):
+    broker = Broker()
+    desk, _, watch = await trading_desk(engine, broker)
+    working = BUY | {"id": "external", "symbol": watch["symbol"], "status": "new"}
+    broker.working = [working]
+    shown = await desk.prepare(watch, BUY)
+    broker.working = [working | {"id": "replacement"}]
+    with pytest.raises(TradingRefused, match="重新预览"):
+        await desk.submit(watch, shown["confirmation"])
+    assert not broker.sent
+    ticket = BUY | {"stop_loss": 95}
+    shown = await desk.prepare(watch, ticket)
+    broker.working = [
+        working
+        | {"id": "different-stop", "order_class": "oto", "legs": [{"type": "stop", "stop_price": 90}]},
+        working | {"id": "day", "time_in_force": "day"},
+        working | {"id": "outside", "extended_hours": True},
+    ]
+    await desk.submit(watch, shown["confirmation"])
+    assert len(broker.sent) == 1
+    shown = await desk.prepare(watch, BUY)
+    assert "其中 0 笔可能" in shown["cautions"][0]
+    broker.working = [broker.sent[0] | {"id": "order-1"}]
+    await desk.submit(watch, shown["confirmation"])
+    assert len(broker.sent) == 2
+
+
+async def test_batch_allows_shown_twins_but_stops_at_an_unseen_order(engine: Engine):
+    broker = Broker()
+    desk, _, watch = await trading_desk(engine, broker)
+    twins = await desk.prepare_plan(watch, [BUY, BUY])
+    assert any("第 2 笔：与同批第 1 笔相同" in note for note in twins["cautions"])
+    await desk.submit_plan(watch, twins["confirmation"])
+    assert len(broker.sent) == 2
+    shown = await desk.prepare_plan(watch, [BUY | {"shares": 5}, BUY, BUY | {"shares": 7}])
+    broker.working = [
+        BUY | {"id": shown["confirmation"] + "-fake", "symbol": watch["symbol"], "status": "new"}
+    ]
+    result = await desk.submit_plan(watch, shown["confirmation"])
+    assert [o["status"] for o in result["orders"]] == ["submitted", "refused", "not_sent"]
+    assert "重新预览" in result["orders"][1]["detail"] and len(broker.sent) == 3
+
+
 async def test_switching_orders_off_stops_a_confirmation_that_is_already_under_way(engine: Engine):
     broker = Broker()
     desk, _, watch = await trading_desk(engine, broker)
@@ -2515,7 +2595,10 @@ async def test_the_confirmation_says_what_the_reader_should_know_before_real_mon
     # The same order again, moments after the first: more likely a second click than a second thought.
     first = await desk.prepare(watch, BUY)
     await desk.submit(watch, first["confirmation"])
-    assert "刚刚从看板提交过一笔一模一样的订单" in (await desk.prepare(watch, BUY))["cautions"][0]
+    assert (
+        "有 1 笔方向、类型、数量和价格相同，其中 1 笔可能与本单重复"
+        in (await desk.prepare(watch, BUY))["cautions"][0]
+    )
     assert (await desk.prepare(watch, {**BUY, "shares": 11}))["cautions"] == []  # a different order is not
     engine.store.execute("UPDATE orders SET created_at = ?", (iso(utcnow() - timedelta(hours=1)),))
     assert (await desk.prepare(watch, BUY))["cautions"] == []  # nor is the same one an hour on
@@ -2523,7 +2606,10 @@ async def test_the_confirmation_says_what_the_reader_should_know_before_real_mon
         {"id": "w1", "symbol": "NVDA", "side": "buy", "type": "limit", "status": "new", "shares": 10.0}
         | {"limit_price": 100.0, "stop_price": None}
     ]
-    assert "已经挂着一笔一模一样的订单" in (await desk.prepare(watch, BUY))["cautions"][0]
+    assert (
+        "有 1 笔方向、类型、数量和价格相同，其中 1 笔可能与本单重复"
+        in (await desk.prepare(watch, BUY))["cautions"][0]
+    )
     broker.working = []
 
     # The broker's clock cannot be read: without knowing the session, nothing is checked or sent.
@@ -3606,7 +3692,10 @@ async def test_a_holders_target_and_stop_leave_as_one_order_that_claims_its_shar
     ]
     assert engine.store.order(prepared["confirmation"])["status"] == "submitted"
     # The stand-in keeps no book, so the shares are still free: the same pair again is a second click.
-    assert "刚刚从看板提交过一笔一模一样的订单" in (await desk.prepare(watch, ticket))["cautions"][0]
+    assert (
+        "有 1 笔方向、类型、数量和价格相同，其中 1 笔可能与本单重复"
+        in (await desk.prepare(watch, ticket))["cautions"][0]
+    )
     dearer = await desk.prepare(watch, ticket | {"limit_price": target["price"] + 1})
     assert not any("一模一样" in caution for caution in dearer["cautions"])  # another target, another order
 
@@ -4162,7 +4251,7 @@ async def test_an_order_sent_in_advance_that_nobody_answered_is_followed_once_it
     await engine.planner.watch(["NVDA"])
     assert filed()["status"] == "unknown" and len(broker.sent) == 1
     await desk.dismiss("NVDA", filed()["client_order_id"])
-    assert (filed()["status"], filed()["detail"]) == ("failed", "读者到券商核对后确认没有成交")
+    assert (filed()["status"], filed()["detail"]) == ("failed", "读者已核实券商未收到订单")
     await engine.planner.watch(["NVDA"])
     assert len(broker.sent) == 1  # used up all the same: nothing is sent for it again
 
@@ -6091,7 +6180,10 @@ async def test_an_order_travels_the_whole_way_through_the_real_adapter(engine: E
         ("stop", None, 95.0),
     ]
     assert listed["unreadable"] is False and listed["history"][0]["status"] == "submitted"
-    assert "已经挂着一笔一模一样的订单" in (await desk.prepare(watch, guarded))["cautions"][0]
+    assert (
+        "有 1 笔方向、类型、数量和价格相同，其中 1 笔可能与本单重复"
+        in (await desk.prepare(watch, guarded))["cautions"][0]
+    )
 
     # A sale is held to the broker's own count of what is free.
     api.available = "25"

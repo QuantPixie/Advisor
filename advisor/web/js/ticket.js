@@ -24,7 +24,7 @@ export const STATUS = { new: t("已挂出"), accepted: t("已接受"), pending_n
   pending_cancel: t("撤单中") };
 // What became of an order the reader submitted from here, as the dashboard's own record has it.
 const OUTCOME = { pending: t("正在提交"), awaiting_approval: t("等待券商 App 审批"), submitted: t("已提交到券商"), rejected: t("没有提交"), unknown: t("结果未知"),
-  dismissed: t("已核对：没有成交") };
+  dismissed: t("已核对：券商未收到") };
 
 /** The server's draft as an order the reader can edit. */
 export function orderFromDraft(draft) {
@@ -316,22 +316,22 @@ export function WorkingOrders({ symbol, orders, unsettled, history, unreadable, 
   const rows = (orders || []).flatMap((order) => (order.order_class === "oco" ? [order, ...order.legs].map((row) => ({ ...row, paired: true })) : [order]));
   const cancel = async (order) => { if (await cancelOrder(order)) onChanged(); };
   const dismiss = async (row) => {
-    if (!confirm(`${t`你已经到 ${brokerName()} 核对过，确认这笔订单没有成交？`}\n${row.summary}\n\n${t("如果它其实已经成交，再下单就会重复。")}`)) return;
-    await api.post(`/stocks/${symbol}/orders/${row.client_order_id}/dismiss`).then(() => toast({ title: t("已标记为没有成交"), icon: "check", tone: "good" }), failed);
+    if (!confirm(`${t`已向 ${brokerName()} 核实，确认券商没有收到这笔订单？`}\n${row.summary}\n\n${t("仅未成交或暂时查不到，都不能证明券商未收到。仍在挂单或无法确定时，请取消操作，保留锁定。")}`)) return;
+    await api.post(`/stocks/${symbol}/orders/${row.client_order_id}/dismiss`).then(() => toast({ title: t("已标记为券商未收到"), icon: "check", tone: "good" }), failed);
     onChanged();
   };
   return html`<div class="stack tight">
     ${unreadable && html`<div class="note"><${Icon} name="alert" /><div>读不到这只股票在 ${brokerName()} 的订单，下面列出的可能不全。提交时服务端仍会逐笔核对。</div></div>`}
     ${unsettled?.length > 0 && html`<div class="ticket-section">尚未确认结果的订单</div>
       ${unsettled.map((row) => html`<div class="working" key=${row.client_order_id}>
-        <div class="grow">
+        <div class="grow" style="flex-basis: 180px">
           <div><b>${row.summary}</b></div>
           <div class="small muted">${row.sending ? t("正在提交…") : row.status === "awaiting_approval"
             ? t`请在 ${brokerName()} App 审批。看板会继续核对审批结果，请勿重复下单。`
             : t`${brokerName()} 没有答复这笔订单。系统会按订单号继续核对；有结果之前，这只股票不能再从看板下单。`}</div>
         </div>
-        ${!row.sending && row.status !== "awaiting_approval" && canCancel && html`<button type="button" class="btn small" title=${t`先到 ${brokerName()} 核对，确认没有成交再点`}
-          onClick=${() => dismiss(row)}>已核对，没有成交</button>`}
+        ${!row.sending && row.status !== "awaiting_approval" && canCancel && html`<button type="button" class="btn small" title=${t`先向 ${brokerName()} 核实，确认券商没有收到这笔订单再点`}
+          onClick=${() => dismiss(row)}>已核对，券商未收到</button>`}
       </div>`)}`}
     ${orders?.length > 0 && html`<div class="ticket-section">未成交订单</div>`}
     ${rows.map((order) => html`<div class="working" key=${order.id}>

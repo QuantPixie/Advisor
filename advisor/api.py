@@ -2797,6 +2797,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                 outcome,
                 str(receipt.get("reason") or ""),
                 sent=bool(result.get("fired")),
+                client_order_id=result.get("client_order_id"),
                 doc=str(receipt.get("url") or ""),
             )
         if result.get("disagreement") and result.get("correction_available") and result.get("standing_id"):
@@ -2810,6 +2811,8 @@ def create_app(config: Config | None = None) -> FastAPI:
                 [
                     wording.say("已按你的预授权向券商提交：{order}", order=result.get("summary") or "")
                     if result.get("fired")
+                    else result["reason"]
+                    if result.get("awaiting_approval")
                     else wording.say(
                         "订单结果未知，请不要重新提交：{order}", order=result.get("summary") or ""
                     )
@@ -2844,6 +2847,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             symbol=symbol,
             advisory_id=watch["advisory_id"],
             plan_step=watch["event_id"],
+            standing_id=result.get("standing_id") if stage == "fast" else None,
             prompt=bool(
                 result.get("disagreement") or result.get("unknown") or (follows and not result.get("fired"))
             ),

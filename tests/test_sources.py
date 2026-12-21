@@ -694,6 +694,10 @@ async def test_when_no_answer_comes_back_the_order_is_looked_up_instead_of_resen
     # Looking again later is a read; it finds the order, or says there is none to be seen yet.
     alpaca, seen = broker([], lookup=httpx.Response(200, json=ACCEPTED))
     assert (await alpaca.find_order("advisor-1"))["id"] == ORDER_ID
+    for qty, expected in ((None, None), ("0", 0.0)):
+        response = ACCEPTED | {"status": "expired", "filled_qty": qty}
+        alpaca, _ = broker([], lookup=httpx.Response(200, json=response))
+        assert (await alpaca.find_order("advisor-1"))["filled"] == expected
     alpaca, seen = broker([])
     assert await alpaca.find_order("advisor-1") is None
     assert {method for method, _ in seen} == {"GET"}

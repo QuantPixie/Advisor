@@ -19,6 +19,7 @@ from typing import Any
 from . import fact_history, metering, wording
 from .analytics import intraday as day_rules
 from .analytics.credibility import JEV_UNRELATED
+from .analytics.ticket import describe_standing
 from .util import iso, parse_iso, utcnow
 
 # Watches for a new text in a signed window (``event_watch.CURRENT_SOURCES``, which a test holds
@@ -383,6 +384,7 @@ CREATE TABLE IF NOT EXISTS plan_steps (
     told_at     TEXT,                -- when the reader was told that it is due
     verdict     TEXT,                -- how an event turned out and who said so, as JSON
     settled_at  TEXT,                -- when the reader marked it done or skipped
+    done_by     TEXT,                -- sole order responsible for an automatic completion
     PRIMARY KEY (advisory_id, step_id)
 ) WITHOUT ROWID;
 
@@ -476,6 +478,8 @@ CREATE TABLE IF NOT EXISTS standing_orders (
     exit_epoch      INTEGER,
     exit_reason     TEXT,
     watch_id        INTEGER,             -- the event watch whose finding alone sends it; else NULL
+    notice          TEXT,                -- claimed before dispatch, then last reported stage
+    pending_end     TEXT,                -- terminal receipt awaiting the plan and its alert
     correction_id   TEXT                 -- the one order the reader confirmed to undo what it filled
 );
 -- One generation per long equity position. A confirmed liquidation advances it permanently.
@@ -485,6 +489,7 @@ CREATE TABLE IF NOT EXISTS equity_lifetimes (
     PRIMARY KEY (account_id, paper, symbol)
 );
 CREATE INDEX IF NOT EXISTS idx_standing_symbol ON standing_orders (symbol, id);
+CREATE INDEX IF NOT EXISTS idx_standing_attempt ON standing_orders (client_order_id);
 
 -- An event of the plan whose outcome is read off a first-hand text (``source``: an SEC filing is
 -- the first kind). The orders confirmed for its outcomes are rows of ``standing_orders`` that name
@@ -668,7 +673,7 @@ CREATE INDEX IF NOT EXISTS model_calls_by_at ON model_calls (at);
 
 JSON_COLUMNS = frozenset(
     {"value", "symbols", "flags", "news_ids", "analysis", "context", "deliveries", "request", "verdict"}
-    | {"ticket", "work", "plan_starting_settled", "stages", "plan_ways", "peers", "comparison"}
+    | {"pending_end", "ticket", "work", "plan_starting_settled", "stages", "plan_ways", "peers", "comparison"}
     | {"spec", "funding", "outcomes", "checks", "fast", "review", "shadow"}
 )
 NEWS_LIST_COLUMNS = (
@@ -714,6 +719,9 @@ ADDED_COLUMNS = (
     ("orders", "approval_id", "TEXT"),
     ("calibration_cases", "story", "TEXT NOT NULL DEFAULT ''"),
     ("calibration_cases", "origin", "TEXT NOT NULL DEFAULT ''"),
+    ("plan_steps", "done_by", "TEXT"),
+    ("standing_orders", "notice", "TEXT"),
+    ("standing_orders", "pending_end", "TEXT"),
     ("standing_orders", "exit_epoch", "INTEGER"),
     ("standing_orders", "exit_reason", "TEXT"),
     ("standing_orders", "watch_id", "INTEGER"),
@@ -779,6 +787,8 @@ class Store:
         self._lock = threading.RLock()
         self._on_activity = on_activity
         self.on_triage_reopened: Callable[[], None] | None = None
+        self.on_restore_source: Callable[[dict], None] | None = None
+        self.on_standing_alert: Callable[[dict], None] | None = None
         self._plan_stamps: dict[str, int] = {}  # symbol -> how often what its plan reads as was written
         self._standing_written = 0  # how often an order confirmed in advance was put on file or taken off
         self._model_calls_written = 0
@@ -4167,6 +4177,17 @@ class Store:
     def _plan_written(self, symbol: str) -> None:
         self._plan_stamps[symbol] = self._plan_stamps.get(symbol, 0) + 1
 
+    @contextmanager
+    def plan_changes(self, symbol: str) -> Iterator[Callable[..., None]]:
+        """The source verdict and its steps commit together, also during startup recovery."""
+        with self._lock:
+            if self._conn.in_transaction:
+                yield self._mark_step
+            else:
+                with self.transaction():
+                    yield self._mark_step
+            self._plan_written(symbol)
+
     def mark_step(self, advisory_id: int, symbol: str, step_id: str, **fields: Any) -> None:
         """Record something about a step; a field left out keeps what it had."""
         with self.transaction():
@@ -4174,8 +4195,10 @@ class Store:
         self._plan_written(symbol)
 
     def _mark_step(self, advisory_id: int, symbol: str, step_id: str, **fields: Any) -> None:
-        columns = ("status", "due_at", "reminded_at", "told_at", "verdict", "settled_at")
+        columns = ("status", "due_at", "reminded_at", "told_at", "verdict", "settled_at", "done_by")
         given = {name: fields[name] for name in columns if name in fields}
+        if "status" in given:
+            given.setdefault("done_by", None)  # a reader's mark, even done again, takes precedence
         if isinstance(given.get("verdict"), dict):
             given["verdict"] = json.dumps(given["verdict"], ensure_ascii=False)
         self._conn.execute(
@@ -4431,7 +4454,15 @@ class Store:
                         )
                     self._plan_written(symbol)
                 else:
-                    self._insert_order(record)
+                    with self.transaction():
+                        self._insert_order(record)
+                        # Both sides of the send barrier survive together. A missing order
+                        # after this transition is an inconsistent record, never proof of failure.
+                        self.execute(
+                            "UPDATE standing_orders SET notice='recorded' WHERE client_order_id=? "
+                            "AND status='firing' AND notice='claimed'",
+                            (record["client_order_id"],),
+                        )
             except sqlite3.IntegrityError:
                 return False
             finally:
@@ -4450,9 +4481,11 @@ class Store:
         approval_id: str | None = None,
         detail: str = "",
         expected: str = "pending",
+        summary: str = "",
     ) -> bool:
         """Record an answer only while the order is still in the state that was looked up."""
         with self._lock:
+            alert = None
             approval = approval_id is not None or expected == "awaiting_approval"
             if approval:
                 self._conn.execute("PRAGMA synchronous=FULL")
@@ -4476,18 +4509,34 @@ class Store:
                         return False
                     # What stands for a step may read differently now (an option order sent for one).
                     self._standing_written += 1
-                    if status == "awaiting_approval":
-                        self.execute(
-                            "UPDATE standing_orders SET status = ?, detail = ?, settled_at = ? "
-                            "WHERE client_order_id = ? AND status IN ('firing', 'unknown')",
-                            (status, detail[:500], iso(utcnow()), client_order_id),
-                        )
-                    elif expected == "awaiting_approval" and status in ("submitted", "rejected"):
-                        self._settle_standing_approval(client_order_id, status, detail)
-                    return True
+                    if status == "awaiting_approval" or expected in ("unknown", "awaiting_approval"):
+                        order = self.order(client_order_id)
+                        standing = self._sole_claim(client_order_id)
+                        if standing and order and self._matches(standing, order):
+                            if status == "awaiting_approval":
+                                self.execute(
+                                    "UPDATE standing_orders SET status=?, detail=?, settled_at=? "
+                                    "WHERE id=? AND status IN ('firing','unknown')",
+                                    (status, detail[:500], order["updated_at"], standing["id"]),
+                                )
+                            elif status in ("submitted", "rejected", "dismissed"):
+                                placed = status == "submitted"
+                                self.settle_standing_found(
+                                    client_order_id,
+                                    "fired" if placed else "failed",
+                                    summary if placed else detail,
+                                )
+                            # A normal dispatch has its own richer plan alert. A later receipt
+                            # gets its own stage even if it was found by opening the orders page.
+                            if standing["status"] in ("unknown", "awaiting_approval"):
+                                alert = self._standing_update(standing["id"], summary)
             finally:
                 if approval:
                     self._conn.execute("PRAGMA synchronous=NORMAL")
+
+        if alert and self.on_standing_alert:
+            self.on_standing_alert(alert)
+        return True
 
     def order(self, client_order_id: str) -> dict[str, Any] | None:
         return self.one("SELECT * FROM orders WHERE client_order_id = ?", (client_order_id,))
@@ -4513,6 +4562,14 @@ class Store:
         return self.query(
             "SELECT * FROM orders WHERE (? = '' OR symbol = ?) ORDER BY id DESC LIMIT ?",
             (symbol, symbol, limit),
+        )
+
+    def recent_submissions(self, symbol: str, account: dict, since: str) -> list[dict]:
+        """All recent receipts for this account, independent of the history display limit."""
+        return self.query(
+            "SELECT client_order_id, broker_order_id, request FROM orders "
+            "WHERE symbol=? AND account_id=? AND paper=? AND status='submitted' AND created_at>=?",
+            (symbol, account["id"], int(account["paper"]), since),
         )
 
     def receipt_candidates(self, advisory: dict, account: dict, limit: int) -> list[dict]:
@@ -4618,7 +4675,8 @@ class Store:
         """Inside the close transaction: price lines can be reached anew, an event that already
         happened cannot. Neither a checkpoint nor the fate of an order is inferred from a position."""
         updated = self.execute(
-            "UPDATE plan_steps SET status = CASE WHEN step_id LIKE 'r%' THEN 'skipped' ELSE 'waiting' END, "
+            "UPDATE plan_steps SET done_by=NULL, "
+            "status = CASE WHEN step_id LIKE 'r%' THEN 'skipped' ELSE 'waiting' END, "
             "settled_at = CASE WHEN step_id LIKE 'r%' THEN ? ELSE NULL END, due_at=NULL, told_at=NULL, "
             "verdict = CASE WHEN step_id LIKE 's%' THEN json_object('spoke',json('true')) "
             "WHEN step_id LIKE 'r%' THEN json_object('flat',json('true')) ELSE NULL END "
@@ -4733,7 +4791,8 @@ class Store:
         )
         self._standing_written += expired.rowcount
         return self.query(
-            "SELECT * FROM standing_orders WHERE symbol = ? AND (status = 'armed' OR id IN "
+            "SELECT * FROM standing_orders WHERE symbol = ? AND "
+            "(status IN ('armed','unknown','awaiting_approval','firing') OR id IN "
             "(SELECT id FROM standing_orders WHERE symbol = ? ORDER BY id DESC LIMIT ?)) ORDER BY id DESC",
             (symbol, symbol, limit),
         )
@@ -4752,7 +4811,7 @@ class Store:
     def claim_standing(self, standing_id: int, client_order_id: str | None = None) -> bool:
         """Take an armed standing order and bind its sole attempt before any send."""
         cursor = self.execute(
-            "UPDATE standing_orders SET status = 'firing', client_order_id = ? "
+            "UPDATE standing_orders SET status = 'firing', notice = 'claimed', client_order_id = ? "
             "WHERE id = ? AND status = 'armed'",
             (client_order_id, standing_id),
         )
@@ -4763,7 +4822,7 @@ class Store:
         """Put a standing order back in service as it was: it was claimed, and it turned out not to be
         its moment before anything was written down or sent for it."""
         cursor = self.execute(
-            "UPDATE standing_orders SET status = 'armed', client_order_id = NULL "
+            "UPDATE standing_orders SET status = 'armed', notice = NULL, client_order_id = NULL "
             "WHERE id = ? AND status = 'firing' AND client_order_id = ?",
             (standing_id, client_order_id),
         )
@@ -4781,30 +4840,100 @@ class Store:
     ) -> None:
         self.execute(
             "UPDATE standing_orders SET status = ?, detail = ?, exit_reason = ?, "
-            "client_order_id = COALESCE(?, client_order_id), settled_at = ? WHERE id = ?",
-            (status, detail[:500], exit_reason, client_order_id, iso(utcnow()), standing_id),
+            "client_order_id = COALESCE(?, client_order_id), settled_at = ? WHERE id = ? "
+            "AND (status='armed' OR (status='firing' AND (? IS NULL OR client_order_id = ?)))",
+            (
+                status,
+                detail[:500],
+                exit_reason,
+                client_order_id,
+                iso(utcnow()),
+                standing_id,
+                client_order_id,
+                client_order_id,
+            ),
         )
         self._standing_written += 1
 
-    def sent_standing(self, since: str) -> list[dict[str, Any]]:
-        """The orders confirmed in advance that were sent no earlier than ``since`` and whose order
-        is not known to be over at the broker: those are followed until it is."""
-        return self.query(
-            "SELECT * FROM standing_orders WHERE status = 'fired' AND client_order_id IS NOT NULL "
-            "AND settled_at >= ? ORDER BY id",
-            (since,),
+    def _sole_claim(self, key: str) -> dict | None:
+        rows = self.query("SELECT * FROM standing_orders WHERE client_order_id=?", (key,))
+        return rows[0] if key and len(rows) == 1 else None
+
+    @staticmethod
+    def _matches(row: dict, order: dict) -> bool:
+        request = order["request"]
+        return (
+            isinstance(request, dict)
+            and all(row[k] == order[k] for k in ("client_order_id", "account_id", "paper", "symbol"))
+            and request.get("client_order_id") == row["client_order_id"]
+            and request.get("symbol", request.get("underlying")) == row["symbol"]
+            and ("legs" in request) == ("legs" in row["ticket"])
+            and request.get("side") == row["ticket"].get("side")
         )
 
-    def conclude_standing(self, standing_id: int, status: str, detail: str) -> bool:
-        """Record how the order sent for a standing order ended at the broker. False when that is on
-        record already: each end is told once, whoever looked."""
+    def standing_blocked(self, symbol: str) -> bool:
+        """Includes legacy claims that cannot be traced to any order, even in another account."""
+        return bool(
+            self.scalar(
+                "SELECT 1 FROM standing_orders WHERE symbol=? "
+                "AND status IN ('unknown','awaiting_approval') LIMIT 1",
+                (symbol,),
+            )
+        )
+
+    def sent_standing(self, key: str | None = None) -> list[dict]:
+        """All unfinished attempts, including an approval's alternative stream identity."""
+        return self.query(
+            "SELECT s.*, o.approval_id, o.broker_order_id FROM standing_orders s "
+            "JOIN orders o ON o.client_order_id=s.client_order_id "
+            "WHERE s.status IN ('fired','unknown','awaiting_approval') "
+            "AND (? IS NULL OR ? IN (s.client_order_id, o.approval_id, o.broker_order_id)) ORDER BY s.id",
+            (key, key),
+        )
+
+    def original_order(self, row: dict) -> dict | None:
+        key = row["client_order_id"]
+        order = self.order(key)
+        if order and self._sole_claim(key) and self._matches(row, order):
+            if order["status"] == ("submitted" if row["status"] == "fired" else row["status"]):
+                return order
+        return None
+
+    def conclude_standing(self, end: dict, detail: str) -> bool:
+        """Persist the original summary, submission time and exact quantities with the terminal state."""
+        sent = end["standing"]
+        receipt = {k: v for k, v in end.items() if k != "standing"}
+        receipt.update(summary=sent["detail"], sent_at=sent["settled_at"])
         cursor = self.execute(
-            "UPDATE standing_orders SET status = ?, detail = ?, settled_at = ? "
-            "WHERE id = ? AND status = 'fired'",
-            (status, detail[:500], iso(utcnow()), standing_id),
+            "UPDATE standing_orders SET status=?, detail=?, settled_at=?, pending_end=? "
+            "WHERE id=? AND status='fired' AND client_order_id=?",
+            (
+                end["outcome"],
+                detail[:500],
+                iso(utcnow()),
+                json.dumps(receipt, ensure_ascii=False),
+                sent["id"],
+                sent["client_order_id"],
+            ),
         )
         self._standing_written += cursor.rowcount
         return cursor.rowcount == 1
+
+    def standing_ends(self) -> list[dict]:
+        return self.query("SELECT * FROM standing_orders WHERE pending_end IS NOT NULL ORDER BY id")
+
+    @contextmanager
+    def applying_end(self, row: dict) -> Iterator[bool]:
+        """Take this receipt once. A failure rolls back the step, option use and alert together."""
+        with self.transaction():
+            taken = self.execute(
+                "UPDATE standing_orders SET pending_end=NULL WHERE id=? AND client_order_id=? "
+                "AND status=? AND pending_end IS NOT NULL",
+                (row["id"], row["client_order_id"], row["status"]),
+            ).rowcount
+            yield bool(taken)
+        if taken:
+            self._plan_written(row["symbol"])
 
     def settle_standing_found(self, client_order_id: str, status: str, detail: str) -> bool:
         """What became of the order sent for a standing order is known after all. Nobody had
@@ -4813,18 +4942,11 @@ class Store:
         where no standing order was waiting to hear of this order."""
         cursor = self.execute(
             "UPDATE standing_orders SET status = ?, detail = ?, settled_at = ? "
-            "WHERE client_order_id = ? AND status = 'unknown'",
+            "WHERE client_order_id = ? AND status IN ('unknown','awaiting_approval')",
             (status, detail[:500], iso(utcnow()), client_order_id),
         )
         self._standing_written += cursor.rowcount
         return cursor.rowcount == 1
-
-    def _settle_standing_approval(self, client_order_id: str, status: str, detail: str) -> None:
-        self.execute(
-            "UPDATE standing_orders SET status = ?, detail = ?, settled_at = ? "
-            "WHERE client_order_id = ? AND status = 'awaiting_approval'",
-            ("fired" if status == "submitted" else "failed", detail[:500], iso(utcnow()), client_order_id),
-        )
 
     def end_standing(
         self,
@@ -4844,35 +4966,132 @@ class Store:
         self._standing_written += cursor.rowcount
         return cursor.rowcount
 
-    def orphan_firing_standing(self) -> int:
-        """At start-up nothing is being sent: one caught mid-send has an order of unknown fate."""
-        cursor = self.execute(
-            "UPDATE standing_orders SET status = 'unknown', detail = ?, settled_at = ? "
-            "WHERE status = 'firing'",
-            (wording.say("服务在提交这笔订单时中断"), iso(utcnow())),
+    def add_standing_alert(self, standing_id: int, record: dict) -> int:
+        """The regular plan alert and its acknowledgement are a single write."""
+        with self.transaction():
+            self.execute("UPDATE standing_orders SET notice=status WHERE id=?", (standing_id,))
+            return self.add_alert(record)
+
+    def _standing_update(self, standing_id: int, summary: str) -> dict | None:
+        """Inside the receipt transaction. A claim never repeats, its stages only move forward."""
+        row = self.standing_order(standing_id)
+        if not row or row["notice"] == row["status"]:
+            return None
+        status, symbol = row["status"], row["symbol"]
+        if status == "fired":
+            message = wording.say("已核实原订单已提交，成交情况请看券商回执。请勿重复下单。")
+        elif status == "failed":
+            message = wording.say(
+                "原订单未提交，预授权已用掉。仍需下单请重新确认。{reason}", reason=row["detail"]
+            )
+        elif status == "awaiting_approval":
+            message = wording.say("请在券商 App 核对原审批。同一股票的新订单已暂停，请勿重复提交。")
+        elif status == "unknown":
+            message = wording.say(
+                "原订单结果未知，同一股票的新订单已暂停。请到原券商账户核实，切勿重复下单。"
+            )
+        else:
+            return None
+        if not summary and not row["watch_id"]:
+            with suppress(KeyError, TypeError, ValueError):
+                summary = describe_standing(row["ticket"], stop=row["step_id"].startswith("s"))
+        alert = dict(
+            level="urgent",
+            symbol=symbol,
+            advisory_id=row["advisory_id"],
+            plan_step=row["step_id"],
+            title=wording.say("{symbol}｜预授权订单核对结果", symbol=symbol),
+            body=wording.say(
+                "预授权 #{number} · {condition}。{order}。{result}",
+                number=standing_id,
+                condition=row["condition"],
+                order=summary or row["step_id"],
+                result=message,
+            ),
         )
-        # A watch's order is settled by the record of the order it was claimed under, where there
-        # is one that says: nothing written down means nothing was sent, and one on record as
-        # placed was placed. Anything else stays of unknown fate and is only ever looked up.
-        self.execute(
-            "UPDATE standing_orders SET status = 'failed', detail = ? WHERE status = 'unknown' "
-            "AND watch_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM orders o "
-            "WHERE o.client_order_id = standing_orders.client_order_id)",
-            (wording.say("服务在提交这笔订单前中断，订单没有发出"),),
-        )
-        self.settle_watch_orders()
-        return cursor.rowcount
+        if row["watch_id"]:
+            alert["body"] += "\n" + wording.say("请对照原公告核实当前计划中的事件结果。")
+        self.execute("UPDATE standing_orders SET notice=status WHERE id=?", (standing_id,))
+        return alert | {"alert_id": self.add_alert(alert | {"created_at": iso(utcnow())})}
+
+    def orphan_firing_standing(self, describe: Callable[[dict], str] | None = None) -> int:
+        """Startup only. A current, unique claim predates the FULL pending write. An absent
+        row proves nothing for legacy claims. Never infer a fill, release a claim or send."""
+        alerts = []
+        with self.transaction():
+            count = self.orphan_pending_orders()
+            for row in self.query(
+                "SELECT * FROM standing_orders WHERE status IN ('firing','unknown','awaiting_approval') "
+                "OR (notice IN ('claimed','recorded') AND status IN ('fired','failed')) ORDER BY id"
+            ):
+                key = row["client_order_id"]
+                unique = bool(key and key.strip() and self._sole_claim(key))
+                order = self.order(key) if unique else None
+                status, detail, when = row["status"], row["detail"], row["settled_at"]
+                summary = ""
+                if status == "firing":
+                    count += 1
+                if status in ("firing", "fired", "awaiting_approval"):
+                    status, detail, when = "unknown", wording.say("服务在提交这笔订单时中断"), iso(utcnow())
+                if unique and not order and row["notice"] == "claimed" and row["status"] == "firing":
+                    status, detail = "failed", wording.say("服务在提交这笔订单前中断，订单没有发出")
+                if order and not self._matches(row, order):
+                    order = None
+                if order and describe:
+                    try:
+                        summary = describe(order["request"])
+                    except (KeyError, TypeError, ValueError):
+                        order = None  # incomplete records cannot establish the original terms
+                if order:
+                    if order["status"] == "submitted" and order["broker_order_id"]:
+                        status, detail = "fired", summary or order["detail"]
+                    elif order["status"] in ("rejected", "dismissed"):
+                        status, detail = "failed", order["detail"]
+                    elif order["status"] == "awaiting_approval" and order["approval_id"]:
+                        status, detail = "awaiting_approval", order["detail"]
+                    when = order["updated_at"] or order["created_at"]
+                if status != row["status"]:
+                    self.execute(
+                        "UPDATE standing_orders SET status=?, detail=?, settled_at=? "
+                        "WHERE id=? AND status=? AND client_order_id IS ?",
+                        (status, detail, when, row["id"], row["status"], key),
+                    )
+                    self._standing_written += 1
+                if (
+                    row["watch_id"]
+                    and self.on_restore_source
+                    and order
+                    and row["notice"] in ("claimed", "recorded")
+                    and not self.scalar(
+                        "SELECT 1 FROM standing_orders WHERE advisory_id=? AND status='armed' LIMIT 1",
+                        (row["advisory_id"],),
+                    )
+                ):
+                    # Restore only the signed verdict. Never activate another authorisation.
+                    self.on_restore_source(row | {"status": status})
+                if alert := self._standing_update(row["id"], summary):
+                    alerts.append(alert)
+        if self.on_standing_alert:
+            for alert in alerts:
+                self.on_standing_alert(alert)
+        return count
 
     def settle_watch_orders(self) -> int:
-        """A watch's order of unknown fate whose own order is on record as placed was placed."""
-        cursor = self.execute(
-            "UPDATE standing_orders SET status = 'fired', settled_at = ? WHERE status = 'unknown' "
-            "AND watch_id IS NOT NULL AND EXISTS (SELECT 1 FROM orders o WHERE o.status = 'submitted' "
-            "AND o.client_order_id = standing_orders.client_order_id)",
-            (iso(utcnow()),),
-        )
-        self._standing_written += cursor.rowcount
-        return cursor.rowcount
+        """Only the exact original document order can release its correction."""
+        changed = 0
+        for row in self.query(
+            "SELECT * FROM standing_orders WHERE status='unknown' AND watch_id IS NOT NULL"
+        ):
+            key = row["client_order_id"]
+            order = self.order(key)
+            if (
+                order
+                and order["status"] == "submitted"
+                and self._sole_claim(key)
+                and self._matches(row, order)
+            ):
+                changed += self.settle_standing_found(key, "fired", order["detail"])
+        return changed
 
     # --- events whose outcome is read off a first-hand text --------------------------------
 
@@ -5149,7 +5368,7 @@ class Store:
                 (wording.say("公告判定为另一种走向，本走向的订单未提交"), now, watch_id, outcome),
             )
             self._conn.execute(
-                "UPDATE standing_orders SET status = 'firing', client_order_id = ? "
+                "UPDATE standing_orders SET status = 'firing', notice = 'claimed', client_order_id = ? "
                 "WHERE watch_id = ? AND branch = ? AND status = 'armed' AND expires_at > ?",
                 (client_order_id, watch_id, outcome, now),
             )

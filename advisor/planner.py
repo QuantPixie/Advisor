@@ -137,8 +137,6 @@ POSITION_MAX_PCT = (10, 100)  # the share of the account one stock may be, where
 LATE_GRACE = timedelta(hours=6)  # a moment missed by more than this is recorded, not announced
 EXPIRY_NOTICE_DAYS = 3  # an option the account holds is mentioned once, this close to its expiry
 ASLEEP_REMEMBERED = timedelta(days=10)  # a stop that fires this soon after puts held it back says so
-# A step marked done this soon after an order confirmed in advance went out was marked by that order.
-SENT_AND_MARKED = timedelta(minutes=2)
 # An option order confirmed in advance is reported this long after the bell, when the options' quotes
 # have settled, and while nobody takes it - the session is not on by the broker's clock - again this often.
 OPENING_MINUTES = 5
@@ -293,6 +291,7 @@ class Planner:
         self.reviews = None  # installed by the live service, with no dispatch callback
         self.position_reviews = None
         self._alert = alert
+        self.deliver: Callable[..., Awaitable[dict]] | None = None
         self._reanalyse = reanalyse
         self._publish = publish
         # Told that a step is due (symbol, advisory id, step id, branch, judged by the model?);
@@ -1349,6 +1348,37 @@ class Planner:
             )
         self._publish("plan", {"symbol": symbol})
 
+    def restore_source(self, row: dict) -> None:
+        """Startup only. A decided, signed primary document is evidence, never a new trigger."""
+        aid, step, branch = row["advisory_id"], row["step_id"], row["branch"]
+        watch = self._store.event_watch(row["watch_id"])
+        if not watch:
+            return
+        fast = watch["fast"] or {}
+        if (
+            watch["status"] != "decided"
+            or watch["event_id"] != step
+            or any(watch[k] != row[k] for k in ("symbol", "advisory_id", "account_id", "paper"))
+            or not watch["sha256"]
+            or watch["sha256"] != fast.get("sha256")
+            or not watch["doc_id"]
+            or watch["doc_id"] != fast.get("doc_id")
+            or watch["decided"] != branch
+            or fast.get("outcome") != branch
+            or branch not in {o["key"] for o in watch["outcomes"]}
+            or step in self._store.plan_states(aid)
+        ):
+            return
+        self.source_verdict(
+            row["symbol"],
+            aid,
+            step,
+            branch,
+            str(fast.get("reason") or ""),
+            sent=False,
+            doc=str(fast.get("url") or ""),
+        )
+
     def source_verdict(
         self,
         symbol: str,
@@ -1359,6 +1389,7 @@ class Planner:
         *,
         sent: bool,
         doc: str,
+        client_order_id: str | None = None,
     ) -> list[str]:
         """A primary document's quick reading says how an event turned out: the plan moves on to the
         steps written for that outcome, exactly as when the reader or the clock says it. Nothing is
@@ -1373,21 +1404,25 @@ class Planner:
             event is None
             or outcome not in {row["key"] for row in event["outcomes"]}
             or state.get("status", "waiting") != "waiting"
+            or (state.get("verdict") or {}).get("held")
         ):
             return []
         now = iso(utcnow())
         verdict = {"answer": outcome, "by": "一手原文", "reasoning": reasoning, "rethink": False}
-        self._store.mark_step(
-            advisory_id,
-            symbol,
-            event_id,
-            status="done",
-            due_at=now,
-            told_at=now,
-            settled_at=now,
-            verdict=verdict | {"from": "source", "doc": doc},
-        )
-        follows = self._enact(current[0], f"{event_id}.{outcome}", sent=sent)
+        with self._store.plan_changes(symbol) as mark:
+            mark(
+                advisory_id,
+                symbol,
+                event_id,
+                status="done",
+                due_at=now,
+                told_at=now,
+                settled_at=now,
+                verdict=verdict | {"from": "source", "doc": doc},
+            )
+            follows = self._enact(
+                current[0], f"{event_id}.{outcome}", sent=sent, client_order_id=client_order_id, mark=mark
+            )
         self._publish("plan", {"symbol": symbol})
         return follows
 
@@ -1457,7 +1492,14 @@ class Planner:
         self._publish("plan", {"symbol": symbol})
         return changes
 
-    def _enact(self, advisory: dict[str, Any], ref: str, sent: bool = False) -> list[str]:
+    def _enact(
+        self,
+        advisory: dict[str, Any],
+        ref: str,
+        sent: bool = False,
+        client_order_id: str | None = None,
+        mark: Callable[..., None] | None = None,
+    ) -> list[str]:
         """An outcome is on record: bring the plan to the steps the analyst wrote for it.
 
         Nothing is written here. The steps the outcome brings in become live because the plan says
@@ -1467,6 +1509,7 @@ class Planner:
         withdraws is void, since that step can no longer come due. Returns what changed, in lines
         for the reader.
         """
+        mark = mark or self._store.mark_step
         written, symbol, now = advisory["analysis"]["plan"], advisory["symbol"], iso(utcnow())
         occurred = plan_rules.happened(written, self._store.plan_states(advisory["id"]))
         if ref not in occurred:
@@ -1481,7 +1524,7 @@ class Planner:
             # nothing to sell, so it is no step waiting for the reader. Set aside, and said so.
             nothing_held = at_once and step["kind"] == "sell" and not sent and flat
             if nothing_held:
-                self._store.mark_step(
+                mark(
                     advisory["id"],
                     symbol,
                     step["id"],
@@ -1490,8 +1533,12 @@ class Planner:
                     verdict={"flat": True},
                 )
             elif at_once:
-                dealt = {"status": "done", "settled_at": now} if sent else {"status": "due"}
-                self._store.mark_step(advisory["id"], symbol, step["id"], due_at=now, told_at=now, **dealt)
+                dealt = (
+                    {"status": "done", "settled_at": now, "done_by": client_order_id}
+                    if sent
+                    else {"status": "due"}
+                )
+                mark(advisory["id"], symbol, step["id"], due_at=now, told_at=now, **dealt)
             step_said = plan_rules.describe(step)
             if step["kind"] == "checkpoint":
                 lines.append(wording.say("接下来要等的事：{step}", step=step_said))
@@ -3656,9 +3703,10 @@ class Planner:
                 # not been read. (An order the desk refused for good is said below, as at any hour.)
                 return
             dealt = self._store.plan_states(advisory["id"]).get(step["id"], {}).get("status")
-            if dealt in ("done", "skipped") and not (outcome["fired"] or outcome["unknown"]):
+            if dealt not in ("done", "skipped"):
+                self._store.mark_step(advisory["id"], symbol, step["id"], **due)
+            elif not (outcome["fired"] or outcome["unknown"] or outcome.get("awaiting_approval")):
                 return  # the reader dealt with the step while the desk was at it: theirs stands
-            self._store.mark_step(advisory["id"], symbol, step["id"], **due)
         if outcome and outcome.get("asleep"):
             # The desk read the account before sending and found puts standing in for this stop where
             # our own picture had none: it sent nothing and its order is on file as before. The stop
@@ -3670,9 +3718,10 @@ class Planner:
             return
         if touch:
             dealt = self._store.plan_states(advisory["id"]).get(step["id"], {}).get("status")
-            if dealt in ("done", "skipped"):
+            if dealt not in ("done", "skipped"):
+                self._store.mark_step(advisory["id"], symbol, step["id"], **due)
+            elif not outcome:
                 return
-            self._store.mark_step(advisory["id"], symbol, step["id"], **due)
         sent, attempted, fired = self._came_of(advisory, step["id"], outcome)
         if step["kind"] == "stop":
             record_followup(self._store, advisory, step, "due", quote, now=utcnow())
@@ -3727,6 +3776,7 @@ class Planner:
                 advisory,
                 level="urgent" if attempted else "plan",
                 plan_step=step["id"],
+                standing_id=(outcome or {}).get("standing_id"),
                 prompt=not fired,
                 title=wording.say(
                     "{symbol}｜止损位 {stop} 已触发（现价 {price}）",
@@ -3794,6 +3844,7 @@ class Planner:
                 advisory,
                 level="urgent",
                 plan_step=step["id"],
+                standing_id=(outcome or {}).get("standing_id"),
                 prompt=not fired,
                 title=self._price_reached(symbol, step, price),
                 lines=[wording.say("这一步：{step}。", step=plan_rules.describe(step)), *sent],
@@ -3894,7 +3945,15 @@ class Planner:
             return ([waited_for_another] if unused else []), False, False
         order, broker = outcome["summary"], outcome.get("broker", "")
         if outcome["fired"]:
-            self._store.mark_step(advisory["id"], symbol, step_id, status="done", settled_at=iso(utcnow()))
+            if self._store.plan_states(advisory["id"]).get(step_id, {}).get("status") == "due":
+                self._store.mark_step(
+                    advisory["id"],
+                    symbol,
+                    step_id,
+                    status="done",
+                    settled_at=iso(utcnow()),
+                    done_by=outcome.get("client_order_id"),
+                )
             return (
                 [
                     wording.say("已按你的预授权向 {broker} 提交订单：{order}。", broker=broker, order=order),
@@ -3959,85 +4018,97 @@ class Planner:
         ``client_order_id``: the account's stream says something happened to this order. Without
         one this is the round made with the clock, for whatever the stream did not say.
         """
+        await self.restore_ends()
         if self.ended is None:
             return
         try:
-            over = await self.ended(client_order_id)
+            await self.ended(client_order_id)
         except Exception as error:
             log.exception("asking how the orders sent in advance ended failed")
             self._store.log_error(
                 "plan", wording.say("查询预授权订单结果失败（{kind}）", kind=type(error).__name__)
             )
-            return
-        for end in over:
-            sent, how = end["standing"], end["ended"]
-            symbol, order = sent["symbol"], sent["detail"]
-            if end["outcome"] == "replaced" or (end["outcome"] == "filled" and how == "filled"):
+        await self.restore_ends()
+
+    async def restore_ends(self) -> None:
+        """Apply verified receipts even offline. No await between taking one and committing
+        its plan change and local alert. A second crash can only leave all three undone."""
+        for row in self._store.standing_ends():
+            symbol = row["symbol"]
+            async with self._turns.setdefault(symbol, asyncio.Lock()):
+                with self._store.applying_end(row) as taken:
+                    if not taken:
+                        continue
+                    alert = self._apply_end(row, row["pending_end"])
+                    if alert:
+                        alert["alert_id"] = self._store.add_alert(alert | {"created_at": iso(utcnow())})
                 self._publish("plan", {"symbol": symbol})
-                continue
-            in_options = sent["step_id"].startswith(plan_rules.OPTION_STEP)
-            restored = []
-            if end["outcome"] == "filled":  # in part, and the rest is over
-                title = wording.say("{symbol}｜按预授权提交的订单只成交了一部分", symbol=symbol)
-                lines = [
-                    wording.say("订单：{order}。", order=order),
-                    wording.say(
-                        "成交了 {filled}/{wanted}，其余已经结束（撤销、到期或被拒绝），不会再成交。",
-                        filled=f"{end['filled']:g}",
-                        wanted=f"{end['shares']:g}",
-                    ),
-                    wording.say("没成交的部分还要的话，请在计划的“现在”里另行安排。")
-                    if in_options
-                    else wording.say("这一步仍记为已执行；没成交的部分还要的话，请自己安排。"),
-                ]
-            else:
-                restored = [] if in_options else self._set_back(sent)
-                if in_options and sent.get("client_order_id"):
-                    self._store.end_option_use(sent["client_order_id"])  # it stands for its step no longer
-                title = (
-                    wording.say("{symbol}｜按预授权提交的订单到期作废，没有成交", symbol=symbol)
-                    if how == "expired"
-                    else wording.say("{symbol}｜按预授权提交的订单被券商拒绝，没有成交", symbol=symbol)
-                    if how == "rejected"
-                    else wording.say("{symbol}｜按预授权提交的订单已撤销，没有成交", symbol=symbol)
-                )
-                lines = [
-                    wording.say("订单：{order}。", order=order),
-                    *(
-                        [
-                            wording.say("这一步已恢复为等待你处理：{step}。", step=wording.joined(restored)),
-                            wording.say(
-                                "那条预授权已经用掉，看板不会重发：还想让它到价自动提交，请在计划里重新预授权。"
-                            ),
-                        ]
-                        if restored
-                        else [
-                            wording.say(
-                                "那条预授权已经用掉，看板不会重发：还要这样做的话，"
-                                "请在计划的“现在”里重新核对下单或预授权。"
-                            )
-                        ]
-                        if in_options
-                        else [
-                            wording.say(
-                                "它对应的那一步已不在当前的计划里，或者你已经另行处理："
-                                "请对照当前的计划看看还要不要安排。"
-                            )
-                        ]
-                    ),
-                ]
-            advisory = self._store.latest_advisory(symbol) or {"id": sent["advisory_id"]}
-            same = advisory["id"] == sent["advisory_id"]
-            await self._tell(
-                symbol,
-                advisory,
-                level="urgent",
-                title=title,
-                lines=lines,
-                plan_step=sent["step_id"].removeprefix(plan_rules.OPTION_STEP) if same else None,
-                prompt=same and bool(restored),
+            if alert and self.deliver:
+                await self.deliver(**alert)
+
+    def _apply_end(self, sent: dict, end: dict) -> dict | None:
+        how = end["ended"]
+        symbol, order = sent["symbol"], end["summary"]
+        if end["outcome"] == "replaced" or end["filled"] == end["shares"]:
+            return None
+        in_options = sent["step_id"].startswith(plan_rules.OPTION_STEP)
+        restored = []
+        if end["outcome"] == "filled":  # in part, and the rest is over
+            title = wording.say("{symbol}｜按预授权提交的订单只成交了一部分", symbol=symbol)
+            lines = [
+                wording.say("订单：{order}。", order=order),
+                wording.say(
+                    "成交了 {filled}/{wanted}，其余已经结束（撤销、到期或被拒绝），不会再成交。",
+                    filled=f"{end['filled']:g}",
+                    wanted=f"{end['shares']:g}",
+                ),
+                wording.say("没成交的部分还要的话，请在计划的“现在”里另行安排。")
+                if in_options
+                else wording.say("这一步的状态未变。请核对持仓，再决定是否安排剩余部分。"),
+            ]
+        else:
+            restored = [] if in_options else self._set_back(sent)
+            if in_options and sent.get("client_order_id"):
+                self._store.end_option_use(sent["client_order_id"])  # it stands for its step no longer
+            title = (
+                wording.say("{symbol}｜按预授权提交的订单到期作废，没有成交", symbol=symbol)
+                if how == "expired"
+                else wording.say("{symbol}｜按预授权提交的订单被券商拒绝，没有成交", symbol=symbol)
+                if how == "rejected"
+                else wording.say("{symbol}｜按预授权提交的订单已撤销，没有成交", symbol=symbol)
             )
-            self._publish("plan", {"symbol": symbol})
+            lines = [
+                wording.say("订单：{order}。", order=order),
+                *(
+                    [
+                        wording.say("这一步已恢复为等待你处理：{step}。", step=wording.joined(restored)),
+                        wording.say(
+                            "那条预授权已经用掉，看板不会重发：还想让它到价自动提交，请在计划里重新预授权。"
+                        ),
+                    ]
+                    if restored
+                    else [
+                        wording.say(
+                            "那条预授权已经用掉，看板不会重发：还要这样做的话，"
+                            "请在计划的“现在”里重新核对下单或预授权。"
+                        )
+                    ]
+                    if in_options
+                    else [wording.say("计划未改动。请核对当前步骤和原单回执，再决定是否需要处理。")]
+                ),
+            ]
+        advisory = self._store.latest_advisory(symbol) or {"id": sent["advisory_id"]}
+        same = advisory["id"] == sent["advisory_id"]
+        return dict(
+            symbol=symbol,
+            advisory_id=advisory["id"],
+            level="urgent",
+            title=title,
+            body="\n".join(lines),
+            muted=False,
+            plan_step=sent["step_id"].removeprefix(plan_rules.OPTION_STEP) if same else None,
+            prompt=same and bool(restored),
+        )
 
     def _set_back(self, sent: dict[str, Any]) -> list[str]:
         """Set back the steps that stand as carried out by an order that came to nothing; returns them
@@ -4046,8 +4117,8 @@ class Planner:
         For a line that waited for a price that is the step itself, or the step the plan in force
         inherited from it (``plan.same``: the same kind at the same price), back to waiting. For an
         outcome of an event it is what that outcome called for at once, back to due - in the plan
-        the order was sent under, and not once another has replaced it. Only a step that is done
-        since the moment the order went out is touched: one the reader has dealt with since is theirs.
+        the order was sent under, and not once another has replaced it. Only this exact order's
+        mark can be undone. A reader's subsequent mark takes precedence even in the same second.
         """
         symbol = sent["symbol"]
         current = self._current(symbol)
@@ -4055,16 +4126,12 @@ class Planner:
             return []
         advisory, plan = current
         states = self._store.plan_states(advisory["id"])
-        went = parse_iso(sent["settled_at"])
+        if not self._store.exit_current(sent):
+            return []
 
         def by_that_order(step: dict[str, Any]) -> bool:
             state = states.get(step["id"]) or {}
-            done_at = state.get("settled_at")
-            return (
-                state.get("status") == "done"
-                and bool(done_at)
-                and timedelta(0) <= parse_iso(done_at) - went <= SENT_AND_MARKED
-            )
+            return state.get("status") == "done" and state.get("done_by") == sent["client_order_id"]
 
         own = advisory["id"] == sent["advisory_id"]
         if sent["branch"] != "due":
@@ -4095,7 +4162,9 @@ class Planner:
         said = []
         for step in steps:
             if step["kind"] != "checkpoint" and by_that_order(step):
-                self._store.mark_step(advisory["id"], symbol, step["id"], **back)
+                if step["kind"] == "stop":
+                    back["verdict"] = (states[step["id"]].get("verdict") or {}) | plan_rules.SPOKEN
+                self._store._mark_step(advisory["id"], symbol, step["id"], **back)
                 said.append(plan_rules.describe(step))
         return said
 
@@ -4155,9 +4224,11 @@ class Planner:
         level: str = "plan",
         plan_step: str | None = None,
         prompt: bool = False,
+        standing_id: int | None = None,
     ) -> None:
         watch = self._store.watch(symbol) or {}
         await self._alert(
+            **({"standing_id": standing_id} if standing_id else {}),
             level=level,
             title=title,
             body="\n".join(lines),
@@ -4364,6 +4435,7 @@ class Planner:
                     title=title,
                     lines=lines,
                     plan_step=row["step_id"].removeprefix(plan_rules.OPTION_STEP),
+                    standing_id=row["id"],
                     prompt=not outcome["fired"],
                 )
                 self._publish("plan", {"symbol": symbol})
@@ -4770,6 +4842,7 @@ class Planner:
             return
         answer = verdict.get("answer")
         outcome = next((row for row in checkpoint["outcomes"] if row["key"] == answer), None)
+        dispatch = None
         if research_only or plan_rules.advisory(checkpoint):
             # Read off an indicator of the slower kind: the reader is told, and nobody who sends orders
             # is. None is on file for it (``_nothing_waits_on`` has seen to that, on this very round).
@@ -4777,11 +4850,21 @@ class Planner:
         elif outcome and (unsold := self._sale_of_nothing(advisory, checkpoint["id"], answer)):
             sent, attempted, fired = unsold, True, False
         else:
-            sent, attempted, fired = await self._confirmed_in_advance(
+            dispatch = await self._report_due(
                 advisory, checkpoint["id"], answer if outcome else "", verdict.get("by") == "模型"
             )
+            sent, attempted, fired = self._came_of(advisory, checkpoint["id"], dispatch)
         # The outcome is on record: the steps the plan wrote for it come into force.
-        follows = self._enact(advisory, f"{checkpoint['id']}.{answer}", sent=fired) if outcome else []
+        follows = (
+            self._enact(
+                advisory,
+                f"{checkpoint['id']}.{answer}",
+                sent=fired,
+                client_order_id=(dispatch or {}).get("client_order_id"),
+            )
+            if outcome
+            else []
+        )
         if follows:
             self._publish("plan", {"symbol": symbol})
         by_model, reasoning = verdict.get("by") == "模型", verdict.get("reasoning", "")
@@ -4790,6 +4873,7 @@ class Planner:
             advisory,
             level="urgent" if attempted else "plan",
             plan_step=checkpoint["id"],
+            standing_id=(dispatch or {}).get("standing_id"),
             prompt=not outcome or (not fired and bool(follows or attempted)),
             title=wording.say(
                 "{symbol}｜{what}：结论是“{conclusion}”",
