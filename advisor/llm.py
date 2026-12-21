@@ -1898,7 +1898,7 @@ _STRONG = (_OPUS, _FABLE, _ASTRA, _SOL, _SONNET)
 _OPUS_FIRST = (_OPUS_56, _ASTRA_63, *_BALANCED)
 _ASTRA_FIRST = (_ASTRA_63, _OPUS_56, *_BALANCED)
 PREFERENCES: dict[str, tuple[str, ...]] = {
-    "comparison": _BALANCED,
+    "comparison": _ASTRA_FIRST,
     "triage": _SMALL,
     "analysis": (_ASTRA_63, *_STRONG),
     "review": (_ASTRA_63, *_BALANCED),
@@ -1906,14 +1906,14 @@ PREFERENCES: dict[str, tuple[str, ...]] = {
     "reading": _OPUS_FIRST,
     "compaction": (_ASTRA_63, _OPUS_56, _TERRA, _SOL, _SONNET, _OPUS, _ASTRA),
     "discussion": _OPUS_FIRST,
-    "checkpoint": _BALANCED,
-    "checkpoint_fast": _BALANCED,
-    "checkpoint_source": _BALANCED,
+    "checkpoint": _ASTRA_FIRST,
+    "checkpoint_fast": _ASTRA_FIRST,
+    "checkpoint_source": _ASTRA_FIRST,
     "event_search": (_ASTRA_63, _OPUS_56, _SOL, _TERRA, _ASTRA, _OPUS, _SONNET),
     "event_corroboration": (_ASTRA_63, _ASTRA, _SOL, _TERRA),
-    "event_review": _STRONG,
-    "event_criteria": _STRONG,
-    "event_judge": _BALANCED,  # its yes or no may send a signed order: not the very cheapest
+    "event_review": (_ASTRA_63, *_STRONG),
+    "event_criteria": (_ASTRA_63, *_STRONG),
+    "event_judge": _ASTRA_FIRST,  # its yes or no may send a signed order: not the very cheapest
     "draft_check": (_OPUS_56, _ASTRA_63, _OPUS, _SOL, _SONNET, _TERRA, _ASTRA),
     "gate": _BALANCED,  # what it waves through is never analysed: not a job for the very cheapest
     "allocation": _ASTRA_FIRST,

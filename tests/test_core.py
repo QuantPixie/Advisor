@@ -585,7 +585,7 @@ def test_tasks_are_allocated_across_the_models_on_offer():
         "anthropic/claude-fable-5-2", "cursor/gemini-4-carbon", "cursor/claude-opus-5-5",
     ]  # fmt: skip
     assert allocate(offered) == {
-        "comparison": "gpt-6.2-sol",
+        "comparison": "gpt-6.3-astra",
         "triage": "gpt-6.2-sol",
         "analysis": "gpt-6.3-astra",
         "review": "gpt-6.3-astra",
@@ -593,15 +593,15 @@ def test_tasks_are_allocated_across_the_models_on_offer():
         "reading": "gpt-6.3-astra",
         "compaction": "gpt-6.3-astra",
         "discussion": "gpt-6.3-astra",
-        "checkpoint": "gpt-6.2-sol",
-        "checkpoint_fast": "gpt-6.2-sol",
-        "checkpoint_source": "gpt-6.2-sol",
+        "checkpoint": "gpt-6.3-astra",
+        "checkpoint_fast": "gpt-6.3-astra",
+        "checkpoint_source": "gpt-6.3-astra",
         "draft_check": "gpt-6.3-astra",
         "event_search": "gpt-6.3-astra",
         "event_corroboration": "gpt-6.3-astra",
-        "event_review": "anthropic/claude-opus-5-5",
-        "event_criteria": "anthropic/claude-opus-5-5",
-        "event_judge": "gpt-6.2-sol",  # its yes or no may send a signed order: not the cheapest model's job
+        "event_review": "gpt-6.3-astra",
+        "event_criteria": "gpt-6.3-astra",
+        "event_judge": "gpt-6.3-astra",  # its yes or no may send a signed order: not the cheapest model's job
         "gate": "gpt-6.2-sol",  # what it waves through is never analysed: not the cheapest model's job
         "allocation": "gpt-6.3-astra",
         "brief": "gpt-6.3-astra",
