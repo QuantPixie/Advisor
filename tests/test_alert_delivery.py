@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import smtplib
 from contextlib import AsyncExitStack, closing
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -144,7 +145,6 @@ async def test_no_replay_of_held_or_redirected_alerts_and_urgent_exemption(rig, 
         assert "held" in (await e.raise_alert(**(NOTE | changes)))["deliveries"]
     replies["sample.invalid"] = httpx.ConnectError(URL)
     first = await e.raise_alert(**(NOTE | {"level": "notice"}))
-    assert "held" in (await e.raise_alert(**(NOTE | {"level": "notice"})))["deliveries"]
     e.settings.update(
         {
             "alerts": {
@@ -201,3 +201,83 @@ async def test_delivery_is_atomic_with_the_outer_receipt_and_honours_a_later_mut
     await e._notification_cycle()
     assert len(calls) == 1
     assert e.store.delivery(alert["id"], "webhook")["status"] == "blocked"
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError(URL), httpx.ReadTimeout(URL), 403])
+async def test_only_success_starts_cooldown_and_blocks_older_retries(rig, clock, error):
+    e, calls, replies, _ = rig
+    notice = NOTE | {"level": "notice"}
+    replies["sample.invalid"] = error
+    first = await e.raise_alert(**notice)
+    assert e.store.last_pushed_alert("QPX") is None
+    replies.clear()
+    second = await e.raise_alert(**(notice | {"title": "Recovered"}))
+    assert second["deliveries"] == {"webhook": "ok"}
+    assert e.store.last_pushed_alert("QPX")["id"] == second["id"]
+    assert "held" in (await e.raise_alert(**notice))["deliveries"]
+    clock[0] += timedelta(seconds=30)
+    await e._notification_cycle()
+    assert calls == ["sample.invalid"] * 2
+    if isinstance(error, httpx.ConnectError):
+        assert e.store.delivery(first["id"], "webhook")["status"] == "blocked"
+
+
+@pytest.mark.parametrize("outcome", ["ok", "refused"])
+async def test_concurrent_notices_wait_for_receipts_without_serializing_channels(
+    rig, clock, monkeypatch, outcome
+):
+    e, _, _, _ = rig
+    e.settings.update({"channels": {"slack": {"enabled": True, "webhook_url": "https://chat.invalid/"}}})
+    notice = NOTE | {"level": "notice", "created_at": iso(clock[0])}
+    first = e.store.add_alert(notice)
+    second = e.store.add_alert(notice | {"title": "Next"})
+    assert e.store.last_pushed_alert("QPX") is None
+    calls = []
+
+    async def capture(config, message, *, classified):
+        key = next(iter(config))
+        calls.append((message.title, key))
+        await asyncio.sleep(0)
+        return {key: outcome if message.title.endswith("Sample") else "ok"}
+
+    monkeypatch.setattr("advisor.engine.dispatch", capture)
+    await asyncio.gather(e._notification_cycle(), e._notification_cycle())
+    assert len(calls) == 2
+    assert e.store.delivery(first, "webhook")["status"] == outcome
+    assert e.store.delivery(first, "slack")["status"] == outcome
+    assert e.store.delivery(second, "webhook")["attempts"] == 0
+    await e._notification_cycle()
+    assert len(calls) == (2 if outcome == "ok" else 4)
+    for key in ("webhook", "slack"):
+        assert e.store.delivery(second, key)["status"] == ("blocked" if outcome == "ok" else "ok")
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "attempts"),
+    [
+        (smtplib.SMTPConnectError(554, b"Rejected"), "refused", 1),
+        (smtplib.SMTPServerDisconnected("Interrupted"), "unknown", 1),
+        (ConnectionRefusedError(), "retry", 2),
+    ],
+)
+async def test_smtp_only_retries_connection_failures(rig, clock, monkeypatch, error, status, attempts):
+    e, _, _, _ = rig
+    calls = []
+
+    def connect(*args, **kwargs):
+        calls.append(args)
+        raise error
+
+    monkeypatch.setattr(smtplib, "SMTP", connect)
+    email = {
+        "enabled": True,
+        "smtp_host": "mail.invalid",
+        "sender": "from@mail.invalid",
+        "recipients": "to@mail.invalid",
+    }
+    e.settings.update({"channels": {"webhook": {"enabled": False}, "email": email}})
+    alert = await e.raise_alert(**NOTE)
+    clock[0] += timedelta(seconds=30)
+    await e._notification_cycle()
+    assert len(calls) == attempts
+    assert e.store.delivery(alert["id"], "email")["status"] == status

@@ -475,6 +475,7 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   Tracking, missed entries, exceptions and requests to take over still go out immediately. If a receipt is
   unresolved, verify the original orders and holdings with your broker before acting.
   The dashboard records each channel separately. A check mark means the channel accepted the request, without proving receipt or readership. Up to 20 delivery problems appear above the list, urgent first. Marking an alert read leaves its warnings in place.
+  A stock's cooldown for ordinary notices applies only after at least one channel accepts a message. While delivery is in progress, another ordinary notice for the same stock waits for the result.
   If no connection was made, the service retries after successive waits of 30 seconds, 2 minutes and 8 minutes. After restart it resumes only queued work. It skips successful channels, held alerts and pre-upgrade history. The same mute, quiet hours, cooldown and urgent exceptions apply. Disabling or changing the channel stops automatic retries.
   A refusal, a timeout awaiting a response or an interrupted send requires review. Check the inbox and the current recipient before choosing **Send again** for one more attempt on that channel. A duplicate may arrive. **Dismiss warning** removes the warning without recording success. Sending again never repeats an order.
 - **[Team](team.md)** starts with your desk and trading permissions, followed by roles, triggers and recent activity.

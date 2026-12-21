@@ -332,6 +332,7 @@ class Engine:
         timing.record(self.store.interrupt_analysis_timings)
         self.settings = Settings(self.store, channel_defaults())
         wording.use(self.settings["reader"]["language"])
+        self._sending_notices: set[tuple[str, int, str]] = set()
         self.store.alert_targets = self._alert_targets
         for interrupted in self.store.interrupted_deliveries():
             self._record_delivery(interrupted, "unknown")
@@ -2782,7 +2783,7 @@ class Engine:
     # --- alerts -----------------------------------------------------------------------
 
     def _push_hold(self, level: str, symbol: str, muted: bool, alert_id: int | None = None) -> str | None:
-        last = self.store.last_pushed_alert(symbol) if symbol else None
+        last = self.store.last_pushed_alert(symbol) if level == "notice" and symbol and not muted else None
         return push_decision(
             level,
             rules=self.settings["alerts"] | {"plan_breaks_quiet": self.settings["plan"]["break_quiet_hours"]},
@@ -2838,13 +2839,22 @@ class Engine:
     async def _send_delivery(self, job: dict[str, Any], *, manual: bool = False) -> bool:
         alert_id, key = job["alert_id"], job["channel"]
         alert = self.store.alert(alert_id)
-        if not alert or not self.store.claim_delivery(
-            alert_id, key, job["attempts"], iso(utcnow()), manual=manual
+        if not alert:
+            return False
+        symbol, level = alert["symbol"] or "", alert["level"]
+        # Leave a competing notice queued until the next cycle can check the actual receipt.
+        # Channels of the same alert may run together. No await before registering the send.
+        if (
+            level == "notice"
+            and symbol
+            and self.settings["alerts"]["cooldown_minutes"]
+            and any(stock == symbol and other != alert_id for stock, other, _ in self._sending_notices)
         ):
+            return False
+        if not self.store.claim_delivery(alert_id, key, job["attempts"], iso(utcnow()), manual=manual):
             return False
         job = job | {"attempts": job["attempts"] + 1}
         config = self.settings["channels"].get(key, {})
-        symbol, level = alert["symbol"] or "", alert["level"]
         muted = job["obey_mute"] and symbol and (self.store.watch(symbol) or {}).get("muted")
         held = self._push_hold(level, symbol, bool(muted), alert_id)
         if not config.get("enabled") or key not in CHANNELS:
@@ -2862,6 +2872,9 @@ class Engine:
         message = Message(
             f"[{wording.say(LEVELS[level])}] {alert['title']}", alert["body"], link, level, symbol
         )
+        sending = (symbol, alert_id, key)
+        if level == "notice" and symbol:
+            self._sending_notices.add(sending)
         try:
             results = await dispatch({key: config}, message, classified=True)
         except asyncio.CancelledError:
@@ -2869,6 +2882,8 @@ class Engine:
             raise
         except Exception:
             results = {}
+        finally:
+            self._sending_notices.discard(sending)
         self._record_delivery(job, results.get(key, "unknown"), manual=manual)
         return True
 

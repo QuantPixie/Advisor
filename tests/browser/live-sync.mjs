@@ -116,6 +116,41 @@ try {
       await warning.waitFor({ state: "hidden" });
       await live.close();
     }
+    // A failed sign-out must leave a visible retry path, even after reconnecting.
+    await page.goto(base + "/#/settings");
+    const logout = page.getByRole("button", { name: language === "en" ? "Sign out" : "退出登录", exact: true });
+    const failure = page.locator(".settings-page > [role=alert]");
+    await logout.waitFor();
+    await context.setOffline(true);
+    await logout.click();
+    await failure.waitFor();
+    assert.match(await failure.textContent(), language === "en" ? /couldn’t confirm.*try again/ : /未能确认.*重试/);
+    assert.ok(await logout.isEnabled());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (shots) await page.screenshot({ path: shots + "/" + language + theme + "-logout.png" });
+    await context.setOffline(false);
+    let releaseLogout, attempts = 0;
+    const holdLogout = new Promise((resolve) => { releaseLogout = resolve; });
+    await page.route(base + "/api/logout", async (route) => {
+      if (++attempts === 1) {
+        await holdLogout;
+        return route.fulfill({ status: 503, json: {} });
+      }
+      if (width === 390) return route.fulfill({ status: 401, json: {} });
+      return route.continue();
+    });
+    await logout.evaluate(button => { button.click(); button.click(); });
+    await failure.waitFor({ state: "hidden" });
+    assert.ok(await logout.isDisabled());
+    releaseLogout();
+    await failure.waitFor();
+    assert.equal(attempts, 1);
+    assert.ok(await logout.isEnabled());
+    const navigated = width === 390 ? null : page.waitForEvent("framenavigated");
+    await logout.click();
+    await navigated;
+    await page.locator(".login").waitFor();
+    assert.equal(attempts, 2);
     assert.deepEqual(errors, []);
     await context.close();
     console.log("OK", language, theme, width);

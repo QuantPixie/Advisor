@@ -337,6 +337,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     read_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS alerts_by_time ON alerts (id DESC);
+CREATE INDEX IF NOT EXISTS alerts_by_symbol ON alerts (symbol, id DESC);
 
 CREATE TABLE IF NOT EXISTS alert_outbox (
     alert_id    INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
@@ -4307,8 +4308,10 @@ class Store:
     def last_pushed_alert(self, symbol: str) -> dict[str, Any] | None:
         """Most recent alert for a symbol that actually left the building on some channel."""
         return self.one(
-            "SELECT * FROM alerts WHERE symbol = ? AND deliveries != '{}' "
-            "AND deliveries NOT LIKE '%\"held\"%' ORDER BY id DESC LIMIT 1",
+            # Both legacy dispatch and finish_delivery store the same exact success code.
+            "SELECT * FROM alerts WHERE symbol = ? AND EXISTS ("
+            "SELECT 1 FROM json_each(alerts.deliveries) WHERE key != 'held' AND value = 'ok') "
+            "ORDER BY id DESC LIMIT 1",
             (symbol,),
         )
 

@@ -1116,6 +1116,7 @@ export function SettingsPage({ session, onSessionChanged, group }) {
   // Switching sections must not unmount, submit or overwrite a half-filled form.
   const hidden = (key) => active !== "all" && active !== key;
   const authRequired = session.auth_required;
+  const [logoutState, setLogoutState] = useState("idle");
   const [settings, setSettings] = useState(null);
   const initial = useAsync(() => api.get("/settings"), []);
   const status = useAsync(() => api.get("/status"), []);
@@ -1142,13 +1143,27 @@ export function SettingsPage({ session, onSessionChanged, group }) {
     <button class="btn" disabled=${initial.loading} onClick=${initial.reload}>重试</button><//>`;
   if (!settings) return html`<div class="empty"><span class="spinner"></span></div>`;
   const onSaved = (next) => { setSettings(next); status.reload(); };
-  const logout = () => api.post("/logout").then(() => location.reload());
+  const logout = async (event) => {
+    event.currentTarget.disabled = true;
+    setLogoutState("pending");
+    try {
+      const result = await api.post("/logout");
+      if (result?.ok === true) return location.reload();
+    } catch (error) {
+      // The shared 401 handler already takes the reader to the sign-in screen.
+      if (error.status === 401) return;
+    }
+    setLogoutState("failed");
+  };
   return html`<div class="settings-page">
     <div class="page-head">
       <h1 class="page-title">设置</h1>
       <div class="row wrap"><${ViewSwitch} />
-        ${authRequired && html`<button class="btn" onClick=${logout}><${Icon} name="logout" />退出登录</button>`}</div>
+        ${authRequired && html`<button class="btn" onClick=${logout} disabled=${logoutState === "pending"}>
+          ${logoutState === "pending" ? html`<span class="spinner"></span>` : html`<${Icon} name="logout" />`}<span>退出登录</span></button>`}</div>
     </div>
+    ${authRequired && logoutState === "failed" && html`<div class="banner" role="alert" style="margin-bottom: 10px">
+      <${Icon} name="alert" /><span class="grow">未能确认已退出。请点击“退出登录”重试。</span></div>`}
     <nav class="settings-nav" aria-label="设置分类">
       ${GROUPS.map(([key, name]) => html`<a key=${key} aria-current=${active === key ? "page" : null}
         href=${`#/settings?group=${key}`}>${name}</a>`)}

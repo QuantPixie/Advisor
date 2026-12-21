@@ -163,6 +163,9 @@ async def _email(_: httpx.AsyncClient, config: dict[str, Any], message: Message)
                 if port == 465
                 else smtplib.SMTP(host, port, timeout=20)
             )
+        except smtplib.SMTPException:
+            # SMTP replies and interrupted greetings also inherit OSError.
+            raise
         except OSError as error:
             raise Undelivered(type(error).__name__) from error
         with server:
@@ -176,6 +179,7 @@ async def _email(_: httpx.AsyncClient, config: dict[str, Any], message: Message)
     try:
         await asyncio.to_thread(deliver)
     except (
+        smtplib.SMTPConnectError,
         smtplib.SMTPAuthenticationError,
         smtplib.SMTPRecipientsRefused,
         smtplib.SMTPSenderRefused,

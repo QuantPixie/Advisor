@@ -2345,6 +2345,7 @@
   "环节": "Area",
   "内容": "Message",
   "退出登录": "Sign out",
+  "未能确认已退出。请点击“退出登录”重试。": "We couldn’t confirm that you signed out. Select “Sign out” to try again.",
   "等待初筛": "Awaiting triage",
   "历史存档，未评级": "Archived, not rated",
   "已过滤": "Filtered out",
