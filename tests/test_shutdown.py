@@ -2,15 +2,19 @@
 
 import asyncio
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 import test_service as fixture
+from conftest import FakeLLM
+from test_standing_recovery import reopened
 
 from advisor import health
 from advisor.engine import Hub
 from advisor.trading import Desk, TradingRefused
+from advisor.util import MARKET_TZ, utcnow
 
 engine_fixture = fixture.engine
 
@@ -190,3 +194,89 @@ async def test_restart_reports_last_healthy_check_without_replaying_orders(engin
     body = alert.call_args.kwargs["body"]
     assert "1970-01-01T00:00:01Z" in body and "不会根据历史触线补下单" in body
     assert engine.store.order_history("EXMP") == []
+
+
+@pytest.mark.parametrize("restart", ["within", "late", "expired", "manual", "news", "changed"])
+async def test_shutdown_while_reading_does_not_settle_a_signed_event(engine_fixture, monkeypatch, restart):
+    engine = engine_fixture
+    due = (utcnow() + timedelta(hours=23)).astimezone(MARKET_TZ).replace(second=0, microsecond=0)
+    point = fixture.asking(f"{due:%Y-%m-%d %H:%M}", "听证", "是否放量下跌？", "卖一半", "不动", id="e1")
+    sale = {"kind": "sell", "price": None, "sell_pct": 50, "basis": "touch", "why": "利空"}
+    broker, desk, watch, advisory = await fixture.a_live_plan(
+        engine, checkpoints=[point], exits=[sale | {"after": ["e1.a"], "until": []}]
+    )
+    symbol, aid = watch["symbol"], advisory["id"]
+    engine.settings.update({"trading": {"standing": True, "standing_on_model": True}})
+    view = (await engine.stock(symbol))["plan"]
+    ticket = view["graph"]["events"][0]["outcomes"][0]["acts"][0]["advance"]
+    for branch in ("a", "b") if restart in ("expired", "late") else ("a",):
+        terms = engine.planner.standing_terms(symbol, "c1", branch)
+        preview = await desk.prepare_standing(
+            watch, ticket, step_id="c1", branch=branch, days=1 if restart == "expired" else 7, **terms
+        )
+        desk.authorise(watch, preview["confirmation"])
+    await fixture.confirmed_for(engine, desk, watch, view["stop"])
+    now = due + timedelta(minutes=1)
+    monkeypatch.setattr("advisor.planner.utcnow", lambda: now)
+    monkeypatch.setattr("advisor.store.utcnow", lambda: now)
+    read = engine.llm.structured
+
+    async def stopping(*args, **kwargs):
+        answer = await read(*args, **kwargs)
+        if restart == "manual":
+            engine.planner.resolve(symbol, "c1", "b")
+        desk.begin_shutdown()
+        engine.begin_shutdown()
+        return answer
+
+    if restart == "news":
+        story = await fixture.a_story(engine, "hearing", "Example hearing outcome")
+        engine.llm.bearing = {"effect": "outcome", "event": "c1", "outcome": "a", "reason": "结果已公布。"}
+    monkeypatch.setattr(engine.llm, "structured", stopping)
+    if restart == "news":
+        await engine.planner.weigh(symbol, [story])
+    else:
+        await engine.planner.tick()
+    assert engine.planner.stopping
+    await engine.planner.tick()
+    assert not broker.sent
+    assert not [a for a in engine.store.alerts() if a["plan_step"] == "c1"]
+    state = engine.store.plan_states(aid).get("c1", {})
+    row = next(row for row in engine.store.standing(symbol) if row["step_id"] == "c1")
+    if restart == "manual":
+        assert state["verdict"]["answer"] == "b" and row["status"] == "void"
+    else:
+        assert not state.get("verdict") and row["status"] == "armed" and not row["client_order_id"]
+
+    now = due + timedelta(hours=7 if restart == "late" else 2)
+    async with reopened(engine.config, broker) as (fresh, _):
+        fresh.planner._llm = fake = FakeLLM()
+        if restart == "changed":
+            fake.verdict.update(
+                answer="b", checks=[{"key": "a", "holds": "no"}, {"key": "b", "holds": "yes"}]
+            )
+        await fresh.research.refresh_portfolio()
+        await fresh.research.refresh_quotes([symbol])
+        await fresh.planner.tick()
+        await fresh.planner.tick()
+        rows = {r["step_id"]: r for r in fresh.store.standing(symbol)}
+        assert rows["s1"]["status"] == "armed"
+        event = fresh.store.plan_states(aid).get("c1", {})
+        alerts = [a for a in fresh.store.alerts() if a["plan_step"] == "c1" and a["level"] == "urgent"]
+        if restart in ("within", "news"):
+            assert fake.calls == ["checkpoint"] and len(broker.sent) == 1
+            assert event["verdict"]["answer"] == "a" and broker.sent[0]["qty"] == "20"
+        elif restart == "changed":
+            assert fake.calls == ["checkpoint"] and not broker.sent and event["verdict"]["answer"] == "b"
+            assert rows["c1"]["status"] == "void"
+        elif restart == "manual":
+            assert not fake.calls and not broker.sent and not alerts
+            assert event["verdict"]["answer"] == "b" and event["verdict"]["by"] == "你"
+        else:
+            assert not broker.sent and len(alerts) == 1 and "没有提交" in alerts[0]["body"]
+            assert "2 笔" in alerts[0]["body"]
+            if restart == "late":
+                assert not fake.calls and event["status"] == "due" and not event["verdict"]
+                assert rows["c1"]["status"] == "void" and "判断时间" in alerts[0]["body"]
+            else:
+                assert rows["c1"]["status"] == "expired" and "到期" in alerts[0]["body"]

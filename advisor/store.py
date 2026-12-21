@@ -5273,6 +5273,53 @@ class Store:
             (symbol, symbol, limit),
         )
 
+    def lapse_checkpoint_orders(
+        self, advisory: dict, point: dict, due: datetime, *, late: bool = False
+    ) -> bool:
+        """Report unclaimed event orders that missed their clock together, once. An ordinary
+        read of standing() may already have marked a confirmation expired during downtime."""
+        aid, step, symbol = advisory["id"], point["id"], advisory["symbol"]
+        now = iso(utcnow())
+        expired = wording.say("到期未触发")
+        missed = wording.say("已超过事件判断时间，预授权作废。")
+        with self.transaction():
+            count = self.execute(
+                "UPDATE standing_orders SET status=CASE WHEN expires_at<=?1 THEN 'expired' ELSE 'void' END, "
+                "detail=CASE WHEN expires_at<=?1 THEN ?2 ELSE ?3 END, settled_at=COALESCE(settled_at,?1), "
+                "notice=CASE WHEN expires_at<=?1 THEN 'expired' ELSE 'void' END "
+                "WHERE symbol=?8 AND advisory_id=?4 AND step_id=?5 AND watch_id IS NULL "
+                "AND client_order_id IS NULL "
+                "AND notice IS NULL AND ((status='armed' AND ?6) "
+                "OR (status IN ('armed','expired') AND expires_at BETWEEN ?7 AND ?1))",
+                (now, expired, missed, aid, step, late, iso(due), symbol),
+            ).rowcount
+            if not count:
+                return False
+            if late:
+                self._mark_step(aid, symbol, step, status="due", due_at=now, told_at=now, verdict={})
+            alert = dict(
+                symbol=symbol,
+                advisory_id=aid,
+                plan_step=step,
+                level="urgent",
+                title=wording.say("{symbol}｜“{what}”的预授权已失效", symbol=symbol, what=point["what"]),
+                body=wording.say(
+                    "已超过事件判断时间，{count} 笔预授权订单没有提交。请核实事件结果，如需下单请另行确认。",
+                    count=count,
+                )
+                if late
+                else wording.say(
+                    "有 {count} 笔预授权已到期，订单没有提交。如需下单请另行确认。", count=count
+                ),
+            )
+            ident = self.add_alert(alert | {"created_at": now})
+        self._standing_written += count
+        if late:
+            self._plan_written(symbol)
+        if self.on_standing_alert:
+            self.on_standing_alert(alert | {"alert_id": ident})
+        return True
+
     def last_submission_status(self, symbol: str, advisory_id: int, step_id: str) -> str | None:
         row = self.one(
             "SELECT status FROM standing_orders WHERE advisory_id=? AND step_id=? "

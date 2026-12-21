@@ -124,6 +124,13 @@ to send that order once.
 
 ## After an interruption
 
+**If shutdown interrupts a scheduled event decision before the desk claims an order,**
+the unfinished answer is discarded. On restart the service can judge the event afresh within
+six hours of its scheduled time. Your own decision takes precedence. All regular checks
+and the original expiry still apply. If the window closes, any unclaimed advance orders
+for that event lapse and you receive an urgent alert. Check the outcome and confirm any
+orders separately.
+
 The dashboard checks its records and looks up each interrupted order
 in the original account without waiting for you to open the stock page. Each interrupted
 advance confirmation gets its own alert. Only an intact original database can establish

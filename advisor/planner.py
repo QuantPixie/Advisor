@@ -134,7 +134,7 @@ JUDGES = {"auto": "能用指标就用指标，否则交给模型", "indicators":
 LEAD_MINUTES = (1, 240)  # how long ahead of a key date the reminder may go out
 RISK_BUDGET_PCT = (0.5, 100)  # the share of the account one stock may cost at its plan's stop
 POSITION_MAX_PCT = (10, 100)  # the share of the account one stock may be, where a stop ends the loss
-LATE_GRACE = timedelta(hours=6)  # a moment missed by more than this is recorded, not announced
+LATE_GRACE = timedelta(hours=6)  # after this, record the missed decision and report any lost orders
 EXPIRY_NOTICE_DAYS = 3  # an option the account holds is mentioned once, this close to its expiry
 ASLEEP_REMEMBERED = timedelta(days=10)  # a stop that fires this soon after puts held it back says so
 # An option order confirmed in advance is reported this long after the bell, when the options' quotes
@@ -1771,6 +1771,8 @@ class Planner:
         weighed = bearing.model_dump()
         if weighed["effect"] != "outcome":
             return weighed
+        if self.stopping:
+            return None  # No late news verdict may settle an event or void its orders.
         event = next((row for row in open_to_news if row["id"] == weighed["event"]), None)
         outcome = next(
             (row for row in (event or {}).get("outcomes", ()) if row["key"] == weighed["outcome"]), None
@@ -4259,18 +4261,32 @@ class Planner:
             advisory, plan = current
             states = self._store.plan_states(advisory["id"])
             for checkpoint in plan["checkpoints"]:
+                if self.stopping:
+                    return
                 if plan_rules.advisory(checkpoint):
                     await self._nothing_waits_on(advisory, checkpoint)
+                    if self.stopping:
+                        return
                 state = states.get(checkpoint["id"]) or {}
                 due = self._due_at(checkpoint, advisory)
+                held = (state.get("verdict") or {}).get("held")
+                if held or state.get("status", "waiting") != "waiting":
+                    continue
+                if (
+                    due
+                    and now >= due
+                    and not self.source_watched(advisory["id"], checkpoint["id"])
+                    and not self._store.review_has_order(advisory["id"], checkpoint["id"])
+                ):
+                    # An expired signature no longer owns the clock. Notify before routing to research.
+                    self._store.lapse_checkpoint_orders(advisory, checkpoint, due)
                 if self.reviews and self.reviews.owns(advisory, checkpoint, state):
                     scheduled = self.reviews.visible(advisory).get(checkpoint["id"])
                     if scheduled:
                         due = parse_iso(scheduled["review_at"])
                     if not due or now >= due:
                         continue  # The evidence reader owns this clock. It never calls the desk.
-                held = (state.get("verdict") or {}).get("held")  # the reader took its outcome back
-                if due is not None and not held and state.get("status", "waiting") == "waiting":
+                if due is not None:
                     follow = (state.get("verdict") or {}).get("followup")
                     if follow and (not follow["next"] or follow["next"] > iso(now)):
                         continue
@@ -4693,7 +4709,7 @@ class Planner:
         *,
         research_only: bool = False,
     ) -> None:
-        if self.source_watched(advisory["id"], checkpoint["id"]):
+        if self.stopping or self.source_watched(advisory["id"], checkpoint["id"]):
             return
         symbol, mode = advisory["symbol"], self._rules["checkpoint_mode"]
         if research_only and (
@@ -4753,6 +4769,10 @@ class Planner:
                     }
             else:
                 verdict = await self._judge(advisory, plan, checkpoint)
+        # No claim yet. Leave the event waiting for a fresh reading on restart, before
+        # either recording an answer or treating a closed desk as an unmatched branch.
+        if self.stopping:
+            return
         current = self._current(symbol)
         fresh = self._store.plan_states(advisory["id"]).get(checkpoint["id"]) or {}
         if (
@@ -4774,6 +4794,15 @@ class Planner:
             or (self.reviews and self.reviews.owns(advisory, checkpoint, fresh))
         ):
             return  # signed, changed or dealt with while the reader was working
+        if not research_only:
+            now = utcnow()
+            late = now - due > LATE_GRACE
+            missed = self._store.lapse_checkpoint_orders(advisory, checkpoint, due, late=late)
+            if late:
+                verdict = {}
+            if missed and late:
+                self._publish("plan", {"symbol": symbol})
+                return
         if research_only and (
             verdict.get("answer") in (None, "", "unclear")
             or not self.reviews._safe(advisory, checkpoint, verdict["answer"])

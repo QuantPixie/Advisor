@@ -3046,5 +3046,9 @@
   "请先向原 tastytrade 账户的客服核实未收到原单。仅查无结果或未成交都不能结案。": "First verify with tastytrade support that the original account never received this order. A search miss or no fill proves nothing.",
   "请先向原券商核实这笔预授权订单确实未送达。": "First verify with the original broker that this order confirmed in advance never arrived.",
   "无法完整核对原账户和订单，保留锁定。请稍后再试。": "Could not fully verify the original account and order. The block stays in place. Try again later.",
-  "你已向原券商核实未收到原单。看板不会补发。": "You verified with the original broker that the order never arrived. The dashboard will not resend it."
+  "你已向原券商核实未收到原单。看板不会补发。": "You verified with the original broker that the order never arrived. The dashboard will not resend it.",
+  "已超过事件判断时间，预授权作废。": "The event decision window closed. The advance confirmation is void.",
+  "{symbol}｜“{what}”的预授权已失效": "{symbol} | Advance confirmation for “{what}” is no longer valid",
+  "已超过事件判断时间，{count} 笔预授权订单没有提交。请核实事件结果，如需下单请另行确认。": "The event decision window closed. {count} pre-authorized {count|order was|orders were} not submitted. Check the outcome and confirm any orders separately.",
+  "有 {count} 笔预授权已到期，订单没有提交。如需下单请另行确认。": "{count} advance {count|confirmation|confirmations} expired without submission. Confirm any orders separately."
 }
