@@ -224,6 +224,7 @@ async def test_brier_compares_only_matching_recorded_verdicts_with_valid_probabi
         event(4, 75, 25),
         event(5, 40, 40),
         event(6, None, None),
+        event(7, True, 99),
     ]
     advised(engine, "EXM", "hold", 7, analysis={"plan": {"checkpoints": points}})
     aid = engine.store.latest_advisory("EXM")["id"]
@@ -249,7 +250,7 @@ async def test_brier_compares_only_matching_recorded_verdicts_with_valid_probabi
         "pending": 1,
         "unclear": 1,
         "excluded": 2,
-        "invalid": 2,
+        "invalid": 3,
         "judges": {"reader": 1, "model": 1, "indicator": 0, "source": 0},
         "brier": 0.48,
         "uniform": 0.5833,

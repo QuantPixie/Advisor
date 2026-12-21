@@ -399,6 +399,35 @@ Tasks run in separate lanes. News is triaged in parallel batches, several stocks
 once, and background tidying has its own lane. Each advisory shows its model, elapsed time and
 recorded tokens.
 
+### Comparing saved answers before changing a prompt or model
+
+Developers can compare two sets of answers to six fictional cases offline. From a synced checkout, run
+
+```sh
+uv run --offline --no-sync python tests/support/promptcheck.py --cases
+uv run --offline --no-sync python tests/support/promptcheck.py --example
+uv run --offline --no-sync python tests/support/promptcheck.py ../before.json ../after.json
+```
+
+`--cases` prints the inputs. `--example` prints a hand-written answer file for testing the format.
+For each version, keep the input fingerprint (`suite`), label `version` with the model, prompt revision
+and rules revision, and fill `answers` by case ID from independently saved outputs. Use `null` for no
+answer. Keep files outside the repository and use only these fictional inputs. Running a model
+requires separate permission. This script never calls one or changes any settings.
+
+- Three `gate` answers (`Bearing`) should flag a new default for review and ignore a repeat and an
+  unrelated namesake. `miss` means dismissing the default.
+- Two `checkpoint` answers (`Verdict`) should leave a rumor unclear and recognize the announced
+  opening. Both the stated answer and the result computed from ordered checks count.
+- One `analysis` excerpt (`Finding`) must quote the supplied memo at the right source. The test
+  cannot verify the underlying fact or grade an entire analysis.
+
+Read `regressions` (pass to fail) and `improvements` alongside individual results. Each denominator
+includes invalid answers and missing answers (`no_answer`, including omitted IDs listed in `omitted`).
+A mismatched suite, duplicate key or unknown case stops the comparison. A valid report exits
+successfully even with regressions. Review them before switching. Example scores measure only
+the fixture, and these cases cannot estimate live error rates.
+
 ### Fallback models
 
 In **Models → Tasks & prompts**, choose a fallback for each standard task that needs one. Leave it

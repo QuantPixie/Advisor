@@ -221,7 +221,7 @@ def job_usage(store: Store, job_id: str) -> dict | None:
     last = store.last_attempt_number(job_id)
     return {
         "total": total,
-        "last": attempts.get(last),
+        "last": attempts.get(last) if last is not None else None,
         "number": last,
         "attempts": [dict(number=n, **entry) for n, entry in attempts.items()],
     }

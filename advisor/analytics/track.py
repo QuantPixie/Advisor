@@ -188,7 +188,7 @@ def _probabilities(event: dict) -> dict[str, float]:
         key, value = option.get("key"), option.get("probability")
         if not isinstance(key, str) or not key or key in chances:
             return {}
-        if type(value) not in (int, float) or not 0 <= value <= 100:
+        if not isinstance(value, int | float) or isinstance(value, bool) or not 0 <= value <= 100:
             return {}
         chances[key] = value / 100
     return chances if abs(sum(chances.values()) - 1) < 1e-9 else {}

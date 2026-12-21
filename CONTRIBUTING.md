@@ -40,7 +40,13 @@ still be real. Check the brokerage account separately if one is connected. See
 uv run pytest
 uv run ruff check advisor paper_demo public_research tests
 uv run ruff format --check advisor paper_demo public_research tests
+uv run --offline --no-sync mypy
 ```
+
+After `uv sync --locked`, run the offline mypy command above before committing.
+The `[tool.mypy]` list in `pyproject.toml` covers selected modules for access, recovery,
+alerts, spending and analysis. Mypy uses types from imports but only reports errors in the
+listed files. Add a file to the list once it passes on both Python versions.
 
 [CI](.github/workflows/ci.yml) runs these checks on Python 3.12 and 3.13 and runs
 `(cd website && npm ci && npm test)` on Node.js 24. It also runs every Advisor scenario in

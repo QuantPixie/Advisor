@@ -34,7 +34,12 @@ ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600，模拟行情，不需
 uv run pytest
 uv run ruff check advisor paper_demo public_research tests
 uv run ruff format --check advisor paper_demo public_research tests
+uv run --offline --no-sync mypy
 ```
+
+先用 `uv sync --locked` 安装依赖，提交前运行上面的离线 mypy 命令。
+`pyproject.toml` 的 `[tool.mypy]` 列出了检查范围，涵盖访问控制、恢复、提醒、用量和分析的部分模块。
+mypy 会读取导入模块的类型，只报告清单内的错误。新纳入的文件应在两个 Python 版本上都通过检查。
 
 [CI](.github/workflows/ci.yml) 在 Python 3.12 和 3.13 上运行以上检查，另用 Node.js 24 运行
 `(cd website && npm ci && npm test)`。CI 还会运行 `tests/browser/*.mjs` 中的所有看板用例。

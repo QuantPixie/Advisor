@@ -37,6 +37,9 @@ jobs:
       - name: Lint
         run: uv run ruff check advisor paper_demo public_research tests
 
+      - name: Type check selected Advisor modules
+        run: uv run --offline --no-sync mypy
+
       - name: Formatting
         run: uv run ruff format --check advisor paper_demo public_research tests
 

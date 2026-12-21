@@ -42,6 +42,7 @@ advisor = "advisor.__main__:main"
 [dependency-groups]
 dev = [
   "hypothesis>=6.170.29",
+  "mypy==2.5.0",
   "pytest>=8,<10",
   "pytest-asyncio>=1.0,<2",
   "ruff>=0.12,<1",
@@ -97,6 +98,28 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.mypy]
+# Follow imports for their types, but gate diagnostics only in the listed files.
+follow_imports = "silent"
+check_untyped_defs = true
+warn_unused_ignores = true
+files = [
+  "advisor/access.py",
+  "advisor/analytics/cite.py",
+  "advisor/analytics/credibility.py",
+  "advisor/analytics/splits.py",
+  "advisor/analytics/track.py",
+  "advisor/backup.py",
+  "advisor/brief.py",
+  "advisor/health.py",
+  "advisor/notify.py",
+  "advisor/preferences.py",
+  "advisor/pricing.py",
+  "advisor/settings.py",
+  "advisor/spending.py",
+  "advisor/timing.py",
+]
 
 [tool.ruff]
 line-length = 110
