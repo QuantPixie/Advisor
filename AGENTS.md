@@ -524,6 +524,22 @@ not in `preferences.CATALOGUE`.
    orders, never conditional lines. The reader sees every conflicting authorization before signing.
    Recheck the exact set and revoke it in the same transaction that creates the replacement. Never
    supersede an order already in flight or change a broker order in this path.
+   Event Sniper discovery (`event_monitor.py`) may observe public leads, share work, and
+   alert. Only the reader enables the budget, and `event_meter.py` reserves the shared cost
+   before a paid request. A discovery recipe cannot settle a plan, sign a grant or reach the
+   desk. Role permissions, pauses and the global switches always apply. Keep the first version
+   of a report distinct from corrections and from any copy of the same wire.
+
+   Separately signed `event_bundle` sources bind the issuer, exact official feed or filing type
+   (including a separately selected EX-99.1), or a pair of independent reports with the
+   additional media switch. Require a verified post-signature timestamp in session, 90-second
+   discovery for official originals, a maximum 300-second gap for two reports, and a single
+   overall deadline from first publication. Recheck originals, independence and agreement
+   before handoff. Group by account and fact, sign each stock, and stop the sequence on an
+   uncertain or failed submission. Never infer one stock's authority from another. Reconcile
+   pending handoffs by original receipt alone. No replay after restart. This does not widen
+   existing SEC or RTPR signatures. See [Event Sniper](docs/event-sniper.md).
+
    Current reports (`sec_event`) are distinct from periodic 10-Q/10-K reports (`sec_filing`).
    A watch may name the issuer's original 8-K body, official SEC civil litigation releases naming
    the same legal entity as a defendant, or either. A separately signed RTPR+8-K watch requires

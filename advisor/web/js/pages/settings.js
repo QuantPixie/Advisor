@@ -292,7 +292,7 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
                     value=${form.draft[interval] ?? ""} onInput=${form.set(interval)} disabled=${!on} /></div>`
                : html`<div class="small muted">${push ? t("新闻推送和历史回补") : personal ? t("仅供个人在新闻页查看，不入库，不参与研判或下单。") : t("仅按需查询")}</div>`}
               ${personal && on && html`<${Toggle} form=${form} name="rtpr_push" label="接收 RTPR 提醒"
-                hint="标题只随提醒推送到达。要让新闻稿参与研判和公告狙击，请开启此项。同一密钥只能连接一次，开启后会断开其他客户端。" />`}
+                hint="标题只随提醒推送到达。要让新闻稿参与研判和事件狙击，请开启此项。同一密钥只能连接一次，开启后会断开其他客户端。" />`}
               ${personal && on && html`<${Toggle} form=${form} name="rtpr_pipeline" label="RTPR 入库与研判"
                 hint="默认开启，与其他新闻来源一样入库、初筛和研判，缺标题时只存索引。RTPR 标准条款限制自动化交易、留存与转发，用途是否在许可范围内由你自行确认。关闭后仅供个人在新闻页阅读，已入库记录保留。" />`}
               ${on && provider?.capabilities.includes("shared_news_push") && html`<${Toggle}
@@ -598,6 +598,33 @@ function Broker({ settings, onSaved, status, reloadStatus, session }) {
 }
 
 /** One row per task on the opencodex channel: which model does it, how hard it thinks, how it has been doing. */
+function EventSettings({ settings, onSaved }) {
+  const events = useSection(settings, "events", onSaved, { changedOnly: true });
+  const cap = events.draft.daily_cents;
+  return html`<${Card} title="事件监测" icon="eye" sub="共享预算按美东自然日重置。线索只发提醒，订单在个股计划中另行确认。"
+    actions=${html`<a href="#/events" class="btn small">查看监测</a>`}>
+    <div class="stack">
+      <${Toggle} form=${events} name="enabled" label="启用事件监测"
+        hint="关闭后暂停全部线索监测，并作废根据新来源签署的授权。原有 SEC 和 RTPR 授权另行管理。" />
+      <${Toggle} form=${events} name="automatic" label="自动跟踪计划里的待定事件"
+        hint="计划师可组合监测方式。只跟踪当前计划，处理或更换计划后结束。单独暂停的监测保留暂停状态。" />
+      <${Toggle} form=${events} name="paid" label="允许预算内付费调用"
+        hint="使用已配置且有明确费率的快模与检索。没有费用回执时继续占用预留额度。额度用尽后保留免费来源。" />
+      <${Toggle} form=${events} name="native_search" label="用已有订阅联网查证"
+        hint="仅使用可核验的 OpenCodex 订阅直连，最多每天 12 次。会消耗订阅额度，不转按量付费。" />
+      <div class="form-grid">
+        <${Field} label="共用日上限（美元）" hint="0 至 5 美元，适用于新增监测、加查和取证。已有服务的固定费用另计。">
+          <input class="input" type="number" min="0" max="5" step="0.01" value=${cap === "" ? "" : cap / 100}
+            onChange=${(e) => events.set("daily_cents")(e.target.value === "" ? "" : Math.round(Number(e.target.value) * 100))} /><//>
+        <${Text} form=${events} name="brave_api_key" type="password" label="Brave Search API Key"
+          hint="可选，每次检索按 0.005 美元预留。不填时可使用已开启的 Google 新闻，收录时间可能较晚。" />
+      </div>
+      <div class="small muted">公开检索词会交给所选服务。请勿填写账户、交易细节或任何密钥。</div>
+      <${SaveBar} form=${events} />
+    </div>
+  <//>`;
+}
+
 function Rules({ settings, onSaved }) {
   const analysis = useSection(settings, "analysis", onSaved);
   const alerts = useSection(settings, "alerts", onSaved);
@@ -811,17 +838,19 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
             hint="无可读指标时由模型判断，可能误判或受新闻误导。关闭时仅提醒，不发单。" /></div>
         </div>
         <hr class="divider" style="margin: 0" />
-        <div><div style="font-weight: 650">公告狙击（测试版）</div>
+        <div><div style="font-weight: 650">事件狙击（测试版）</div>
           <div class="small muted" style="margin-top: 2px">从个股计划自动起草，逐个核对事件条件和限价单，再由你确认预授权。公司 8-K、SEC 民事诉讼公告或 RTPR 新闻稿标题须有直接证据，且初判和独立复核一致才可触发。10-Q 和 10-K 仍可在独立复核完成前按初判提交，若复核先完成且未确认同一走向则不提交。各事件至多提交一笔已确认的限价单。</div></div>
-        <div class="field wide"><${Toggle} form=${trading} name="standing_on_source" label="允许公告狙击"
-          hint="需要先开启“允许预授权”。关闭后，生效中的公告狙击授权立即作废。" /></div>
+        <div class="field wide"><${Toggle} form=${trading} name="standing_on_source" label="允许事件狙击"
+          hint="需要先开启“允许预授权”。关闭后，生效中的事件狙击授权立即作废。" /></div>
+        <div class="field wide"><${Toggle} form=${trading} name="standing_on_media" label="允许双媒体核实后执行"
+          hint="默认关闭。只接受你逐项签署的事件。两家可信机构须在 5 分钟内各自独立报道同一事实，逐篇初判和复核一致才可提交。媒体可能出错，关闭后此类授权作废。" /></div>
         <div class="field wide"><${Toggle} form=${trading} name="standing_on_wire" label="RTPR 标题单独触发"
-          hint="需要先开启“允许公告狙击”，并在新闻来源中开启 RTPR 入库与提醒。开启后，RTPR 推送的新闻稿标题经初判与复核均符合你签署的核对清单，即提交对应走向预先确认的限价单。标题没有正文可核对。RTPR 标准条款限制把数据用于自动化交易，用途是否在许可范围内由你自行确认。关闭或更换账户后，此类授权全部作废。" /></div>
+          hint="需要先开启“允许事件狙击”，并在新闻来源中开启 RTPR 入库与提醒。开启后，RTPR 推送的新闻稿标题经初判与复核均符合你签署的核对清单，即提交对应走向预先确认的限价单。标题没有正文可核对。RTPR 标准条款限制把数据用于自动化交易，用途是否在许可范围内由你自行确认。关闭或更换账户后，此类授权全部作废。" /></div>
         <div class="form-grid">
           <${Choice} form=${trading} name="source_judge" label="判读模型" options=${meta.source_judges}
-            hint="决策模型在模型页选择。标准模型通过 OpenCodex 判读，每个“是”或“否”须附逐字引文。更换判读模型或决策模型型号后，相关公告狙击授权需重新确认。" />
+            hint="决策模型在模型页选择。标准模型通过 OpenCodex 判读，每个“是”或“否”须附逐字引文。更换判读模型或决策模型型号后，相关事件狙击授权需重新确认。" />
           <${Choice} form=${trading} name="source_shadow" label="影子判读" options=${{ "": t("不用"), ...meta.source_judges }}
-            hint="另一个模型判读同一份公告，结果记录在公告狙击卡片和团队页，仅供对照。" />
+            hint="另一个模型判读同一份公告，结果记录在事件狙击卡片和团队页，仅供对照。" />
         </div>
         ${trading.draft.standing && html`<div class="note"><${Icon} name="alert" /><div>开启后，即使你不在场，看板也会自动提交已预授权的订单。建议先用模拟盘验证。</div></div>`}
         ${night.data?.overnight && html`<hr class="divider" style="margin: 0" />
@@ -1060,7 +1089,7 @@ function AdvancedRules({ settings, onSaved }) {
 }
 
 const GROUPS = [
-  ["market", t("行情与新闻")], ["broker", t("券商账户")], ["rules", t("分析与计划")],
+  ["market", t("行情与新闻")], ["events", t("事件监测")], ["broker", t("券商账户")], ["rules", t("分析与计划")],
   ["trading", t("访问与下单")], ["channels", t("提醒渠道")], ["display", t("外观与状态")], ["all", t("全部")],
 ];
 
@@ -1107,8 +1136,11 @@ export function SettingsPage({ session, onSessionChanged, group }) {
         href=${`#/settings?group=${key}`}>${name}</a>`)}
     </nav>
     <div class="stack loose">
-      <div hidden=${hidden("market")}>
+      <div class="stack loose" hidden=${hidden("market")}>
         <${Sources} settings=${settings} onSaved=${onSaved} status=${status.data} session=${session} reloadStatus=${status.reload} />
+      </div>
+      <div class="stack loose" hidden=${hidden("events")}>
+        ${settings.events && html`<${EventSettings} settings=${settings} onSaved=${onSaved} />`}
       </div>
       <div class="stack loose" hidden=${hidden("broker")}>
         <${Broker} settings=${settings} onSaved=${onSaved} status=${status.data} reloadStatus=${status.reload} session=${session} />

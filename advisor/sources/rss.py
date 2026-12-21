@@ -102,6 +102,20 @@ class Rss:
             self._backoff = min(self._backoff * 2, GOOGLE_MAX_BACKOFF)
             raise SourceError(GOOGLE_NEWS, "HTTP 429", 429)
 
+    async def event_search(self, query: str) -> list[dict]:
+        """One public query through the same rate limiter as ordinary headline collection."""
+        xml = await self._google_text(quote_plus(f"({query}) when:1d"))
+        found = []
+        for item in _parse_feed(xml, self.name):
+            title = (item.findtext("title") or "").strip()
+            stamp = _published(item)
+            if title and stamp and stamp.tzinfo:
+                url = (item.findtext("link") or "").partition("?")[0]
+                if not re.fullmatch(r"https://news\.google\.com/rss/articles/[0-9a-zA-Z_-]{8,900}", url):
+                    url = ""
+                found.append(dict(title=title[:320], published_at=iso(stamp), url=url))
+        return found[:12]
+
     async def google_news(
         self, symbol: str, company: str, since: datetime, days: int
     ) -> list[dict[str, Any]]:

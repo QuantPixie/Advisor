@@ -2,6 +2,8 @@
 
 Languages: [English](sources.md) | [中文](zh/sources.md)　·　[Back to the README](../README.md)
 
+[Event Sniper](event-sniper.md) combines existing news, quotes, official publications, public page changes, Google News and optional Brave Search. Configure its shared budget under **Settings → Event monitoring**. Search results can prompt investigation only.
+
 Connect your providers in **Settings → Markets & news**. One primary source supplies the latest price, plan checks and eligible order checks.
 Choose one source each for daily history, intraday history, live charts, options research and movers, or turn any of them off.
 News and earnings calendars accept multiple selections. **Settings → Brokerage account** connects a single account. You can use the data without a broker.
@@ -78,9 +80,9 @@ Only one alerts connection per key is allowed. Opening another disconnects the p
 
 **Personal reading** is the mode with archiving switched off. The dashboard keeps the latest 40 watched alerts in memory and only the private dashboard receives temporary signed links. Releases stay out of the archive, assessment and trading. Existing records remain after you switch off archiving.
 
-The **combined trigger** also requires a live alert connection and [separate approval](orders.md#disclosure-sniper) for both RTPR and the issuer’s 8-K. Only the 8-K body supplies evidence. The headline is a second necessary condition.
+The **combined trigger** also requires a live alert connection and [separate approval](orders.md#event-sniper) for both RTPR and the issuer’s 8-K. Only the 8-K body supplies evidence. The headline is a second necessary condition.
 
-The **headline-only trigger** starts off. After you turn on **RTPR headline-only trigger** under **Settings → Access and orders → Disclosure Sniper**, you can sign **RTPR press-release headline (headline only)** in Disclosure Sniper. The headline must meet the checklist you signed, and the initial assessment and independent review must agree, before your confirmed limit order is submitted. A headline has no body to check it against. See [Disclosure Sniper](orders.md#disclosure-sniper) for conditions and limits.
+The **headline-only trigger** starts off. After you turn on **RTPR headline-only trigger** under **Settings → Access and orders → Event Sniper**, you can sign **RTPR press-release headline (headline only)** in Event Sniper. The headline must meet the checklist you signed, and the initial assessment and independent review must agree, before your confirmed limit order is submitted. A headline has no body to check it against. See [Event Sniper](orders.md#event-sniper) for conditions and limits.
 
 ## Original documents for event reviews
 

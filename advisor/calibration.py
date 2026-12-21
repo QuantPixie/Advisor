@@ -150,10 +150,12 @@ class Calibration:
             )
         if use == "research":
             return wording.say("仅在新闻或异动引发研判且允许联网时，核对同一股票近期完整的查证备忘。")
+        if use == "event_match":
+            return wording.say("只在事件监测启用、已选快筛且付费额度足够时核对新报道。")
         if use == "event_source":
             count = self.store.decision_watch_count(self.jev.model_id)
             return wording.say(
-                "当前型号有 {n} 份生效中的公告狙击授权。只有收到匹配原文才计数，历史演练不计入。", n=count
+                "当前型号有 {n} 份生效中的事件狙击授权。只有收到匹配原文才计数，历史演练不计入。", n=count
             )
         if use == "intraday":
             return wording.say("回测和实盘使用同一套筛选规则，历史调用不进入近期实盘统计。")

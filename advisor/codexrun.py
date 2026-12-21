@@ -220,7 +220,11 @@ def overrides(
 
 def model_environment() -> dict[str, str]:
     """The optional disclosure keys belong to the service, never to a model subprocess."""
-    return {key: value for key, value in os.environ.items() if key not in {"ALPHA_API_KEY", "SOSO_API_KEY"}}
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"ALPHA_API_KEY", "SOSO_API_KEY", "ADVISOR_BRAVE_API_KEY"}
+    }
 
 
 def environment(home: Path, token: str, extra: dict[str, str]) -> dict[str, str]:

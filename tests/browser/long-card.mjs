@@ -87,7 +87,7 @@ async function disclosure(page, width) {
   assert.equal(await price.inputValue(), "110");
   await price.fill("109");
   await event.getByRole("button", { name: "演练并核对订单" }).click();
-  const review = page.getByRole("dialog", { name: "核对公告狙击" });
+  const review = page.getByRole("dialog", { name: "核对事件狙击" });
   await review.getByText("限价 109 卖出可卖持仓的 50%").waitFor();
   await review.getByRole("button", { name: "返回修改" }).click();
   assert.deepEqual(calls, ["checks", "confirmation"]);
@@ -214,7 +214,7 @@ try {
 
   // Unavailable triggers explain the missing setting. No unusable confirmation is offered.
   await event.getByText("为什么不能按公告触发").click();
-  await event.getByText("请在设置中开启公告狙击").waitFor();
+  await event.getByText("请在设置中开启事件狙击").waitFor();
   await post("/test-only/trading", { standing_on_model: false });
   await event.getByText(/模型的判断不能触发订单/).waitFor();
   assert.equal(await confirmAhead(page).count(), 0);
@@ -232,7 +232,7 @@ try {
   const watch = await post("/test-only/watch", { event: "c1" });
   await event.waitFor({ state: "detached" });
   await others.locator(":scope > summary").click();
-  await others.getByRole("button", { name: "撤销公告狙击" }).waitFor();
+  await others.getByRole("button", { name: "撤销事件狙击" }).waitFor();
   await post("/test-only/watch", { end: watch.id });
   await event.waitFor();
 

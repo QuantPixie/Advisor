@@ -175,7 +175,7 @@ async def test_the_ordinary_doors_cannot_reach_it(engine):  # noqa: F811
     assert statuses(engine, row["id"]) == {"a": "armed", "b": "armed"} and not broker.sent
     assert {order["watch_id"] for order in desk.standing("NVDA")} == {row["id"]}
     ticket = {"side": "sell", "type": "market", "sell_pct": 100, "time_in_force": "day"}
-    with pytest.raises(TradingRefused, match="公告狙击"):
+    with pytest.raises(TradingRefused, match="事件狙击"):
         await desk.prepare_standing(
             watch, ticket, advisory_id=advisory["id"], step_id=event, branch="a", condition="x"
         )
@@ -597,7 +597,7 @@ async def test_once_the_watch_is_over_the_event_is_judged_as_it_was_before(engin
     sale = {"side": "sell", "type": "market", "sell_pct": 100, "time_in_force": "day"}
     door = dict(advisory_id=advisory["id"], step_id=event, branch="c", condition="仍未提交")
     # While it is armed the whole event is its own, the outcome no text can show included.
-    with pytest.raises(TradingRefused, match="公告狙击"):
+    with pytest.raises(TradingRefused, match="事件狙击"):
         await desk.prepare_standing(watch, sale, **door)
     if ended == "revoked":
         desk.revoke_watch("NVDA", row["id"])

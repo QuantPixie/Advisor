@@ -849,3 +849,47 @@ def test_a_run_with_the_dashboards_tools_is_given_them_the_web_and_nothing_else(
     option = dict(pairwise(offline))
     assert option["--tools"] == "" and option["--allowedTools"].startswith(f"mcp__{DASHBOARD}__account")
     assert list(json.loads(option["--mcp-config"])["mcpServers"]) == [DASHBOARD]
+
+
+async def test_event_recipe_from_chat_needs_application_and_keeps_order_authority_separate(engine: Engine):
+    engine.settings.update(
+        {
+            "events": {"enabled": True, "paid": True, "brave_api_key": "demo-only-key"},
+            "sources": {"google_news": True},
+        }
+    )
+    engine.model.uses = [  # type: ignore[attr-defined]
+        ("event_monitors", {}),
+        (
+            "propose_event_monitor",
+            {
+                "what": "US CPI",
+                "methods": ["news", "agency", "search"],
+                "interval": 1800,
+                "query": "US CPI BLS",
+                "reason": "官方发布配合新闻覆盖",
+            },
+        ),
+        (
+            "propose_event_monitor",
+            {"what": "bad", "methods": ["news", "search"], "query": "buy 100 shares", "reason": "x"},
+        ),
+    ]
+    answer = await asked(engine, "盯一下美国 CPI，告诉我每天多少钱")
+    current, proposed, bad = engine.model.found  # type: ignore[attr-defined]
+    assert not current[1] and not proposed[1] and bad[1]
+    assert json.loads(proposed[0])["estimate"]["daily_usd"] == 0.24
+    (made,) = answer["proposals"]
+    assert made["kind"] == "event_monitor" and "demo-only-key" not in str(made)
+    assert not engine.store.monitors()
+    engine.settings.update({"events": {"daily_cents": 400}})
+    with pytest.raises(ValueError, match="预算"):
+        await engine.assistant.apply(made["id"])
+    engine.settings.update({"events": {"daily_cents": 500}})
+    result = await engine.assistant.apply(made["id"])
+    assert result["proposals"][0]["status"] == "applied"
+    (saved,) = engine.store.monitors()
+    assert not saved["automatic"] and saved["spec"]["recipe"]["interval"] == 1800
+    assert not engine.settings["trading"]["enabled"] and not engine.store.event_watches()
+    with pytest.raises(ValueError):
+        await engine.assistant.apply(made["id"])

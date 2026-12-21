@@ -296,6 +296,43 @@ class Sec:
             raise ValueError("missing or oversized EDGAR HTML")
         return response.content
 
+    async def event_exhibit(self, cik: str, row: dict) -> tuple[str, str]:
+        """Signed EX-99.1 only. Require one exact filing-index row, never guess a filename."""
+        accession = row["accessionNumber"]
+        base = self.primary_url(cik, accession, row["primaryDocument"]).rsplit("/", 1)[0]
+        index = await self._event_read(f"{base}/{accession}-index.html")
+        if len(index.content) > 2_000_000 or "</html>" not in index.text.lower():
+            raise ValueError("incomplete filing index")
+        rows = [
+            tr
+            for tr in re.findall(r"<tr\b[^>]*>(.*?)</tr>", index.text, re.I | re.S)
+            if re.search(r"<td\b[^>]*>\s*EX-99\.1\s*</td>", tr, re.I)
+        ]
+        if len(rows) != 1:
+            raise ValueError("missing or ambiguous EX-99.1")
+        links = re.findall(r"""href\s*=\s*["']([^"']+\.html?)["']""", rows[0], re.I)
+        if len(links) != 1:
+            raise ValueError("missing or ambiguous exhibit link")
+        filename = links[0].rsplit("/", 1)[-1]
+        url = self.primary_url(cik, accession, filename)
+        if filename == row["primaryDocument"] or links[0] not in {
+            filename,
+            url,
+            url.removeprefix("https://www.sec.gov"),
+        }:
+            raise ValueError("exhibit outside this filing")
+        data = (await self.primary_document(cik, row | {"primaryDocument": filename})).decode("utf-8-sig")
+        if "</html>" not in data.lower() or "\ufffd" in data:
+            raise ValueError("incomplete exhibit")
+        text = html_to_text(
+            re.sub(r"<(script|style|noscript)\b[^>]*>.*?</\1\s*>", " ", data, flags=re.I | re.S),
+            FILING_TEXT_CHARS + 1,
+            paragraphs=True,
+        )
+        if not 160 <= len(text) <= FILING_TEXT_CHARS:
+            raise ValueError("missing or oversized exhibit")
+        return url, text
+
     async def review_documents(self, cik: str, row: dict, *, agreements: bool = False) -> list[dict]:
         """Advisory evidence only. Retrieve the body and identified HTML exhibits from one filing.
 

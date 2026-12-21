@@ -38,7 +38,7 @@ FORMS = {"10-Q", "10-K"}
 EVENT_FORMS = ("8-K", "SEC-LR", "8-K+SEC-LR", WIRE_FORM)
 # A new text in a signed window, as against a periodic report: one decision an event, and only on
 # two readings of the same text that agree.
-CURRENT_SOURCES = ("sec_event", HEADLINE_SOURCE)
+CURRENT_SOURCES = ("sec_event", HEADLINE_SOURCE, "event_bundle")
 HEADLINE_MIN = 20  # shorter than a sentence the review may quote
 HEADLINE_NAMES = 6
 # A headline that only schedules, previews or asks is not the event. The rule leaves it unread and
@@ -1354,6 +1354,8 @@ class EventWatcher:
                 proved = (
                     {"headline_only": True, "company_named": True}
                     if arm["source"] == HEADLINE_SOURCE
+                    else {"publisher_checked": True, "report": receipt["origin"]}
+                    if arm["source"] == "event_bundle" and receipt["form"] == "MEDIA-2"
                     else {"identity_checked": True}
                 )
                 result = await (
@@ -1372,7 +1374,15 @@ class EventWatcher:
         # No outcome for a text whose source did not prove it, or one not filed by the signed day:
         # the rules say so before the reader is asked, whatever it would have answered.
         headline = source.get("source") == HEADLINE_SOURCE and source.get("headline_only") is True
-        if not (headline or source.get("identity_checked") is True) or filed_by_due(source) is not True:
+        media = (
+            source.get("source") == "event_bundle"
+            and source.get("form") == "MEDIA-2"
+            and source.get("publisher_checked") is True
+        )
+        if (
+            not (headline or media or source.get("identity_checked") is True)
+            or filed_by_due(source) is not True
+        ):
             return "unknown", [], "Source identity or timely filing is not established"
         answer, cost = await self.llm.answer(
             EventReview,
@@ -1599,7 +1609,7 @@ class EventWatcher:
             raise ValueError("Unknown source or invalid source specification")
         extra = []
         current, headline = source in CURRENT_SOURCES, source == HEADLINE_SOURCE
-        if headline:
+        if headline or source == "event_bundle":
             (ref, full), *extra = await adapter.samples(spec, sample)
         elif current:
             spec = spec | {"issuer": await adapter.sec.event_issuer(str(spec["cik"]))}

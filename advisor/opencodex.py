@@ -437,6 +437,11 @@ class Opencodex:
         self._billing_at = time.monotonic()
         return arranged
 
+    async def subscription_providers(self) -> set[str]:
+        """Budgeted work needs positive billing information, not a missing catalogue flag."""
+        await self._arrangement()
+        return {k for k, v in self._billing.items() if v == "subscription"}
+
     async def requests(self, conversation: str, model: str) -> list[dict[str, Any]]:
         """Only look up this run. Discard all log identifiers and account labels before storage."""
         said = await self._told("logs", "--conversation", conversation, "--json", "--limit", "500")

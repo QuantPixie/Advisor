@@ -4,6 +4,7 @@
 // with the analyst about a stock - can be pinned to it, so that it knows what the reader is talking about.
 
 import { api, query } from "./api.js";
+import { EventEstimate } from "./event-estimate.js";
 import { ago, integer } from "./format.js";
 import { html, language, t } from "./i18n.js";
 import { useEffect, useRef, useState } from "./lib.js";
@@ -106,6 +107,12 @@ function Proposal({ made, onDecided }) {
     </div>
     ${made.name && made.symbol && html`<div class="small muted">${made.name}</div>`}
     <div class="proposal-why">${made.reason}</div>
+    ${made.kind === "event_monitor" && made.estimate && html`<div class="stack tight small">
+      <div>${made.request.recipe.query}</div>
+      <${EventEstimate} estimate=${made.estimate} recipe=${made.request.recipe} limit=${made.limit} />
+      <div>应用后只跟踪线索和提醒，不会确认订单。</div>
+      <a href="#/events" onClick=${() => window.dispatchEvent(new Event("qp:assistant-close"))}>查看事件监测</a>
+    </div>`}
     ${made.kind === "intraday" && made.study && html`<div class="stack tight small">
       <span>${made.study.start} — ${made.study.end} · ${made.study.execution === "quotes" ? t("逐笔报价") : t("分钟线")}</span>
       ${made.study.parallel && html`<b>${t`组合模拟本金 ${`$${made.study.pool_usd}`}`}</b>`}

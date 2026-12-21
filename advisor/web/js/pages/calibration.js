@@ -738,7 +738,7 @@ export function CalibrationPage({ focusUse }) {
       <${Card} title="回放如何影响看板" icon="info" fold="decision-calibration-notes"
         summary="回放只写回放记录。达标后，你可以单独启用一个用途，也可以退回试运行。">
         <p>历史回放不会重写新闻状态、触发研判、改计划或下单。试运行会对随后符合条件的实时新闻提问并计数，原流程照常处理。</p>
-        <p>公告初判涉及已确认的公告狙击授权，请在模型高级设置管理。退出步骤的沿用线索只做观察。</p>
+        <p>公告初判涉及已确认的事件狙击授权，请在模型高级设置管理。退出步骤的沿用线索只做观察。</p>
       <//>
     </div>` : status.loading && html`<div class="empty"><span class="spinner"></span></div>`}
   </div>`;

@@ -2,6 +2,8 @@
 
 Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to the README](../README.md)
 
+**[Event Sniper](event-sniper.md)** shows pending plan events, temporary monitors and today's budget. Expand a row to check timing, cost and recent leads. Adjust or pause it there. Orders still require separate approval on the stock's plan.
+
 **AI stock picks.** From the overview, compare the watchlist and, when available, the most active stocks, gainers and losers. The model can return up to three names. An unwatched stock stays a research idea until you add it. Open an existing plan to try the suggested size.
 
 **Exact share targets.** Under a plan’s target holding, ask for an AI size suggestion, drag the slider or type a whole number. The model sees per-stock quotes, holdings, research summaries and calculated limits. Advisor checks additions against the position cap, cash, buying power and risk at the stop. It withholds a positive size if holdings, working orders, prices or the stop cannot be verified. The model may also suggest waiting.
@@ -74,14 +76,14 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   In Simple view the separate ticket starts folded for a plan, except when there are working orders, submissions or an unresolved order status.
   Choosing a trading step from the plan or chart fills the draft order. Sending it requires confirmation.
   Working orders appear below the ticket. The four tabs are **Plan** (the conclusion, the
-  chart with the plan's lines, the operating plan, and Disclosure Sniper authorizations folded to one line until
+  chart with the plan's lines, the operating plan, and Event Sniper authorizations folded to one line until
   you use them), **Reasons** (if the call is wrong first, then outlook, news flow, long-term value, risk
   metrics, options), **News and history** and **Company** (fundamentals, peers, the background file).
   The tab you chose is remembered. On a phone, the bottom button opens the action card for a plan. When you draft manually, it jumps to that ticket. Mute, notes and removal are in the upper-right menu.
-  - **Disclosure Sniper.** On a pending event, select **Draft Disclosure Sniper orders**.
+  - **Event Sniper.** On a pending event, select **Draft Event Sniper orders**.
     Review the proposed source, conditions and orders, and edit them before confirming if needed.
     The card shows active pre-authorizations, initial assessments, independent reviews and order history.
-    See [Placing orders](orders.md#disclosure-sniper).
+    See [Placing orders](orders.md#event-sniper).
   - **News flow, and how far one story can be trusted**: whether a story can be trusted, and
     what was looked up about it, is that story's own business, so it is shown with the story. Open any
     article and its drawer says how far it can be trusted: what the rules measured (how many outlets told
