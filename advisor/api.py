@@ -486,6 +486,11 @@ class StandingSet(BaseModel):
     advisory_id: int | None = Field(None, strict=True, gt=0)
 
 
+class NonDelivery(BaseModel):
+    client_order_id: str
+    verified_with_broker: bool = Field(strict=True)
+
+
 class OrderConfirmation(BaseModel):
     """The confirmation dialog's answer: which prepared order, and the click that was the reader's own."""
 
@@ -1520,6 +1525,20 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def revoke_standing_order(symbol: str, standing_id: int) -> dict[str, bool]:
         try:
             desk.revoke(watched(symbol)["symbol"], standing_id)
+        except TradingRefused as refusal:
+            raise HTTPException(refusal.status, str(refusal)) from refusal
+        engine.hub.publish("plan", {"symbol": symbol.upper()})
+        return {"ok": True}
+
+    @router.post("/stocks/{symbol}/standing/{standing_id}/non-delivery")
+    async def confirm_non_delivery(symbol: str, standing_id: int, answer: NonDelivery) -> dict[str, bool]:
+        try:
+            await desk.confirm_non_delivery(
+                watched(symbol)["symbol"],
+                standing_id,
+                answer.client_order_id,
+                verified_with_broker=answer.verified_with_broker,
+            )
         except TradingRefused as refusal:
             raise HTTPException(refusal.status, str(refusal)) from refusal
         engine.hub.publish("plan", {"symbol": symbol.upper()})

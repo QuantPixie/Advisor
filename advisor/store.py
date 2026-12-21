@@ -5272,6 +5272,57 @@ class Store:
             )
         )
 
+    def unpaired_standing(self, symbol: str) -> list[dict]:
+        """A missing or ambiguous receipt cannot be handled by the ordinary orders list."""
+        return [
+            row
+            for row in self.query(
+                "SELECT * FROM standing_orders WHERE symbol=? "
+                "AND status IN ('unknown','awaiting_approval') ORDER BY id",
+                (symbol,),
+            )
+            if not self.original_order(row)
+        ]
+
+    def isolated_attempt(self, row: dict) -> bool:
+        key = row["client_order_id"]
+        return bool(
+            key
+            and self._sole_claim(key) == row
+            and not self.portfolio_child(key)
+            and not self.scalar(
+                "SELECT 1 FROM orders WHERE ? IN (client_order_id,approval_id,broker_order_id) LIMIT 1",
+                (key,),
+            )
+            and not self.scalar("SELECT 1 FROM standing_orders WHERE correction_id=? LIMIT 1", (key,))
+        )
+
+    def record_missing_receipt(self, row: dict, *, found: bool, detail: str) -> bool:
+        """Bind the reader's decision to the exact row checked. A positive lookup rules out
+        non-delivery permanently, even if the broker later drops it from order history."""
+        with self.transaction():
+            if (
+                row["status"] != "unknown"
+                or row["notice"] not in (None, "unknown")
+                or not self.isolated_attempt(row)
+            ):
+                return False
+            if found:
+                self.execute(
+                    "UPDATE standing_orders SET notice='lookup_found', detail=? WHERE id=?",
+                    (detail, row["id"]),
+                )
+                return True
+            self.execute(
+                "UPDATE standing_orders SET status='failed', detail=?, settled_at=? WHERE id=?",
+                (detail, iso(utcnow()), row["id"]),
+            )
+            alert = self._standing_update(row["id"], "")
+        self._standing_written += 1
+        if alert and self.on_standing_alert:
+            self.on_standing_alert(alert)
+        return True
+
     def sent_standing(self, key: str | None = None) -> list[dict]:
         """All unfinished attempts, including an approval's alternative stream identity."""
         return self.query(
@@ -5422,7 +5473,9 @@ class Store:
                 summary = ""
                 if status == "firing":
                     count += 1
-                if status in ("firing", "fired", "awaiting_approval"):
+                if status == "unknown" and row["notice"] == "awaiting_approval":
+                    status = "awaiting_approval"
+                if status in ("firing", "fired"):
                     status, detail, when = "unknown", wording.say("服务在提交这笔订单时中断"), iso(utcnow())
                 if unique and not order and row["notice"] == "claimed" and row["status"] == "firing":
                     status, detail = "failed", wording.say("服务在提交这笔订单前中断，订单没有发出")
@@ -5460,6 +5513,8 @@ class Store:
                 ):
                     # Restore only the signed verdict. Never activate another authorisation.
                     self.on_restore_source(row | {"status": status})
+                if status == "unknown" and row["notice"] == "lookup_found":
+                    continue
                 if alert := self._standing_update(row["id"], summary):
                     alerts.append(alert)
         if self.on_standing_alert:

@@ -239,3 +239,119 @@ async def test_inflight_lookup_is_shared_and_discarded_when_the_account_changes(
     assert broker.lookups == [key]
     assert engine.store.order(key)["status"] == "unknown"
     assert engine.store.standing("NVDA")[0]["status"] == "unknown"
+
+
+LEGACY_KEY = "advisor-auto-0123456789abcdef0123"
+
+
+async def missing_receipt(engine):
+    broker, desk, _ = await target_order(engine)
+    broker.name, broker.account_id = "tastytrade", "tastytrade:sandbox:TEST1234"
+    await engine.research.refresh_portfolio()
+    row = engine.store.standing("NVDA")[0]
+    engine.store.execute(
+        "UPDATE standing_orders SET status='unknown', client_order_id=?, account_id=?, notice=NULL "
+        "WHERE id=?",
+        (LEGACY_KEY, broker.account_id, row["id"]),
+    )
+    return broker, desk, row["id"]
+
+
+async def test_unpaired_receipt_needs_explicit_verification_and_atomic_urgent_alert(engine, monkeypatch):
+    broker, desk, ident = await missing_receipt(engine)
+    store = engine.store
+    (shown,) = (await desk.orders("NVDA", fills=False))["unsettled"]
+    assert shown["may_confirm"] and shown["client_order_id"] == LEGACY_KEY
+    assert "1234" in shown["summary"] and "TEST" not in str(shown)
+    with pytest.raises(TradingRefused):
+        await desk.confirm_non_delivery("NVDA", ident, LEGACY_KEY, verified_with_broker=False)
+    with pytest.raises(TradingRefused):
+        await desk.confirm_non_delivery("NVDA", ident, "other", verified_with_broker=True)
+    assert not broker.lookups and store.standing_blocked("NVDA")
+    before = len(store.alerts())
+    persist = store.add_alert
+
+    def fail(alert):
+        persist(alert)
+        raise Interrupted
+
+    async def verify():
+        await desk.confirm_non_delivery("NVDA", ident, LEGACY_KEY, verified_with_broker=True)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "add_alert", fail)
+        with pytest.raises(Interrupted):
+            await verify()
+    assert len(store.alerts()) == before and store.standing_blocked("NVDA")
+    outcomes = await asyncio.gather(verify(), verify(), return_exceptions=True)
+    assert outcomes.count(None) == 1 and sum(isinstance(v, TradingRefused) for v in outcomes) == 1
+    assert broker.lookups == [LEGACY_KEY, LEGACY_KEY]
+    store.orphan_firing_standing()
+    assert store.standing_order(ident)["status"] == "failed"
+    assert not store.standing_blocked("NVDA") and not store.order(LEGACY_KEY)
+    assert len(store.alerts()) == before + 1 and store.alerts()[0]["level"] == "urgent"
+    assert not broker.sent and not broker.cancelled and not broker.replaced
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["approval", "prior_approval", "source", "duplicate", "mode", "broker", "legacy", "old", "missing"],
+)
+async def test_unverifiable_pre_authorisation_is_visible_but_never_dismissed(engine, case):
+    broker, desk, ident = await missing_receipt(engine)
+    store = engine.store
+    if case == "duplicate":
+        assert store.claim_standing(store.add_standing(store.standing_order(ident)), LEGACY_KEY)
+    elif case == "approval":
+        store.execute("UPDATE standing_orders SET status='awaiting_approval'")
+    elif case == "prior_approval":
+        store.execute("UPDATE standing_orders SET notice='awaiting_approval'")
+    elif case == "source":
+        store.execute("UPDATE standing_orders SET watch_id=1")
+    elif case == "mode":
+        broker.paper = False
+        await engine.research.refresh_portfolio()
+    elif case == "broker":
+        broker.name = "alpaca"
+    elif case == "legacy":
+        store.execute("UPDATE standing_orders SET account_id='acct-paper-1'")
+    elif case == "old":
+        store.execute("UPDATE standing_orders SET created_at='2001-01-01T00:00:00Z'")
+    else:
+        store.execute("UPDATE standing_orders SET client_order_id='old-attempt'")
+    store.orphan_firing_standing()
+    shown = (await desk.orders("NVDA", fills=False))["unsettled"]
+    assert shown and all(not r["may_confirm"] and r["reason"] for r in shown)
+    key = store.standing_order(ident)["client_order_id"]
+    with pytest.raises(TradingRefused):
+        await desk.confirm_non_delivery("NVDA", ident, key, verified_with_broker=True)
+    assert store.standing_blocked("NVDA") and not broker.lookups and not broker.sent
+
+
+@pytest.mark.parametrize("case", ["found", "unreadable", "changed", "conflict"])
+async def test_last_look_must_be_a_miss_on_the_same_account_without_new_conflicts(engine, case, monkeypatch):
+    broker, desk, ident = await missing_receipt(engine)
+    store = engine.store
+
+    async def lookup(key):
+        assert key == LEGACY_KEY
+        assert desk._turns[(broker.account_id, "NVDA")].locked()
+        if case == "found":
+            return {"id": "original"}
+        if case == "unreadable":
+            raise service.NO_ANSWER
+        if case == "changed":
+            broker.account_id = "elsewhere"
+        else:
+            store.open_order(
+                dict(symbol="NVDA", client_order_id=key, account_id="other", paper=True, request=service.BUY)
+            )
+
+    monkeypatch.setattr(broker, "find_order", lookup)
+    with pytest.raises(TradingRefused):
+        await desk.confirm_non_delivery("NVDA", ident, LEGACY_KEY, verified_with_broker=True)
+    assert store.standing_order(ident)["status"] == "unknown" and not broker.sent
+    if case == "found":
+        store.orphan_firing_standing()
+        (shown,) = (await desk.orders("NVDA", fills=False))["unsettled"]
+        assert not shown["may_confirm"] and "查到了" in shown["reason"]

@@ -315,6 +315,13 @@ export function WorkingOrders({ symbol, orders, unsettled, history, unreadable, 
   // that either can be given another price; cancelling one cancels both, which the question says.
   const rows = (orders || []).flatMap((order) => (order.order_class === "oco" ? [order, ...order.legs].map((row) => ({ ...row, paired: true })) : [order]));
   const cancel = async (order) => { if (await cancelOrder(order)) onChanged(); };
+  const verify = async (row) => {
+    if (!confirm(`${row.summary}\n${row.client_order_id}\n\n${t("你已向原券商核实，确认未收到这笔订单？确认后看板会再查一次。若仍查无此单，将标记为未提交，预授权失效，不会补发。")}`)) return;
+    await api.post(`/stocks/${symbol}/standing/${row.standing_id}/non-delivery`, {
+      client_order_id: row.client_order_id, verified_with_broker: true,
+    }).then(() => toast({ title: t("已标记为券商未收到"), icon: "check", tone: "good" }), failed);
+    onChanged();
+  };
   const dismiss = async (row) => {
     if (!confirm(`${t`已向 ${brokerName()} 核实，确认券商没有收到这笔订单？`}\n${row.summary}\n\n${t("仅未成交或暂时查不到，都不能证明券商未收到。仍在挂单或无法确定时，请取消操作，保留锁定。")}`)) return;
     await api.post(`/stocks/${symbol}/orders/${row.client_order_id}/dismiss`).then(() => toast({ title: t("已标记为券商未收到"), icon: "check", tone: "good" }), failed);
@@ -323,7 +330,17 @@ export function WorkingOrders({ symbol, orders, unsettled, history, unreadable, 
   return html`<div class="stack tight">
     ${unreadable && html`<div class="note"><${Icon} name="alert" /><div>读不到这只股票在 ${brokerName()} 的订单，下面列出的可能不全。提交时服务端仍会逐笔核对。</div></div>`}
     ${unsettled?.length > 0 && html`<div class="ticket-section">尚未确认结果的订单</div>
-      ${unsettled.map((row) => html`<div class="working" key=${row.client_order_id}>
+      ${unsettled.map((row) => row.standing_id ? html`<div class="working" key=${`standing-${row.standing_id}`}>
+        <div class="grow" style="flex-basis: 180px; overflow-wrap: anywhere">
+          <div><b>${row.summary}</b></div>
+          <div class="small muted">授权时间 ${dateTime(row.created_at)}</div>
+          ${row.client_order_id && html`<div class="small">原客户单号 ${row.client_order_id}</div>`}
+          <div class="small">缺少可匹配的本地订单，本股已暂停下单。请勿重复提交。</div>
+          <div class="small">${row.reason}</div>
+        </div>
+        ${row.may_confirm && canCancel && html`<button type="button" class="btn small"
+          onClick=${() => verify(row)}>已向原券商核实未收到</button>`}
+      </div>` : html`<div class="working" key=${row.client_order_id}>
         <div class="grow" style="flex-basis: 180px">
           <div><b>${row.summary}</b></div>
           <div class="small muted">${row.sending ? t("正在提交…") : row.status === "awaiting_approval"

@@ -6119,6 +6119,128 @@ class Desk:
 
     # --- afterwards -------------------------------------------------------------------
 
+    def _receipt_obstacle(self, row: dict) -> str:
+        """Legacy rows lack a broker field. Only tastytrade embeds broker and mode in the
+        account id AND searches the original external identifier without a local order."""
+        key = row["client_order_id"]
+        if row["watch_id"] is not None:
+            return wording.say("公告委托请对照原公告和券商回执核实，不能在这里结案。")
+        if row["notice"] == "lookup_found":
+            return wording.say("原券商查到了订单，请向券商核对成交和剩余委托，保留锁定。")
+        if row["status"] != "unknown" or row["notice"] not in (None, "unknown"):
+            return wording.say("请在原券商 App 核实审批和订单结果，不能按未送达处理。")
+        if not key or not re.fullmatch(r"advisor-auto-[0-9a-f]{20}", key):
+            return wording.say("缺少可核实的原客户单号，请向原券商索取回执并核对原始记录。")
+        if (
+            row["pending_end"] is not None
+            or row["correction_id"] is not None
+            or key in self._dispatching
+            or key in self._looking
+            or not self._store.isolated_attempt(row)
+        ):
+            return wording.say("原单号有冲突或仍在核对，请核对原始记录和券商回执。")
+        match = re.fullmatch(r"tastytrade:(sandbox|production):[A-Za-z0-9]{1,40}", row["account_id"])
+        if (
+            not match
+            or row["paper"] != (match[1] == "sandbox")
+            or "legs" in row["ticket"]
+            or row["step_id"].startswith(OPTION_STEP)
+        ):
+            return wording.say("旧记录无法核实原券商、模式或查单方式，请向原券商核对订单和审批记录。")
+        try:
+            created = parse_iso(row["created_at"])
+            recent = created <= utcnow() and market_day(created) >= market_day() - timedelta(days=101)
+        except (ValueError, OverflowError, AttributeError):
+            recent = False
+        if not recent:
+            return wording.say("无法确认原单在可查时段内，请向原券商索取历史回执。")
+        provider = self._research.broker
+        if (
+            getattr(provider, "name", None) != "tastytrade"
+            or hasattr(provider, "find_approval")
+            or not self._same_account(row, self._research.account or {})
+        ):
+            return wording.say("请接回原 tastytrade 账户和原交易模式，向券商核实原单。")
+        return ""
+
+    def _missing_receipts(self, symbol: str) -> list[dict]:
+        listed = []
+        for row in self._store.unpaired_standing(symbol):
+            reason = self._receipt_obstacle(row)
+            key = row["client_order_id"] or ""
+            account = row["account_id"].split(":")[-1]
+            listed.append(
+                dict(
+                    standing_id=row["id"],
+                    status=row["status"],
+                    created_at=row["created_at"],
+                    client_order_id=key if re.fullmatch(r"advisor-auto-[0-9a-f]{20}", key) else None,
+                    summary=wording.say(
+                        "预授权 #{number} · {mode} · 账户尾号 {suffix} · {order}",
+                        number=row["id"],
+                        mode=wording.say("模拟盘") if row["paper"] else wording.say("实盘"),
+                        suffix=account[-4:] if len(account) > 4 else "—",
+                        order=describe_standing(row["ticket"], stop=row["step_id"].startswith("s")),
+                    ),
+                    reason=reason
+                    or wording.say(
+                        "请先向原 tastytrade 账户的客服核实未收到原单。仅查无结果或未成交都不能结案。"
+                    ),
+                    may_confirm=not reason and self.state()["enabled"],
+                )
+            )
+        return listed
+
+    async def confirm_non_delivery(
+        self, symbol: str, standing_id: int, key: str, *, verified_with_broker: bool
+    ) -> None:
+        """A reader's independent verification, never a finding inferred from a search miss."""
+        self._require_enabled()
+        row = self._store.standing_order(standing_id)
+        provider = self._research.broker
+        session = self._research.pricing_session
+        if (
+            verified_with_broker is not True
+            or not row
+            or row["symbol"] != symbol
+            or not key
+            or key != row["client_order_id"]
+            or provider is None
+        ):
+            raise TradingRefused([wording.say("请先向原券商核实这笔预授权订单确实未送达。")], 409)
+
+        def check(account: dict) -> None:
+            self._require_enabled()
+            if issue := self._receipt_obstacle(row):
+                raise TradingRefused([issue], 409)
+            if (
+                provider is not self._research.broker
+                or session is not self._research.pricing_session
+                or not isinstance(account, dict)
+                or not self._same_account(row, account)
+            ):
+                raise TradingRefused([stale()], 409)
+
+        async with self._turns.setdefault((row["account_id"], symbol), asyncio.Lock()):
+            check(self._research.account or {})
+            try:
+                check(await provider.account())
+                found = await provider.find_order(key)
+                check(await provider.account())
+            except SourceError as error:
+                raise TradingRefused(
+                    [wording.say("无法完整核对原账户和订单，保留锁定。请稍后再试。")], 502
+                ) from error
+            detail = (
+                wording.say("原券商查到了订单，请向券商核对成交和剩余委托，保留锁定。")
+                if found is not None
+                else wording.say("你已向原券商核实未收到原单。看板不会补发。")
+            )
+            if not self._store.record_missing_receipt(row, found=found is not None, detail=detail):
+                raise TradingRefused([stale()], 409)
+            if found is not None:
+                raise TradingRefused([detail], 409)
+
     async def orders(self, symbol: str, *, fills: bool = True) -> dict[str, Any]:
         """Orders working at the broker for this symbol, those still unaccounted for, and the record:
         what was sent from here, and what the account has bought and sold of the stock."""
@@ -6168,7 +6290,8 @@ class Desk:
                     "status": row["status"],
                 }
                 for row in unsettled
-            ],
+            ]
+            + self._missing_receipts(symbol),
             "history": [
                 {
                     "client_order_id": row["client_order_id"],

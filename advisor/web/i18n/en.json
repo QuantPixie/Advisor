@@ -4467,5 +4467,10 @@
   "行情数据表": "Price data",
   "行情数据表 · 用左右方向键逐根查看": "Price data · Use left and right arrows to explore bars",
   "长按或悬停查看行情，轻点 K 线打开当日新闻。": "Hold or hover for prices. Tap a bar for that day's news.",
-  "常规时段随单挂止损，盘前盘后提交时不附止损。": "A regular-session order includes a stop. Extended-hours submissions omit it."
+  "常规时段随单挂止损，盘前盘后提交时不附止损。": "A regular-session order includes a stop. Extended-hours submissions omit it.",
+  "你已向原券商核实，确认未收到这笔订单？确认后看板会再查一次。若仍查无此单，将标记为未提交，预授权失效，不会补发。": "Did you verify with the original broker that this order never arrived? The dashboard will check again. If still absent, the order will be marked as unsent. The confirmation will be spent and the order will never be resent.",
+  "授权时间 {0}": "Confirmed {0}",
+  "原客户单号 {0}": "Original client order ID {0}",
+  "缺少可匹配的本地订单，本股已暂停下单。请勿重复提交。": "No matching local order. New orders for this stock are blocked. Do not resubmit.",
+  "已向原券商核实未收到": "I verified non-delivery with the original broker"
 }

@@ -261,6 +261,16 @@ to send that order once.
   establish a fill or mark an open step complete. If you restored a backup or lost a database
   journal, keep trading off and verify the orders with your broker. Later records may be missing.
 
+  **Missing local order.** On the stock page, check unresolved orders for the advance confirmation
+  number, account suffix and next steps. Only ordinary stock orders with a verifiable tastytrade
+  account and mode, confirmed within the last 101 days, with a unique, uncontested original client
+  order ID qualify. With trading enabled on that account, select **I verified non-delivery with the
+  original broker** only after the broker confirms non-delivery. A missing fill or search result
+  proves nothing. The dashboard checks the account and order again. If still absent, your confirmation
+  records the order as unsent with an urgent alert. It never rearms or resends. A match, incomplete
+  search, unresolved approval or insufficient records keeps the block. Request a receipt from the
+  original broker and compare it with the original records.
+
   **Following the order.** The dashboard reads the original receipt every few minutes and
   whenever the account stream reports a change. For a cancellation, expiry or rejection with
   verified zero fills, an urgent alert explains the result. Only a completion recorded by that

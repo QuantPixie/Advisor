@@ -3028,5 +3028,20 @@
   "推送主题": "Topic",
   "尚未配置模型通道，请前往「模型 → 模型通道」。": "No model channel configured. Go to Models → Connection.",
   "助理需要工具调用支持，请在「模型 → 模型通道」检查 opencodex。": "The assistant needs tool support. Check opencodex in Models → Connection.",
-  "摘要生成失败，请到「模型 → 任务与提示词」查看任务记录。详情：{error}": "The brief failed. Check the task history in Models → Tasks & prompts. Details: {error}"
+  "摘要生成失败，请到「模型 → 任务与提示词」查看任务记录。详情：{error}": "The brief failed. Check the task history in Models → Tasks & prompts. Details: {error}",
+  "模拟盘": "paper",
+  "实盘": "live",
+  "公告委托请对照原公告和券商回执核实，不能在这里结案。": "Check the disclosure and the broker receipt. Disclosure orders cannot be closed here.",
+  "原券商查到了订单，请向券商核对成交和剩余委托，保留锁定。": "The original broker found the order. Check fills and remaining orders with the broker. The block stays in place.",
+  "请在原券商 App 核实审批和订单结果，不能按未送达处理。": "Check approval and order status in the original broker app. This cannot be marked as undelivered.",
+  "缺少可核实的原客户单号，请向原券商索取回执并核对原始记录。": "The original client order ID cannot be verified. Request a receipt from the original broker and check the original records.",
+  "原单号有冲突或仍在核对，请核对原始记录和券商回执。": "The order ID conflicts with another record or is still being checked. Compare the original records with the broker receipt.",
+  "旧记录无法核实原券商、模式或查单方式，请向原券商核对订单和审批记录。": "The old record cannot establish the broker, account mode or lookup method. Check orders and approvals with the original broker.",
+  "无法确认原单在可查时段内，请向原券商索取历史回执。": "The order may fall outside the search period. Request historical receipts from the original broker.",
+  "请接回原 tastytrade 账户和原交易模式，向券商核实原单。": "Reconnect the original tastytrade account in the same mode and check the order with the broker.",
+  "预授权 #{number} · {mode} · 账户尾号 {suffix} · {order}": "Advance confirmation #{number} · {mode} · account ending {suffix} · {order}",
+  "请先向原 tastytrade 账户的客服核实未收到原单。仅查无结果或未成交都不能结案。": "First verify with tastytrade support that the original account never received this order. A search miss or no fill proves nothing.",
+  "请先向原券商核实这笔预授权订单确实未送达。": "First verify with the original broker that this order confirmed in advance never arrived.",
+  "无法完整核对原账户和订单，保留锁定。请稍后再试。": "Could not fully verify the original account and order. The block stays in place. Try again later.",
+  "你已向原券商核实未收到原单。看板不会补发。": "You verified with the original broker that the order never arrived. The dashboard will not resend it."
 }
