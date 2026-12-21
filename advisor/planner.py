@@ -178,6 +178,8 @@ def _as_shown(verdict: dict[str, Any] | None) -> dict[str, Any] | None:
         return verdict
     by = verdict["by"]
     # Older and new records keep the same source label on disk.
+    if by == "双媒体核实":
+        return verdict | {"by": wording.say("双媒体核实")}
     label = "公告判定" if by == "一手原文" else by
     return verdict | {"by": wording.say(label)}
 
@@ -1351,37 +1353,6 @@ class Planner:
         self._publish("plan", {"symbol": symbol})
         return voided
 
-    def restore_source(self, row: dict) -> None:
-        """Startup only. A decided, signed primary document is evidence, never a new trigger."""
-        aid, step, branch = row["advisory_id"], row["step_id"], row["branch"]
-        watch = self._store.event_watch(row["watch_id"])
-        if not watch:
-            return
-        fast = watch["fast"] or {}
-        if (
-            watch["status"] != "decided"
-            or watch["event_id"] != step
-            or any(watch[k] != row[k] for k in ("symbol", "advisory_id", "account_id", "paper"))
-            or not watch["sha256"]
-            or watch["sha256"] != fast.get("sha256")
-            or not watch["doc_id"]
-            or watch["doc_id"] != fast.get("doc_id")
-            or watch["decided"] != branch
-            or fast.get("outcome") != branch
-            or branch not in {o["key"] for o in watch["outcomes"]}
-            or step in self._store.plan_states(aid)
-        ):
-            return
-        self.source_verdict(
-            row["symbol"],
-            aid,
-            step,
-            branch,
-            str(fast.get("reason") or ""),
-            sent=False,
-            doc=str(fast.get("url") or ""),
-        )
-
     def source_verdict(
         self,
         symbol: str,
@@ -1393,6 +1364,7 @@ class Planner:
         sent: bool,
         doc: str,
         client_order_id: str | None = None,
+        by: str = "一手原文",
     ) -> list[str]:
         """A primary document's quick reading says how an event turned out: the plan moves on to the
         steps written for that outcome, exactly as when the reader or the clock says it. Nothing is
@@ -1411,7 +1383,7 @@ class Planner:
         ):
             return []
         now = iso(utcnow())
-        verdict = {"answer": outcome, "by": "一手原文", "reasoning": reasoning, "rethink": False}
+        verdict = {"answer": outcome, "by": by, "reasoning": reasoning, "rethink": False}
         with self._store.plan_changes(symbol) as mark:
             mark(
                 advisory_id,
@@ -1880,7 +1852,7 @@ class Planner:
         if step is None:
             raise ValueError(wording.say("当前的计划里没有这一步"))
         if self.source_watched(current[0]["id"], step_id):  # type: ignore[index]
-            raise ValueError(wording.say("这个事件已有公告狙击授权。先撤销它，再为这一步另行预授权。"))
+            raise ValueError(wording.say("这个事件已有事件狙击授权。先撤销它，再为这一步另行预授权。"))
         notes: list[str] = []
         if not execution_quotes(self._research.market):
             raise ValueError(

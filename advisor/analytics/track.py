@@ -218,7 +218,13 @@ def plan_record(rows: list[dict], now: datetime) -> dict:
     """Compare the original pair of lines and each checkpoint with its own version's saved state.
     Due times can be cleared or replaced. Neither these nor a verdict prove an underlying market path."""
     lines = dict(count=0, stop_first=0, target_first=0, stop_only=0, target_only=0, unknown=0)
-    sources = {"你": "reader", "模型": "model", "指标": "indicator", "一手原文": "source"}
+    sources = {
+        "你": "reader",
+        "模型": "model",
+        "指标": "indicator",
+        "一手原文": "source",
+        "双媒体核实": "media",
+    }
     events = dict(count=0, invalid=0, pending=0, unclear=0, excluded=0, scored=0)
     judges = dict.fromkeys(sources.values(), 0)
     loss = equal = 0.0

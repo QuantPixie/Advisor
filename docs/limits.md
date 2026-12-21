@@ -54,11 +54,13 @@ seven daily bars, Twelve Data 52 fifteen-minute bars and FMP nine movers across 
 Google News returned 100 results, EDGAR five filings and RTPR one release in its connection check.
 The personal RTPR view returned 15 links with caching disabled. None entered the news archive.
 
-## Disclosure Sniper
+<a id="disclosure-sniper"></a>
 
-- The new sources cover the body of a company's original Form 8-K, [SEC civil litigation releases](https://www.sec.gov/enforcement-litigation/litigation-releases) and, when separately enabled, RTPR press-release headlines. BIS, SEC administrative releases and other regulators are outside this coverage. Only the headline of a press release is read because the API provides no body, and any condition the headline does not state counts as undetermined. A litigation release must name the issuer as a defendant. Exhibits, news reports, silence and documents without a verifiable publication time cannot trigger orders.
+## Event Sniper
+
+- [Monitoring](event-sniper.md) can miss public information. New signed sources require separately verified, timely originals or a qualifying independent pair. Only named agency publications, corporate feeds and exact filings or exhibits are supported. The original 8-K body channel excludes exhibits. RTPR delivers headlines only. An SEC civil [litigation release](https://www.sec.gov/enforcement-litigation/litigation-releases) must name the issuer as a defendant. Search results alone cannot trigger.
 - On December 12, 2026, initial requests for the SEC's litigation release pages and feed returned HTTP 403. The application's public SEC client subsequently read 25 releases with timestamps. Its dual-source rehearsal path parsed [an NVIDIA 8-K](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000100/nvda-20261207.htm) and [LR-26715 about a different case](https://www.sec.gov/enforcement-litigation/litigation-releases/lr-26715). Each original had the same SHA-256 on a second read. Actual discovery latency for newly published disclosures remains unmeasured. The 90-second discovery limit is an eligibility rule. Rate limits, outages and review delays can cause the system to miss a disclosure.
-- Order trigger tests use offline disclosure fixtures, simulated model results and a simulated broker. As of December 12, 2026, it has not been deployed or exercised end to end with a real brokerage account. Historical rehearsals show how a checklist performed on the examples used. See [Placing orders](orders.md#disclosure-sniper) for the workflow and trigger conditions.
+- Order path tests use offline examples, simulated model answers and broker doubles. Rehearsals show performance on examples only. Neither establishes live execution or fills. See [Placing orders](orders.md#event-sniper).
 
 ## Service interruptions
 

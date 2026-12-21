@@ -41,6 +41,7 @@ from .analytics.credibility import TIER_LABELS
 from .analytics.intraday import Study, reported, study_from
 from .connections import news_poll_defaults, news_switch_defaults
 from .discussion import digest, found_on_the_web
+from .event_policy import TOPICS, MonitorRequest, Recipe
 from .llm import LLMError
 from .narration import Note, Progress, narrated
 from .notify import LEVELS
@@ -510,6 +511,18 @@ class Assistant:
             row, made = self._proposal(proposal_id)
             made["run_id"] = engine.intraday.start(preview["token"])["id"]
             outcome = wording.say("已启动回测。查看结果后，由你决定是否应用。")
+        elif made["kind"] == "event_monitor":
+            request = MonitorRequest.model_validate(made["request"])
+            preview = engine.discovery.preview(request)
+            if preview["binding"] != made["binding"]:
+                raise ValueError(wording.say("来源、费率或总预算已变化，请按新条件重新拟定监测。"))
+            saved = engine.discovery.save(request)
+            made["monitor_id"] = saved["id"]
+            outcome = (
+                wording.say("已保存演示监测，不会联网。")
+                if engine.config.demo
+                else wording.say("已启用事件监测，只会提醒，不会下单。")
+            )
         elif made["kind"] == "prompt":
             if self._llm.wording(made["name"]) != made["before"]:
                 raise ValueError(wording.say("这段提示词在助理拟好之后又改过了：让它按现在的版本重新拟一次"))
@@ -1979,6 +1992,132 @@ class Assistant:
             f"已拟好，成为对话里的一张卡片。读者点“应用”之前它不生效：告诉读者你拟了什么、这一项在"
             f"“{where}”，不要说已经改好。"
         )
+
+    @tool(
+        "查看事件监测",
+        "查看事件狙击的监测方式、来源状态、预计费用、实耗和预留，按美东日结。"
+        "可按股票筛选。未列出的计划节点可以从计划工具读取；监测不授权委托。",
+        symbol=SYMBOL,
+    )
+    async def event_monitors(self, door: Door, symbol: str = "") -> dict:
+        summary = self._engine.discovery.summary(symbol.strip().upper())
+        rows = summary.pop("items")
+        return summary | {
+            "total": len(rows),
+            "available_methods": list(TOPICS),
+            "items": [
+                {
+                    "id": r["id"],
+                    "status": r["status"],
+                    "revision": r["revision"],
+                    "symbol": r["spec"]["symbol"],
+                    "what": r["spec"]["what"],
+                    "recipe": r["spec"]["recipe"],
+                    "advisory_id": r["spec"]["advisory_id"],
+                    "event_id": r["spec"]["event_id"],
+                    "daily_usd": r["estimate"]["daily_usd"],
+                    "spent_or_held": r["spent_or_held"],
+                    "status_by_method": {k: v["status"] for k, v in r["health"].items()},
+                }
+                for r in rows[:40]
+            ],
+        }
+
+    @tool(
+        "拟定事件监测",
+        "为计划中的一件事或独立的临时关注自由组合监测方法，返回响应时间和费用预估。"
+        "只创建带预算的提议，读者应用后才生效，绝不改变订单或总预算。"
+        "news 已接新闻、quick 快模筛选（须同时选 news）、sec 文件、exhibit 附件、ir 公司官网、"
+        "agency 官方宏观或 BIS、court 已支持的法院案号、page 指定公开页变化、halt 停牌、move 量价异动、"
+        "search 定期检索和异动加查、deep 订阅联网查证。"
+        "优先用免费来源，搜索建议 1800 秒，公布窗口自动加快。股票可留空。"
+        "关联已有计划同时填股票、advisory_id 和 event_id，独立关注只填 what。"
+        "网页和检索词仅含公开事件、机构和案号，不得含账户、仓位、交易细节、访问令牌。",
+        needs=("what", "methods", "query", "reason"),
+        symbol=SYMBOL,
+        what=_words("公开事件名称"),
+        advisory_id=_count("当前计划编号"),
+        event_id=_words("计划内节点编号"),
+        methods=_several("组合使用的监测方法"),
+        query=_words("公开检索词，最多 180 字"),
+        url=_words("page 的公开 HTTPS 网址，不带参数"),
+        interval=_count("10/30/60/300/900/1800/3600 秒"),
+        days=_count("监测期限 1 至 120 天"),
+        daily_cents=_count("本项每日最多 0 至 500 美分，受共享预算限制"),
+        minute_pct=_number("一分钟变动百分比，默认 1.5"),
+        five_pct=_number("五分钟变动百分比，默认 3"),
+        volume_ratio=_number("盘中量比，默认 4"),
+        reason=_words("解释选择这些来源的理由"),
+    )
+    async def propose_event_monitor(
+        self,
+        door: Door,
+        what: str,
+        methods: list[str],
+        query: str,
+        reason: str,
+        symbol: str = "",
+        advisory_id: int = 0,
+        event_id: str = "",
+        url: str = "",
+        interval: int = 1800,
+        days: int = 14,
+        daily_cents: int = 60,
+        minute_pct: float = 1.5,
+        five_pct: float = 3,
+        volume_ratio: float = 4,
+    ) -> dict:
+        try:
+            request = MonitorRequest(
+                symbol=symbol.strip().upper(),
+                advisory_id=advisory_id,
+                event_id=event_id,
+                what=what,
+                recipe=Recipe(
+                    methods=methods,
+                    query=query,
+                    url=url,
+                    interval=interval,
+                    days=days,
+                    daily_cents=daily_cents,
+                    minute_pct=minute_pct,
+                    five_pct=five_pct,
+                    volume_ratio=volume_ratio,
+                ),
+            )
+            preview = self._engine.discovery.preview(request)
+        except ValueError as error:
+            raise Unanswerable("无法拟定监测，请核对公开检索词、方法、参数、天数和计划节点。") from error
+        estimate = preview["estimate"]
+        request = request.model_copy(
+            update={
+                "revision": preview["revision"],
+                "monitor_id": preview["id"] if preview["revision"] else "",
+            }
+        )
+        proposed = preview["enabled"] and any(r["enabled"] for r in estimate["methods"])
+        if proposed:
+            self._propose(
+                door,
+                "event_monitor",
+                wording.say("监测{what}", what=preview["spec"]["what"]),
+                reason,
+                symbol=request.symbol,
+                request=request.model_dump(),
+                binding=preview["binding"],
+                estimate=estimate,
+                limit=preview["limit"],
+            )
+        return {
+            "proposed": proposed,
+            "estimate": estimate,
+            "limit_usd": preview["limit"],
+            "enabled": preview["enabled"],
+            "demo": preview["demo"],
+            "message": "已拟好，需读者应用，只提醒。"
+            if proposed
+            else "尚未拟定，请先开启事件监测和可用来源。",
+        }
 
     @tool(
         "提议增减自选股",

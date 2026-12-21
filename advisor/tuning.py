@@ -269,7 +269,7 @@ FIXED = {
         "clock slack 5s; extended checks 60s, plan checks 30s, options five minutes after open.",
     ),
     "T3": (
-        "公告狙击和对账",
+        "事件狙击和对账",
         "监测最长 14 天，判定时限 15–600 秒、默认 180 秒，报价 60 秒，核对清单 6 项。"
         "模型 75 秒，初判阈值 0.95，对账跟踪 100 天，每 300 秒复查。",
         "Disclosure monitoring up to 14 days. Assessment window 15–600s (default 180s), "

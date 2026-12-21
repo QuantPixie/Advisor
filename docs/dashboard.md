@@ -16,6 +16,8 @@ Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to t
 
 **Checking freshness.** On a stock page, Quote is the source timestamp (— if unavailable). Last sync is when your browser received the stock snapshot. Both use your local time. If live updates disconnect, check the warning on the page and in any open confirmation. Wait for the snapshot to refresh after reconnection. Retry reads the data again. It never resubmits an order. If you lost the connection while submitting, check the original order with your broker before acting again.
 
+**[Event Sniper](event-sniper.md)** shows pending plan events, temporary monitors and today's budget. Expand a row to check timing, cost and recent leads. Adjust or pause it there. Orders still require separate approval on the stock's plan.
+
 **AI stock picks.** From the overview, compare the watchlist and, when available, the most active stocks, gainers and losers. The model can return up to three names. An unwatched stock stays a research idea until you add it. Open an existing plan to try the suggested size.
 
 **Exact share targets.** Under a plan’s target holding, ask for an AI size suggestion, drag the slider or type a whole number. The model sees per-stock quotes, holdings, research summaries and calculated limits. Advisor checks additions against the position cap, cash, buying power and risk at the stop. It withholds a positive size if holdings, working orders, prices or the stop cannot be verified. The model may also suggest waiting.
@@ -89,14 +91,14 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   In Simple view the separate ticket starts folded for a plan, except when there are working orders, submissions or an unresolved order status.
   Choosing a trading step from the plan or chart fills the draft order. Sending it requires confirmation.
   Working orders appear below the ticket. The four tabs are **Plan** (the conclusion, the
-  chart with the plan's lines, the operating plan, and Disclosure Sniper authorizations folded to one line until
+  chart with the plan's lines, the operating plan, and Event Sniper authorizations folded to one line until
   you use them), **Reasons** (if the call is wrong first, then outlook, news flow, long-term value, risk
   metrics, options), **News and history** and **Company** (fundamentals, peers, the background file).
   The tab you chose is remembered. On a phone, the bottom button opens the action card for a plan. When you draft manually, it jumps to that ticket. Mute, notes and removal are in the upper-right menu.
-  - **Disclosure Sniper.** On a pending event, select **Draft Disclosure Sniper orders**.
+  - **Event Sniper.** On a pending event, select **Draft Event Sniper orders**.
     Review the proposed source, conditions and orders, and edit them before confirming if needed.
     The card shows active pre-authorizations, initial assessments, independent reviews and order history.
-    See [Placing orders](orders.md#disclosure-sniper).
+    See [Placing orders](orders.md#event-sniper).
   - **News flow, and how far one story can be trusted**: whether a story can be trusted, and
     what was looked up about it, is that story's own business, so it is shown with the story. Open any
     article and its drawer says how far it can be trusted: what the rules measured (how many outlets told
@@ -503,7 +505,7 @@ The scorecard covers 180 days of advice and compares each stock with the S&P 500
 - **After the same stretch of time.** Consecutive calls on one stock in the same direction form one run, even without a price recorded at publication. From the first close after the initial call, compare adjusted daily closes 5, 20 and 60 sessions later. Today's bar is excluded. A gap between endpoints is flagged without moving the endpoint. Pending runs and missing prices are reported separately. Each horizon counts runs with stock returns, distinct stocks and later runs overlapping an earlier measured run on the same stock. Sharing just the boundary close does not count as overlap. These observations may be dependent.
 - **Calendar.** The history provider's session schedule accounts for early closes when available. Otherwise the page estimates closes at 4 pm New York time on dates seen in settled bars across the series. A missing date across all series or a short session can shift the window. With no dates at all, timing is unknown.
 - **Stop and first target.** Compare the original stop and lowest target only when both have distinct trigger times after that version was written and before replacement or a split pause. Single-sided records are listed separately. Ties within a second and unreliable times give no ordering. Manual marks, reminders, daily extremes and current quotes do not establish a trigger. Resets can erase or replace times, so these records cannot establish first market touches or fills.
-- **Event probabilities and recorded verdicts.** Count each event once per plan version, using the two or three normalized probabilities on file summing to 100%. Missing or invalid distributions are listed separately. Among valid distributions, unanswered events (including branches never reached), unclear verdicts and exclusions receive no score. Use only the current matching verdict with a known source and time inside that version. Exclusions include inherited earlier verdicts and unmet branch conditions. Repeat reviews add no observations. Counts distinguish reader, model, indicator and disclosure verdicts.
+- **Event probabilities and recorded verdicts.** Count each event once per plan version, using the two or three normalized probabilities on file summing to 100%. Missing or invalid distributions are listed separately. Among valid distributions, unanswered events (including branches never reached), unclear verdicts and exclusions receive no score. Use only the current matching verdict with a known source and time inside that version. Exclusions include inherited earlier verdicts and unmet branch conditions. Repeat reviews add no observations. Counts distinguish reader, model, indicator, disclosure and two-report verdicts.
 - **Brier score.** For each event, sum squared differences between probabilities on a 0–1 scale and the verdict (1 for the selected outcome, 0 for the others). Average over scored events for a score from 0 to 2. The equal-probability reference uses the same events. Lower scores indicate closer agreement with the record. A warning appears below 20 scored events. Verdicts lack independent verification, probabilities can be written after the event and events may recur across versions. Real-world predictive accuracy remains unknown.
 
 The stop card estimates the gain or loss against purchase cost for the unprotected shares available to sell now, assuming a fill at the stop price. A fully protected holding has no current stop ticket. Portfolio risk separately measures a change from current stock and option values; an unavailable mark or mismatched expiry prevents a dollar estimate.

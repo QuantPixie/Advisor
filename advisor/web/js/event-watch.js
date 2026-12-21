@@ -1,6 +1,7 @@
 // Orders for a source watch follow the outcomes of the signed event. Compiling and rehearsing checks
 // moves no money; only the final dialogs submit the corresponding expiring desk confirmation.
 import { api } from "./api.js";
+import { EventEstimate, publicLink, usd } from "./event-estimate.js";
 import { dateTime, integer, price as money } from "./format.js";
 import { html, language, t } from "./i18n.js";
 import { useEffect, useRef, useState } from "./lib.js";
@@ -11,7 +12,7 @@ import { Card, Icon, Modal, toast, useAsync, useLive, useMeta } from "./ui.js";
 const AUTH_STATUS = { armed: t("等待公告"), decided: t("已判定"), void: t("已作废"),
   revoked: t("已撤销"), expired: t("已过期") };
 const LEG_STATUS = { armed: t("等待触发"), firing: t("正在提交"), fired: t("已触发并提交"),
-  filled: t("已成交"), unfilled: t("已结束，未成交"), unknown: t("结果未知"), failed: t("没有提交"),
+  awaiting_approval: t("等待 App 审批"), filled: t("已成交"), unfilled: t("已结束，未成交"), unknown: t("结果未知"), failed: t("没有提交"),
   void: t("已作废"), revoked: t("已撤销"), expired: t("已过期"), replaced: t("已改单") };
 const pathFor = (symbol) => `/stocks/${encodeURIComponent(symbol)}/event-watch`;
 const errorText = (e) => typeof e?.message === "string" ? e.message : t("请求失败，请重试。");
@@ -22,7 +23,13 @@ function sessionText(sessions) {
   return (Array.isArray(sessions) ? sessions : [sessions]).map((s) => labels[s] ?? s).join(" / ");
 }
 
+const BUNDLES = {
+  "EX-99.1": t("8-K 附件 EX-99.1"), "ISSUER-8-K": t("关联公司 8-K 正文"), "IR": t("公司官网新闻稿"),
+  "MEDIA-2": t("两家独立媒体全文"), "CPI": t("BLS 消费者价格指数"), "NFP": t("BLS 就业报告"),
+  PCE: t("BEA 个人收入与支出"), FOMC: t("美联储决议"), MINUTES: t("美联储会议纪要"), BIS: t("BIS 官方公告"),
+};
 const FORMS = {
+  ...BUNDLES,
   "10-Q": t("10-Q · 季度报告"),
   "10-K": t("10-K · 年度报告"),
   "8-K": t("8-K · 公司临时报告"),
@@ -32,8 +39,8 @@ const FORMS = {
   "RTPR": t("RTPR 新闻稿标题（仅凭标题触发）"),
 };
 const sourceFor = (form) => ["10-Q", "10-K"].includes(form) ? "sec_filing"
-  : form === "RTPR" ? "rtpr_wire" : Object.hasOwn(FORMS, form) ? "sec_event" : "";
-const isCurrent = (form) => ["sec_event", "rtpr_wire"].includes(sourceFor(form));
+  : form === "RTPR" ? "rtpr_wire" : Object.hasOwn(BUNDLES, form) ? "event_bundle" : Object.hasOwn(FORMS, form) ? "sec_event" : "";
+const isCurrent = (form) => ["sec_event", "rtpr_wire", "event_bundle"].includes(sourceFor(form));
 // The names a headline has to use for the company: a few short literal phrases, as the server checks them.
 const namesOf = (value) => value.split(/[,，、;；\n]/).map((s) => s.trim().replace(/\s+/g, " ")).filter(Boolean);
 const validNames = (names) => names.length >= 1 && names.length <= 6 && names.every((s) => s.length >= 2 && s.length <= 60) &&
@@ -61,6 +68,11 @@ const between = (value, min, max) => Number.isInteger(finiteNumber(value)) && +v
 const validLimit = (value) => /^(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(value) && finiteNumber(value) >= 0.01;
 
 function SourceScope({ form }) {
+  if (Object.hasOwn(BUNDLES, form)) return html`<div class="small muted stack tight">
+    ${form === "MEDIA-2" ? html`<div>两家可信机构须在首篇发布后 5 分钟内各自直接证实同一事实。逐篇初判与复核一致才可触发，判定时限从首篇起算。同源转载、匿名消息和改稿均不采纳。</div>`
+      : html`<div>只按选定的官方原文判定。原文须在签署后发布，90 秒内发现，初判和独立复核一致才可触发。</div>`}
+    <div>量价异动、搜索结果和演练样本不会触发订单。重启期间错过的材料不补发。</div>
+  </div>`;
   if (form === "RTPR") return html`<div class="small muted stack tight">
     <div>只读 RTPR 推送的这只股票的新闻稿标题，没有正文可核对。标题须出现你确认的公司名称，发布时间晚于确认时刻，并在发布后 90 秒内收到。</div>
     <div>预告、日程、疑问句和律所征集类标题由规则略过。同一稿件改写标题后重新推送的，不再判读。</div>
@@ -82,7 +94,9 @@ function Times({ monitor }) {
   const periodic = sourceFor(form) === "sec_filing";
   return html`<dl class="event-facts">
     <dt>触发公告</dt><dd>${FORMS[form] || form || "—"}</dd>
-    ${issuer && html`<dt>发行人</dt><dd>${issuer}</dd>`}
+    ${issuer && html`<dt>取证主体</dt><dd>${issuer} ${monitor.spec.name !== issuer && monitor.spec.name}</dd>`}
+    ${monitor.spec?.groups && html`<dt>可信机构组</dt><dd>${monitor.spec.groups.join(" / ")}</dd><dt>全文来源</dt><dd>${monitor.spec.feeds.join(" / ")}</dd>`}
+    ${monitor.spec?.models && html`<dt>订阅核实</dt><dd>${[...new Set(Object.values(monitor.spec.models).map((m) => m.model))].join(" / ")}</dd>`}
     ${Array.isArray(names) && html`<dt>标题须出现的公司名称</dt><dd>${names.join(" / ")}</dd>`}
     ${cik && html`<dt>公司 CIK</dt><dd class="num">${cik}</dd>`}
     ${periodic && html`<dt>报告期截止日</dt><dd class="num">${period || "—"}</dd>`}
@@ -98,7 +112,8 @@ function Reference({ reference }) {
   if (!reference?.doc_id) return null;
   if (reference.source === "rtpr_wire") return html`<div class="stack tight">
     <div class="small muted">${SAMPLE[reference.sample] || t("样本标题")}</div><blockquote>${reference.headline}</blockquote></div>`;
-  const href = safeDocument(reference.url, reference.spec?.cik, reference.doc_id);
+  if (reference.source === "event_bundle" && reference.sample === "typed") return html`<span>自拟样本，仅供演练</span>`;
+  const href = reference.source === "event_bundle" ? publicLink(reference.url) : safeDocument(reference.url, reference.spec?.cik, reference.doc_id);
   return href ? html`<a href=${href} target="_blank" rel="noopener noreferrer">${reference.doc_id}</a>`
     : html`<span>${reference.doc_id}</span>`;
 }
@@ -134,7 +149,7 @@ function Checklist({ checks, rehearsal, reference, outcomes, current, form }) {
     <details><summary>查看答案怎样对应走向</summary><ol class="small">${(checks.table || []).map((r, i) =>
       html`<li key=${i}>${Object.entries(r.when || {}).map(([k,v]) => (checks.items.find((item) => item.id === k)?.ask || k) + " " + answerText(v)).join(" / ")} → ${outcomeText(r.outcome, outcomes)}</li>`)}
       <li>不符合任何一行：无法判定。</li></ol></details>
-    ${rehearsal && html`<b>${form === "RTPR" ? t("样本标题演练") : current ? t("历史公告演练") : t("上期报告演练")}</b>
+    ${rehearsal && html`<b>${form === "RTPR" ? t("样本标题演练") : reference?.sample === "typed" ? t("自拟样本演练") : current ? t("历史公告演练") : t("上期报告演练")}</b>
       ${["SEC-LR", "8-K+SEC-LR"].includes(form) && html`<div class="small muted">民事诉讼样本可能来自其他公司，仅用于演示判定规则。</div>`}
       <${Reference} reference=${reference} />
       ${rehearsal.in_sample && html`<div class="note"><${Icon} name="info" /><div><b>${form === "RTPR" ? t("清单参照这条样本写成") : t("同一份文件内演练")}</b>
@@ -197,7 +212,7 @@ function ConfirmWatch({ symbol, prepared, row, onClose, done }) {
         toast({ title: t("纠偏单回执"), body: [prepared.summary, STATUS[status] || LEG_STATUS[status] || status, placed?.detail].filter(Boolean).join(" · "),
           tone: ["accepted", "new", "filled"].includes(status) ? "good" : "watch", icon: "info", sticky: true });
       } else {
-        toast({ title: t("公告狙击已生效"), body: symbol, tone: "good", icon: "check" });
+        toast({ title: t("事件狙击已生效"), body: symbol, tone: "good", icon: "check" });
       }
       done();
     } catch (e) {
@@ -206,11 +221,16 @@ function ConfirmWatch({ symbol, prepared, row, onClose, done }) {
       working.current = false; setBusy(false);
     }
   };
-  return html`<${Modal} title=${correcting ? t("确认提交纠偏单") : t("核对公告狙击")} onClose=${close}>
+  return html`<${Modal} title=${correcting ? t("确认提交纠偏单") : t("核对事件狙击")} onClose=${close}>
     <${Account} prepared=${prepared} />
     ${correcting ? html`<div class="advice"><b>${prepared.summary}</b><div class="small muted">
       ${t`首单实际成交 ${integer(prepared.correction.filled)} 股；本次纠偏 ${integer(prepared.correction.shares)} 股。`}</div></div>` :
       html`<div class="stack tight"><b>${symbol} · ${prepared.watch.what}</b><div>${prepared.watch.question}</div><${Times} monitor=${prepared.watch} /><${SourceScope} form=${prepared.watch.spec?.form} />
+        ${prepared.exposure && html`<div class="event-quote stack tight">
+          <b>${t`同一事件最多占用 ${usd(prepared.exposure.max_buy)} 购买力`}</b>
+          <div>${prepared.exposure.sequence.map((r, n) => `${n + 1}. ${r.symbol} · ${usd(r.max_buy)}`).join(" → ")}</div>
+          <span class="small muted">按每只股票最贵的买入走向计算，不计卖出所得。相同证据按签署顺序执行，前序失败、回执未知或等待 App 审批时停止。这里只确认当前股票。</span>
+        </div>`}
         ${prepared.orders.map((leg) => html`<${Leg} key=${leg.key} leg=${leg} />`)}
         ${prepared.draftNotes?.length > 0 && html`<div class="stack tight">
           <b>${prepared.draftEdited ? t("修改前的起草依据") : t("起草依据")}</b>
@@ -227,17 +247,25 @@ function ConfirmWatch({ symbol, prepared, row, onClose, done }) {
     <div class="row wrap" style="justify-content:flex-end">
       <button type="button" class="btn" disabled=${busy} onClick=${close}>${correcting ? t("取消") : t("返回修改")}</button>
       <button type="button" class="btn primary" disabled=${busy || !token} onClick=${confirm}>
-        ${busy && html`<span class="spinner"></span>`}${correcting ? t("确认提交纠偏单") : t("确认公告狙击")}</button></div>
+        ${busy && html`<span class="spinner"></span>`}${correcting ? t("确认提交纠偏单") : t("确认事件狙击")}</button></div>
   <//>`;
 }
 
 function DraftForm(props) {
   const { symbol, plan, event } = props;
-  const query = "?advisory_id=" + encodeURIComponent(plan.advisory_id) + "&event_id=" + encodeURIComponent(event.id);
+  const query = "?discovery=true&advisory_id=" + encodeURIComponent(plan.advisory_id) + "&event_id=" + encodeURIComponent(event.id);
   const state = useAsync(() => api.get(pathFor(symbol) + "/draft" + query), [symbol, plan.advisory_id, event.id]);
   if (state.error) return html`<div role="alert">${errorText(state.error)} <button class="btn" onClick=${state.reload}>重试</button></div>`;
-  if (!state.data) return html`<div role="status">正在从计划起草公告狙击订单…</div>`;
-  return html`<${WatchForm} ...${props} draft=${state.data} />`;
+  if (!state.data) return html`<div role="status">正在从计划起草事件狙击订单…</div>`;
+  const monitor = state.data.monitor;
+  const href = "#/events?" + new URLSearchParams({ symbol, advisory: plan.advisory_id, event: event.id });
+  return html`<div class="stack">
+    ${monitor && html`<div class="event-quote stack tight">
+      <div class="row wrap between"><b>线索监测 · 只提醒</b><a class="btn small" href=${href}>配置监测</a></div>
+      <${EventEstimate} compact estimate=${monitor.estimate} recipe=${monitor.spec.recipe} limit=${monitor.limit} />
+    </div>`}
+    <${WatchForm} ...${props} draft=${state.data} />
+  </div>`;
 }
 
 function DraftOrder({ leg, excluded }) {
@@ -267,11 +295,14 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
   const drafting = useWork(jobId && `criteria:${jobId}`, compiling && Boolean(jobId));
   const source = sourceFor(form), periodic = source === "sec_filing", headline = source === "rtpr_wire";
   const names = namesOf(named);
-  // A headline needs no SEC filer number. Every other kind of document is found by it.
-  const blocked = held || (noCik && !headline ? t("无法核实这家公司的 SEC CIK。") : "");
+  const bundle = source === "event_bundle";
+  const fees = draft.monitor?.estimate;
+  const blocked = held || (bundle
+    ? !draft.bundle_ready ? t("请先启用事件监测和事件狙击。") : form === "MEDIA-2" && !draft.media_ready ? t("双媒体授权需要在访问与下单设置中单独开启。") : ""
+    : draft.legacy_ready === false || (noCik && !headline) ? t("请核实 SEC 连接和公司 CIK。") : "");
   const binding = { advisory_id: plan.advisory_id, event_id: event.id, source,
     spec: { form, period: periodic ? period : "", due, ...(headline ? { names } : {}) } };
-  const bindingKey = JSON.stringify([binding, headline ? sample.trim() : ""]);
+  const bindingKey = JSON.stringify([binding, headline || bundle ? sample.trim() : ""]);
   const checks = compiled?.bindingKey === bindingKey ? compiled : null;
   const beyond = new Map((checks?.checks.beyond || []).map((row) => [row.outcome, row.why]));
   const selected = Object.entries(legs).filter(([key, leg]) => leg.side && !beyond.has(key));
@@ -284,7 +315,7 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
   const disconnected = form === "RTPR+8-K" && !draft.wire_ready || headline && !draft.headline_ready;
   const canCompile = rulesReady && !blocked && !disconnected;
   const canPreview = canCompile && ordersReady && termsReady && Boolean(checks?.checks_id);
-  const active = useRef(true), request = useRef(false), autoCompile = useRef(!embedded), autoPreview = useRef(true);
+  const active = useRef(true), request = useRef(false), autoCompile = useRef(!embedded && !bundle), autoPreview = useRef(true);
   const showing = useRef({ bindingKey, blocked });
   showing.current = { bindingKey, blocked };
   useEffect(() => () => { active.current = false; }, []);
@@ -315,7 +346,7 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
       while (stillHere()) {
         try {
           result = job ? await api.get(path + "/" + encodeURIComponent(job))
-            : await api.post(start, headline ? { ...binding, sample: sample.trim() } : binding);
+            : await api.post(start, headline || bundle ? { ...binding, sample: sample.trim() } : binding);
           failures = 0;
           if (result?.checks_id) break;
           if (!result?.job_id || (job && job !== result.job_id)) throw new Error(t("没有收到完整的核对清单及演练结果。"));
@@ -366,7 +397,7 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
       if (!checked?.confirmation || !checked.watch?.spec || !Array.isArray(checked.orders) ||
           checked.orders.length !== event.outcomes.length || !event.outcomes.every((outcome) =>
             checked.orders.some((row) => row.key === outcome.key && row.label && row.criteria && (!beyond.has(row.key) || row.summary == null)))) {
-        throw new Error(t("没有核对通过的公告狙击授权。"));
+        throw new Error(t("没有核对通过的事件狙击授权。"));
       }
       if (stillHere()) onPreview({ ...checked, checks: checked.checks || checked.watch.checks || checks.checks,
         rehearsal: checked.rehearsal || checks.rehearsal, reference: checks.reference, draftNotes: draft.notes, draftEdited });
@@ -390,7 +421,8 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
         <button type="button" class="btn small" disabled=${waiting} aria-expanded=${editing} onClick=${() => onEdit(!editing)}>
           ${editing ? t("收起编辑") : t("编辑草稿")}</button></div>
       <dl class="event-facts">
-        <dt>触发公告</dt><dd>${FORMS[form] || t("未选定")}</dd>
+        <dt>触发依据</dt><dd>${FORMS[form] || t("未选定")}</dd>
+        ${bundle && draft.issuer && html`<dt>取证主体</dt><dd>${draft.issuer}</dd>`}
         ${periodic && html`<dt>报告期截止日</dt><dd>${period || "—"}</dd>`}
         <dt>监测截止日（美东）</dt><dd>${due || "—"}</dd>
         <dt>交易时段</dt><dd>${sessionText(extended ? "extended" : "regular")}</dd>
@@ -402,6 +434,10 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
       </ul>
       ${headline && html`<dl class="event-facts"><dt>标题须出现的公司名称</dt><dd>${names.join(" / ") || "—"}</dd></dl>`}
       <${SourceScope} form=${form} />
+      ${bundle && html`<div class="small muted stack tight">
+        <div>演练和复核占用订阅额度。快模初判计入监测的取证预算，额度不足不触发。</div>
+        ${fees?.uses_decision_judge && fees.decision_10k_usd != null && html`<div>${t`初判每万输入词元约 ${usd(fees.decision_10k_usd)}，全部签署事件每日共用取证上限 ${usd(fees.verification_usd)}。`}</div>`}
+      </div>`}
       ${disconnected && html`<div class="note" role="status"><div>${headline
         ? t("请在设置中开启“RTPR 标题单独触发”及 RTPR 入库与提醒，连接就绪后重新打开草稿。")
         : t("请在设置中开启 RTPR 入库与提醒，连接就绪后重新打开草稿。")}
@@ -418,17 +454,23 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
     ${editing && html`<fieldset class="event-draft-edit stack" disabled=${waiting}>
       <legend>编辑触发条件和订单</legend>
       <div class="form-grid">
-        <label class="field"><span>公告类型</span><select class="input" value=${form} onChange=${(e) => ruleChanged(setForm, e.currentTarget.value)}>
+        <label class="field"><span>公告类型</span><select class="input" value=${form} onChange=${(e) => { const next = e.currentTarget.value; ruleChanged(setForm, next); setFresh(next === "MEDIA-2" ? "300" : "180"); setSample(""); }}>
           <option value="">选择公告类型</option>
-          <optgroup label="SEC 定期报告"><option value="10-Q">${FORMS["10-Q"]}</option><option value="10-K">${FORMS["10-K"]}</option></optgroup>
+          ${draft.bundle_forms?.length > 0 && html`<optgroup label="事件核实">
+            ${draft.bundle_forms.map((kind) => html`<option key=${kind} value=${kind}>${FORMS[kind]}</option>`)}
+          </optgroup>`}
+          ${!draft.cross && html`<optgroup label="SEC 定期报告"><option value="10-Q">${FORMS["10-Q"]}</option><option value="10-K">${FORMS["10-K"]}</option></optgroup>
           <optgroup label="公司临时报告和监管公告"><option value="8-K">${FORMS["8-K"]}</option><option value="SEC-LR">${FORMS["SEC-LR"]}</option>
             <option value="8-K+SEC-LR">${FORMS["8-K+SEC-LR"]}</option>
             <option value="RTPR+8-K">${FORMS["RTPR+8-K"]}</option></optgroup>
-          <optgroup label="公司新闻稿"><option value="RTPR">${FORMS.RTPR}</option></optgroup>
+          <optgroup label="公司新闻稿"><option value="RTPR">${FORMS.RTPR}</option></optgroup>`}
         </select></label>
         ${headline && html`<label class="field"><span>标题须出现的公司名称</span>
           <input class="input" type="text" value=${named} placeholder="Example, Example Energy" onInput=${(e) => ruleChanged(setNamed, e.currentTarget.value)} />
           <span class="small muted">逐字匹配，不区分大小写，用逗号分隔，最多 6 个。按公司新闻稿的自称填写简称或品牌名。</span></label>`}
+        ${bundle && html`<label class="field wide"><span>自拟样本原文（可选）</span>
+          <textarea class="input" maxlength="600" value=${sample} onInput=${(e) => ruleChanged(setSample, e.currentTarget.value)}></textarea>
+          <span class="small muted">没有同类历史材料时，填写 20 到 600 字的模拟原文。样本只用于生成和演练清单。</span></label>`}
         ${headline && html`<label class="field wide"><span>自拟样本标题（可选）</span>
           <input class="input" type="text" maxlength="600" value=${sample} placeholder="Example Receives FDA Approval for …" onInput=${(e) => ruleChanged(setSample, e.currentTarget.value)} />
           <span class="small muted">填写你预期会出现的标题，用来演练核对清单。新闻库里没有带标题的 RTPR 新闻稿时必须填写。</span></label>`}
@@ -468,7 +510,7 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
     <div class="row wrap">
       ${!compiling && !checks && !blocked && rulesReady && selected.length > 0 && html`<button type="button" class=${embedded ? "btn primary" : "btn"} disabled=${waiting || !canCompile || (embedded && (!ordersReady || !termsReady))} onClick=${compile}>${embedded ? t("演练并核对订单") : t("生成核对清单")}</button>`}
       ${(!embedded || checks) && html`<button type="submit" class="btn primary" disabled=${waiting || !canPreview}>
-        ${busy && html`<span class="spinner"></span>`}核对公告狙击</button>`}
+        ${busy && html`<span class="spinner"></span>`}核对事件狙击</button>`}
       <button type="button" class="btn" disabled=${busy} onClick=${onClose}>取消</button>
     </div>
   </form>`;
@@ -505,7 +547,7 @@ function Monitor({ symbol, monitor, changed, onCorrection }) {
     try { await fn(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
   const revoke = () => call(async () => {
-    if (!window.confirm(t("撤销此公告狙击授权？尚未提交的订单将不再发出。"))) return;
+    if (!window.confirm(t("撤销此事件狙击授权？尚未提交的订单将不再发出。"))) return;
     await api.del(`${pathFor(symbol)}/${monitor.id}`);
     changed();
   });
@@ -526,6 +568,11 @@ function Monitor({ symbol, monitor, changed, onCorrection }) {
       ${monitor.doc_id && (src ? html`<a href=${src} target="_blank" rel="noopener noreferrer">${t`SEC 公告 · ${monitor.doc_id}`}</a>`
         : monitor.source === "rtpr_wire" ? html`<span>RTPR 新闻稿标题</span>` : html`<span>${monitor.doc_id}</span>`)}
     </div>
+    ${monitor.last_attempt && html`<div class="small muted">${dateTime(monitor.last_attempt.started_at)} · ${monitor.last_attempt.reason || t("已记录核实过程")}</div>`}
+    ${(monitor.fast?.documents || []).map((doc, n) => html`<div key=${doc.key} class="small stack tight">
+      <div>${doc.origin} · ${fullDate(doc.published)} ${publicLink(doc.url) && html`<a href=${publicLink(doc.url)} target="_blank" rel="noopener noreferrer">查看原文</a>`}</div>
+      ${monitor.review?.per_document?.[n]?.map((r) => html`<blockquote>${r.quote}</blockquote>`)}
+    </div>`)}
     ${monitor.source === "rtpr_wire" && (monitor.fast?.headline || monitor.review?.headline) &&
       html`<blockquote>${monitor.fast?.headline || monitor.review?.headline}</blockquote>`}
     <${Verdict} title=${t("初判")} outcomes=${monitor.outcomes} checks=${monitor.checks} verdict=${monitor.fast} />
@@ -552,7 +599,7 @@ function Monitor({ symbol, monitor, changed, onCorrection }) {
       <div class="stack tight"><${Times} monitor=${monitor} /><${SourceScope} form=${monitor.spec?.form} /><${Checklist} checks=${monitor.checks} outcomes=${monitor.outcomes} />
         ${monitor.outcomes.map((o) => html`<${Leg} key=${o.key} leg=${{ ...o, ...monitor.orders?.find((order) => order.branch === o.key) }} />`)}
       </div></details>
-    ${monitor.status === "armed" && html`<div><button type="button" class="btn small" disabled=${busy} onClick=${revoke}>撤销公告狙击</button></div>`}
+    ${monitor.status === "armed" && html`<div><button type="button" class="btn small" disabled=${busy} onClick=${revoke}>撤销事件狙击</button></div>`}
     ${error && html`<div class="note" role="alert"><${Icon} name="alert" />${error}</div>`}
   </article>`;
 }
@@ -619,10 +666,11 @@ export function EventWatchCard({ symbol, plan, onChanged, initialEventId }) {
   }, [preview, modal]);
   if (!events.length && !monitors.length && !state.error) return null;
   return html`<div class="section-gap event-watch" id=${initialEventId ? undefined : "event-watch"}>
-    <${Card} title="公告狙击" icon="doc" sub="按计划起草限价单。确认后，所选公告的判定结果可触发订单。"
+    <${Card} title="事件狙击" icon="doc" sub="按计划起草限价单。确认后，所选公告的判定结果可触发订单。"
       fold=${eventId || modal || monitors.some((row) => row.status === "armed") ? "" : "event-watch"}
-      summary=${monitors.length ? t`${monitors.length} 份预授权记录` : t`可为 ${events.length} 项待定事件起草公告狙击订单`}>
+      summary=${monitors.length ? t`${monitors.length} 份预授权记录` : t`可为 ${events.length} 项待定事件起草事件狙击订单`}>
       <div class="stack">
+        ${state.data?.discovery && html`<div><a href=${`#/events?symbol=${encodeURIComponent(symbol)}`}>查看本股线索与费用</a></div>`}
         ${monitors.map((row) => html`<${Monitor} key=${row.id} symbol=${symbol} monitor=${row} changed=${reloadAll} onCorrection=${setPreview} />`)}
         ${state.error && html`<div role="alert" class="note"><${Icon} name="alert" /><div>${errorText(state.error)}
           <button class="btn small" type="button" onClick=${state.reload}>重试</button></div></div>`}

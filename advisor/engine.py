@@ -61,6 +61,8 @@ from .decision_wire import PROVIDERS as DECISION_PROVIDERS
 from .decision_wire import model_id
 from .discussion import Discussion
 from .dossier import Dossier
+from .event_bundles import Bundles
+from .event_monitor import Discovery
 from .event_watch import SOURCE_JUDGES, EventWatcher
 from .intraday import Intraday, IntradayError
 from .jev import KEY_FIELDS, OUTCOMES, USES, Jev
@@ -130,6 +132,7 @@ DECISION_BENCHMARK = json.loads(
 JEV_LABELS = {
     "intraday": "按日内策略筛选机会和复盘",
     "event_source": "根据公告正文初判事件走向",
+    "event_match": "找出提及监测事件的新报道",
     "screen": "初筛前筛掉与公司无关的新闻",
     "same_story": "认出重复报道，不再重复研判",
     "expedite": "明确的新披露直接送去研判",
@@ -198,6 +201,13 @@ JEV_USES: dict[str, dict[str, str]] = {
         "task": "intraday",
         "name": "日内策略",
         "does": "只在日内模板里按步骤筛选、拟订计划或复盘，不授予下单权",
+    },
+    "event_match": {
+        "kind": "guard",
+        "stage": "news",
+        "task": "event_search",
+        "name": "事件快筛",
+        "does": "发现可能相关的消息，唤醒查证和提醒，不判定结果",
     },
     "event_source": {
         "kind": "trader",
@@ -386,7 +396,7 @@ class Engine:
         self._receipt_account = None
         self._startup_receipts: list[dict] = []
         self.store.on_standing_alert = self._startup_receipts.append
-        self.store.on_restore_source = self.planner.restore_source
+
         self.reviews = Reviews(self)
         self.planner.position_reviews = self.position_reviews = PositionReviews(self)
         if not config.demo:
@@ -436,6 +446,8 @@ class Engine:
         self._session_open = is_market_open()
         self.event_watcher: EventWatcher | None = None
         self._budget_start: datetime | None = None
+        self.discovery = Discovery(self)
+        self.bundles: Bundles | None = None
         self._wakes = {
             name: asyncio.Event()
             for name in (
@@ -451,6 +463,8 @@ class Engine:
                 "early",
                 "comparison",
                 "event_source",
+                "event_monitor",
+                "event_bundle",
                 "decision_replay",
                 "notifications",
                 "intraday",
@@ -502,16 +516,21 @@ class Engine:
         judged_otherwise: str | None = None,
         model_otherwise: str | None = None,
         form: str | None = None,
+        source: str | None = None,
     ) -> None:
         for arm in self.store.void_event_watches(
-            reason=reason, judged_otherwise=judged_otherwise, model_otherwise=model_otherwise, form=form
+            reason=reason,
+            judged_otherwise=judged_otherwise,
+            model_otherwise=model_otherwise,
+            form=form,
+            source=source,
         ):
             self.store.log("trade", reason, "warning")
             notice = dict(
                 level="urgent",
                 symbol=arm["symbol"],
                 advisory_id=arm["advisory_id"],
-                title=wording.say("{symbol}｜公告狙击授权已作废", symbol=arm["symbol"]),
+                title=wording.say("{symbol}｜事件狙击授权已作废", symbol=arm["symbol"]),
                 body=reason,
             )
             try:
@@ -524,8 +543,19 @@ class Engine:
     def _account_changed(self) -> None:
         self.store.portfolio_suspend()
         self._retire_watches(wording.say("券商账户已更换，这条预授权作废"))
-        if any(self.settings["trading"][key] for key in ("standing_on_source", "standing_on_wire")):
-            self.settings.update({"trading": {"standing_on_source": False, "standing_on_wire": False}})
+        if any(
+            self.settings["trading"][key]
+            for key in ("standing_on_source", "standing_on_wire", "standing_on_media")
+        ):
+            self.settings.update(
+                {
+                    "trading": {
+                        "standing_on_source": False,
+                        "standing_on_wire": False,
+                        "standing_on_media": False,
+                    }
+                }
+            )
         if self.settings["trading"]["overnight"]:  # said of the old account's broker and its orders
             self.settings.update({"trading": {"overnight": False}})
             self.store.log(
@@ -622,6 +652,7 @@ class Engine:
         it. Another broker is another account: what the reader switched on or confirmed for the
         old one was not said of this one.
         """
+        self.discovery.change()
         self.reviews.reader.clear()
         previous = {source.name: source for source in self.newsroom.feeds}
         prior = self._listeners()
@@ -687,6 +718,10 @@ class Engine:
         decided_by = self.jev.model_id
         self.settings.update(patch)
         trading = self.settings["trading"]
+        if patch.keys() & {"events", "llm", "team", "analysis", "jev", "sources", "broker"}:
+            self.discovery.change()
+        if trading["standing_on_media"] and not trading["standing_on_source"]:
+            self.settings.update({"trading": {"standing_on_media": False}})
         if trading["standing_on_wire"] and not trading["standing_on_source"]:
             # The switch for a headline alone stands on the one for any first-hand text, and goes
             # off with it: switching that one on again later says nothing of headlines.
@@ -711,7 +746,14 @@ class Engine:
             self.rewire()
             self.sec.set_user_agent(self.settings["sources"]["sec_user_agent"])
         if source_was_on and not self.source_ready():
-            self._retire_watches(wording.say("公告狙击所需的设置已关闭，这份授权已作废。"))
+            reason = wording.say("事件狙击所需的设置已关闭，这份授权已作废。")
+            if self.source_ready(bundle=True):
+                for source in ("sec_event", "sec_filing", "rtpr_wire"):
+                    self._retire_watches(reason, source=source)
+            else:
+                self._retire_watches(reason)
+        if self.bundles:
+            self.bundles.retire_changed()
         if headline_was_on and not self.settings["trading"]["standing_on_wire"]:
             self._retire_watches(
                 wording.say("“RTPR 标题单独触发”已关闭，这份授权已作废。"), form=HEADLINE_FORM
@@ -720,7 +762,7 @@ class Engine:
             # A watch is read by the reader it was signed for: none is handed to another.
             self._retire_watches(
                 wording.say(
-                    "判读模型已更换为{judge}。原有公告狙击授权已作废，需要时请重新确认。",
+                    "判读模型已更换为{judge}。原有事件狙击授权已作废，需要时请重新确认。",
                     judge=wording.say(SOURCE_JUDGES.get(judge, judge)),
                 ),
                 judged_otherwise=judge,
@@ -730,7 +772,7 @@ class Engine:
             # the same passages its own way, so nothing signed for the first is read by the second.
             self._retire_watches(
                 wording.say(
-                    "决策模型已经换成 {model}。原有公告狙击授权已作废，需要时请重新确认。", model=model
+                    "决策模型已经换成 {model}。原有事件狙击授权已作废，需要时请重新确认。", model=model
                 ),
                 model_otherwise=model,
             )
@@ -748,6 +790,8 @@ class Engine:
         """
         self.settings.update({"prompts": {name: revised(name, text)}})
         self.llm.instruct(self.settings["prompts"])
+        if self.bundles:
+            self.bundles.retire_changed()
         prompt = self.llm.prompts()[name]
         title = prompt["title"]  # named in the reader's language already
         if prompt["state"] == "builtin":
@@ -840,6 +884,8 @@ class Engine:
             ("early", self._early_cycle),
             ("comparison", self._comparison_cycle),
             ("event_source", self._watch_cycle),
+            ("event_monitor", self.discovery.cycle),
+            ("event_bundle", self._bundle_cycle),
             ("decision_replay", self._replay_cycle),
             ("notifications", self._notification_cycle),
             ("intraday", self._intraday_cycle),
@@ -877,10 +923,13 @@ class Engine:
         await self.http.close()
         self.store.close()
 
-    def source_ready(self) -> bool:
+    async def _bundle_cycle(self) -> float:
+        return await self.bundles.cycle() if self.bundles else 60.0
+
+    def source_ready(self, *, bundle: bool = False) -> bool:
         return bool(
             self.password_set()
-            and self.settings["sources"]["sec_filings"]
+            and (self.discovery.active if bundle else self.settings["sources"]["sec_filings"])
             and all(
                 self.settings["trading"][key] is True for key in ("enabled", "standing", "standing_on_source")
             )
@@ -919,7 +968,7 @@ class Engine:
                     level="urgent",
                     symbol=arm["symbol"],
                     advisory_id=arm["advisory_id"],
-                    title=wording.say("{symbol}｜公告狙击复核", symbol=arm["symbol"]),
+                    title=wording.say("{symbol}｜事件狙击复核", symbol=arm["symbol"]),
                     body=wording.say("重启后暂时无法独立复核原公告。建议暂缓追加操作，原委托不会重发。"),
                 )
 
@@ -2011,6 +2060,8 @@ class Engine:
 
     def _news_arrived(self, stored: list[dict[str, Any]]) -> None:
         if stored:
+            self.discovery.arrived(stored)
+            self._wakes["event_bundle"].set()
             if self.planner.reviews:
                 self.reviews.arrived(stored)
             for article in stored:
@@ -2231,6 +2282,7 @@ class Engine:
             market = await self.research.market_view(symbol)
             if market is None:
                 continue
+            self.discovery.market(symbol, market)
             if is_market_open():
                 self._check_anomaly(symbol, market)
             if refreshed < self.settings["tuning"]["option_per_cycle"] and self.research.options_stale(
@@ -2486,6 +2538,7 @@ class Engine:
             for symbol, lines in crossed.items():
                 self._spawn(self._lines_crossed(symbol, lines, self.research.pricing_session))
             self._replay_watch(prices)
+            self.discovery.prices(prices)
 
         await self._selected_stream("price", read)
 
@@ -3080,9 +3133,9 @@ class Engine:
             if ended := context.get("watches_voided"):
                 await self.raise_alert(
                     level="urgent",
-                    title=wording.say("{symbol}｜公告狙击授权已作废", symbol=advisory["symbol"]),
+                    title=wording.say("{symbol}｜事件狙击授权已作废", symbol=advisory["symbol"]),
                     body=wording.say(
-                        "计划已更新。原计划的 {count} 份公告狙击授权及其尚未提交的订单已失效，"
+                        "计划已更新。原计划的 {count} 份事件狙击授权及其尚未提交的订单已失效，"
                         "需要时请按新计划重新确认。",
                         count=ended,
                     ),

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from test_service import NO_ANSWER, a_live_plan, asking, engine  # noqa: F401
 
+from advisor.event_bundles import Bundles
 from advisor.trading import TradingRefused, checked_outcome
 from advisor.util import iso, utcnow
 
@@ -175,7 +176,7 @@ async def test_the_ordinary_doors_cannot_reach_it(engine):  # noqa: F811
     assert statuses(engine, row["id"]) == {"a": "armed", "b": "armed"} and not broker.sent
     assert {order["watch_id"] for order in desk.standing("NVDA")} == {row["id"]}
     ticket = {"side": "sell", "type": "market", "sell_pct": 100, "time_in_force": "day"}
-    with pytest.raises(TradingRefused, match="公告狙击"):
+    with pytest.raises(TradingRefused, match="事件狙击"):
         await desk.prepare_standing(
             watch, ticket, advisory_id=advisory["id"], step_id=event, branch="a", condition="x"
         )
@@ -597,7 +598,7 @@ async def test_once_the_watch_is_over_the_event_is_judged_as_it_was_before(engin
     sale = {"side": "sell", "type": "market", "sell_pct": 100, "time_in_force": "day"}
     door = dict(advisory_id=advisory["id"], step_id=event, branch="c", condition="仍未提交")
     # While it is armed the whole event is its own, the outcome no text can show included.
-    with pytest.raises(TradingRefused, match="公告狙击"):
+    with pytest.raises(TradingRefused, match="事件狙击"):
         await desk.prepare_standing(watch, sale, **door)
     if ended == "revoked":
         desk.revoke_watch("NVDA", row["id"])
@@ -728,10 +729,13 @@ async def test_interrupted_disclosure_restores_only_the_signed_outcome_once(engi
     response = await desk.on_verdict(watch["id"], "fast", finding("a"))
     assert response["fired"]
     event = watch["event_id"]
+    journal = Bundles(engine, None, None)
     if manual:
         engine.planner.resolve("NVDA", event, "b")
     for _ in range(2):
         engine.store.orphan_firing_standing()
+        await journal.reconcile()
+        assert not engine.store.pending_event_handoffs()
         state = engine.store.plan_states(advisory["id"])[event]
         assert state["verdict"]["answer"] == ("b" if manual else "a")
         assert statuses(engine, watch["id"]) == {"a": "fired", "b": "void"}

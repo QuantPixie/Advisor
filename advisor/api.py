@@ -28,6 +28,7 @@ from . import (
     allocation,
     community,
     decision_wire,
+    event_policy,
     intraday_portfolio,
     portfolio,
     portfolio_rules,
@@ -51,6 +52,8 @@ from .config import WEB_DIR, Config
 from .connections import PROVIDERS, SECTION, describe_providers, polled_news
 from .discussion import KINDS
 from .engine import CHART_RANGES, JEV_LABELS, JEV_USES, Engine
+from .event_bundles import Bundles
+from .event_policy import BUNDLE, PAIR, MonitorAction, MonitorRequest
 from .event_watch import (
     EVENT_FORMS,
     FORMS,
@@ -413,7 +416,7 @@ class WatchRequest(BaseModel, extra="forbid"):
 
     advisory_id: int = Field(gt=0)
     event_id: str = Field(min_length=1, max_length=100)
-    source: Literal["sec_filing", "sec_event", "rtpr_wire"]
+    source: Literal["sec_filing", "sec_event", "rtpr_wire", "event_bundle"]
     spec: dict[str, Any]
     orders: dict[Literal["a", "b", "c"], dict[str, Any] | None]
     checks_id: str = Field(min_length=8, max_length=64)  # the checklist the reader was shown (``/checks``)
@@ -428,7 +431,7 @@ class ChecksRequest(BaseModel, extra="forbid"):
 
     advisory_id: int = Field(gt=0)
     event_id: str = Field(min_length=1, max_length=100)
-    source: Literal["sec_filing", "sec_event", "rtpr_wire"]
+    source: Literal["sec_filing", "sec_event", "rtpr_wire", "event_bundle"]
     spec: dict[str, Any]
     # A headline the reader wrote to rehearse a headline watch on. It is shown as theirs.
     sample: str = Field("", max_length=600)
@@ -1124,9 +1127,38 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     # --- orders confirmed in advance, for one step of the plan --------------------------------
 
-    def source_check() -> None:
+    @router.get("/event-monitors")
+    async def event_monitors(symbol: str = "") -> dict:
+        return engine.discovery.summary(symbol.strip().upper())
+
+    @router.post("/event-monitors/preview")
+    async def preview_monitor(body: MonitorRequest) -> dict:
+        try:
+            return engine.discovery.preview(body)
+        except ValueError as err:
+            raise HTTPException(409, str(err)) from err
+
+    @router.post("/event-monitors")
+    async def save_monitor(body: MonitorRequest) -> dict:
+        try:
+            return engine.discovery.save(body)
+        except ValueError as err:
+            raise HTTPException(409, str(err)) from err
+
+    @router.put("/event-monitors/{ident}")
+    async def switch_monitor(ident: str, body: MonitorAction) -> dict:
+        try:
+            return engine.discovery.toggle(ident, body)
+        except ValueError as err:
+            raise HTTPException(409, str(err)) from err
+
+    def source_check(source: str = "") -> None:
+        if source == BUNDLE:
+            if not engine.source_ready(bundle=True):
+                raise HTTPException(409, wording.say("请开启事件监测、事件狙击和已选的判读模型。"))
+            return
         if not engine.source_ready():
-            raise HTTPException(409, wording.say("请在设置中开启公告狙击、SEC 数据和所选的判读模型。"))
+            raise HTTPException(409, wording.say("请在设置中开启事件狙击、SEC 数据和所选的判读模型。"))
 
     @router.get("/stocks/{symbol}/event-watch")
     async def event_watches(symbol: str) -> dict[str, Any]:
@@ -1140,9 +1172,10 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         return {
             "watches": rows,
             "cik": watch.get("cik"),
+            "discovery": True,
             "blocked_reason": ""
-            if engine.source_ready()
-            else wording.say("请在设置中开启公告狙击、SEC 数据和所选的判读模型。"),
+            if engine.source_ready() or engine.source_ready(bundle=True)
+            else wording.say("请在设置中开启事件狙击、SEC 数据和所选的判读模型。"),
         }
 
     compiled: dict[str, dict[str, Any]] = {}  # checklists shown and not yet signed, newest last
@@ -1150,7 +1183,14 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     # Short HTTP receipts for long model rehearsals. The watcher owns running tasks through shutdown.
     jobs: dict[str, tuple[str, dict[str, Any], asyncio.Task, float]] = {}
 
-    def source_spec(watch: dict[str, Any], source: str, spec: dict[str, Any]) -> dict[str, Any]:
+    def source_spec(
+        watch: dict[str, Any], source: str, spec: dict[str, Any], aid: int, eid: str
+    ) -> dict[str, Any]:
+        if source == BUNDLE and engine.bundles:
+            try:
+                return engine.bundles.terms(watch["symbol"], aid, eid, spec)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from error
         # Whose document it is comes from the watchlist, never from the page or a model.
         if source == HEADLINE_SOURCE:
             # A headline needs no filer's number: the stock is the watched one, and the names it
@@ -1185,7 +1225,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             return {"cik": company, "form": spec["form"], "period": "", "due": due.isoformat()}
         return {key: spec.get(key) for key in ("form", "period", "due")} | {"cik": company}
 
-    def awaited_event(symbol: str, advisory_id: int, event_id: str) -> dict[str, Any]:
+    def awaited_event(symbol: str, advisory_id: int, event_id: str, *, cross: bool = False) -> dict[str, Any]:
         plan = engine.planner.view(symbol, None) or {}
         event = next(
             (
@@ -1197,21 +1237,25 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         )
         if plan.get("advisory_id") != advisory_id or event is None:
             raise HTTPException(409, wording.say("这件事不在现在的计划里，或已经有了结果：请刷新后再试"))
-        if checkpoints.issuer(event, symbol) != symbol:
+        if not cross and checkpoints.issuer(event, symbol) != symbol:
             raise HTTPException(409, wording.say("此事件取证于另一家公司，不能用本股的公告签署委托。"))
         return event
 
     @router.get("/stocks/{symbol}/event-watch/draft")
-    async def draft_event_watch(symbol: str, advisory_id: int, event_id: str) -> dict[str, Any]:
+    async def draft_event_watch(
+        symbol: str, advisory_id: int, event_id: str, discovery: bool = False
+    ) -> dict[str, Any]:
         watch = watched(symbol)
-        awaited_event(watch["symbol"], advisory_id, event_id)
+        awaited_event(watch["symbol"], advisory_id, event_id, cross=discovery)
         quote = engine.research.quote(watch["symbol"]) or {}
         position = engine.research.position(watch, quote.get("price"))
         plan = engine.planner.view(watch["symbol"], position) or {}
         event = next(e for e in plan["graph"]["events"] if e["id"] == event_id)
         rows = []
+        issuer = checkpoints.issuer(event, watch["symbol"])
         if (
-            filing_form(event) in FORMS
+            issuer == watch["symbol"]
+            and filing_form(event) in FORMS
             and not (event.get("source") or {}).get("period")
             and watch.get("cik")
             and engine.settings["sources"]["sec_filings"]
@@ -1220,8 +1264,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
                 rows = await filing_rows(engine.sec, str(watch["cik"]), event)
             except (SourceError, ValueError, KeyError):
                 pass  # A partial draft stays editable; no guessed date or authorization.
-        awaited_event(watch["symbol"], advisory_id, event_id)
-        return watch_draft(
+        awaited_event(watch["symbol"], advisory_id, event_id, cross=discovery)
+        draft = watch_draft(
             event,
             rows,
             plan.get("price"),
@@ -1230,6 +1274,38 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             headline=engine.settings["trading"]["standing_on_wire"] is True,
             names=issuer_names(watch.get("name") or "", watch["symbol"]),
         )
+        if discovery:
+            try:
+                point = engine.discovery._point(watch["symbol"], advisory_id, event_id)
+            except ValueError as err:
+                raise HTTPException(409, str(err)) from err
+            issuer = checkpoints.issuer(point, watch["symbol"])
+            with contextlib.suppress(ValueError):
+                draft["monitor"] = engine.discovery.preview(
+                    MonitorRequest(symbol=watch["symbol"], advisory_id=advisory_id, event_id=event_id)
+                )
+            forms = event_policy.forms_for(
+                point, watch["symbol"], bool((store.watch(issuer) or {}).get("cik"))
+            )
+            draft["issuer"] = issuer
+            draft["cross"] = issuer != watch["symbol"]
+            draft["bundle_forms"] = forms
+            draft["bundle_ready"] = engine.source_ready(bundle=True)
+            draft["legacy_ready"] = engine.source_ready()
+            draft["media_ready"] = engine.settings["trading"]["standing_on_media"] is True
+            if forms and (not draft["spec"]["form"] or draft["cross"]):
+                form = forms[0]
+                due = day((event.get("at") or "")[:10]) or market_day() + timedelta(days=13)
+                draft.update(
+                    source=BUNDLE,
+                    spec={"form": form, "period": "", "due": str(due)},
+                    days=max(1, min(14, (due - market_day()).days + 1)),
+                    fresh_seconds=300 if form == PAIR else 180,
+                )
+                if not filing_form(event) and draft["notes"]:
+                    draft["notes"] = draft["notes"][1:]
+                draft["notes"].append(wording.say("请核对要签署的来源。仅关注线索可直接设置监测，不必签署。"))
+        return draft
 
     @router.post("/stocks/{symbol}/event-watch/checks", response_model=None)
     async def compile_event_checks(
@@ -1237,9 +1313,9 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     ):
         """Old callers can still wait. The dashboard gets a receipt and reconnects to the same work."""
         watch = watched(symbol)
-        source_check()
-        event = awaited_event(watch["symbol"], body.advisory_id, body.event_id)
-        spec = source_spec(watch, body.source, body.spec)
+        source_check(body.source)
+        event = awaited_event(watch["symbol"], body.advisory_id, body.event_id, cross=body.source == BUNDLE)
+        spec = source_spec(watch, body.source, body.spec, body.advisory_id, body.event_id)
         asked = {
             "what": event.get("what") or "",
             "question": event.get("question") or "",
@@ -1258,7 +1334,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             "event_id": body.event_id,
             "source": body.source,
             "spec": spec,
-            "sample": " ".join(body.sample.split()) if body.source == HEADLINE_SOURCE else "",
+            "sample": " ".join(body.sample.split()) if body.source in (HEADLINE_SOURCE, BUNDLE) else "",
             "event": asked,
             # The list is rehearsed by the reader it will be read by, and signed for that one only:
             # with a decision model, that model and no other (``Engine.apply_settings``).
@@ -1289,7 +1365,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             token = uuid4().hex
             # What the model writes while it drafts the list is followed live, until the job is over.
             told = engine.begin_work(f"criteria:{token}")
-            task = engine.event_watcher.start_compile(  # type: ignore[union-attr]
+            compiler = engine.bundles if body.source == BUNDLE else engine.event_watcher
+            task = compiler.start_compile(  # type: ignore[union-attr]
                 body.source,
                 spec,
                 event=asked,
@@ -1308,18 +1385,20 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     @router.get("/stocks/{symbol}/event-watch/checks/{job_id}", response_model=None)
     async def event_checks_result(symbol: str, job_id: str):
         watch = watched(symbol)
-        source_check()
         job = jobs.get(job_id)
         if not job or watch["symbol"] != job[0]:
             raise HTTPException(404, wording.say("这次清单任务已不在服务中，请重新生成。"))
         _, binding, task, _ = job
+        source_check(binding["source"])
         if not task.done():
             return JSONResponse(
                 {"job_id": job_id, "status": "running"},
                 status_code=202,
                 headers={"Cache-Control": "no-store"},
             )
-        awaited_event(watch["symbol"], binding["advisory_id"], binding["event_id"])
+        awaited_event(
+            watch["symbol"], binding["advisory_id"], binding["event_id"], cross=binding["source"] == BUNDLE
+        )
         return JSONResponse(await checklist_result(binding, task), headers={"Cache-Control": "no-store"})
 
     async def checklist_result(binding, task):
@@ -1339,19 +1418,21 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def prepare_event_watch(symbol: str, body: WatchRequest) -> dict[str, Any]:
         """Check what the reader wants a primary document to settle; the answer is what the dialog shows."""
         watch = watched(symbol)
-        source_check()
+        source_check(body.source)
         asked = body.model_dump(mode="json")
-        asked["spec"] = source_spec(watch, body.source, body.spec)
+        asked["spec"] = source_spec(watch, body.source, body.spec, body.advisory_id, body.event_id)
         made = compiled.get(asked.pop("checks_id"))
         bound = ("advisory_id", "event_id", "source", "spec")
         if made is None or any(made[key] != asked[key] for key in bound):
             raise HTTPException(409, wording.say("核对清单已经失效或对不上这件事，请重新生成"))
         event = made["event"]
-        if body.source in ("sec_event", HEADLINE_SOURCE):
+        if body.source in ("sec_event", HEADLINE_SOURCE, BUNDLE):
             if body.source == "sec_event":
                 asked["spec"]["issuer"] = made["issuer"]
             # Use the planner's actual local schedule, including its time zone, for a date-only event.
-            current = awaited_event(watch["symbol"], body.advisory_id, body.event_id)
+            current = awaited_event(
+                watch["symbol"], body.advisory_id, body.event_id, cross=body.source == BUNDLE
+            )
             event = event | {"due": current.get("due")}
         if made.get("judge", "jev") != engine.settings["trading"]["source_judge"]:
             raise HTTPException(409, wording.say("判读模型已更换。请重新生成核对清单并演练。"))
@@ -1370,12 +1451,13 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def authorise_event_watch(symbol: str, answer: OrderConfirmation) -> dict[str, Any]:
         if not answer.confirmed:
             raise HTTPException(400, wording.say("预授权需要先在确认框里确认"))
-        source_check()
+        source_check(desk.prepared_source(answer.confirmation))
         try:
             listed = desk.authorise_watch(watched(symbol), answer.confirmation)
         except TradingRefused as refusal:
             raise HTTPException(refusal.status, str(refusal)) from refusal
         engine._wakes["event_source"].set()
+        engine._wakes["event_bundle"].set()
         engine.hub.publish("plan", {"symbol": symbol.upper()})
         return {"watches": listed}
 
@@ -1800,6 +1882,20 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
                 )
             except ValueError as error:
                 raise HTTPException(400, str(error)) from error
+        if "events" in patch:
+            events = patch["events"]
+            if not isinstance(events, dict) or any(
+                key not in engine.settings["events"]
+                or (
+                    type(value) is not int or not 0 <= value <= 500
+                    if key == "daily_cents"
+                    else not isinstance(value, str) or len(value) > 512 or "\n" in value or "\r" in value
+                    if key == "brave_api_key"
+                    else type(value) is not bool
+                )
+                for key, value in events.items()
+            ):
+                raise HTTPException(400, wording.say("请核对事件监测开关和每日预算（0 到 500 美分）。"))
         if "tuning" in patch:
             try:
                 patch["tuning"] = tuning.patch(engine.settings["tuning"], patch["tuning"])
@@ -1834,7 +1930,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             raise HTTPException(400, wording.say("先设置访问密码，才能开启从看板提交订单"))
         if "standing_on_source" in trading:
             if type(trading["standing_on_source"]) is not bool:
-                raise HTTPException(400, wording.say("请明确选择是否开启“允许公告狙击”。"))
+                raise HTTPException(400, wording.say("请明确选择是否开启“允许事件狙击”。"))
             if trading["standing_on_source"] and not engine.settings["trading"]["standing_on_source"]:
                 if (
                     "broker" in patch
@@ -1844,6 +1940,19 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
                     )
                 ):
                     raise HTTPException(400, wording.say("先核对账户并开启提交订单和预授权，再开启这一项"))
+        if "standing_on_media" in trading:
+            if type(trading["standing_on_media"]) is not bool or (
+                trading["standing_on_media"]
+                and (
+                    "broker" in patch
+                    or not gate.required
+                    or not all(
+                        trading.get(k, engine.settings["trading"][k]) is True
+                        for k in ("enabled", "standing", "standing_on_source")
+                    )
+                )
+            ):
+                raise HTTPException(400, wording.say("先开启提交订单、预授权和事件狙击，再开启双媒体授权。"))
         if "standing_on_wire" in trading:
             if type(trading["standing_on_wire"]) is not bool:
                 raise HTTPException(400, wording.say("请明确选择是否开启“RTPR 标题单独触发”。"))
@@ -1855,7 +1964,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
                     or not gate.required
                     or not all(trading.get(k, engine.settings["trading"][k]) is True for k in needed)
                 ):
-                    raise HTTPException(400, wording.say("先开启提交订单、预授权和公告狙击，再开启这一项"))
+                    raise HTTPException(400, wording.say("先开启提交订单、预授权和事件狙击，再开启这一项"))
         if "source_judge" in trading and trading["source_judge"] not in SOURCE_JUDGES:
             raise HTTPException(400, wording.say("判读模型只能在给出的选项里选"))
         if "source_shadow" in trading and trading["source_shadow"] not in ("", *SOURCE_JUDGES):
@@ -2858,31 +2967,39 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     engine.planner.source_watched = lambda aid, eid: engine.store.event_watch_on(aid, eid) is not None
 
-    async def source_result(watch: dict[str, Any], stage: str, receipt: dict[str, Any]) -> None:
+    async def source_result(watch: dict[str, Any], stage: str, receipt: dict[str, Any]) -> dict[str, Any]:
         """A reading of the primary document an event waits for. The desk writes it down and sends
         what was signed for that outcome; the plan then moves on by the same outcome."""
         result = await desk.on_verdict(watch["id"], stage, receipt)
-        if not result.get("recorded"):
-            return
+        if not result.get("recorded") or (watch.get("source") == BUNDLE and stage == "review"):
+            return result
         symbol, outcome = watch["symbol"], receipt.get("outcome")
         named = {row["key"]: row["label"] for row in watch.get("outcomes") or []}
         follows: list[str] = []
-        if stage == "fast" and outcome in named and result.get("decided"):
-            follows = engine.planner.source_verdict(
-                symbol,
-                watch["advisory_id"],
-                watch["event_id"],
-                outcome,
-                str(receipt.get("reason") or ""),
-                sent=bool(result.get("fired")),
-                client_order_id=result.get("client_order_id"),
-                doc=str(receipt.get("url") or ""),
-            )
+        pending = result.get("unknown") or result.get("awaiting_approval")
+        if stage == "fast" and outcome in named and result.get("decided") and not pending:
+            with engine.store.transaction():
+                follows = engine.planner.source_verdict(
+                    symbol,
+                    watch["advisory_id"],
+                    watch["event_id"],
+                    outcome,
+                    str(receipt.get("reason") or ""),
+                    sent=bool(result.get("fired")),
+                    client_order_id=result.get("client_order_id"),
+                    doc=str(receipt.get("url") or ""),
+                    by="双媒体核实" if receipt.get("form") == PAIR else "一手原文",
+                )
+                engine.store.end_event_handoff(watch["id"])
         if result.get("disagreement") and result.get("correction_available") and result.get("standing_id"):
             engine._spawn(_check_correction(engine, desk, symbol, result["standing_id"]))
         engine.hub.publish("plan", {"symbol": symbol})
         lines = [
-            wording.say("公告初判｜{outcome}", outcome=named.get(outcome) or wording.say("判断不了"))
+            wording.say(
+                "原文与独立复核一致｜{outcome}", outcome=named.get(outcome) or wording.say("判断不了")
+            )
+            if watch.get("source") == BUNDLE
+            else wording.say("公告初判｜{outcome}", outcome=named.get(outcome) or wording.say("判断不了"))
             if stage == "fast"
             else wording.say("独立复核：{outcome}", outcome=named.get(outcome) or wording.say("判断不了")),
             *(
@@ -2914,6 +3031,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                 else []
             ),
             *([str(receipt["url"])] if receipt.get("url") else []),
+            *[doc["url"] for doc in receipt.get("documents", [])[1:] if doc.get("url")],
             *(
                 [wording.say("新闻稿标题｜{headline}", headline=receipt["headline"])]
                 if receipt.get("headline")
@@ -2929,9 +3047,11 @@ def create_app(config: Config | None = None) -> FastAPI:
             prompt=bool(
                 result.get("disagreement") or result.get("unknown") or (follows and not result.get("fired"))
             ),
-            title=wording.say("{symbol}｜{what} · 公告狙击", symbol=symbol, what=watch.get("what") or ""),
+            title=wording.say("{symbol}｜{what} · 事件狙击", symbol=symbol, what=watch.get("what") or ""),
             body="\n".join(lines),
         )
+
+        return result
 
     async def source_outage(arm: dict[str, Any]) -> None:
         saved = engine.store.event_watch(arm["id"])
@@ -2955,6 +3075,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         if engine.store.record_watch_shadow(arm["id"], receipt):
             engine.hub.publish("plan", {"symbol": arm["symbol"]})
 
+    desk.bundles = engine.bundles = Bundles(engine, source_result, source_outage)
     desk.wire = engine.wire_source
     engine.event_watcher = EventWatcher(
         engine.sec,

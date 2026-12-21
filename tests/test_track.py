@@ -251,7 +251,7 @@ async def test_brier_compares_only_matching_recorded_verdicts_with_valid_probabi
         "unclear": 1,
         "excluded": 2,
         "invalid": 3,
-        "judges": {"reader": 1, "model": 1, "indicator": 0, "source": 0},
+        "judges": {"reader": 1, "model": 1, "indicator": 0, "source": 0, "media": 0},
         "brier": 0.48,
         "uniform": 0.5833,
     }

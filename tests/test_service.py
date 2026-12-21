@@ -1394,6 +1394,8 @@ def test_models_are_listed_assigned_and_validated_over_the_api(tmp_path):
             "checkpoint",
             "checkpoint_fast",
             "checkpoint_source",
+            "event_search",
+            "event_corroboration",
             "event_criteria",
             "event_review",
             "event_judge",
@@ -9426,7 +9428,7 @@ async def test_a_key_event_is_settled_by_its_document_through_the_plans_own_outc
         (filed,) = [row for row in engine.store.standing("NVDA") if row["status"] == "armed"]
         assert (filed["step_id"], filed["branch"], filed["watch_id"]) == ("c1", "b", shown["id"])
         assert await desk_of(app).fire("NVDA", report["id"], "c1", "b") is None
-        with pytest.raises(ValueError, match="公告狙击"):
+        with pytest.raises(ValueError, match="事件狙击"):
             engine.planner.standing_terms("NVDA", "c1", "a")
         await asyncio.sleep(1.01)  # the source's times are whole seconds: made public after the signing
         (live,) = engine.store.event_watches()
@@ -9459,7 +9461,7 @@ async def test_a_key_event_is_settled_by_its_document_through_the_plans_own_outc
         assert engine.store.plan_states(report["id"])["r1"]["status"] == "done"
         assert [row["status"] for row in plan["sells"]] == ["done"] and not engine.planner.pending()
         told = engine.store.alerts(limit=1)[0]
-        assert told["level"] == "urgent" and "公告狙击" in told["title"] and "公告初判｜否" in told["body"]
+        assert told["level"] == "urgent" and "事件狙击" in told["title"] and "公告初判｜否" in told["body"]
         assert "已按你的预授权向券商提交" in told["body"] and "已由你预授权的订单处理" in told["body"]
         review = receipt | {
             "outcome": "a",

@@ -290,6 +290,8 @@ def _events(
             review = moment.strftime("%Y-%m-%d %H:%M")
         at = at or review
         provenance = {}
+        if isinstance(row.get("source"), dict) and row["source"].get("discovery"):
+            provenance["discovery"] = str(row["source"]["discovery"])[:320]
         if review:
             provenance["review_at"] = review
         if row.get("issuer") and (ticker := checkpoints.issuer({"issuer": row["issuer"]}, "")):
@@ -805,7 +807,12 @@ def outline(
     def judged_by(checkpoint: dict[str, Any]) -> dict[str, Any]:
         source, check = checkpoint.get("source") or {}, checkpoint.get("check") or {}
         filing = [source.get(key) for key in ("form", "period", "due")]
-        return ({"source": "|".join(filing)} if all(filing) else {}) | {
+        basis = "|".join(filing) if all(filing) else ""
+        if source.get("kind") == "sec_event":
+            basis = source.get("form") or ""
+        if hint := checkpoint.get("discovery"):
+            basis = f"{basis or 'none'}~{hint}"
+        return ({"source": basis} if basis else {}) | {
             key: check[key] for key in ("metric", "op", "value") if key in check
         }
 
@@ -1107,7 +1114,7 @@ def inherited(
     was, now = list(was), list(now)
     if order.get("watch_id"):
         # Confirmed for a first-hand text read by one plan's list of questions: it ends with that plan.
-        return wording.say("公告狙击授权随原计划作废，需要时请在新计划中重新确认")
+        return wording.say("事件狙击授权随原计划作废，需要时请在新计划中重新确认")
     if step_id.startswith(OPTION_STEP):
         return _inherited_option(order, earlier, plan, was, now)
 

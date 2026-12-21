@@ -141,8 +141,15 @@ def test_recovery_revokes_old_logins_and_disables_writes_only_in_the_copy(tmp_pa
     with closing(Store(source)) as live:
         gate = Gate(live, "example-only")
         cookie = gate.issue()
-        switches = {"enabled": True, "standing": True, "overnight": True, "max_order_pct": 10}
+        switches = {
+            "enabled": True,
+            "standing": True,
+            "standing_on_media": True,
+            "overnight": True,
+            "max_order_pct": 10,
+        }
         live.save_settings("trading", switches)
+        live.save_settings("events", {"enabled": True, "paid": True, "daily_cents": 100})
         assert live.open_order(
             dict(symbol="EXAMPLE", client_order_id="original", account_id="demo", request={}, paper=True)
         )
@@ -158,9 +165,12 @@ def test_recovery_revokes_old_logins_and_disables_writes_only_in_the_copy(tmp_pa
             assert copy.load_settings()["trading"] == {
                 "enabled": False,
                 "standing": False,
+                "standing_on_media": False,
                 "overnight": False,
                 "max_order_pct": 10,
             }
+            assert copy.load_settings()["events"] == {"enabled": False, "paid": False, "daily_cents": 100}
+            assert live.load_settings()["events"]["paid"]
             assert copy.order("original") == receipt
 
 

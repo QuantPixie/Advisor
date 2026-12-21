@@ -46,7 +46,7 @@ export function query(params) {
   return entries.length ? `?${new URLSearchParams(entries)}` : "";
 }
 
-const LIVE_EVENTS = ["intraday", "news", "advisory", "alert", "alerts-read", "delivered", "quotes", "tick", "bars", "orders", "job", "progress", "settings", "background", "plan",
+const LIVE_EVENTS = ["event_monitor", "intraday", "news", "advisory", "alert", "alerts-read", "delivered", "quotes", "tick", "bars", "orders", "job", "progress", "settings", "background", "plan",
   "discussion", "assistant", "activity", "comparison", "work", "chart_source", "rtpr"];
 let stream = null;
 const BUILD_CHECK_MS = 10 * 60 * 1000;

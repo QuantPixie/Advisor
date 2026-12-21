@@ -229,8 +229,13 @@ class PageReader:
         self._lookup = lookup
         self._jev, self._store, self._settings = jev, store, settings
         # No proxy from the environment: the address checked below must be the one connected to.
+        # HTTPX pools by URL origin. Here the URL uses a checked IP, so two issuers on
+        # the same CDN could otherwise use the TLS connection opened for the first name.
         self._client = httpx.AsyncClient(
-            timeout=httpx.Timeout(20.0, connect=10.0), transport=transport, trust_env=False
+            timeout=httpx.Timeout(20.0, connect=10.0),
+            transport=transport,
+            trust_env=False,
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=0),
         )
         self._doors: dict[str, Door] = {}
         self._kept: dict[str, tuple[float, Page]] = {}
@@ -312,6 +317,8 @@ class PageReader:
                 },
                 extensions={"sni_hostname": name},
             )
+            # Public reads are stateless. A cookie matched against the IP has no issuer binding.
+            request.headers.pop("cookie", None)
             try:
                 response = await self._client.send(request, stream=True)
             except httpx.HTTPError as error:

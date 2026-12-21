@@ -24,7 +24,7 @@ from .util import iso, parse_iso, utcnow
 
 # Watches for a new text in a signed window (``event_watch.CURRENT_SOURCES``, which a test holds
 # this to): one decision an event, and one such window a stock in an account across both.
-CURRENT_WATCHES = ("sec_event", "rtpr_wire")
+CURRENT_WATCHES = ("sec_event", "rtpr_wire", "event_bundle")
 
 log = logging.getLogger("advisor")
 
@@ -529,6 +529,35 @@ CREATE INDEX IF NOT EXISTS idx_standing_attempt ON standing_orders (client_order
 -- An event of the plan whose outcome is read off a first-hand text (``source``: an SEC filing is
 -- the first kind). The orders confirmed for its outcomes are rows of ``standing_orders`` that name
 -- it (``watch_id``): nothing sends one of those but this watch's own quick finding.
+CREATE TABLE IF NOT EXISTS event_monitors (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL, advisory_id INTEGER NOT NULL, event_id TEXT NOT NULL,
+    created_at TEXT NOT NULL, changed_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+    revision INTEGER NOT NULL, status TEXT NOT NULL, spec TEXT NOT NULL, automatic INTEGER NOT NULL,
+    health TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_event_monitors ON event_monitors(status,expires_at);
+CREATE TABLE IF NOT EXISTS event_observations (
+    id INTEGER PRIMARY KEY, monitor_id TEXT NOT NULL, revision INTEGER NOT NULL,
+    source TEXT NOT NULL, doc_key TEXT NOT NULL, at TEXT NOT NULL, published_at TEXT,
+    title TEXT NOT NULL, url TEXT NOT NULL, state TEXT NOT NULL,
+    UNIQUE(monitor_id, revision, source, doc_key)
+);
+CREATE INDEX IF NOT EXISTS idx_observation_at ON event_observations(at);
+CREATE TABLE IF NOT EXISTS event_costs (
+    receipt TEXT PRIMARY KEY, day TEXT NOT NULL, monitor_id TEXT NOT NULL, category TEXT NOT NULL,
+    source TEXT NOT NULL, at TEXT NOT NULL, reserved INTEGER NOT NULL,
+    charged INTEGER, tokens INTEGER, state TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_event_costs ON event_costs(day,monitor_id);
+CREATE TABLE IF NOT EXISTS event_handoffs (
+    watch_id INTEGER PRIMARY KEY, claimed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS event_attempts (
+    watch_id INTEGER NOT NULL, document TEXT NOT NULL, started_at TEXT NOT NULL,
+    status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', completed_at TEXT,
+    PRIMARY KEY(watch_id,document)
+);
 CREATE TABLE IF NOT EXISTS event_watches (
     id            INTEGER PRIMARY KEY,
     armed_at      TEXT NOT NULL,
@@ -902,23 +931,30 @@ def isolate_recovery(path: Path) -> None:
                 "UPDATE alert_outbox SET status='unknown', due_at=NULL "
                 "WHERE status IN ('queued','retry','sending')"
             )
-        row = db.execute("SELECT value FROM settings WHERE section='trading'").fetchone()
-        if row:
-            switches = json.loads(row[0])
+        for section, value in db.execute(
+            "SELECT section,value FROM settings WHERE section IN ('trading','events')"
+        ).fetchall():
+            switches = json.loads(value)
             if not isinstance(switches, dict):
                 raise sqlite3.DatabaseError
-            for key in (
-                "enabled",
-                "standing",
-                "standing_on_model",
-                "standing_on_source",
-                "standing_on_wire",
-                "overnight",
-                "options",
-            ):
+            keys = (
+                ("enabled", "paid")
+                if section == "events"
+                else (
+                    "enabled",
+                    "standing",
+                    "standing_on_model",
+                    "standing_on_source",
+                    "standing_on_wire",
+                    "standing_on_media",
+                    "overnight",
+                    "options",
+                )
+            )
+            for key in keys:
                 if key in switches:
                     switches[key] = False
-            db.execute("UPDATE settings SET value=? WHERE section='trading'", (json.dumps(switches),))
+            db.execute("UPDATE settings SET value=? WHERE section=?", (json.dumps(switches), section))
 
 
 def check_snapshot(path: Path) -> dict[str, Any]:
@@ -953,7 +989,7 @@ class Store:
         self._on_activity = on_activity
         self.alert_targets: Callable[[dict[str, Any]], tuple[str | None, dict[str, str]]] | None = None
         self.on_triage_reopened: Callable[[], None] | None = None
-        self.on_restore_source: Callable[[dict], None] | None = None
+
         self.on_standing_alert: Callable[[dict], None] | None = None
         self._plan_stamps: dict[str, int] = {}  # symbol -> how often what its plan reads as was written
         self._standing_written = 0  # how often an order confirmed in advance was put on file or taken off
@@ -4660,8 +4696,13 @@ class Store:
 
     def mark_step(self, advisory_id: int, symbol: str, step_id: str, **fields: Any) -> None:
         """Record something about a step; a field left out keeps what it had."""
-        with self.transaction():
-            self._mark_step(advisory_id, symbol, step_id, **fields)
+        with self._lock:
+            if self._conn.in_transaction:
+                # An event verdict and all the plan steps it activates commit together.
+                self._mark_step(advisory_id, symbol, step_id, **fields)
+            else:
+                with self.transaction():
+                    self._mark_step(advisory_id, symbol, step_id, **fields)
         self._plan_written(symbol)
 
     def _mark_step(self, advisory_id: int, symbol: str, step_id: str, **fields: Any) -> None:
@@ -5633,18 +5674,6 @@ class Store:
                         (status, detail, when, row["id"], row["status"], key),
                     )
                     self._standing_written += 1
-                if (
-                    row["watch_id"]
-                    and self.on_restore_source
-                    and order
-                    and row["notice"] in ("claimed", "recorded")
-                    and not self.scalar(
-                        "SELECT 1 FROM standing_orders WHERE advisory_id=? AND status='armed' LIMIT 1",
-                        (row["advisory_id"],),
-                    )
-                ):
-                    # Restore only the signed verdict. Never activate another authorisation.
-                    self.on_restore_source(row | {"status": status})
                 if status == "unknown" and row["notice"] == "lookup_found":
                     continue
                 if alert := self._standing_update(row["id"], summary):
@@ -5670,6 +5699,250 @@ class Store:
             ):
                 changed += self.settle_standing_found(key, "fired", order["detail"])
         return changed
+
+    # Discovery is independent of every order table. A stopped plan monitor is a tombstone:
+    # an automatic scan cannot recreate what the reader already declined.
+    def monitors(self, *, include_paused=False) -> list[dict]:
+        return self.query(
+            "SELECT * FROM event_monitors WHERE (status='active' OR (? AND status='paused')) "
+            "AND expires_at>? ORDER BY id",
+            (include_paused, iso(utcnow())),
+        )
+
+    def monitor(self, ident: str) -> dict | None:
+        return self.one("SELECT * FROM event_monitors WHERE id=?", (ident,))
+
+    def save_monitor(self, ident: str, spec: dict, revision: int, *, automatic=False) -> bool:
+        at = iso(utcnow())
+        params = (
+            spec["symbol"],
+            spec["advisory_id"],
+            spec["event_id"],
+            at,
+            spec["expires_at"],
+            json.dumps(spec, ensure_ascii=False),
+            int(automatic),
+        )
+        if revision:
+            return (
+                self.execute(
+                    "UPDATE event_monitors SET symbol=?,advisory_id=?,event_id=?,changed_at=?,expires_at=?,"
+                    "spec=?,automatic=?,status='active',revision=revision+1,health='{}' "
+                    "WHERE id=? AND revision=? "
+                    "AND status IN ('active','paused')",
+                    (*params, ident, revision),
+                ).rowcount
+                == 1
+            )
+        return (
+            self.execute(
+                "INSERT OR IGNORE INTO event_monitors(symbol,advisory_id,event_id,changed_at,expires_at,"
+                "spec,automatic,id,created_at,revision,status) VALUES(?,?,?,?,?,?,?,?,?,1,'active')",
+                (*params, ident, at),
+            ).rowcount
+            == 1
+        )
+
+    def monitor_status(self, ident: str, revision: int, status: str) -> bool:
+        if status not in {"active", "paused", "ended"}:
+            raise ValueError(status)
+        return (
+            self.execute(
+                "UPDATE event_monitors SET status=?,revision=revision+1,changed_at=?,health='{}' "
+                "WHERE id=? AND revision=? AND status!='ended' AND expires_at>?",
+                (status, iso(utcnow()), ident, revision, iso(utcnow())),
+            ).rowcount
+            == 1
+        )
+
+    def monitor_health(self, row: dict, source: str, health: dict) -> None:
+        self.execute(
+            "UPDATE event_monitors SET health=json_set(health,?,json(?)) "
+            "WHERE id=? AND revision=? AND status='active'",
+            ("$." + source, json.dumps(health), row["id"], row["revision"]),
+        )
+
+    def observe_event(
+        self,
+        row: dict,
+        source: str,
+        key: str,
+        title: str,
+        state: str,
+        *,
+        published_at: str | None = None,
+        url: str = "",
+    ) -> bool:
+        now = iso(utcnow())
+        return (
+            self.execute(
+                "INSERT OR IGNORE INTO event_observations(monitor_id,revision,source,doc_key,at,published_at,"
+                "title,url,state) SELECT id,revision,?,?,?,?,?,?,? FROM event_monitors WHERE id=? "
+                "AND revision=? AND status='active' AND expires_at>?",
+                (
+                    source,
+                    key,
+                    now,
+                    published_at,
+                    title[:500],
+                    url[:1024],
+                    state,
+                    row["id"],
+                    row["revision"],
+                    now,
+                ),
+            ).rowcount
+            == 1
+        )
+
+    def observations(self, row: dict, limit=5) -> list[dict]:
+        return self.query(
+            "SELECT source,at,published_at,title,url,state FROM event_observations WHERE monitor_id=? "
+            "AND revision=? ORDER BY id DESC LIMIT ?",
+            (row["id"], row["revision"], limit),
+        )
+
+    def reserve_event(
+        self,
+        receipt: str,
+        day: str,
+        ident: str,
+        category: str,
+        source: str,
+        amount: int,
+        *,
+        total: int,
+        individual: int,
+        ceiling: int,
+        max_calls: int = 0,
+    ) -> bool:
+        """All amounts are nanodollars. A missing final receipt holds the entire reservation."""
+        if any(type(v) is not int or v < 0 for v in (amount, total, individual, ceiling, max_calls)):
+            return False
+        with self._durable_watch():
+            # A single guarded statement also serializes concurrent writers across connections.
+            return (
+                self.execute(
+                    "INSERT OR IGNORE INTO event_costs(receipt,day,monitor_id,category,"
+                    "source,at,reserved,state) "
+                    "SELECT ?,?,?,?,?,?,?,'held' FROM (SELECT "
+                    "coalesce(sum(coalesce(charged,reserved)),0) total, "
+                    "coalesce(sum(coalesce(charged,reserved)) FILTER (WHERE monitor_id=?),0) individual, "
+                    "coalesce(sum(coalesce(charged,reserved)) FILTER (WHERE category=?),0) used, "
+                    "count(*) FILTER (WHERE source=?) calls FROM event_costs WHERE day=?) "
+                    "WHERE total+?<=? AND individual+?<=? AND used+?<=? AND (?=0 OR calls<?)",
+                    (
+                        receipt,
+                        day,
+                        ident,
+                        category,
+                        source,
+                        iso(utcnow()),
+                        amount,
+                        ident,
+                        category,
+                        source,
+                        day,
+                        amount,
+                        total,
+                        amount,
+                        individual,
+                        amount,
+                        ceiling,
+                        max_calls,
+                        max_calls,
+                    ),
+                ).rowcount
+                == 1
+            )
+
+    def settle_event(self, receipt: str, amount: int, tokens: int | None = None) -> bool:
+        if type(amount) is not int or amount < 0:
+            return False
+        return (
+            self.execute(
+                "UPDATE event_costs SET state='settled',charged=?,tokens=? "
+                "WHERE receipt=? AND state='held' AND reserved>=?",
+                (amount, tokens, receipt, amount),
+            ).rowcount
+            == 1
+        )
+
+    def event_spending(self, day: str) -> list[dict]:
+        return self.query(
+            "SELECT monitor_id,category,source,count(*) AS calls,sum(coalesce(charged,0)) AS spent,"
+            "sum(CASE WHEN charged IS NULL THEN reserved ELSE 0 END) AS held,"
+            "sum(tokens) AS tokens,sum(charged IS NULL) AS missing FROM event_costs WHERE day=? "
+            "GROUP BY monitor_id,category,source ORDER BY monitor_id,category,source",
+            (day,),
+        )
+
+    def cleanup_events(self, before: str) -> None:
+        with self.transaction():
+            self.execute("DELETE FROM event_observations WHERE at<?", (before,))
+            self.execute("DELETE FROM event_costs WHERE at<?", (before,))
+            self.execute("DELETE FROM event_monitors WHERE expires_at<?", (before,))
+
+    def event_volume(self, since: str) -> dict:
+        """First-version, as-received sample for estimating a shared classifier pass."""
+        rows = self.query(
+            "SELECT n.source,v.asof_symbols AS symbols FROM news_versions v JOIN news n ON n.id=v.news_id "
+            "WHERE v.received_at>=? AND v.legacy=0 AND v.title!='' AND v.revision='initial' "
+            "AND n.source!='rtpr' ORDER BY v.received_at DESC LIMIT 100000",
+            (since,),
+        )
+        counts: dict[str, int] = {}
+        for row in rows:
+            for symbol in row["symbols"] or []:
+                counts[symbol] = counts.get(symbol, 0) + 1
+        return {"articles": len(rows), "symbols": counts}
+
+    def event_headlines(self, since: str) -> list[dict]:
+        # Always read the first version as it was received. Never derive two confirmations
+        # from rewordings, a backfill or an article whose body has changed.
+        return self.query(
+            "SELECT n.id,n.source,n.title,n.content,n.publisher,n.url,v.asof_symbols as symbols,"
+            "v.origin,v.body_hash,v.published_at,v.received_at,v.revision FROM news_versions v "
+            "JOIN news n ON n.id=v.news_id WHERE v.received_at>=? AND v.legacy=0 "
+            "AND n.source IN ('alpaca','moomoo','finnhub') AND length(n.content) BETWEEN 160 AND 120000 "
+            "AND NOT EXISTS(SELECT 1 FROM news_versions p WHERE p.news_id=v.news_id AND p.id<>v.id) "
+            "ORDER BY v.received_at DESC,v.id DESC LIMIT 160",
+            (since,),
+        )
+
+    def claim_event_attempts(self, watches: list[int], doc: str) -> bool:
+        """Persist the entire ordered set before taking the first reading. Never replay a partial set."""
+        if not watches or len(set(watches)) != len(watches):
+            return False
+        with self._durable_watch():
+            if any(
+                self.one("SELECT 1 FROM event_attempts WHERE watch_id=? AND document=?", (watch, doc))
+                for watch in watches
+            ):
+                return False
+            for watch in watches:
+                self.execute(
+                    "INSERT INTO event_attempts (watch_id,document,started_at,status) "
+                    "VALUES(?,?,?,'reading')",
+                    (watch, doc, iso(utcnow())),
+                )
+        return True
+
+    def event_attempt(self, watch: int, doc: str, status: str, reason: str = "") -> bool:
+        return (
+            self.execute(
+                "UPDATE event_attempts SET status=?,reason=?,completed_at=? WHERE watch_id=? AND document=?",
+                (status, reason[:400], iso(utcnow()), watch, doc),
+            ).rowcount
+            == 1
+        )
+
+    def last_event_attempt(self, watch: int) -> dict | None:
+        return self.one(
+            "SELECT started_at,completed_at,status,reason FROM event_attempts "
+            "WHERE watch_id=? ORDER BY started_at DESC,rowid DESC LIMIT 1",
+            (watch,),
+        )
 
     # --- events whose outcome is read off a first-hand text --------------------------------
 
@@ -5720,7 +5993,8 @@ class Store:
             "(w.source = ? AND json_remove(w.spec_key, '$.due') = json_remove(?, '$.due') "
             "AND w.account_id = ? AND w.paper = ? AND w.status = 'armed') OR "
             f"(? AND w.source IN ({', '.join('?' * len(CURRENT_WATCHES))}) AND w.symbol = ? "
-            "AND w.account_id = ? AND w.paper = ? AND w.status = 'armed')) "
+            "AND w.account_id = ? AND w.paper = ? AND (w.status = 'armed' "
+            "OR s.status IN ('firing','unknown','awaiting_approval')))) "
             "AND (s.status IN ('armed','firing','awaiting_approval','unknown') OR w.status = 'armed') "
             "ORDER BY s.id",
             (
@@ -5762,7 +6036,7 @@ class Store:
                 for r in old
             ):
                 raise ValueError(wording.say("冲突授权已有变化，请重新核对；未替换任何授权。"))
-            reason = wording.say("确认新的公告狙击授权时一并撤销")
+            reason = wording.say("确认新的事件狙击授权时一并撤销")
             for r in old:
                 self._conn.execute(
                     "UPDATE standing_orders SET status='revoked', detail=?, settled_at=? WHERE id=?",
@@ -5825,6 +6099,14 @@ class Store:
 
     def _expire_event_watches(self) -> None:
         self._end_event_watches("expired", wording.say("到期未触发"), "expires_at <= ?", (iso(utcnow()),))
+
+    def monitored_authorizations(self) -> dict[tuple[int, str], int]:
+        """Annotate the discovery page without sweeping expiring orders or reading account data."""
+        rows = self.query(
+            "SELECT id,advisory_id,event_id FROM event_watches WHERE status='armed' AND expires_at>?",
+            (iso(utcnow()),),
+        )
+        return {(r["advisory_id"], r["event_id"]): r["id"] for r in rows}
 
     def event_watches(self, symbol: str | None = None, *, live: bool = True) -> list[dict[str, Any]]:
         """The watches on file, newest first, each with its ``orders``; those past their date are
@@ -5913,7 +6195,7 @@ class Store:
                 return "repeat"
             self._conn.execute(
                 f"UPDATE event_watches SET {stage} = ?, doc_id = ?, url = COALESCE(url, ?), "
-                "published_at = ?, sha256 = COALESCE(sha256, ?) WHERE id = ?",
+                "published_at = COALESCE(published_at,?), sha256 = COALESCE(sha256, ?) WHERE id = ?",
                 (
                     json.dumps(receipt, ensure_ascii=False),
                     receipt["doc_id"],
@@ -5940,6 +6222,7 @@ class Store:
             )
             if cursor.rowcount != 1:
                 return None
+            self._conn.execute("INSERT INTO event_handoffs(watch_id,claimed_at) VALUES(?,?)", (watch_id, now))
             self._conn.execute(
                 "UPDATE standing_orders SET status = 'void', detail = ?, settled_at = ? "
                 "WHERE watch_id = ? AND branch != ? AND status = 'armed'",
@@ -5958,6 +6241,54 @@ class Store:
         self._standing_written += 1
         return _decode(row) if row is not None else {}
 
+    def pending_event_handoffs(self) -> list[dict]:
+        """Only claims made since this journal was introduced. Do not reinterpret historical orders."""
+        return self._with_orders(
+            self.query(
+                "SELECT w.* FROM event_handoffs h JOIN event_watches w "
+                "ON w.id=h.watch_id ORDER BY h.claimed_at,w.id"
+            )
+        )
+
+    def matches_handoff(self, watch: dict, leg: dict, order: dict) -> bool:
+        """Only the single attempt tied to this account, watch, plan and branch."""
+        claim = self._sole_claim(leg["client_order_id"])
+        return bool(
+            claim
+            and claim["id"] == leg["id"]
+            and all(leg[k] == watch[k] for k in ("symbol", "advisory_id", "account_id", "paper"))
+            and leg["step_id"] == watch["event_id"]
+            and leg["branch"] == watch["decided"]
+            and self._matches(leg, order)
+        )
+
+    def end_event_handoff(self, watch_id: int) -> None:
+        self.execute("DELETE FROM event_handoffs WHERE watch_id=?", (watch_id,))
+
+    def invalidate_unsubmitted(self, watch_id: int, reason: str) -> bool:
+        """An in-flight reading lost its evidence before a request left. Preserve both receipts."""
+        with self._durable_watch():
+            cursor = self.execute(
+                "UPDATE event_watches SET status='void',detail=?,decided=NULL,decided_at=NULL "
+                "WHERE id=? AND source='event_bundle' AND status='decided' AND NOT EXISTS ("
+                "SELECT 1 FROM standing_orders s JOIN orders o ON o.client_order_id=s.client_order_id "
+                "WHERE s.watch_id=event_watches.id)",
+                (reason[:500], watch_id),
+            )
+        self._standing_written += cursor.rowcount
+        return cursor.rowcount == 1
+
+    def unmatched_event_batch(self, account: str, paper: bool, fact: str) -> bool:
+        return bool(
+            self.one(
+                "SELECT 1 FROM event_watches w JOIN standing_orders s ON w.id=s.watch_id "
+                "WHERE w.account_id=? AND w.paper=? AND w.source='event_bundle' "
+                "AND json_extract(w.spec,'$.fact')=? AND "
+                "s.status IN ('unknown','firing','awaiting_approval') LIMIT 1",
+                (account, int(paper), fact),
+            )
+        )
+
     def stop_event_watch(self, watch_id: int, status: str, detail: str) -> bool:
         """Take one armed watch out of service (``revoked`` by the reader, ``void`` by a rule)."""
         return self._end_event_watches(status, detail, "id = ?", (watch_id,)) == 1
@@ -5971,6 +6302,7 @@ class Store:
         judged_otherwise: str | None = None,
         model_otherwise: str | None = None,
         form: str | None = None,
+        source: str | None = None,
         reason: str,
     ) -> list[dict[str, Any]]:
         """Take armed watches out of service for good - of one event, one plan, one stock, or all;
@@ -5984,7 +6316,7 @@ class Store:
                 "AND (? IS NULL OR event_id = ?) AND (? IS NULL OR judge != ?) "
                 "AND (? IS NULL OR (judge = 'jev' "
                 "AND COALESCE(NULLIF(decision_model, ''), 'typesafe/jev-latest') != ?)) "
-                "AND (? IS NULL OR json_extract(spec, '$.form') = ?)"
+                "AND (? IS NULL OR json_extract(spec, '$.form') = ?) AND (? IS NULL OR source=?)"
             )
             params = (
                 symbol,
@@ -5999,6 +6331,8 @@ class Store:
                 model_otherwise,
                 form,
                 form,
+                source,
+                source,
             )
             ids = [
                 row[0]

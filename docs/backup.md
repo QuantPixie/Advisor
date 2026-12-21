@@ -77,7 +77,7 @@ This release stamps version 1 after successful migrations and refuses newer sche
 before modifying the database. Older, unnumbered releases cannot enforce this protection.
 Both a drill and a restore clear dashboard sessions and disable trading switches **in the
 recovery copy only**. The original snapshot retains the settings. The copy retires outstanding
-advance permissions, including event watches and recurring mandates. It blocks open intraday
+advance permissions, including event watches and recurring mandates. Discovery and paid event monitoring are switched off. It blocks open intraday
 positions for review and holds pending notifications for manual verification. A missing receipt
 in a snapshot cannot show that an order or message never went out. Check orders and positions
 with the broker and review delivery history before approving anything again. These local changes

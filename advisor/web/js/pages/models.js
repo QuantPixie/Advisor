@@ -444,7 +444,7 @@ function DecisionSettings({ stats, onChanged }) {
       if (action === "enable" || action === "disable" || action === "event_source") {
         const { jev: fresh } = await api.get("/models");
         const ending = action !== "enable" || fresh.model_id !== model.id;
-        if (ending && fresh.watches > 0 && !confirm(t`这项改动会作废 ${fresh.watches} 份生效中的公告狙击授权。继续吗？`)) return;
+        if (ending && fresh.watches > 0 && !confirm(t`这项改动会作废 ${fresh.watches} 份生效中的事件狙击授权。继续吗？`)) return;
       }
       await api.put("/settings", { jev: patch });
       if (action === "enable" || action === "key") {
@@ -527,7 +527,7 @@ function DecisionSettings({ stats, onChanged }) {
               ${alreadyActive ? t("保存新密钥") : t("使用推荐设置并启用")}</button>
           </div>
           ${!sameModel && stats.watches > 0 && html`<div class="small down">
-            ${t`启用此型号将作废 ${stats.watches} 份生效中的公告狙击授权。`}</div>`}
+            ${t`启用此型号将作废 ${stats.watches} 份生效中的事件狙击授权。`}</div>`}
         <//>
       </div>
       <${DecisionUses} stats=${stats} busy=${busy}

@@ -256,7 +256,7 @@ function Ahead({ symbol, plan, item, trading, watches, onChanged, onSkip, onAnsw
   return html`<div class="stack tight">
     <b><${Cited} text=${event.question} /></b>
     ${source && html`<div class="segmented">
-      <button type="button" class=${filing ? "on" : ""} onClick=${() => setMode("source")}>公告狙击</button>
+      <button type="button" class=${filing ? "on" : ""} onClick=${() => setMode("source")}>事件狙击</button>
       <button type="button" class=${!filing ? "on" : ""} onClick=${() => setMode("schedule")}>${scheduled ? t("按计划时间检查") : t("保留最终决定")}</button>
     </div>`}
     ${filing ? html`<${Announcement} noCik=${!watches.cik} symbol=${symbol} plan=${plan} event=${event} onChanged=${onChanged} onClose=${() => setMode("schedule")} />`

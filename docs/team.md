@@ -2,6 +2,8 @@
 
 Languages: [English](team.md) | [中文](zh/team.md)　·　[Back to the README](../README.md)
 
+For [Event Sniper](event-sniper.md), the planner proposes sources, the researcher screens leads and verifies links, and the assistant can draft a monitor for you to apply. Only a separate signature lets the trader evaluate evidence for a specific order.
+
 The dashboard is organised as a small investment team. Each role owns one part of the work, reads
 what that part needs, and has a fixed say over orders. The roles describe how the service already
 works; none of them can do more than the rules allow, and the decision on orders stays with you.
@@ -62,7 +64,7 @@ Three levels, each switched on by you in Settings → Access and orders:
 
 1. **Remind me, I act myself** (the default). You are alerted when a step comes due; the step opens on its drafted order, which you check and confirm.
 2. **Approved in advance.** You confirm an order for one step of a plan beforehand; when the step comes due it is checked against the account as it is then and sent once.
-3. **Agent trader (beta).** Draft Disclosure Sniper orders on the stock's plan, then confirm the pre-authorization yourself. The assessment model is the decision model selected on the Models page by default, or a standard model through OpenCodex. A company 8-K, an SEC civil litigation release or a separately enabled RTPR press-release headline requires agreement between the initial assessment and independent review. Changing the assessment model or decision model voids the affected pre-authorizations. See [Disclosure Sniper](orders.md#disclosure-sniper).
+3. **Agent trader (beta).** Draft Event Sniper orders on the stock's plan, then confirm the pre-authorization yourself. The assessment model is the decision model selected on the Models page by default, or a standard model through OpenCodex. A company 8-K, an SEC civil litigation release or a separately enabled RTPR press-release headline requires agreement between the initial assessment and independent review. Changing the assessment model or decision model voids the affected pre-authorizations. See [Event Sniper](orders.md#event-sniper).
 
 When you act yourself, **Quick brief** on the Team page has a small model sum up one stock in a few
 lines: what is new, which step or event of the plan it touches, and what the plan asks of you now.
@@ -83,7 +85,7 @@ what its tasks may do:
 | --- | --- | --- |
 | Web research | Global assistant, research specialist, plan specialist | The role's tasks no longer search or read the web. The research before an analysis is the research specialist's work, so switching its web off stops that research as well |
 | Consult advisors | Global assistant, plan specialist | Hard cases are no longer put to the stronger advisor models |
-| Use decision models | Research specialist, plan specialist, trader | Every decision-model use of the role stops, and those steps are done by standard models only. For the trader using a decision model to assess disclosures, the affected Disclosure Sniper authorizations are voided and you are notified |
+| Use decision models | Research specialist, plan specialist, trader | Every decision-model use of the role stops, and those steps are done by standard models only. For the trader using a decision model to assess disclosures, the affected Event Sniper authorizations are voided and you are notified |
 
 Which model each task uses stays on the Models page, task by task; a role has no model of its own.
 Orders are not a role's switch: they are decided by what you confirm.

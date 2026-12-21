@@ -392,7 +392,7 @@ function PlanRecord({ lines: l, events: e }) {
         <div class="small muted">仅有止损记录 ${l.stop_only} 份，仅有目标记录 ${l.target_only} 份，其余 ${l.unknown} 份无记录或先后不明。只比较同版计划保留的触发时间，不能还原盘中走势或成交。</div>
         <div class="label">事件概率与已记录裁决</div>
         <div>概率有效的事件共 ${e.count} 个，可评分 ${e.scored} 个。无答复 ${e.pending} 个，结论不明 ${e.unclear} 个，另排除 ${e.excluded} 个。缺少有效概率 ${e.invalid} 个。</div>
-        ${e.scored > 0 && html`<div class="small muted">评分依据来自人工 ${j.reader} 个、模型 ${j.model} 个、指标 ${j.indicator} 个、公告判定 ${j.source} 个。</div>
+        ${e.scored > 0 && html`<div class="small muted">评分依据来自人工 ${j.reader} 个、模型 ${j.model} 个、指标 ${j.indicator} 个、公告判定 ${j.source} 个、双媒体核实 ${j.media || 0} 个。</div>
           <div>Brier 分数 ${e.brier}，同一批事件按等概率估算为 ${e.uniform}。越低越接近裁决。</div>`}
         ${e.scored < 20 && html`<div class="small muted">可评分事件不足 20 个，样本较少。</div>`}
         <div class="small muted">同一事件可能出现在多版计划中。裁决未经独立核实，概率也可能写于事后，不能据此推算实际命中率。</div>

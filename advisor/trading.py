@@ -59,8 +59,8 @@ from datetime import date, datetime, timedelta
 from time import monotonic
 from typing import Any, NamedTuple, Protocol
 
+from . import event_bundles, portfolio, position_reviews, roles, uses, wording
 from . import intraday_portfolio as feeds
-from . import portfolio, position_reviews, roles, uses, wording
 from . import portfolio_feed as wire
 from . import portfolio_rules as clips
 from .analytics import intraday, intraday_fills, stops
@@ -103,6 +103,7 @@ from .analytics.ticket import (
     standing_ticket,
     stop_sellable,
 )
+from .event_policy import BUNDLE, PAIR
 from .event_watch import (
     CURRENT_SOURCES,
     EVENT_FORMS,
@@ -375,6 +376,7 @@ class Desk:
         self.intraday_present: Callable[..., bool] = lambda track="": False
         self.intraday_feeds_ready: Callable[[dict | None], bool] = lambda run: not intraday.uses_rtpr(run)
         self.wire: Callable[[], Rtpr | None] = lambda: None
+        self.bundles: event_bundles.Bundles | None = None
         self.intraday_check: Any = None
         self.portfolios: portfolio.Board | None = None
         self._portfolio_cash = asyncio.Lock()
@@ -4818,7 +4820,7 @@ class Desk:
         text sending one. The second opens this door and no other."""
         self._require_standing()
         if not self._settings["trading"].get("standing_on_source"):
-            raise TradingRefused([wording.say("请在设置中开启“允许公告狙击”。")], status=403)
+            raise TradingRefused([wording.say("请在设置中开启“允许事件狙击”。")], status=403)
 
     def _wire_for(self, spec: dict) -> Rtpr | None:
         """The live push connection a watch that needs one reads, or a refusal; None for a watch
@@ -4838,7 +4840,7 @@ class Desk:
         wait for the one thing, each judged its own way."""
         if self._store.event_watch_on(advisory_id, step_id.removeprefix(OPTION_STEP)):
             raise TradingRefused(
-                [wording.say("这个事件已有公告狙击授权。先撤销它，再为这一步另行预授权。")], status=409
+                [wording.say("这个事件已有事件狙击授权。先撤销它，再为这一步另行预授权。")], status=409
             )
 
     @staticmethod
@@ -4921,7 +4923,7 @@ class Desk:
             or ticket.get("side") not in ("buy", "sell")
             or ticket.get("type") != "limit"
         ):
-            return {}, [wording.say("公告狙击只支持股票限价单。")]
+            return {}, [wording.say("事件狙击只支持股票限价单。")]
         limit = finite(ticket.get("limit_price"))
         if not limit or limit <= 0:
             return {}, [wording.say("限价单需要填写价格。")]
@@ -5014,6 +5016,12 @@ class Desk:
             raise TradingRefused([wording.say("这个公告来源暂不支持。")])
         named, wrong = kind.spec(watch, spec)
         wire = self._wire_for(named)
+        if source == BUNDLE and (
+            not self.bundles
+            or not self.bundles.current(named)
+            or (named.get("advisory_id"), named.get("event_id")) != (advisory_id, event_id)
+        ):
+            raise TradingRefused([wording.say("事件主体、来源或判读模型已变化，请重新演练。")], status=409)
         problems += wrong
         span = finite(days) or 0.0
         if not 0 < span <= WATCH_DAYS:
@@ -5058,7 +5066,9 @@ class Desk:
         # issuer/account, not one per choice of channels. The signed terms stay in spec. A
         # headline watch is one more channel for the same stock (``Store.watch_conflicts``).
         identity_spec = (
-            {"symbol": symbol, "form": HEADLINE_FORM}
+            {"symbol": symbol, "fact": named["fact"]}
+            if source == BUNDLE
+            else {"symbol": symbol, "form": HEADLINE_FORM}
             if headline
             else {"cik": named["cik"]}
             if current
@@ -5153,7 +5163,10 @@ class Desk:
             after_due = datetime.fromisoformat(named["due"]).replace(tzinfo=MARKET_TZ) + timedelta(days=1)
             expires = min(expires, after_due)
             if awaited.get("at"):
-                expires = min(expires, clock_at((event or {}).get("due")) or checkpoint_time(awaited))
+                deadline = clock_at((event or {}).get("due")) or checkpoint_time(awaited)
+                if source == BUNDLE and named.get("target"):
+                    deadline = min(deadline, parse_iso(named["target"])) + timedelta(seconds=fresh_seconds)
+                expires = min(expires, deadline)
             if expires <= utcnow():
                 raise TradingRefused([wording.say("事件监测时间已结束，请核对当前计划。")])
         record = {
@@ -5191,8 +5204,17 @@ class Desk:
             for key, template in templates.items()
         }
         confirmation = f"watch-{uuid.uuid4().hex[:24]}"
+        exposure = self._event_exposure(record, filed) if source == BUNDLE else None
         self._hold(
-            confirmation, "watch", now, symbol=symbol, record=record, orders=filed, replaces=old, wire=wire
+            confirmation,
+            "watch",
+            now,
+            symbol=symbol,
+            record=record,
+            orders=filed,
+            replaces=old,
+            wire=wire,
+            exposure=exposure,
         )
         public = ("source", "spec", "what", "question", "expires_at", "sessions", "fresh_seconds", "judge")
         return {
@@ -5202,6 +5224,7 @@ class Desk:
             "account": (now.account.get("number") or now.account["id"])[-6:],
             "watch": {key: record[key] for key in public},
             "orders": previews,
+            **({"exposure": exposure} if exposure else {}),
             "replaces": [
                 {
                     "id": r["id"],
@@ -5215,10 +5238,21 @@ class Desk:
             "rehearsal": rehearsal,
             "cautions": [
                 wording.say(
+                    "仅接受你确认后发布的{named}。检索结果、单条转载、行情异动和演练样本均不能触发。",
+                    named=kind.said(named),
+                )
+                if source == BUNDLE
+                else wording.say(
                     "只认这份原文：{named}，且公开时间晚于你确认的此刻。新闻转述和别的文件都不会触发。",
                     named=kind.said(named),
                 ),
-                wording.say(
+                wording.say("两家机构须各自直接证实同一事实，逐篇初判和独立复核须一致。时限从首篇发布算起。")
+                if source == BUNDLE and named["form"] == PAIR
+                else wording.say(
+                    "这份原文须直接证实所选走向，且初判与独立复核一致。过时、修订或缺失的材料不补发。"
+                )
+                if source == BUNDLE
+                else wording.say(
                     "只有标题本身写明所选走向，且初判与独立复核一致才提交。"
                     "预告、日程、疑问句和律所征集类标题由规则略过，不交给模型判读。"
                 )
@@ -5233,7 +5267,7 @@ class Desk:
                     "订单不提交；订单发出后复核才不同意，看板只提醒你，是否反向由你确认，系统不会自动平仓或买回。",
                     judge=wording.say(SOURCE_JUDGES.get(record["judge"], record["judge"])),
                 ),
-                wording.say("这份公告狙击授权绑定当前判读模型。更换模型后，需重新确认。"),
+                wording.say("这份事件狙击授权绑定当前判读模型。更换模型后，需重新确认。"),
                 *(
                     [
                         wording.say("判定仅依据一条标题，没有正文可核对。标题未写明的条件视为无法判定。"),
@@ -5275,6 +5309,16 @@ class Desk:
             ],
         }
 
+    def _event_exposure(self, record: dict, orders: dict) -> dict:
+        try:
+            return event_bundles.group_risk(self._store, record, orders)
+        except ValueError as error:
+            raise TradingRefused([str(error)], status=409) from error
+
+    def prepared_source(self, confirmation: str) -> str:
+        held = self._prepared.get(confirmation) or {}
+        return held["record"]["source"] if held.get("kind") == "watch" else ""
+
     def authorise_watch(self, watch: dict[str, Any], confirmation: str) -> list[dict[str, Any]]:
         """Put on file the watch the reader just confirmed, with the order for each outcome that
         has one, in one transaction; returns the stock's watches."""
@@ -5292,6 +5336,14 @@ class Desk:
             raise TradingRefused([wording.say("账户在你确认之后有过变动，这条预授权没有保存。")], status=409)
         self._require_price_units(symbol)
         record, orders = held["record"], held["orders"]  # type: ignore[index]
+        if record["source"] == BUNDLE and (
+            not self.bundles
+            or not self.bundles.current(record["spec"])
+            or held.get("exposure") != self._event_exposure(record, orders)
+        ):
+            raise TradingRefused(
+                [wording.say("来源或同一事件的授权顺序已变化，请刷新后重新确认。")], status=409
+            )
         if self._wire_for(record["spec"]) is not held.get("wire"):
             raise TradingRefused([wording.say("RTPR 来源已更换或关闭，请重新核对触发条件。")], status=409)
         if record["source"] in CURRENT_SOURCES and (
@@ -5304,13 +5356,13 @@ class Desk:
             raise TradingRefused([wording.say("监测期限已过或公司编号已变更，未保存预授权。")], status=409)
         if record.get("judge", "jev") != (self._settings["trading"].get("source_judge") or "jev"):
             raise TradingRefused(
-                [wording.say("判读模型已更换，公告狙击授权未保存。请重新确认。")], status=409
+                [wording.say("判读模型已更换，事件狙击授权未保存。请重新确认。")], status=409
             )
         if record.get("judge", "jev") == "jev" and record.get("decision_model") != active_model(
             self._settings["jev"]
         ):
             raise TradingRefused(
-                [wording.say("决策模型已更换，公告狙击授权未保存。请重新确认。")], status=409
+                [wording.say("决策模型已更换，事件狙击授权未保存。请重新确认。")], status=409
             )
         latest = self._store.latest_advisory(symbol)
         armed = [row for row in self._store.standing(symbol) if row["status"] == "armed"]
@@ -5336,13 +5388,13 @@ class Desk:
             raise TradingRefused([str(error)], status=409) from None
         except sqlite3.IntegrityError:
             raise TradingRefused(
-                [wording.say("这个事件或文件已有公告狙击授权。先撤销原有授权，再重新确认。")], status=409
+                [wording.say("这个事件或文件已有事件狙击授权。先撤销原有授权，再重新确认。")], status=409
             ) from None
         said = "；".join(self._watch_said(order["ticket"]) for order in orders.values())
         self._store.log(
             "trade",
             wording.say(
-                "{symbol} 新增公告狙击授权（{named}）｜{orders}",
+                "{symbol} 新增事件狙击授权（{named}）｜{orders}",
                 symbol=symbol,
                 named=WATCH_SOURCES[record["source"]].said(record["spec"]),
                 orders=said,
@@ -5360,6 +5412,11 @@ class Desk:
         return [
             {key: row[key] for key in keys}
             | {
+                **(
+                    {"last_attempt": self._store.last_event_attempt(row["id"])}
+                    if row["source"] == BUNDLE
+                    else {}
+                ),
                 "orders": [
                     {key: order[key] for key in ("id", "branch", "status", "detail", "client_order_id")}
                     | {
@@ -5381,7 +5438,7 @@ class Desk:
             or not self._store.stop_event_watch(watch_id, "revoked", wording.say("由你撤销"))
         ):
             raise TradingRefused([wording.say("没有这样一条生效中的预授权。")], status=404)
-        self._store.log("trade", wording.say("{symbol} 已撤销公告狙击授权", symbol=symbol))
+        self._store.log("trade", wording.say("{symbol} 已撤销事件狙击授权", symbol=symbol))
 
     def _receipt_problem(self, row: dict[str, Any], stage: str, receipt: Any) -> str | None:
         """Why a finding is not about the text this watch waits for, or cannot be acted on; None
@@ -5416,6 +5473,27 @@ class Desk:
         if digest and row["sha256"] and digest != row["sha256"]:
             return wording.say("两次判断读的不是同一份原文")
         kind = WATCH_SOURCES[row["source"]]
+        if row["source"] == BUNDLE:
+            if not self.bundles or not self.bundles.holds(row, stage, receipt):
+                return wording.say("缺少本轮重新核验过的原文和判读记录。")
+            proofs = receipt.get("per_document")
+            if (
+                not isinstance(proofs, list)
+                or len(proofs) != len(receipt["documents"])
+                or not proofs
+                or proofs[0] != receipt.get("evidence")
+            ):
+                return wording.say("有原文缺少独立的判据。")
+            for proof in proofs:
+                if (
+                    stage == "fast"
+                    and checked_outcome(row["checks"], proof, judge=row["judge"]) != receipt["outcome"]
+                ):
+                    return wording.say("逐条核对的回答推不出这个走向，或没有答全")
+                if stage == "review" and not any(
+                    item.get("outcome") == receipt["outcome"] and item.get("quote") for item in proof
+                ):
+                    return wording.say("结论没有附上原文里的依据")
         if problem := kind.receipt(row, receipt, decided=receipt["outcome"] != "unknown"):
             return problem
         if row["spec"]["form"] == WIRE_FORM:
@@ -5504,7 +5582,7 @@ class Desk:
         self._store.stop_event_watch(row["id"], "void", reason)
         self._store.log(
             "trade",
-            wording.say("{symbol} 公告狙击未提交订单。{reason}", symbol=row["symbol"], reason=reason),
+            wording.say("{symbol} 事件狙击未提交订单。{reason}", symbol=row["symbol"], reason=reason),
             "warning",
         )
         return {"fired": False, "unknown": False, "reason": reason, "broker": self._at}
@@ -5568,9 +5646,20 @@ class Desk:
                 client_order_id if unknown else None,
             )
             if not unknown:
+                if (
+                    row["source"] == BUNDLE
+                    and (
+                        not self.bundles
+                        or not self.bundles.fresh(row["id"])
+                        or not self.bundles.holds(row, "fast", row["fast"])
+                        or not self.bundles.holds(row, "review", row["review"])
+                    )
+                    and self._store.invalidate_unsubmitted(row["id"], str(refusal))
+                ):
+                    told.update(decided=False)
                 self._store.log(
                     "trade",
-                    wording.say("{symbol} 公告狙击未提交订单。{reason}", symbol=symbol, reason=refusal),
+                    wording.say("{symbol} 事件狙击未提交订单。{reason}", symbol=symbol, reason=refusal),
                     "warning",
                 )
             return told | {"fired": False, "unknown": unknown, "summary": summary, "reason": str(refusal)}
@@ -5578,6 +5667,8 @@ class Desk:
             log.exception("watch order %s could not be acted on", order["id"])
             reason = wording.say("执行时出错（{error}）", error=type(error).__name__)
             self._store.settle_standing(order["id"], "failed", reason)
+            if row["source"] == BUNDLE and self._store.invalidate_unsubmitted(row["id"], reason):
+                told.update(decided=False)
             return told | {"fired": False, "unknown": False, "summary": summary, "reason": reason}
         on_file = self._store.order(client_order_id)
         sent = describe(on_file["request"]) if on_file else summary
@@ -5588,7 +5679,7 @@ class Desk:
         self._store.log(
             "trade",
             wording.say(
-                "{symbol} 已按公告狙击提交订单（{doc}）｜{order}",
+                "{symbol} 已按事件狙击提交订单（{doc}）｜{order}",
                 symbol=symbol,
                 doc=row["doc_id"],
                 order=sent,
@@ -5671,9 +5762,10 @@ class Desk:
             raise TradingRefused(
                 [wording.say("券商返回了未经确认的提醒，订单没有提交。"), *warnings], status=409
             )
-        if hasattr(now.provider, "review_order"):
-            # The broker's own look at the order took time: the account, the hour and the book are
-            # read again, and the very order that was looked at has to pass by them as it stands.
+        if row["source"] == BUNDLE and (not self.bundles or not await self.bundles.recheck(row)):
+            raise TradingRefused([wording.say("原文或签署条件已变化，这笔订单没有提交。")], status=409)
+        if hasattr(now.provider, "review_order") or row["source"] == BUNDLE:
+            # The final document and broker review took time. Check the very same order again.
             later = await self._account_now(symbol)
             again = self._book(later)
             if not same_account(later):
@@ -5731,6 +5823,20 @@ class Desk:
         ):
             raise TradingRefused([wording.say("预授权条件已经变化，这笔订单没有提交。")], status=409)
         self._require_price_units(symbol)
+        if row["source"] == BUNDLE:
+            if (
+                not self.bundles
+                or not self.bundles.fresh(row["id"])
+                or not self.bundles.holds(current, "review", review)
+                or not self.bundles.holds(current, "fast", current["fast"])
+            ):
+                raise TradingRefused([wording.say("原文或签署条件已变化，这笔订单没有提交。")], status=409)
+            if not self.bundles.reserve_buy(
+                current, later.account.get("buying_power"), shares * limit if buying else 0
+            ):
+                raise TradingRefused(
+                    [wording.say("扣除同一事件已提交的买单后，剩余购买力不足。")], status=409
+                )
         if review is not None and review["outcome"] != current["decided"]:
             raise TradingRefused(
                 [wording.say("独立复核刚刚给出了不同的结论或没有结论，订单没有提交。")], status=409
@@ -5868,7 +5974,7 @@ class Desk:
         order = self._store.standing_order(standing_id)
         row = self._store.event_watch(order["watch_id"]) if order and order.get("watch_id") else None
         if row is None or order["symbol"] != symbol or order["status"] not in CORRECTABLE:  # type: ignore[index]
-            raise TradingRefused([wording.say("这份公告狙击授权没有可纠偏的订单。")], status=404)
+            raise TradingRefused([wording.say("这份事件狙击授权没有可纠偏的订单。")], status=404)
         review = row["review"]
         if review is None or review["outcome"] == row["decided"]:
             raise TradingRefused(
@@ -7057,6 +7163,7 @@ class WatchSource(NamedTuple):
 
 
 WATCH_SOURCES = {
+    BUNDLE: WatchSource(event_bundles.spec_check, event_bundles.receipt_check, event_bundles.named),
     "sec_filing": WatchSource(_sec_spec, _sec_receipt, _sec_said),
     "sec_event": WatchSource(_event_spec, _event_receipt, _event_said),
     HEADLINE_SOURCE: WatchSource(_headline_spec, _headline_receipt, _headline_said),

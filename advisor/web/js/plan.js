@@ -1130,8 +1130,8 @@ export function ReviewInfo({ event }) {
   </div>`;
 }
 
-/** Draft only against the issuer named by this stock's own announcement watch. */
-export const announceable = (event) => Boolean(!event.cross_issuer && event.awaited && !event.by_indicator && !event.advisory && !event.verdict?.answer &&
+/** The server binds a cross-stock event to the named issuer, never to the affected stock's filing. */
+export const announceable = (event) => Boolean(event.awaited && !event.by_indicator && !event.advisory && !event.verdict?.answer &&
   event.outcomes.length >= 2 && event.outcomes.length <= 3 &&
   event.outcomes.every((row) => ["a", "b", "c"].includes(row.key) && row.label?.trim() && (row.evidence || row.then)?.trim()) &&
   !["due", "done", "skipped"].includes(event.status));
@@ -1160,7 +1160,7 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
   const concluded = verdict && event.outcomes.find((row) => row.key === verdict.answer);
 
   const draftOnAnnouncement = announceable(event) && html`<button type="button" class="btn small" aria-controls="event-watch"
-    onClick=${() => window.dispatchEvent(new CustomEvent("qp:open-event-watch", { detail: { symbol, id: event.id } }))}>起草公告狙击订单</button>`;
+    onClick=${() => window.dispatchEvent(new CustomEvent("qp:open-event-watch", { detail: { symbol, id: event.id } }))}>起草事件狙击订单</button>`;
   if (outcome) {
     const live = (row) => planSteps(plan).find((candidate) => candidate.id === row.id) || row;  // as the plan has it now, once it has happened
     const quiet = outcome.acts.length + outcome.lines.length + outcome.drops.length === 0;

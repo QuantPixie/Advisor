@@ -91,6 +91,8 @@ CONVERTED = {
     "queue.js",
     "risk.js",
     "event-watch.js",
+    "event-estimate.js",
+    "pages/events.js",
     "settings-form.js",
     "ticket.js",
     "trust.js",

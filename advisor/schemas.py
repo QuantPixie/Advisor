@@ -10,7 +10,7 @@ import functools
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, create_model, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, create_model, model_serializer, model_validator
 
 from .event_order import protective_first
 from .util import clamp
@@ -234,10 +234,18 @@ class Exit(BaseModel):
 
 
 class EventSource(BaseModel):
+    discovery: str = ""  # optional discovery recipe on the existing scalar wire
     kind: Literal["none", "sec_filing", "sec_event"] = "none"
     form: Literal["10-Q", "10-K", "8-K", "SEC-LR", "8-K+SEC-LR"] | None = None
     period: str | None = Field(None, description="财报所属财季/年度的实际结束日期 YYYY-MM-DD，必须有可靠依据")
     due: str | None = Field(None, description="有一手依据的申报截止日 YYYY-MM-DD；未知不填")
+
+    @model_serializer(mode="wrap")
+    def as_written(self, handler):
+        fields = handler(self)
+        if not self.discovery:
+            fields.pop("discovery", None)
+        return fields
 
 
 class Outcome(BaseModel):
@@ -261,6 +269,12 @@ def _event_source(value: Any) -> Any:
     # The stored/API shape is an object. One compact scalar on the model wire leaves the full
     # plan inside the measured structured-output limit without removing any existing plan field.
     if isinstance(value, str):
+        if "~" in value:
+            basis, hint = value.split("~", 1)
+            original = _event_source(basis)
+            if original is None or isinstance(original, dict):
+                return {**(original or {"kind": "none"}), "discovery": hint[:320]}
+            return original
         if value.strip() in ("", "none"):
             return None
         fields = value.strip().split("|")
@@ -277,7 +291,8 @@ class PlanEvent(BaseModel):
     ] = Field(
         None,
         description="若一份正式财报可判定且两日期有依据，写 10-Q|财期结束日|截止日（年报用10-K；日期"
-        "YYYY-MM-DD）。临时报告写 8-K，SEC 民事诉讼公告写 SEC-LR，任一可证明写 8-K+SEC-LR，否则 null",
+        "YYYY-MM-DD）。临时报告写 8-K，SEC 民事诉讼公告写 SEC-LR，任一可证明写 8-K+SEC-LR，"
+        "否则 null。可在来源或 none 后附 ~监测方式|普通检索间隔秒|公开检索词。",
     )
     id: str = Field(description="本计划内的编号：e1、e2……")
     at: str | None = Field(
