@@ -24,10 +24,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)
-          demo=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/demo" --jq .object.sha)
-          if [[ "$sha" != "$demo" ]]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/demo" \
-              -f sha="$sha" -F force=false --silent
-          fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/demo" --jq .object.sha)" = "$sha"
+          tip() {
+            local sha
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$1" --jq .object.sha) || return 1
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+            echo "$sha"
+          }
+          for attempt in {1..4}; do
+            dev=$(tip dev)
+            demo=$(tip demo)
+            current=$(tip dev)
+            if [[ "$current" != "$dev" ]]; then continue; fi
+            if [[ "$demo" == "$dev" ]]; then
+              echo "Verified demo at $dev"
+              exit 0
+            fi
+            # Another push or the independent follower can win the race.
+            # After any write, even an uncertain one, check both live refs.
+            if ! gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/demo" \
+                -f sha="$dev" -F force=false --silent; then
+              observed=$(tip demo)
+              if [[ "$observed" == "$demo" ]]; then
+                echo "::error::Could not fast-forward demo. Check ancestry and branch permissions."
+                exit 1
+              fi
+            fi
+            observed=$(tip demo)
+            current=$(tip dev)
+            if [[ "$observed" == "$current" ]]; then
+              echo "Verified demo at $observed"
+              exit 0
+            fi
+          done
+          echo "::error::Branches kept moving. The next run will read the latest dev tip."
+          exit 1
