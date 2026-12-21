@@ -31,6 +31,7 @@ from . import (
     intraday_portfolio,
     portfolio,
     portfolio_rules,
+    preferences,
     roles,
     spending,
     tuning,
@@ -1793,10 +1794,12 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
         alerts = patch.get("alerts")
         if isinstance(alerts, dict) and "daily_model_budget_usd" in alerts:
-            amount = finite(str(alerts["daily_model_budget_usd"]))
-            if amount is None or amount < 0:
-                raise HTTPException(400, wording.say("每日模型预算请填写非负美元金额，填 0 关闭提醒。"))
-            alerts["daily_model_budget_usd"] = amount
+            try:
+                alerts["daily_model_budget_usd"] = preferences.settled(
+                    "alerts.daily_model_budget_usd", alerts["daily_model_budget_usd"]
+                )
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
         if "tuning" in patch:
             try:
                 patch["tuning"] = tuning.patch(engine.settings["tuning"], patch["tuning"])

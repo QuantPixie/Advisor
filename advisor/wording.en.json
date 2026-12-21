@@ -3021,6 +3021,8 @@
   "事件核对时间：{time}（美东）": "Event check: {time} ET",
   "{count} 条预授权失效，请核对新计划。": "{count} advance {count|approval has|approvals have} lapsed. Review the new plan.",
   "每日模型预算请填写非负美元金额，填 0 关闭提醒。": "Enter a non-negative daily model budget in USD. Set it to 0 to turn reminders off.",
+  "每日模型预算（美元）": "Daily model budget (USD)",
+  "按美东自然日和 API 标价估算，达到预算每天提醒一次，继续运行。填 0 关闭。": "One reminder per Eastern calendar day when estimates at API list prices reach the budget. Models keep running. Set to 0 to turn off.",
   "已达到每日模型预算": "Daily model budget reached",
   "美东时间 {day} 按 API 标价估算已用 ${cost}，预算 ${limit}。另有 {missing} 次调用未报告用量、{unknown} tokens 无法计价。实际账单可能不同。模型继续运行。": "On {day} (ET), estimated usage at API list prices reached ${cost} against a ${limit} budget. Calls without usage data: {missing}. Unpriced tokens: {unknown}. Actual charges may differ. Models will keep running.",
   "计划带着止损时，单只股票最多可以占净值的这个百分比：评级最高的公司用这个数，评级越低按比例越小，波动很大或消息操纵风险高的再打折，并且不超过风险预算在止损位允许的仓位。计划没有止损时仍按规则原来的上限（最高 10%）。默认仓位按上限乘以把握程度的最终分再除以 100。把握程度是主观评分，不代表胜率。": "Where a plan has a stop, the most one stock may be of the account, as a percentage of equity: the soundest companies get this figure, lower grades proportionally less, with a further cut for wild swings or a high risk of manipulation, and never more than the risk budget allows at the stop. A plan without a stop keeps the rule's own ceiling (10% at most). The default position is this ceiling times the final conviction score divided by 100. Conviction is subjective and does not indicate a win probability.",

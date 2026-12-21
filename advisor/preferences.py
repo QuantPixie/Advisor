@@ -36,6 +36,7 @@ from .planner import (
     settings_problem,
 )
 from .settings import DEFAULTS, Settings
+from .util import finite
 
 SWITCH = {"on": True, "off": False, "true": True, "false": False, "开": True, "关": False}
 MOST_TIMES = 6  # digests in one day
@@ -50,7 +51,7 @@ class Preference:
 
     where: tuple[str, ...]  # the card it is on, then the heading it is under where the card has several
     label: str  # the page's own name for it
-    kind: str  # "number" | "switch" | "choice" | "time" | "times" | "days" | "zone"
+    kind: str  # "number" | "usd" | "switch" | "choice" | "time" | "times" | "days" | "zone"
     between: tuple[float, float] = (0, 0)  # a number's range, both ends included
     choices: dict[str, str] = field(default_factory=dict)  # a choice's values, and the page's words for each
     does: str = ""  # what it does, in a sentence or two (``ABOUT``)
@@ -87,6 +88,7 @@ LISTED: dict[str, Preference] = {
     "alerts.min_importance": _number(ALERTS, "推送的最低重要度", 0, 100),
     "alerts.urgent_importance": _number(ALERTS, "紧急提醒的重要度", 0, 100),
     "alerts.cooldown_minutes": _number(ALERTS, "同一股票的提醒冷却（分钟）", 0, 1440),
+    "alerts.daily_model_budget_usd": Preference(ALERTS, "每日模型预算（美元）", "usd"),
     "alerts.timezone": Preference(ALERTS, "时区", "zone"),
     "alerts.digest_times": Preference(ALERTS, "定时简报时间", "times"),
     "alerts.quiet_enabled": Preference(ALERTS, "免打扰时段", "switch"),
@@ -138,6 +140,9 @@ ABOUT = {
         "同一只股票两次推送之间至少隔这么多分钟；紧急提醒和计划步骤的提醒不受它限制。"
     ),
     "alerts.timezone": "免打扰时段、定时简报和“通常在几点操作”都按这个时区算。",
+    "alerts.daily_model_budget_usd": (
+        "按美东自然日和 API 标价估算，达到预算每天提醒一次，继续运行。填 0 关闭。"
+    ),
     "alerts.digest_times": "工作日在这些时刻各发一份简报；留空就不发。",
     "alerts.quiet_enabled": (
         "开启后，免打扰时段内的普通提醒只记在看板里、不推送；紧急提醒照常推送，计划步骤的提醒看"
@@ -183,6 +188,7 @@ CATALOGUE = {name: replace(listed, does=ABOUT[name]) for name, listed in LISTED.
 # How a value is written out in a proposal, for the kinds whose answer is the same for every setting.
 # The assistant is told it as it stands, beside the page's words for the setting.
 WRITTEN = {
+    "usd": "USD >= 0 (0 = off)",
     "switch": "on / off",
     "time": "HH:MM",
     "times": f"HH:MM，可以填几个（最多 {MOST_TIMES} 个），用逗号分隔；留空就是不发送",
@@ -223,7 +229,11 @@ def settled(name: str, said: Any) -> Any:
     items = _APART.split(text) if isinstance(text, str) else text if isinstance(text, list) else [text]
     items = [str(item).strip() for item in items if str(item).strip()]
     value: Any
-    if listed.kind == "number":
+    if listed.kind == "usd":
+        value = finite(str(text))
+        if value is None or value < 0:
+            raise ValueError(wording.say("每日模型预算请填写非负美元金额，填 0 关闭提醒。"))
+    elif listed.kind == "number":
         low, high = listed.between
         try:
             number = float(text.rstrip("%％") if isinstance(text, str) else text)
