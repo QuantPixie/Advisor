@@ -74,6 +74,7 @@ CONVERTED = {
     "charts.js",
     "cite.js",
     "decision-replay.js",
+    "delivery.js",
     "discuss.js",
     "longcard.js",
     "long-actions.js",

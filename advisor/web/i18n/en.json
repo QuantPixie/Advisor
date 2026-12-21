@@ -51,7 +51,7 @@
   "预备讲稿": "Prepared remarks",
   "请立即在券商处理未决风险。": "Address the unresolved risk at the broker now.",
   "保护监测曾中断，部分时段未能核实触发条件。": "Protective monitoring was interrupted. Some intervals could not be verified.",
-  "回执差额 {0} 股": "Net fills {0} shares",
+  "回执差额 {0} 股": "Net fills {0} {0|share|shares}",
   "正在核对订单和授权，稍后可决定。": "Checking orders and authorisations before you decide.",
   "订单状态仍未核清，建议暂缓操作。": "Order status is unresolved. Hold off for now.",
   "系统仍在追踪同股未决订单。请先在券商接管，回执核实后再在此登记。": "Still tracking unresolved orders for this stock. Take over at the broker now, then record it here once receipts are verified.",
@@ -4347,5 +4347,14 @@
   "上次标准初筛成功于 {0}": "Last successful standard triage {0}",
   "尚无标准初筛成功记录": "No successful standard triage recorded yet",
   "最早等待时间 {0}": "Oldest failure waiting since {0}",
-  "下次重试 {0}": "Next retry at {0}"
+  "下次重试 {0}": "Next retry at {0}",
+  "向当前渠道 {0} 再发一次提醒 #{1}？若上次已送达，会收到重复提醒。请先核对收件人和收件记录。": "Send alert #{1} once more through {0} using its current settings? Check the recipient and inbox first. If it arrived earlier, this will send a duplicate.",
+  "有提醒未能确认推送成功": "Some alerts have no confirmation from the channel",
+  "再发一次": "Send again",
+  "不再提示": "Dismiss warning",
+  "核对执行记录": "Review execution",
+  "提醒对应的执行记录": "Execution record for this alert",
+  "无法读取这条记录，请到券商核对订单和持仓。": "Cannot load this record. Check orders and holdings with your broker.",
+  "已读只表示提醒已展示。待处理的步骤和委托请另查计划和订单回执。": "Read means displayed. See the plan and order receipts for outstanding actions.",
+  "同一事件共 {0} 条动态，操作建议未变。查看早前记录": "{0} updates on the same event with unchanged advice. See earlier updates"
 }

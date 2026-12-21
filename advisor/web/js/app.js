@@ -5,8 +5,8 @@ import { useAppearance } from "./appearance.js";
 import { api, connectLive, getSession, watchBuild } from "./api.js";
 import { AssistantDock, openAssistant } from "./assistant.js";
 import { html, initialSession, language, t } from "./i18n.js";
-import { LongCardHost, openLongCard, canInterrupt, LEVEL_TONE } from "./long-actions.js";
-import { render, useEffect, useLayoutEffect, useState } from "./lib.js";
+import { alertLink, LongCardHost, openLongCard, canInterrupt, LEVEL_TONE } from "./long-actions.js";
+import { render, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
 import { Icon, LanguageSwitch, onDemand, Meta, Modal, Segmented, setBrokerName, toast, Toasts, useAsync, useLive, useRoute } from "./ui.js";
 
 // What the reader works with, then how the service is set up and what it is doing.
@@ -194,7 +194,13 @@ function App() {
   }, [navOpen]);
 
   const refreshSession = () => getSession().then(setSession);
-  const refreshUnread = () => api.get("/alerts?limit=1").then((page) => setUnread(page.unread), () => {});
+  const unreadRequest = useRef(0);
+  const refreshUnread = () => {
+    const current = ++unreadRequest.current;
+    api.get("/alerts?limit=1").then((page) => {
+      if (current === unreadRequest.current) setUnread(page.unread);
+    }, () => {});
+  };
   useEffect(() => {
     if (!initialSession) refreshSession();
     const expire = () => setSession((current) => current && { ...current, authenticated: false });
@@ -243,21 +249,31 @@ function App() {
     refreshUnread();
     connectLive();
     const onAlert = ({ detail }) => {
-      setUnread((count) => count + 1);
+      refreshUnread();
       // An alert about a stock opens that stock's action card where the reader is: what happened, and what to do about it.
       const act = detail.symbol ? () => openLongCard({ symbol: detail.symbol, alert: detail }) : null;
       if (act && detail.prompt && canInterrupt()) act();
       else toast({ title: detail.title, body: detail.body, sticky: detail.level === "urgent" || detail.prompt, tone: LEVEL_TONE[detail.level],
-        icon: detail.level === "urgent" ? "alert" : "bell", ...(act ? { onClick: act, action: t("打开操作卡片") } : { href: "#/alerts" }) });
+        icon: detail.level === "urgent" ? "alert" : "bell", ...(act ? { onClick: act, action: t("打开操作卡片") } : { href: alertLink(detail) }) });
       const pushed = !detail.deliveries?.held && (detail.level === "urgent" || detail.level === "notice" || detail.level === "plan");
       if (pushed && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
         const note = new Notification(detail.title, { body: detail.body, tag: `advisor-${detail.id}` });
-        note.onclick = () => { window.focus(); if (act) act(); else location.hash = "#/alerts"; };
+        note.onclick = () => { window.focus(); if (act) act(); else location.hash = alertLink(detail); };
       }
     };
+    const onDelivery = ({ detail }) => {
+      if (detail?.urgent_failure) toast({ title: detail.urgent_failure, sticky: true, icon: "alert", tone: "serious", href: "#/alerts" });
+    };
+    window.addEventListener("qp:delivered", onDelivery);
+    const visible = () => { if (!document.hidden) window.dispatchEvent(new Event("qp:alerts-read")); };
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("qp:connected", refreshUnread);
     window.addEventListener("qp:alert", onAlert);
     window.addEventListener("qp:alerts-read", refreshUnread);  // a page showed some of them to the reader
     return () => {
+      window.removeEventListener("qp:delivered", onDelivery);
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("qp:connected", refreshUnread);
       window.removeEventListener("qp:alert", onAlert);
       window.removeEventListener("qp:alerts-read", refreshUnread);
     };

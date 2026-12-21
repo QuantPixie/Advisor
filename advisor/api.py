@@ -142,6 +142,13 @@ class AlertsRead(BaseModel):
     symbol: str = ""
 
 
+class AlertDelivery(BaseModel):
+    alert_id: int = Field(gt=0, le=MAX_SAFE_SHARES)
+    channel: str = Field(max_length=64)
+    attempts: int = Field(ge=0, le=MAX_SAFE_SHARES)
+    action: Literal["retry", "dismiss"]
+
+
 class ChannelTest(BaseModel):
     channel: str
 
@@ -1705,7 +1712,17 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         else:
             alert = store.alert(alert_id)
             items = [alert] if alert else []
-        return {"items": items, "unread": store.unread_alerts()}
+        return {
+            "items": items,
+            "unread": store.unread_alerts(),
+            "delivery_problems": store.delivery_problems() if alert_id is None else [],
+        }
+
+    @router.post("/alerts/delivery")
+    async def alert_delivery(body: AlertDelivery) -> dict[str, bool]:
+        if not await engine.handle_delivery(body.alert_id, body.channel, body.attempts, body.action):
+            raise HTTPException(409, wording.say("推送状态已变更，请刷新后核对"))
+        return {"updated": True}
 
     @router.get("/decision-replay")
     async def decision_replay(
@@ -1716,7 +1733,9 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     @router.post("/alerts/read")
     async def alerts_read(body: AlertsRead) -> dict[str, int]:
         store.mark_alerts_read(body.ids, body.symbol.strip().upper())
-        return {"unread": store.unread_alerts()}
+        result = {"unread": store.unread_alerts()}
+        engine.hub.publish("alerts-read", result)
+        return result
 
     # --- settings -----------------------------------------------------------------------
 
@@ -2078,6 +2097,14 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             ),
         )
         return private_result(request, result)
+
+    @router.get("/intraday/portfolios/positions/{ident}")
+    async def portfolio_record(ident: str, request: Request) -> Response:
+        portfolio_session(request)
+        row = store.portfolio_position(ident)
+        if not row:
+            raise HTTPException(404, "portfolio")
+        return private_result(request, portfolio.display(row))
 
     @router.get("/intraday/portfolios/{key}/ledger")
     async def portfolio_ledger(
@@ -2968,37 +2995,9 @@ def create_app(config: Config | None = None) -> FastAPI:
                 await asyncio.sleep(1)
 
     def portfolio_alert(row: dict) -> None:
-        c = row["context"]
-        title = wording.say("并行策略 {key} · {symbol}", key=row["strategy"], symbol=row["symbol"])
-        states = {
-            "entry": wording.say("已发出一笔分批买单，正在核对回执。"),
-            "holding": wording.say("系统正在跟踪已成交数量、保护条件和退出时间。"),
-            "cancelling": wording.say("已请求撤销本批余单，正在等待原订单的最终回执。"),
-            "exiting": wording.say("已发出分批退出委托，正在核对回执。"),
-            "closed": wording.say("原始成交回执已确认平仓。"),
-            "blocked": wording.say("仍有未核清的风险，请立即到券商核对订单和持仓。"),
-            "miss": wording.say("未能入场，请查看原因。"),
-        }
-        message = states.get(row["state"], "")
-        if c["children"] and c["children"][-1]["kind"] == "fallback" and row["state"] == "exiting":
-            message = wording.say("已发出唯一一次兜底市价卖单，正在核对原单成交。")
-        reasons = {
-            "book": wording.say("下单时刻的实时盘口一直是锁盘或交叉盘，没有有效的买卖报价，未发出委托。"),
-            "stale": wording.say("下单时刻没有足够新的实时报价，未发出委托。"),
-            "spread": wording.say("下单时刻买卖价差过宽或已低于止损线，未发出委托。"),
-            "ceiling": wording.say("下单时刻卖一价已高于授权限价，未发出委托。"),
-            "depth": wording.say("下单时刻盘口挂单量不足，未发出委托。"),
-            "power": wording.say("可用资金不足或无法核实，未发出委托。"),
-            "window": wording.say("已错过本批的下单时间窗。"),
-        }
-        # A miss has nothing at the broker. Anything else still holds shares or an order.
-        if c.get("issue") in reasons:
-            message += reasons[c["issue"]]
-        if c.get("issue") and c["issue"] != "guard" and (c["issue"] not in reasons or row["state"] != "miss"):
-            message += wording.say("有检查或成交未按计划完成，请立即核查。")
-        message += portfolio.receipt_summary(row)
+        title, message = portfolio.alert_text(row)
         engine.hub.publish("intraday", {})
-        engine._spawn(engine.raise_alert(level="urgent", title=title, body=message))
+        engine._spawn(engine.raise_alert(level="urgent", title=title, body=message, portfolio_id=row["id"]))
 
     def portfolio_issue(key: str, code: str) -> str:
         # Never put a file path, an exception or any producer-supplied text in a push.

@@ -879,6 +879,7 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
 .feed-item:first-child { border-top: 0; }
 .feed-item:hover { background: var(--surface-2); text-decoration: none; }
 .feed-item.dim { opacity: 0.6; }
+.alert-group > summary { padding: 10px 16px; color: var(--ink-2); cursor: pointer; }
 .headline { font-weight: 600; font-size: 13px; line-height: 1.45; }
 .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--ink-3); }
 .meta .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--line-2); }

@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
@@ -328,12 +328,26 @@ CREATE TABLE IF NOT EXISTS alerts (
     symbol      TEXT,
     advisory_id INTEGER,
     plan_step   TEXT,
+    portfolio_id TEXT,
+    event_group TEXT,
     title       TEXT NOT NULL,
     body        TEXT NOT NULL,
     deliveries  TEXT NOT NULL DEFAULT '{}',
     read_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS alerts_by_time ON alerts (id DESC);
+
+CREATE TABLE IF NOT EXISTS alert_outbox (
+    alert_id    INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+    channel     TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    obey_mute   INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'queued',
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    due_at      TEXT,
+    PRIMARY KEY (alert_id, channel)
+);
+CREATE INDEX IF NOT EXISTS alert_due ON alert_outbox (due_at) WHERE due_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS options_history (
     symbol            TEXT NOT NULL,
@@ -724,6 +738,8 @@ STANDING_REPLACED = "计划已更新，这条预授权随旧计划一起作废"
 ADDED_COLUMNS = (
     ("advisories", "split_at", "TEXT"),
     ("alerts", "plan_step", "TEXT"),
+    ("alerts", "portfolio_id", "TEXT"),
+    ("alerts", "event_group", "TEXT"),
     ("news_versions", "asof_symbols", "TEXT"),
     ("advisories", "plan_multiplier", "INTEGER NOT NULL DEFAULT 1"),
     ("advisories", "plan_starting_shares", "REAL"),
@@ -886,6 +902,7 @@ class Store:
             Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._on_activity = on_activity
+        self.alert_targets: Callable[[dict[str, Any]], tuple[str | None, dict[str, str]]] | None = None
         self.on_triage_reopened: Callable[[], None] | None = None
         self.on_restore_source: Callable[[dict], None] | None = None
         self.on_standing_alert: Callable[[dict], None] | None = None
@@ -3989,15 +4006,43 @@ class Store:
     # --- alerts -----------------------------------------------------------------------
 
     def add_alert(self, record: dict[str, Any]) -> int:
+        """Commit the decision and its exact channels with the alert, including inside an order receipt."""
+        with self._lock, nullcontext() if self._conn.in_transaction else self.transaction():
+            targets: dict[str, str] = {}
+            if self.alert_targets and "deliveries" not in record:
+                held, targets = self.alert_targets(record)
+                record = record | {
+                    "deliveries": {"held": held}
+                    if held
+                    else {key: wording.say("等待推送") for key in targets}
+                }
+            alert_id = self._insert_alert(record)
+            for channel, destination in targets.items():
+                self.execute(
+                    "INSERT INTO alert_outbox (alert_id, channel, destination, obey_mute, due_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        alert_id,
+                        channel,
+                        destination,
+                        record.get("obey_mute", record["level"] != "urgent"),
+                        record["created_at"],
+                    ),
+                )
+            return alert_id
+
+    def _insert_alert(self, record: dict[str, Any]) -> int:
         cursor = self.execute(
-            "INSERT INTO alerts (created_at, level, symbol, advisory_id, plan_step, title, body, deliveries) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO alerts (created_at, level, symbol, advisory_id, plan_step, portfolio_id, "
+            "event_group, title, body, deliveries) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 record["created_at"],
                 record["level"],
                 record.get("symbol"),
                 record.get("advisory_id"),
                 record.get("plan_step"),
+                record.get("portfolio_id"),
+                record.get("event_group"),
                 record["title"],
                 record["body"],
                 json.dumps(record.get("deliveries", {}), ensure_ascii=False),
@@ -4009,6 +4054,64 @@ class Store:
         self.execute(
             "UPDATE alerts SET deliveries = ? WHERE id = ?",
             (json.dumps(deliveries, ensure_ascii=False), alert_id),
+        )
+
+    def due_deliveries(self, now: str, alert_id: int | None = None) -> list[dict[str, Any]]:
+        return self.query(
+            "SELECT * FROM alert_outbox WHERE due_at <= ? "
+            + ("AND alert_id = ? " if alert_id is not None else "")
+            + "ORDER BY due_at, alert_id LIMIT 32",
+            (now, alert_id) if alert_id is not None else (now,),
+        )
+
+    def delivery_problems(self) -> list[dict[str, Any]]:
+        return self.query(
+            "SELECT alert_id, channel, status, attempts, title, level, "
+            "json_extract(deliveries, '$.' || channel) AS reason "
+            "FROM alert_outbox JOIN alerts ON alerts.id = alert_id "
+            "WHERE status IN ('retry','unknown','refused','failed','blocked') "
+            "ORDER BY level = 'urgent' DESC, alert_id DESC LIMIT 20"
+        )
+
+    def claim_delivery(self, alert_id: int, channel: str, attempts: int, now: str, *, manual: bool) -> bool:
+        eligible = "status IN ('unknown','refused','failed','blocked')" if manual else "due_at <= ?"
+        return bool(
+            self.execute(
+                "UPDATE alert_outbox SET status = 'sending', attempts = attempts + 1, due_at = NULL "
+                "WHERE alert_id = ? AND channel = ? AND attempts = ? AND " + eligible,
+                (alert_id, channel, attempts) if manual else (alert_id, channel, attempts, now),
+            ).rowcount
+        )
+
+    def finish_delivery(
+        self, alert_id: int, channel: str, attempts: int, status: str, reason: str, due: str | None = None
+    ) -> bool:
+        with self.transaction():
+            if not self.execute(
+                "UPDATE alert_outbox SET status = ?, due_at = ? "
+                "WHERE alert_id = ? AND channel = ? AND attempts = ? AND status = 'sending'",
+                (status, due, alert_id, channel, attempts),
+            ).rowcount:
+                return False
+            self.execute(
+                "UPDATE alerts SET deliveries = json_set(deliveries, ?, ?) WHERE id = ?",
+                ("$." + channel, reason, alert_id),
+            )
+            return True
+
+    def interrupted_deliveries(self) -> list[dict[str, Any]]:
+        return self.query("SELECT * FROM alert_outbox WHERE status = 'sending'")
+
+    def delivery(self, alert_id: int, channel: str) -> dict[str, Any] | None:
+        return self.one("SELECT * FROM alert_outbox WHERE alert_id = ? AND channel = ?", (alert_id, channel))
+
+    def dismiss_delivery(self, alert_id: int, channel: str, attempts: int) -> bool:
+        return bool(
+            self.execute(
+                "UPDATE alert_outbox SET status = 'dismissed' WHERE alert_id = ? AND channel = ? "
+                "AND attempts = ? AND status IN ('unknown','refused','failed','blocked')",
+                (alert_id, channel, attempts),
+            ).rowcount
         )
 
     def alerts(self, *, limit: int = 50, offset: int = 0, unread_only: bool = False) -> list[dict[str, Any]]:
@@ -4909,9 +5012,10 @@ class Store:
         bound = row.get("exit_epoch")
         return not life["saw_flat"] if bound is None else bound == life["epoch"]
 
-    def _retire_due_sales(self, symbol: str) -> None:
+    def _retire_due_sales(self, symbol: str, account_id: str, paper: bool) -> None:
         """Inside the close transaction: price lines can be reached anew, an event that already
-        happened cannot. Neither a checkpoint nor the fate of an order is inferred from a position."""
+        happened cannot. The post-submit refresh can see a flat position before the planner
+        records the receipt. Leave that exact step for the receipt, never infer its fill."""
         updated = self.execute(
             "UPDATE plan_steps SET done_by=NULL, "
             "status = CASE WHEN step_id LIKE 'r%' THEN 'skipped' ELSE 'waiting' END, "
@@ -4919,8 +5023,13 @@ class Store:
             "verdict = CASE WHEN step_id LIKE 's%' THEN json_object('spoke',json('true')) "
             "WHEN step_id LIKE 'r%' THEN json_object('flat',json('true')) ELSE NULL END "
             "WHERE advisory_id=(SELECT max(id) FROM advisories WHERE symbol=?) AND status='due' "
-            "AND substr(step_id,1,1) IN ('s','t','r')",
-            (iso(utcnow()), symbol),
+            "AND substr(step_id,1,1) IN ('s','t','r') "
+            "AND NOT EXISTS (SELECT 1 FROM standing_orders s JOIN orders o USING(client_order_id) "
+            "WHERE s.advisory_id=plan_steps.advisory_id AND s.step_id=plan_steps.step_id "
+            "AND s.account_id=? AND s.paper=? AND s.status='firing' AND s.branch='due' "
+            "AND s.symbol=o.symbol AND s.account_id=o.account_id AND s.paper=o.paper "
+            "AND o.status='submitted' AND o.broker_order_id IS NOT NULL)",
+            (iso(utcnow()), symbol, account_id, int(paper)),
         )
         if updated.rowcount:
             self._plan_written(symbol)
@@ -4960,7 +5069,7 @@ class Store:
                     not held and (bool(life and life["held"]) or (not life and symbol in legacy))
                 )
                 if not held:
-                    self._retire_due_sales(symbol)
+                    self._retire_due_sales(symbol, account_id, paper)
                 saw_flat = not held or bool(life and life["saw_flat"])
                 self.execute(
                     "INSERT INTO equity_lifetimes (account_id,paper,symbol,held,epoch,saw_flat) "

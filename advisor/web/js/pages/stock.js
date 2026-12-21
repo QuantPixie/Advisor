@@ -677,9 +677,14 @@ export function StockPage({ symbol }) {
     if (detail.symbol === symbol) reload();
   });
   // Looking at a stock's page is reading what the alerts about it said: the advisory, the plan, the price.
-  const markRead = () => !api.readOnly && api.post("/alerts/read", { symbol }).then(() => window.dispatchEvent(new Event("qp:alerts-read")), () => {});
+  const markRead = () => {
+    if (!data || document.hidden || api.readOnly || /[?&]act=1\b/.test(location.hash)) return;
+    api.post("/alerts/read", { symbol }).then(() => window.dispatchEvent(new Event("qp:alerts-read")), () => {});
+  };
   useEffect(() => {
-    if (data && !/[?&]act=1\b/.test(location.hash)) markRead();
+    markRead();
+    document.addEventListener("visibilitychange", markRead);
+    return () => document.removeEventListener("visibilitychange", markRead);
   }, [symbol, Boolean(data), data?.advisory?.id]);
   useLive(["alert"], (detail) => detail.symbol === symbol && markRead(), 2000);
   // New sizing refreshes the default ticket and any draft for the same live step. A market refresh

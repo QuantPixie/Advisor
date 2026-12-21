@@ -120,6 +120,12 @@ def dashboard(path: Path, port: int) -> Any:
         e.hub.publish("settings", {"sections": ["trading"]})
         return dict(e.settings["trading"])
 
+    @app.post("/test-only/stock-alert")
+    async def stock_alert() -> dict[str, str]:
+        symbol = next(iter(HELD))
+        await e.raise_alert(level="info", title="Example", body="Stock update", symbol=symbol)
+        return {"symbol": symbol}
+
     @app.get("/test-only/long-card")
     def marker() -> dict[str, bool]:
         return {"isolated": True}

@@ -916,6 +916,7 @@ class Analyst:
                     "context": {
                         **self._research.share_context(symbol, spot_quote),
                         "trigger_label": TRIGGERS.get(trigger, trigger),
+                        "previous_stance": previous["stance"] if previous else None,
                         "news_versions": versions,
                         "observations": [
                             fact for item in context["trigger_news"] for fact in item["observations"]

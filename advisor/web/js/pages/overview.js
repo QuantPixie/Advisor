@@ -8,7 +8,7 @@ import { ago, dateTime, integer, pct, plain, price } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useRef, useState } from "../lib.js";
 import { gainAt, useTicks } from "../live.js";
-import { cardLink, itemKey, kept } from "../long-actions.js";
+import { alertLink, cardLink, itemKey, kept } from "../long-actions.js";
 import { brief, QueueCard } from "../queue.js";
 import { Stress } from "../risk.js";
 import {
@@ -252,7 +252,7 @@ function Attention({ plan, urgent, unattended, stepIds, arrangements, plans, tra
           <span class="btn small primary">${item.kind === "position" ? t("查看分仓") : item.advice != null ? t("审批建议") : t("去处理")}<${Icon} name="chevron" size=${13} /></span>
         </div>
       </a>`)}
-      ${urgent.map((row) => html`<a class="feed-item" key=${`urgent-${row.id}`} href=${row.symbol ? `#/stock/${row.symbol}?act=1&alert=${row.id}` : "#/alerts"}
+      ${urgent.map((row) => html`<a class="feed-item" key=${`urgent-${row.id}`} href=${alertLink(row)}
         onClick=${row.symbol ? cardLink({ symbol: row.symbol, alertId: row.id }) : null}>
         <div class="row between wrap" style="gap: 6px 12px">
           <span><b>紧急</b> · ${row.title}</span>

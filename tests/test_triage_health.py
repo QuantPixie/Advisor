@@ -40,7 +40,7 @@ def broken(e):
 
 
 async def test_rounds_not_batches_and_one_notice_each_way_across_restarts(tmp_path, clock, monkeypatch):
-    push = AsyncMock(return_value={"test": "ok"})
+    push = AsyncMock(return_value={"email": "ok"})
     monkeypatch.setattr("advisor.engine.dispatch", push)
     for stage in range(3):
         e = Engine(config(tmp_path))
@@ -48,6 +48,7 @@ async def test_rounds_not_batches_and_one_notice_each_way_across_restarts(tmp_pa
             await e.llm.close()
             e.llm = e.newsroom._llm = FakeLLM()
             if stage == 0:
+                e.settings.update({"channels": {"email": {"enabled": True}}})
                 clock.seconds += 86400
                 await e._triage_cycle()
                 assert not e.store.alerts()

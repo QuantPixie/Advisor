@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import re
@@ -24,6 +25,7 @@ from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -54,7 +56,7 @@ from .livebars import FINAL, LiveBars, fold_minutes, in_night
 from .llm import EFFORTS, LLM, DraftRejected, LLMError, ReviewConflict
 from .narration import Progress, narrated
 from .newsroom import POLL_LOOKBACK, Newsroom, TriageRound
-from .notify import LEVELS, Message, channel_defaults, dispatch, push_decision
+from .notify import CHANNELS, LEVELS, Message, channel_defaults, destination, dispatch, push_decision
 from .opencodex import HARNESSES, MODES
 from .pagereader import PageReader
 from .planner import Planner
@@ -309,6 +311,9 @@ class Engine:
         timing.record(self.store.interrupt_analysis_timings)
         self.settings = Settings(self.store, channel_defaults())
         wording.use(self.settings["reader"]["language"])
+        self.store.alert_targets = self._alert_targets
+        for interrupted in self.store.interrupted_deliveries():
+            self._record_delivery(interrupted, "unknown")
         self.http = Http("QuantPixie-Advisor/1.0")
         self._jev_http = httpx.AsyncClient(trust_env=False)
         self.jev = Jev(self._jev_http, self.settings, self.store)
@@ -434,6 +439,7 @@ class Engine:
                 "comparison",
                 "event_source",
                 "decision_replay",
+                "notifications",
                 "intraday",
             )
         }
@@ -821,6 +827,7 @@ class Engine:
             ("comparison", self._comparison_cycle),
             ("event_source", self._watch_cycle),
             ("decision_replay", self._replay_cycle),
+            ("notifications", self._notification_cycle),
             ("intraday", self._intraday_cycle),
         ):
             self._spawn(self._forever(name, loop))
@@ -2704,6 +2711,116 @@ class Engine:
 
     # --- alerts -----------------------------------------------------------------------
 
+    def _push_hold(self, level: str, symbol: str, muted: bool, alert_id: int | None = None) -> str | None:
+        last = self.store.last_pushed_alert(symbol) if symbol else None
+        return push_decision(
+            level,
+            rules=self.settings["alerts"] | {"plan_breaks_quiet": self.settings["plan"]["break_quiet_hours"]},
+            muted=muted,
+            moment=utcnow(),
+            last_push=parse_iso(last["created_at"]) if last and last["id"] != alert_id else None,
+        )
+
+    def _alert_targets(self, record: dict[str, Any]) -> tuple[str | None, dict[str, str]]:
+        held = self._push_hold(record["level"], record.get("symbol") or "", record.get("muted", False))
+        if held:
+            return held, {}
+        return None, {
+            key: destination(config)
+            for key, config in self.settings["channels"].items()
+            if key in CHANNELS and config.get("enabled")
+        }
+
+    def _record_delivery(
+        self, job: dict[str, Any], status: str, reason: str = "", *, manual: bool = False
+    ) -> None:
+        alert_id, channel, attempts = job["alert_id"], job["channel"], job["attempts"]
+        due = None
+        if status == "undelivered":
+            delays = (30, 120, 480)
+            if not manual and attempts <= len(delays):
+                status = "retry"
+                due = iso(utcnow() + timedelta(seconds=delays[attempts - 1]))
+                reason = wording.say("未连接，将自动重试")
+            else:
+                status = "failed"
+                reason = wording.say("未连接，已停止重试")
+        elif status == "refused":
+            reason = wording.say("渠道拒收或配置不完整")
+        elif status == "ok":
+            reason = "ok"
+        elif status != "blocked":
+            status = "unknown"
+            reason = wording.say("推送结果不明，请先核对收件记录")
+        if not self.store.finish_delivery(alert_id, channel, attempts, status, reason, due):
+            return
+        event: dict[str, Any] = {"id": alert_id}
+        if status != "ok":
+            label = wording.say(CHANNELS[channel].label) if channel in CHANNELS else channel
+            problem = wording.say(
+                "通过 {channel} 发送提醒 #{id} 失败：{reason}", channel=label, id=alert_id, reason=reason
+            )
+            self.store.log_error("notifications", problem)
+            if (status != "retry" or attempts == 1) and self.store.alert(alert_id)["level"] == "urgent":
+                event["urgent_failure"] = problem
+        self.hub.publish("delivered", event)
+
+    async def _send_delivery(self, job: dict[str, Any], *, manual: bool = False) -> bool:
+        alert_id, key = job["alert_id"], job["channel"]
+        alert = self.store.alert(alert_id)
+        if not alert or not self.store.claim_delivery(
+            alert_id, key, job["attempts"], iso(utcnow()), manual=manual
+        ):
+            return False
+        job = job | {"attempts": job["attempts"] + 1}
+        config = self.settings["channels"].get(key, {})
+        symbol, level = alert["symbol"] or "", alert["level"]
+        muted = job["obey_mute"] and symbol and (self.store.watch(symbol) or {}).get("muted")
+        held = self._push_hold(level, symbol, bool(muted), alert_id)
+        if not config.get("enabled") or key not in CHANNELS:
+            held = wording.say("渠道已关闭")
+        elif not manual and destination(config) != job["destination"]:
+            held = wording.say("渠道设置已变更，请先核对收件人")
+        if held:
+            self._record_delivery(job, "blocked", held)
+            return True
+        link = f"{self.config.public_url}/#/alerts"
+        if position := alert.get("portfolio_id"):
+            link = f"{self.config.public_url}/#/intraday?tab=parallel&position={quote(position, safe='')}"
+        elif symbol:
+            link = f"{self.config.public_url}/#/stock/{symbol}?act=1&alert={alert_id}"
+        message = Message(
+            f"[{wording.say(LEVELS[level])}] {alert['title']}", alert["body"], link, level, symbol
+        )
+        try:
+            results = await dispatch({key: config}, message, classified=True)
+        except asyncio.CancelledError:
+            self._record_delivery(job, "unknown")
+            raise
+        except Exception:
+            results = {}
+        self._record_delivery(job, results.get(key, "unknown"), manual=manual)
+        return True
+
+    async def _notification_cycle(self, alert_id: int | None = None) -> float:
+        due = self.store.due_deliveries(iso(utcnow()), alert_id)
+        await asyncio.gather(*(self._send_delivery(job) for job in due))
+        return 10.0
+
+    async def handle_delivery(self, alert_id: int, channel: str, attempts: int, action: str) -> bool:
+        if action == "dismiss":
+            if not self.store.dismiss_delivery(alert_id, channel, attempts):
+                return False
+            self.hub.publish("delivered", {"id": alert_id})
+            return True
+        job = self.store.delivery(alert_id, channel)
+        return bool(
+            action == "retry"
+            and job
+            and job["attempts"] == attempts
+            and await self._send_delivery(job, manual=True)
+        )
+
     async def raise_alert(
         self,
         *,
@@ -2713,14 +2830,21 @@ class Engine:
         symbol: str = "",
         advisory_id: int | None = None,
         muted: bool = False,
+        obey_mute: bool = False,
         plan_step: str | None = None,
         prompt: bool = False,
         standing_id: int | None = None,
+        portfolio_id: str | None = None,
+        event_group: str | None = None,
     ) -> dict[str, Any]:
         """Record an alert, push it if the rules allow, and tell every open dashboard."""
         now = utcnow()
         record = {
             "created_at": iso(now),
+            "muted": muted,
+            "obey_mute": obey_mute or level != "urgent",
+            "portfolio_id": portfolio_id,
+            "event_group": event_group,
             "level": level,
             "symbol": symbol or None,
             "advisory_id": advisory_id,
@@ -2743,6 +2867,7 @@ class Engine:
             muted=muted,
             plan_step=plan_step,
             prompt=prompt,
+            portfolio_id=portfolio_id,
         )
 
     async def _deliver_alert(
@@ -2755,19 +2880,14 @@ class Engine:
         symbol: str,
         advisory_id: int | None,
         muted: bool = False,
+        portfolio_id: str | None = None,
         plan_step: str | None = None,
         prompt: bool = False,
     ) -> dict[str, Any]:
         """Push and publish an alert already committed to the local record."""
-        now = utcnow()
-        last = self.store.last_pushed_alert(symbol) if symbol else None
-        held = push_decision(
-            level,
-            rules=self.settings["alerts"] | {"plan_breaks_quiet": self.settings["plan"]["break_quiet_hours"]},
-            muted=muted,
-            moment=now,
-            last_push=parse_iso(last["created_at"]) if last else None,
-        )
+        saved = self.store.alert(alert_id)
+        assert saved is not None
+        deliveries = saved["deliveries"]
         # An open dashboard should not have to wait for an email or webhook to arrive.
         # Only the planner can ask to interrupt. A link or a model's prose never does.
         alert = {
@@ -2778,36 +2898,50 @@ class Engine:
             "symbol": symbol,
             "advisory_id": advisory_id,
             "plan_step": plan_step,
-            "prompt": prompt and held is None,
-            "deliveries": {"held": held} if held else {},
+            "prompt": prompt and "held" not in deliveries,
+            "portfolio_id": portfolio_id,
+            "deliveries": deliveries,
         }
         self.hub.publish("alert", alert)
         timing.alert_visible(self.store, advisory_id)
-        if held is None:
-            link = (
-                f"{self.config.public_url}/#/stock/{symbol}?act=1&alert={alert_id}"
-                if symbol
-                else f"{self.config.public_url}/#/alerts"
-            )
-            pushed = Message(f"[{wording.say(LEVELS[level])}] {title}", body, link, level, symbol)
-            deliveries = await dispatch(self.settings["channels"], pushed)
-            for channel, result in deliveries.items():
-                if result != "ok":
-                    self.store.log_error(
-                        "notifications",
-                        wording.say(
-                            "通过 {channel} 发送提醒 #{id} 失败：{reason}",
-                            channel=channel,
-                            id=alert_id,
-                            reason=result,
-                        ),
-                    )
-        else:
-            deliveries = {"held": held}
-        self.store.set_alert_deliveries(alert_id, deliveries)
-        if deliveries and not held:
-            self.hub.publish("delivered", {"id": alert_id})
+        if deliveries and "held" not in deliveries:
+            await self._notification_cycle(alert_id)
+            deliveries = self.store.alert(alert_id)["deliveries"]
         return alert | {"deliveries": deliveries}
+
+    def _alert_group(self, advisory: dict) -> str | None:
+        """Group only routine updates on one known story with the same advice and no new facts."""
+        a, c = advisory["analysis"], advisory["context"]
+        if (
+            advisory.get("trigger") != "news"
+            or a["event"].get("new_information") is not False
+            or a.get("stance_changed_from")
+            or (a.get("plan") or {}).get("moved")
+            or c.get("ticket")
+            or c.get("watches_voided")
+            or (c.get("ways") or {}).get("dropped")
+            or any((c.get("standing") or {}).values())
+            or (c.get("consistency") or {}).get("conflicts")
+        ):
+            return None
+        ids = advisory.get("news_ids") or []
+        rows = self.store.news_by_ids(ids)
+        clusters = {row["cluster_id"] for row in rows}
+        if len(rows) != len(ids) or len(clusters) != 1 or None in clusters:
+            return None
+        same = [
+            clusters.pop(),
+            advisory["stance"],
+            bool(c["position"]),
+            advisory["conviction"],
+            a["action"],
+            a.get("plan"),
+            a.get("position_cap_pct"),
+            a["guardrails"],
+            c.get("data_mode"),
+            wording.language(),
+        ]
+        return hashlib.sha256(json.dumps(same, sort_keys=True).encode()).hexdigest()
 
     async def _alert_for_advisory(self, advisory: dict[str, Any], watch: dict[str, Any]) -> None:
         rules, analysis, context = self.settings["alerts"], advisory["analysis"], advisory["context"]
@@ -2819,20 +2953,28 @@ class Engine:
             if importance >= rules["min_importance"]
             else "info"
         )
-        title = wording.say(
-            "{symbol}｜{stance}（把握 {conviction}）",
-            symbol=advisory["symbol"],
-            stance=wording.say(STANCES[advisory["stance"]]),
-            conviction=advisory["conviction"],
-        )
+        analysis = cite.plain_all(analysis)  # a push message is plain text: no markers
+        plan = analysis.get("plan") or {}
+        moved = plan.get("moved") or []
+        stance = wording.say(STANCES[advisory["stance"]])
         if changed_from := analysis.get("stance_changed_from"):
-            title += wording.say("｜由“{stance}”调整", stance=wording.say(STANCES[changed_from]))
+            stance += wording.say("｜由“{stance}”调整", stance=wording.say(STANCES[changed_from]))
+        elif context.get("previous_stance") == advisory["stance"] and advisory.get("trigger") == "news":
+            stance = wording.say("维持“{stance}”", stance=stance)
+        title = (
+            wording.say(
+                "{symbol}｜{stance}｜{change}", symbol=advisory["symbol"], stance=stance, change=moved[0]
+            )
+            if moved
+            else wording.say("{symbol}｜{stance}", symbol=advisory["symbol"], stance=stance)
+        )
         manipulation, holdability = analysis["manipulation"], context["holdability"]
         action = analysis["action"]["holders" if context["position"] else "non_holders"]
-        analysis = cite.plain_all(analysis)  # a push message is plain text: no markers
+        what = analysis["event"]["what"]
         lines = [
             analysis["headline"],
-            wording.say("事件：{what}", what=analysis["event"]["what"][:90]),
+            wording.say("事件：{what}", what=what if len(what) <= 90 else what[:90].rstrip() + "…"),
+            wording.say("模型把握度：{conviction}/100", conviction=advisory["conviction"]),
             wording.say(
                 "操纵风险 {level}（{risk}）｜可持有性 {grade}｜短期波动 ±{swing}%",
                 level=wording.say(manipulation["level"]),
@@ -2840,7 +2982,7 @@ class Engine:
                 grade=holdability["grade"],
                 swing=f"{analysis['short_term']['range_pct']:.0f}",
             ),
-            wording.say("建议：{action}", action=action),
+            *moved[1:],
             *(
                 [wording.say("计划：{summary}", summary=analysis["plan"]["summary"])]
                 if (analysis.get("plan") or {}).get("summary")
@@ -2863,7 +3005,7 @@ class Engine:
             if events:
                 target = events[0]["step"]
                 lines.insert(
-                    2,
+                    0,
                     wording.say(
                         "“{event}”已有应对计划。可提前确认订单，也可等触发后再决定。",
                         event=events[0]["label"],
@@ -2874,9 +3016,26 @@ class Engine:
                 target = next(iter(ids["arrange"] + ids["rest"] + ids["confirm"]), None)
                 if loose[0]["protect"]:
                     target = "position"
-                lines.insert(2, wording.say("还有价格条件或持仓保护待安排。打开卡片核对下一步。"))
+                lines.insert(0, wording.say("还有价格条件或持仓保护待安排。打开卡片核对下一步。"))
         standing = context.get("standing") or {}
         kept, void = standing.get("kept") or [], standing.get("void") or []
+        lead = [
+            wording.say("建议：{action}", action=action),
+            wording.say("本次仅拟单，未提交。")
+            if context.get("ticket")
+            else wording.say("本次研判不提交订单。"),
+        ]
+        if events and (due := events[0].get("due")):
+            lead.insert(
+                0,
+                wording.say(
+                    "事件核对时间：{time}（美东）",
+                    time=parse_iso(due).astimezone(MARKET_TZ).strftime("%Y-%m-%d %H:%M"),
+                ),
+            )
+        if void:
+            lead.insert(0, wording.say("{count} 条预授权失效，请核对新计划。", count=len(void)))
+        lines.insert(0, " · ".join(lead))
         if kept:
             lines.append(
                 wording.say("预授权：此前的 {count} 条对应的步骤没有变，继续有效。", count=len(kept))
@@ -2893,8 +3052,12 @@ class Engine:
                 symbol=advisory["symbol"],
                 advisory_id=advisory["id"],
                 muted=bool(watch["muted"]),
+                obey_mute=True,
                 plan_step=target,
                 prompt=bool(events or loose),
+                event_group=self._alert_group(advisory)
+                if level == "info" and not (events or loose)
+                else None,
             )
         finally:
             if ended := context.get("watches_voided"):
@@ -3154,7 +3317,7 @@ class Engine:
             "unattended_steps": step_ids,
             # The alerts that could not wait and have not been read: they head the page with the plan's steps.
             "urgent": [
-                {key: alert[key] for key in ("id", "symbol", "title", "created_at")}
+                {key: alert[key] for key in ("id", "symbol", "title", "created_at", "portfolio_id")}
                 for alert in self.store.alerts(limit=50, unread_only=True)
                 if alert["level"] == "urgent"
             ][:5],

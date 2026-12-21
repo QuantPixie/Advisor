@@ -3250,6 +3250,7 @@ async def test_what_is_pushed_is_written_in_the_readers_language_and_quotes_what
         pushed.append(message)
         return {}
 
+    engine.settings.update({"channels": {"email": {"enabled": True}}})
     monkeypatch.setattr("advisor.engine.dispatch", dispatch)
     engine.settings.update({"plan": {"availability": "anytime"}})
     advisory, levels, stop = await a_plan_for(engine)  # analysed while the reader's language was Chinese
@@ -3260,10 +3261,11 @@ async def test_what_is_pushed_is_written_in_the_readers_language_and_quotes_what
     # are the model's, quoted as it wrote them, until the model writes in the reader's language too.
     await engine._alert_for_advisory(advisory, engine.store.watch("NVDA"))
     told = engine.store.alerts(limit=1)[0]
-    assert told["title"] == f"NVDA | Accumulate (conviction {advisory['conviction']})"
+    assert told["title"] == "NVDA | Accumulate"
     lines = told["body"].split("\n")
-    assert lines[0] == advisory["headline"] and lines[1].startswith("Event: ")
-    assert any(line.startswith("Advice: ") for line in lines)
+    assert lines[0].startswith("Advice: ") and "submitted no order" in lines[0]
+    assert lines[lines.index(advisory["headline"]) + 1].startswith("Event: ")
+    assert f"Model confidence: {advisory['conviction']}/100" in lines
     assert not CHINESE.search(next(line for line in lines if line.startswith("Manipulation risk ")))
     assert not CHINESE.search(next(line for line in lines if line.startswith("Draft order: Limit buy ")))
 
@@ -5491,7 +5493,9 @@ async def test_action_card_alert_is_immediate_and_keeps_its_exact_step(engine: E
     seen, links = [], []
     monkeypatch.setattr(engine.hub, "publish", lambda kind, data: seen.append((kind, data)))
 
-    async def channel(channels, message):
+    engine.settings.update({"channels": {"email": {"enabled": True}}})
+
+    async def channel(channels, message, **kwargs):
         assert seen[-1][0] == "alert"  # the dashboard never waits for the external channel
         links.append(message.url)
         return {"email": "ok"}
@@ -6155,9 +6159,13 @@ async def test_a_plans_source_marks_stay_on_the_plan_card(engine: Engine):
     )
 
 
-def test_an_alert_is_read_once_it_has_been_put_in_front_of_the_reader(tmp_path):
+def test_an_alert_is_read_once_it_has_been_put_in_front_of_the_reader(tmp_path, monkeypatch):
     with TestClient(create_app(config(tmp_path))) as client:
         store = client.app.state.engine.store
+        frames = []
+        monkeypatch.setattr(
+            client.app.state.engine.hub, "publish", lambda kind, data: frames.append((kind, data))
+        )
         for symbol in ("NVDA", "NVDA", "AMD", None):
             store.add_alert(
                 {"created_at": iso(utcnow()), "level": "notice", "symbol": symbol, "title": "t", "body": "b"}
@@ -6178,6 +6186,9 @@ def test_an_alert_is_read_once_it_has_been_put_in_front_of_the_reader(tmp_path):
             client.get("/api/alerts").json()["items"][0]["read_at"] == first_read_at
         )  # read once, not re-stamped
         assert client.post("/api/alerts/read", json={}).json() == {"unread": 0}  # "mark all as read"
+        assert [data for kind, data in frames if kind == "alerts-read"] == [
+            {"unread": n} for n in (2, 1, 1, 0)
+        ]
 
 
 def test_the_plan_and_the_discussion_over_the_api(tmp_path):

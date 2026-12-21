@@ -1444,7 +1444,7 @@ function Workspace({ params, data, refresh, received, offset, setOffset }) {
 
 export function IntradayPage({ params }) {
   // Never mount presence, proposals or order dialogs in a local research session.
-  if (params.tab === "parallel") return html`<${ParallelPage} Facts=${Facts} />`;
+  if (params.tab === "parallel") return html`<${ParallelPage} Facts=${Facts} position=${params.position} />`;
   if (params.tab === "portfolio") return html`<${PortfolioPage} Curve=${Curve} Facts=${Facts} params=${params} />`;
   return params.tab === "local" ? html`<${LocalPage} Curve=${Curve} Facts=${Facts} />` : html`<${ConnectedPage} params=${params} />`;
 }

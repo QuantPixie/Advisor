@@ -16,6 +16,7 @@ ROOT = HERE.parents[1]
 HOST = "127.0.0.1"
 FIXTURES = {
     "agent-checks": "long_card_demo",
+    "alerts": "long_card_demo",
     "allocation": "long_card_demo",
     "calibration": "calibration_demo",
     "long-card": "long_card_demo",

@@ -435,7 +435,19 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   direction, date range and noise. The filter button counts active extra filters. Reset clears all filters.
   Open a story for credibility, related coverage, analysis and research.
 - **Alerts**: where each alert was delivered, or why it was held back. An alert is read once it has been
-  put in front of you: opening the alerts page, or the stock an alert is about, clears it from the count.
+  displayed. Opening the list marks the visible entries as read. Opening a stock clears its alerts.
+  Read counts sync across dashboards and refresh on reconnect or return to the foreground. Check plan steps
+  and broker receipts separately. Reading an alert does not resolve a task or confirm an order.
+  Within 30 minutes, routine updates on the same story and stock with unchanged advice and no reported new
+  facts can fold under the latest one. Expand to read the earlier records. Urgent alerts stay separate.
+  Advisory alerts lead with the relevant action, order status and any scheduled check for the event to arrange.
+  An ellipsis marks a shortened event. Open the advisory for the full text.
+  New parallel execution alerts open the corresponding record under **Intraday → Parallel strategies**.
+  Tracking, missed entries, exceptions and requests to take over still go out immediately. If a receipt is
+  unresolved, verify the original orders and holdings with your broker before acting.
+  The dashboard records each channel separately. A check mark means the channel accepted the request, without proving receipt or readership. Up to 20 delivery problems appear above the list, urgent first. Marking an alert read leaves its warnings in place.
+  If no connection was made, the service retries after successive waits of 30 seconds, 2 minutes and 8 minutes. After restart it resumes only queued work. It skips successful channels, held alerts and pre-upgrade history. The same mute, quiet hours, cooldown and urgent exceptions apply. Disabling or changing the channel stops automatic retries.
+  A refusal, a timeout awaiting a response or an interrupted send requires review. Check the inbox and the current recipient before choosing **Send again** for one more attempt on that channel. A duplicate may arrive. **Dismiss warning** removes the warning without recording success. Sending again never repeats an order.
 - **[Team](team.md)** starts with your desk and trading permissions, followed by roles, triggers and recent activity.
 - **[Models](models.md)** groups decision models, tasks and prompts, connections, and usage and performance.
 - **Logs** shows recent activity with timestamps, the affected area and details. Choose **Errors only**

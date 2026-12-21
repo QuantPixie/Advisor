@@ -7,6 +7,8 @@ from the same definition. The dashboard itself is always notified through the ev
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import smtplib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -54,19 +56,36 @@ class Channel:
 
 
 class DeliveryError(RuntimeError):
-    pass
+    outcome = "unknown"
+
+
+class Undelivered(DeliveryError):
+    outcome = "undelivered"
+
+
+class Refused(DeliveryError):
+    outcome = "refused"
+
+
+def destination(config: dict[str, Any]) -> str:
+    """Bind automatic retries to the original settings without copying credentials to receipts."""
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
 async def _post(client: httpx.AsyncClient, url: str, **kwargs: Any) -> None:
     """POST and treat both HTTP errors and vendor-style ``{"errcode": 400}`` bodies as failures."""
     if not url.startswith(("http://", "https://")):
-        raise DeliveryError(wording.say("地址必须以 http:// 或 https:// 开头"))
+        raise Refused(wording.say("地址必须以 http:// 或 https:// 开头"))
     try:
         response = await client.post(url, **kwargs)
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as error:
+        raise Undelivered(wording.say("网络错误（{error}）", error=type(error).__name__)) from error
     except httpx.HTTPError as error:
         raise DeliveryError(wording.say("网络错误（{error}）", error=type(error).__name__)) from error
-    if response.status_code >= 400:
-        raise DeliveryError(f"HTTP {response.status_code} {response.text[:120]}")
+    if not response.is_success:
+        # Never echo responses: a proxy or provider may include the URL and credentials.
+        failure = Refused if 400 <= response.status_code < 500 else DeliveryError
+        raise failure(f"HTTP {response.status_code}")
     try:
         body = response.json()
     except ValueError:
@@ -74,9 +93,7 @@ async def _post(client: httpx.AsyncClient, url: str, **kwargs: Any) -> None:
     if isinstance(body, dict):
         code = body.get("errcode", body.get("code", 0))
         if body.get("ok") is False or (isinstance(code, int) and code not in (0, 200)):
-            raise DeliveryError(
-                str(body.get("errmsg") or body.get("msg") or body.get("description") or body)[:160]
-            )
+            raise Refused("invalid key" if body.get("errmsg") == "invalid key" else wording.say("渠道拒收"))
 
 
 def _webhook(payload: Callable[[Message], dict[str, Any]]) -> Callable[..., Awaitable[None]]:
@@ -140,20 +157,33 @@ async def _email(_: httpx.AsyncClient, config: dict[str, Any], message: Message)
 
     def deliver() -> None:
         port, host = int(config["smtp_port"]), config["smtp_host"]
-        server: smtplib.SMTP = (
-            smtplib.SMTP_SSL(host, port, timeout=20) if port == 465 else smtplib.SMTP(host, port, timeout=20)
-        )
+        try:
+            server: smtplib.SMTP = (
+                smtplib.SMTP_SSL(host, port, timeout=20)
+                if port == 465
+                else smtplib.SMTP(host, port, timeout=20)
+            )
+        except OSError as error:
+            raise Undelivered(type(error).__name__) from error
         with server:
             if port != 465:
                 server.starttls()
             if config["username"]:
                 server.login(config["username"], config["password"])
-            server.send_message(email)
+            if server.send_message(email):  # some recipients may already have received it
+                raise DeliveryError(wording.say("部分收件人未收到邮件"))
 
     try:
         await asyncio.to_thread(deliver)
+    except (
+        smtplib.SMTPAuthenticationError,
+        smtplib.SMTPRecipientsRefused,
+        smtplib.SMTPSenderRefused,
+        smtplib.SMTPDataError,
+    ) as error:
+        raise Refused(type(error).__name__) from error
     except (smtplib.SMTPException, OSError) as error:
-        raise DeliveryError(str(error)[:160]) from error
+        raise DeliveryError(type(error).__name__) from error
 
 
 WEBHOOK_FIELD = (Field("webhook_url", "Webhook 地址", placeholder="https://..."),)
@@ -261,9 +291,9 @@ def describe_channels() -> list[dict[str, Any]]:
 
 
 async def dispatch(
-    config: dict[str, dict[str, Any]], message: Message, *, only: str | None = None
+    config: dict[str, dict[str, Any]], message: Message, *, only: str | None = None, classified: bool = False
 ) -> dict[str, str]:
-    """Send to every enabled channel (or just ``only``); returns ``{channel: "ok" | reason}``."""
+    """Return channel results as text for probes or as safe outcome codes for the outbox."""
     targets = [key for key in CHANNELS if (key == only if only else config.get(key, {}).get("enabled"))]
     if not targets:
         return {}
@@ -275,13 +305,15 @@ async def dispatch(
             if not field.optional and not config[key].get(field.key)
         ]
         if missing:
-            return wording.say("未填写：{fields}", fields=wording.joined(missing))
+            return (
+                "refused" if classified else wording.say("未填写：{fields}", fields=wording.joined(missing))
+            )
         try:
             await CHANNELS[key].send(client, config[key], message)
         except DeliveryError as error:
-            return wording.say("失败：{error}", error=error)
+            return error.outcome if classified else wording.say("失败：{error}", error=error)
         except Exception as error:
-            return wording.say("失败：{error}", error=type(error).__name__)
+            return "unknown" if classified else wording.say("失败：{error}", error=type(error).__name__)
         return "ok"
 
     async with httpx.AsyncClient(timeout=PUSH_TIMEOUT) as client:
