@@ -164,6 +164,79 @@ def test_recovery_revokes_old_logins_and_disables_writes_only_in_the_copy(tmp_pa
             assert copy.order("original") == receipt
 
 
+def test_a_snapshot_cannot_recreate_consent_or_prove_an_attempt_was_unsent(tmp_path):
+    vault, recovery = tmp_path / "vault", tmp_path / "isolated"
+    for folder in (vault, recovery):
+        folder.mkdir(mode=0o700)
+    source = tmp_path / "original"
+    stamp = "2026-01-05T15:00:00Z"
+    with closing(Store(source)) as live:
+        standing = dict(
+            symbol="EXAMPLE",
+            advisory_id=1,
+            step_id="s1",
+            branch="due",
+            account_id="demo",
+            paper=True,
+            condition="Test line",
+            ticket={"side": "sell"},
+            expires_at="2027-01-01T00:00:00Z",
+        )
+        claimed = live.add_standing(standing)
+        armed = live.add_standing(standing | {"step_id": "t1"})
+        assert live.claim_standing(claimed, "original-key")
+        live.intraday_create("example", {}, {})
+        live.intraday_progress("example", {}, "complete")
+        grant = dict(id="grant", revision=1, terms="example", signed_at=stamp, account_id="demo", paper=True)
+        assert live.intraday_activate("example", {"amount": 1}, mandate=grant)
+        assert live.portfolio_authorise(
+            grant | dict(paper=False, strategy="example", funding={}, context={}, seal="example")
+        )
+        assert live.intraday_add(
+            dict(
+                id="open",
+                run_id="example",
+                day="2026-01-05",
+                symbol="OTHER",
+                state="open",
+                context={"entry_id": "original-entry"},
+            )
+        )
+        live.alert_targets = lambda _: (
+            None,
+            {key: "example" for key in ("email", "webhook", "telegram", "push")},
+        )
+        notice = live.add_alert(dict(created_at=stamp, level="urgent", title="Example", body="Example"))
+        for channel in ("email", "webhook", "telegram"):
+            assert live.claim_delivery(notice, channel, 0, stamp, manual=False)
+        assert live.finish_delivery(notice, "webhook", 1, "retry", "example", stamp)
+        assert live.finish_delivery(notice, "telegram", 1, "ok", "ok")
+        report = backup.create(source, vault, True)
+        snapshot = vault / report["snapshot"]
+        original = snapshot.read_bytes()
+        assert backup.restore(snapshot, recovery) == report
+        assert snapshot.read_bytes() == original
+        assert live.standing_order(armed)["status"] == "armed"
+        assert live.standing_order(claimed)["notice"] == "claimed"
+        assert live.intraday_mandate() and live.portfolio_grants()
+        assert len(live.due_deliveries(stamp)) == 2
+    with closing(Store(recovery / "recovered.sqlite3")) as copy:
+        assert not copy.due_deliveries(stamp) and not copy.interrupted_deliveries()
+        assert {j["channel"]: j["status"] for j in copy.delivery_problems()} == {
+            "email": "unknown",
+            "webhook": "unknown",
+            "push": "unknown",
+        }
+        assert copy.delivery(notice, "telegram")["status"] == "ok"
+        assert not copy.intraday_mandate() and not copy.portfolio_grants() and not copy.intraday_active()
+        position = copy.intraday_live("open")
+        assert position["state"] == "blocked" and position["context"]["entry_id"] == "original-entry"
+        assert copy.standing_order(armed)["status"] == "void"
+        copy.orphan_firing_standing()
+        row = copy.standing_order(claimed)
+        assert row["status"] == "unknown" and row["client_order_id"] == "original-key"
+
+
 def test_schema_is_stamped_after_upgrade_and_newer_files_are_left_untouched(tmp_path):
     from advisor.store import SCHEMA_VERSION
 

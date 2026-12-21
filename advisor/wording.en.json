@@ -2,6 +2,7 @@
   "{symbol}｜{stance}": "{symbol} | {stance}",
   "{symbol}｜{stance}｜{change}": "{symbol} | {stance} | {change}",
   "数据库版本不兼容，请用创建该库的版本或更高版本。": "Incompatible database version. Use the release that created this database or a newer one.",
+  "已从快照恢复，请先到券商核实原订单和持仓，重新授权。": "Restored from a snapshot. Check original orders and positions with the broker before granting new authorisation.",
   "预览后发现拆股或合股迹象。请核实股数和价格，重新预览。": "A possible stock split or reverse split was detected after this preview. Check quantities and prices, then preview again.",
   "选股与仓位建议": "Stock picks and sizing",
   "比较自选股和异动榜，结合当前计划、持仓与止损风险建议目标股数": "Compare watched stocks and movers, then suggest holdings using the plan, position and risk at the stop.",

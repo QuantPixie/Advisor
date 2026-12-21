@@ -851,13 +851,56 @@ def isolate_recovery(path: Path) -> None:
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)) as db, db:
         db.execute("PRAGMA trusted_schema=OFF")
         _version(db)
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if (
-            db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dashboard_sessions'"
-            ).fetchone()
+            "dashboard_sessions" in tables
             and db.execute("SELECT 1 FROM dashboard_sessions LIMIT 1").fetchone()
         ):
             db.execute("DELETE FROM dashboard_sessions")
+        # A snapshot can predate a dispatch, a revocation or the receipt. Keep every original
+        # identifier. No saved authority may spring back to life when trading is enabled again.
+        now = iso(utcnow())
+        reason = wording.say("已从快照恢复，请先到券商核实原订单和持仓，重新授权。")
+        db.execute(
+            "UPDATE standing_orders SET status='void',detail=?,settled_at=? WHERE status='armed'",
+            (reason, now),
+        )
+        if "notice" in {r[1] for r in db.execute("PRAGMA table_info(standing_orders)")}:
+            # Only an uninterrupted database can establish that a claim never reached open_order.
+            db.execute(
+                "UPDATE standing_orders SET notice=NULL WHERE status='firing' AND notice='claimed' "
+                "AND NOT EXISTS (SELECT 1 FROM orders WHERE client_order_id=standing_orders.client_order_id)"
+            )
+        if "event_watches" in tables:
+            db.execute("UPDATE event_watches SET status='void',detail=? WHERE status='armed'", (reason,))
+        for table in ("intraday_mandates", "intraday_tracks", "portfolio_grants"):
+            if table in tables:
+                db.execute(f"UPDATE {table} SET revoked_at=? WHERE revoked_at IS NULL", (now,))
+        if "intraday_runs" in tables:
+            db.execute("UPDATE intraday_runs SET active=0 WHERE active=1")
+        if "intraday_live" in tables:
+            db.execute("UPDATE intraday_live SET state='expired' WHERE state IN ('idea','armed')")
+            db.execute(
+                "UPDATE intraday_live SET state='blocked',context=json_set(context,'$.problem',?) "
+                "WHERE state IN ('entry','open','cancel','closing')",
+                (reason,),
+            )
+        if "alert_outbox" in tables:
+            # Delivery may have succeeded after the cut. Surface it for review, never enqueue it.
+            rows = db.execute(
+                "SELECT alert_id,channel FROM alert_outbox WHERE status IN ('queued','retry','sending')"
+            )
+            db.executemany(
+                "UPDATE alerts SET deliveries=json_set(deliveries,?,?) WHERE id=?",
+                (
+                    ("$." + channel, wording.say("推送结果不明，请先核对收件记录"), key)
+                    for key, channel in rows
+                ),
+            )
+            db.execute(
+                "UPDATE alert_outbox SET status='unknown', due_at=NULL "
+                "WHERE status IN ('queued','retry','sending')"
+            )
         row = db.execute("SELECT value FROM settings WHERE section='trading'").fetchone()
         if row:
             switches = json.loads(row[0])
