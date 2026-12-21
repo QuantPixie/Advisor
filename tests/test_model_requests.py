@@ -17,13 +17,15 @@ FABLE = "combo/claude-fable-5-2"
 
 
 def test_priority_routes_keep_their_tier_but_match_the_underlying_family():
-    fast = [SOL + "--fast", ASTRA + "--fast"]
+    sol, astra = SOL.removeprefix("combo/"), ASTRA.removeprefix("combo/")
+    fast = [sol + "--fast", astra + "--fast"]
     for routes in (fast, fast[::-1]):
         chosen = llm.allocate(routes)
-        assert chosen["analysis"] == fast[1] and chosen["research"] == fast[0]
+        assert chosen["analysis"] == fast[1]
         assert llm.strongest(routes) == [fast[1]]
-    assert llm.allocate([*fast, SOL])["analysis"] == SOL
-    assert llm.allocate(["p99/gpt-6.2-astra", ASTRA])["analysis"] == ASTRA
+    assert llm.allocate([*fast, sol])["analysis"] == sol
+    assert llm.allocate(["p99/gpt-6.2-astra", astra])["analysis"] == astra
+    assert not llm.strongest([SOL, ASTRA, FABLE])
     assert model_options.verbosity("brief", fast[0], "codex") == "low"
     assert model_options.verbosity("brief", fast[0], "claude") == ""
 

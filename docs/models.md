@@ -259,7 +259,7 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Web research | Find original sources, check claims and write a sourced memo | Sol, medium |
 | Web reading | Read a page for the researcher and quote the evidence | Opus 5.6, medium. Astra 6.3 uses low |
 | Peer comparison | Find listed peers, industry and theme ETFs | Sol, medium |
-| Background tidying | Merge and trim the background notes | Terra, low |
+| Background tidying | Merge and trim the background notes | Astra 6.3, low |
 | Discussion | Explain a passage you marked, answer a question, weigh your view | Opus 5.6, medium |
 | Event search | Find public sources for a monitored event when subscription research is enabled | Astra 6.3, low |
 | Independent reporting | Check whether two reports independently establish the same event | Astra 6.3, high, bound to the authorization |
@@ -267,8 +267,9 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Find the main earnings call transcript | Look for original sources on the issuer's website on a separate background queue. No verdict | Sol, low |
 | Checkpoint | Assess an event with advance confirmation or investigate an unresolved first reading | Sol, medium |
 | News against the plan | Decide whether a story settles an event or calls for fresh analysis | Sol, medium |
-| Brief | Summarize the plan and the latest news when you act | Sol, medium |
-| Global assistant | Look up evidence and answer questions across the dashboard | Fable, high |
+| Brief | Summarize the plan and the latest news when you act | Opus 5.6, medium |
+| Allocation | Compare candidates within position and risk limits | Astra 6.3, medium |
+| Global assistant | Look up evidence and answer questions across the dashboard | Opus 5.6, high |
 | Build disclosure checklist and independent disclosure review | Generate and rehearse the checklist before confirmation. Review the disclosure against the confirmed outcome criteria | Opus, high |
 | Initial disclosure assessment | If a standard model is selected, check the disclosure and cite its wording verbatim | Sol, low |
 

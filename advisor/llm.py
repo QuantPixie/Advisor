@@ -1895,15 +1895,17 @@ _SONNET = r"claude-sonnet"
 _SMALL = (_SOL, r"gpt-[\d.]+-luna$", r"claude-haiku", _TERRA, r"flash", r"mini")
 _BALANCED = (_SOL, _SONNET, _TERRA, _OPUS, _ASTRA)
 _STRONG = (_OPUS, _FABLE, _ASTRA, _SOL, _SONNET)
+_OPUS_FIRST = (_OPUS_56, _ASTRA_63, *_BALANCED)
+_ASTRA_FIRST = (_ASTRA_63, _OPUS_56, *_BALANCED)
 PREFERENCES: dict[str, tuple[str, ...]] = {
     "comparison": _BALANCED,
     "triage": _SMALL,
     "analysis": (_ASTRA_63, *_STRONG),
     "review": (_ASTRA_63, *_BALANCED),
     "research": _BALANCED,  # many quick turns of deciding what to look up next
-    "reading": (_OPUS_56, _ASTRA_63, *_BALANCED),
-    "compaction": (_TERRA, _SOL, _SONNET, _OPUS, _ASTRA),
-    "discussion": (_OPUS_56, _ASTRA_63, *_BALANCED),
+    "reading": _OPUS_FIRST,
+    "compaction": (_ASTRA_63, _OPUS_56, _TERRA, _SOL, _SONNET, _OPUS, _ASTRA),
+    "discussion": _OPUS_FIRST,
     "checkpoint": _BALANCED,
     "checkpoint_fast": _BALANCED,
     "checkpoint_source": _BALANCED,
@@ -1914,9 +1916,9 @@ PREFERENCES: dict[str, tuple[str, ...]] = {
     "event_judge": _BALANCED,  # its yes or no may send a signed order: not the very cheapest
     "draft_check": (_OPUS_56, _ASTRA_63, _OPUS, _SOL, _SONNET, _TERRA, _ASTRA),
     "gate": _BALANCED,  # what it waves through is never analysed: not a job for the very cheapest
-    "allocation": _BALANCED,
-    "brief": _SMALL,  # the reader is waiting, and it only words what the plan and the rules say
-    "assistant": (_FABLE, _OPUS, _ASTRA, _SOL, _SONNET),
+    "allocation": _ASTRA_FIRST,
+    "brief": (_OPUS_56, _ASTRA_63, *_SMALL),  # the reader is waiting for the summary
+    "assistant": (_OPUS_56, _ASTRA_63, _FABLE, _OPUS, _ASTRA, _SOL, _SONNET),
 }
 
 
