@@ -127,6 +127,21 @@ def test_backup_effort_validation_and_persistent_opt_out(tmp_path):
         assert restored.json()["llm"]["fallbacks"]["discussion"] == llm.AUTO_BACKUP
 
 
+async def test_page_reader_prefers_medium_opus_and_low_astra_independently(tmp_path):
+    catalog = subscriptions()
+    proxy = AsyncMock()
+    proxy.models.return_value = catalog
+    backend = llm.OpencodexBackend(proxy, {}, tmp_path, fallbacks={"reading": llm.AUTO_BACKUP})
+    assert await backend.recommend("reading") == await backend.assign("reading") == (DIRECT_OPUS, "medium")
+    job = llm.Job("reading", DIRECT_OPUS, "medium", False)
+    standby = await backend.standby(job)
+    assert (standby.model, standby.effort) == (DIRECT_ASTRA, "low")
+    assert (await backend.standby(job._replace(model=DIRECT_ASTRA, effort="low"))).effort == "medium"
+    proxy.models.return_value = catalog[:1]
+    assert await backend.assign("reading") == (DIRECT_ASTRA, "low")
+    assert await backend.standby(job._replace(model=DIRECT_ASTRA)) is None
+
+
 async def test_different_backup_effort_reaches_the_wire_and_the_ledger(runner, monkeypatch):
     backend = runner._backends[0]
     backend._choices["triage"] = {"model": DIRECT_ASTRA, "effort": "low"}

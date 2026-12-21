@@ -257,7 +257,7 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Scheduled review | A periodic look when nothing has happened | Astra 6.3, high with a medium plan on Codex |
 | Draft check | Check whether the proposed steps match the conditions and are feasible | Opus 5.6, medium |
 | Web research | Find original sources, check claims and write a sourced memo | Sol, medium |
-| Web reading | Read a page for the researcher and quote the evidence | Sol, low |
+| Web reading | Read a page for the researcher and quote the evidence | Opus 5.6, medium. Astra 6.3 uses low |
 | Peer comparison | Find listed peers, industry and theme ETFs | Sol, medium |
 | Background tidying | Merge and trim the background notes | Terra, low |
 | Discussion | Explain a passage you marked, answer a question, weigh your view | Opus 5.6, medium |

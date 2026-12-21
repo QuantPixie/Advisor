@@ -260,7 +260,7 @@ function TaskTable({ form, saved, plan, catalog, results, testing, probing, savi
   };
   return html`<div class="table-wrap task-table tasks"><table class="data" role="table">
     <thead role="rowgroup"><tr role="row">
-      <th role="columnheader">任务</th><th role="columnheader">主模型</th><th role="columnheader">推理强度</th>
+      <th role="columnheader">任务</th><th role="columnheader">主模型</th><th role="columnheader">主模型推理强度</th>
       <th role="columnheader">提示词</th><th role="columnheader">启动以来</th><th role="columnheader">测试</th>
     </tr></thead>
     <tbody role="rowgroup">${plan.map((row) => {
@@ -284,10 +284,10 @@ function TaskTable({ form, saved, plan, catalog, results, testing, probing, savi
         ${hint && html`<div class="small muted">${hint}</div>`}
         ${row.problem && html`<div class="small down">${row.problem}</div>`}
         ${form.draft.fallbacks && html`<${BackupModel} saved=${saved} row=${row} form=${form} catalog=${catalog} primary=${primary} />`}</td>
-      <td role="cell" data-label="推理强度"><div class="stack tight">
+      <td role="cell" data-label="主模型推理强度"><div class="stack tight">
         ${row.has_effort ? html`<select class="select" aria-label=${t`${row.label}的推理强度`}
           value=${draft.effort} onChange=${choose(row, "effort")}>
-          <option value="">自动：${TASK_EFFORT_LABEL[row.suggested.effort] || t("默认")}</option>
+          <option value="">${draft.model ? t("自动") : t`自动：${TASK_EFFORT_LABEL[row.suggested.effort] || t("默认")}`}</option>
           ${draft.effort && !allowed.includes(draft.effort) && html`<option disabled value=${draft.effort}>
             ${t`当前线路不支持 ${TASK_EFFORT_LABEL[draft.effort] || draft.effort}`}</option>`}
           ${allowed.map((value) => html`<option value=${value}>${TASK_EFFORT_LABEL[value] || value}</option>`)}</select>` : "—"}

@@ -723,6 +723,7 @@
   "请设置新闻回看分钟数。执行这一步时若没有新事件，本次机会直接跳过，不调用模型。": "Set a news window. When this step runs without a new event, the opportunity is skipped without a model call.",
   "条件不符只跳过该步骤。每次都要判断时，请选“每次”。涨跌按观察窗内的实际价格变动计算。": "An unmet condition skips only that step. Choose Always for a mandatory check. Up and down refer to the actual price move in the window.",
   "主模型": "Primary model",
+  "主模型推理强度": "Primary effort",
   "备用模型": "Fallback model",
   "请从另一家提供商选择备用模型": "Choose a fallback from another provider",
   "{0}的备用模型": "Fallback model for {0}",

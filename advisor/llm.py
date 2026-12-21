@@ -971,7 +971,7 @@ class OpencodexBackend:
         """What the task gets when Settings leaves the choice to us."""
         covered, _ = await self._on_offer()
         model, _ = _automatic(covered, task)
-        return model, model_options.supported_effort(model, self.harness, TASKS[task].effort)
+        return model, model_options.supported_effort(model, self.harness, recommended_effort(task, model))
 
     async def resolve(self, task: str, *, planning: bool = False) -> tuple[str, str, str]:
         """Resolve the request once, preserving the reason for any automatic fallback."""
@@ -991,6 +991,8 @@ class OpencodexBackend:
             covered, _ = await self._on_offer()
             actual, reason = _automatic(covered, task)
             model, fallback = actual, fallback or reason
+        if not chosen.get("effort") or fallback == "unavailable":
+            effort = recommended_effort(task, actual)
         # Only the measured plan writer uses a lighter default. Respect an explicit effort
         # across the entire draft, and resolve repairs to the same writer as the first pass.
         if (
@@ -1029,7 +1031,11 @@ class OpencodexBackend:
 
     def backup_effort(self, task: str, backup: str, primary_effort: str) -> str:
         """Explicit backups without their own override retain the original per-step behaviour."""
-        default = TASKS[task].effort if self.fallbacks.get(task) == AUTO_BACKUP else primary_effort
+        default = (
+            recommended_effort(task, self.head(backup))
+            if self.fallbacks.get(task) == AUTO_BACKUP
+            else primary_effort
+        )
         requested = self.fallback_efforts.get(task) or default
         return model_options.supported_effort(self.head(backup), self.harness, requested)
 
@@ -1894,7 +1900,7 @@ PREFERENCES: dict[str, tuple[str, ...]] = {
     "analysis": (_ASTRA_63, *_STRONG),
     "review": (_ASTRA_63, *_BALANCED),
     "research": _BALANCED,  # many quick turns of deciding what to look up next
-    "reading": _BALANCED,  # a misread filing misleads the judgment, so not the very cheapest
+    "reading": (_OPUS_56, _ASTRA_63, *_BALANCED),
     "compaction": (_TERRA, _SOL, _SONNET, _OPUS, _ASTRA),
     "discussion": (_OPUS_56, _ASTRA_63, *_BALANCED),
     "checkpoint": _BALANCED,
@@ -1915,6 +1921,13 @@ PREFERENCES: dict[str, tuple[str, ...]] = {
 
 # The families whose opinion is worth its price on a hard call: the flagship of each provider.
 ADVISOR_FAMILIES = ((_OPUS_56, _FABLE, _OPUS), (_ASTRA_63, _ASTRA))
+
+
+def recommended_effort(task: str, model: str) -> str:
+    """Use the effort evaluated for this task and model, including an automatic standby."""
+    if task == "reading" and model_options.family(model) == "claude-opus-5-6":
+        return "medium"
+    return TASKS[task].effort
 
 
 def consult_when(chosen: Any, task: str = "analysis") -> str:

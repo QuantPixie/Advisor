@@ -590,7 +590,7 @@ def test_tasks_are_allocated_across_the_models_on_offer():
         "analysis": "gpt-6.3-astra",
         "review": "gpt-6.3-astra",
         "research": "gpt-6.2-sol",  # looking things up is many quick turns, unlike the judgment
-        "reading": "gpt-6.2-sol",  # fetched pages are read by a helper model
+        "reading": "gpt-6.3-astra",
         "compaction": "gpt-6.1-terra",
         "discussion": "gpt-6.3-astra",
         "checkpoint": "gpt-6.2-sol",
