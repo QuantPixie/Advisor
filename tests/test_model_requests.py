@@ -28,7 +28,7 @@ def test_priority_routes_keep_their_tier_but_match_the_underlying_family():
     assert model_options.verbosity("brief", fast[0], "claude") == ""
 
 
-async def test_automatic_triage_finds_sol_only_offered_through_a_subscription_chain(tmp_path):
+async def test_automatic_triage_ignores_even_a_chain_with_a_subscription_head(tmp_path):
     served = [
         {"id": name, "owned_by": "openai"}
         for name in (
@@ -53,10 +53,12 @@ async def test_automatic_triage_finds_sol_only_offered_through_a_subscription_ch
         ],
     }
     rows = catalogue(served, arranged)
-    assert llm.on_offer(rows)[0] == ["gpt-6.3-astra", "openai/gpt-6.2-sol"]
+    assert llm.on_offer(rows)[0] == ["gpt-6.3-astra"]
     proxy = SimpleNamespace(models=AsyncMock(return_value=rows))
     backend = llm.OpencodexBackend(proxy, {}, tmp_path)
-    assert await backend.resolve("triage") == ("combo/read", "medium", "")
+    assert await backend.assign("triage") == ("gpt-6.3-astra", llm.TASKS["triage"].effort)
+    backend = llm.OpencodexBackend(proxy, {"triage": {"model": "combo/read"}}, tmp_path)
+    assert (await backend.assign("triage"))[0] == "combo/read"
 
 
 async def test_effort_follows_the_first_model_in_a_named_chain(tmp_path):
@@ -88,7 +90,9 @@ async def test_only_the_astra_plan_uses_a_lighter_default(tmp_path, monkeypatch,
     calls = []
     runner.ledger = calls.append
     proxy = SimpleNamespace(
-        models=AsyncMock(return_value=[{"id": name} for name in (SOL, ASTRA, "anthropic/claude-opus-5-5")]),
+        models=AsyncMock(
+            return_value=[{"id": name} for name in ("gpt-6.3-astra", SOL, ASTRA, "anthropic/claude-opus-5-5")]
+        ),
         ensure=AsyncMock(return_value="http://127.0.0.1:8009"),
     )
     runner._backends = [llm.OpencodexBackend(proxy, {task: choice}, tmp_path / "profile")]
@@ -110,7 +114,9 @@ async def test_only_the_astra_plan_uses_a_lighter_default(tmp_path, monkeypatch,
         await runner.close()
     effort = choice.get("effort", "high")
     assert efforts == {"judgment": effort, "plan": plan_effort, "horizon": effort}
-    assert len(calls) == 3 and all(row["model"] == ASTRA and row["task"] == task for row in calls)
+    assert len(calls) == 3 and all(
+        row["model"] == choice.get("model", "gpt-6.3-astra") and row["task"] == task for row in calls
+    )
     assert sorted(row["effort"] for row in calls) == sorted(efforts.values())
 
 

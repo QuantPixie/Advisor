@@ -22,7 +22,7 @@ from .connections import (
     switch_defaults,
 )
 from .jev import USES, active_model, key_of
-from .llm import TASKS
+from .llm import AUTO_BACKUP, AUTO_BACKUP_TASKS, TASKS
 from .prompts import CONSULT_DEFAULT, SYSTEM
 from .store import Store
 from .wording import SOURCE
@@ -75,8 +75,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "opencodex": {"mode": "shared", "port": 0, "harness": "codex"},
         # Model and effort per task on the opencodex channel; empty means "choose for me".
         "tasks": {task: {"model": "", "effort": ""} for task in TASKS},
-        # An execution failure may be tried once on a different provider, only when opted in.
-        "fallbacks": dict.fromkeys(TASKS, ""),
+        # An explicit empty string disables automatic failover and survives a settings round trip.
+        "fallbacks": {task: AUTO_BACKUP if task in AUTO_BACKUP_TASKS else "" for task in TASKS},
+        "fallback_efforts": dict.fromkeys(TASKS, ""),
         # Stronger models an advised task may consult; no models: choose for me. ``when``: how readily
         # a judgment about a stock asks them (``prompts.CONSULT_WHEN``).
         "advisors": {"enabled": True, "models": [], "effort": "high", "when": CONSULT_DEFAULT},

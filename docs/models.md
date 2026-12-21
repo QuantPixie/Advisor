@@ -255,12 +255,12 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | News triage | Is each story relevant, and how much does it matter | Sol, medium |
 | Full analysis | The judgment on material news, unexplained moves, a first look, a manual request | Astra 6.3, high with a medium plan on Codex |
 | Scheduled review | A periodic look when nothing has happened | Astra 6.3, high with a medium plan on Codex |
-| Draft check | Check whether the proposed steps match the conditions and are feasible | Opus, medium |
+| Draft check | Check whether the proposed steps match the conditions and are feasible | Opus 5.6, medium |
 | Web research | Find original sources, check claims and write a sourced memo | Sol, medium |
 | Web reading | Read a page for the researcher and quote the evidence | Sol, low |
 | Peer comparison | Find listed peers, industry and theme ETFs | Sol, medium |
 | Background tidying | Merge and trim the background notes | Terra, low |
-| Discussion | Explain a passage you marked, answer a question, weigh your view | Sol, medium |
+| Discussion | Explain a passage you marked, answer a question, weigh your view | Opus 5.6, medium |
 | Fast checkpoint | Read fresh evidence for an unsigned event on a separate queue | Sol, low |
 | Find the main earnings call transcript | Look for original sources on the issuer's website on a separate background queue. No verdict | Sol, low |
 | Checkpoint | Assess an event with advance confirmation or investigate an unresolved first reading | Sol, medium |
@@ -383,8 +383,10 @@ answered, and no wording gets around them. The other way round, the source marks
 plan on the stock page are written to conventions the analyst's prompt sets out, so removing those
 makes them worse or makes them disappear; an editor says so when something else leans on its prompt.
 
-**Automatic and manual routing.** Automatic selection prefers subscription routes while any are on offer,
-then ordinary direct routes over Fast or Cursor routes. It matches the task's preferred model family,
+**Automatic and manual routing.** Automatic selection prefers direct OpenAI and Anthropic
+subscriptions, standard tier first. Automatic advisors prefer Opus 5.6 and Astra 6.3, excluding
+the current writer. Older proxies and local installations can still use direct models. A combo or
+a route identified as metered requires a manual choice. The dashboard matches the task's preferred family,
 ignoring the provider prefix and the `--fast` suffix for that match. The actual request keeps its
 chosen route and tier. If no preferred family matches, it uses the first eligible model and shows
 the reason. A manual choice uses the name you enter, including a combo or a model outside the list.
@@ -401,11 +403,26 @@ recorded tokens.
 
 ### Fallback models
 
-In **Models → Tasks & prompts**, choose a fallback for each standard task that needs one. Leave it
-off to use just the primary. The primary can stay automatic. Each model can be a combo with its own
-billing rules. Both calls may incur fees. The dashboard checks every leg when you save and before
-switching. If it cannot verify that the providers are separate, it skips the switch. Both routes
-still need a working OpenCodex instance and harness.
+In **Models → Tasks & prompts**, choose automatic fallback, a particular model, or off for each
+standard task. **An automatic retry sends that step's material to another provider.** This can include
+account and holding details, the current plan or a question you asked. Only a verified standard-tier
+OpenAI or Anthropic subscription qualifies as an automatic fallback. Without one from a separate
+provider, that step has no automatic retry.
+
+Automatic fallback is on by default for triage, peer comparison, analysis, scheduled review, web
+research, page reading, background tidying, discussion, draft checks, briefs, allocation and the
+assistant. News checks against a plan, all three checkpoint tasks and the three disclosure tasks
+start without a fallback. Intraday and historical calibration use separate routes.
+
+**When upgrading**, existing named choices stay in place. Earlier versions stored no distinction
+between an unset fallback and one switched off. Both inherit these defaults. Choose off and save to
+keep a task on one route. A manually chosen combo can have its own metered legs. The dashboard checks
+every leg for separate providers when saving a pair and before switching. Both routes depend on the
+same OpenCodex instance and harness.
+
+Set **fallback effort** separately. Leaving the effort automatic uses the task recommendation for
+an automatic fallback and the primary step's effort for a named fallback. The dashboard applies the
+receiving model's supported levels. A correction stays with the writer that produced the draft.
 
 If the primary times out, is overloaded or fails to run, the fallback tries that step once. Completed
 research is reused. Cancellation, a policy refusal and a rejected judgment do not trigger a switch.
@@ -420,9 +437,8 @@ If both calls fail, the stories stay pending. Retries wait 30, 60, then 120 seco
 seconds each. A revised article wakes triage immediately, even when a poll adds no new headlines.
 An unchanged copy leaves the queue alone.
 
-**Subscription first, the API when it runs out.** This is opencodex's to do; the dashboard only reads
-what is set up there. In opencodex, give a model a combo that is tried in order: the subscription line
-first, then the same model on the API line. For example:
+**Manual combos and metered billing.** Only set this up if you want an API charge when a subscription
+runs out. The dashboard reads the combo you configure in OpenCodex.
 
 ```bash
 echo '[{"provider":"anthropic","model":"claude-opus-5-5"},
@@ -433,9 +449,7 @@ echo '[{"provider":"anthropic","model":"claude-opus-5-5"},
 
 `--quota-only-fallback` moves on only when the subscription's quota is really spent (a passing fault
 costs nothing on the API), `--preserve-fallback-model` changes the line and never the model, and
-`--allow-metered-targets` is your explicit consent to the line that is paid for by use. If OpenCodex
-lists a model only through an ordered failover combo, automatic selection also considers the combo's
-first model when covered by a subscription. When this model is chosen, requests use its combo.
+`--allow-metered-targets` is your explicit consent to the line that is paid for by use.
 To choose a combo by hand, type its name (`combo/claude-opus-5-5`). Under each model, the task table on the
 Models page says which lines its calls go through in order and which of them is paid for by use, and it
 says so too when a model chosen by hand has no fallback although a combo of yours begins with it.

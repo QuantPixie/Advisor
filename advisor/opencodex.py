@@ -91,7 +91,10 @@ def _attempts(entry: dict, index: int, billing: dict) -> list[dict[str, Any]]:
             continue
         final = entry if number == len(attempts) else {}
         provider = attempt.get("provider") or final.get("provider")
-        channel = billing.get(provider, "")
+        # OpenCodex adds a per-account pool label to a provider in the log. Billing is
+        # keyed by the provider. Do not store the account label or collapse API-key routes.
+        owner = identifier(provider)
+        channel = billing.get(provider, billing.get(owner, ""))
         if channel == "consent":
             channel = "metered"
         tier = attempt.get("tierOutcome") or final.get("tierOutcome")
@@ -104,7 +107,7 @@ def _attempts(entry: dict, index: int, billing: dict) -> list[dict[str, Any]]:
             "request_index": index,
             "attempt": number,
             "model": identifier(model).removesuffix("--fast"),
-            "provider": identifier(provider),
+            "provider": owner,
             "channel": identifier(channel),
             "fast": {"applied": True, "downgraded": False, "not-requested": False}.get(outcome),
             "status": count(attempt.get("status")),
@@ -161,6 +164,10 @@ def catalogue(rows: list[dict[str, Any]], arranged: Any = None) -> list[dict[str
         # The proxy can report one owner for all OpenAI-compatible rows. A
         # provider-qualified name still identifies its own billing channel.
         paid = metered(provider) or metered(name.partition("/")[0])
+        # A missing billing report is not evidence of subscription coverage. A relay or
+        # a chain must not stand in for a second vendor when selecting a backup.
+        if name not in combos and not paid and billing.get(provider) == "subscription":
+            shown["subscription"] = True
         listed.append(shown | {"metered": name not in combos and paid} | combos.get(name, {}))
     return listed
 

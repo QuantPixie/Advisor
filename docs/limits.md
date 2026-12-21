@@ -11,6 +11,15 @@ Languages: [English](limits.md) | [中文](zh/limits.md)　·　[Back to the REA
 
 Research on the public dashboard is a dated selection from completed analyses. Daily news counts can include duplicate coverage. Days without collected items do not establish an absence of news. Only the independent paper portfolio contributes to its holdings or returns.
 
+## Model routing checks
+
+We compared direct Astra 6.3 and Opus 5.6 subscription calls in isolated sessions using archived
+public news, market snapshots, scripted questions and controlled account scenarios. These checks
+cover structured replies, source matching and draft review. They exclude live accounts, order
+submission and changes to existing authorizations. A successful response can still contain a
+factual error. A search attempt alone does not establish that a source was read. Latency and
+subscription capacity depend on the provider, request size and other work on the account.
+
 ## Preview verification
 
 On 19 December 2026, isolated model and broker doubles exercised suggestions, share targets, advance approvals and receipts. Browser checks covered English and Chinese, light and dark themes, desktop and phone widths. Read-only checks against a dedicated paper account covered account state, the clock, the trading calendar and prices. No test order was placed with a broker. No live account or physical phone was used for these checks.

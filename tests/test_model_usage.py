@@ -7,12 +7,35 @@ import pytest
 from advisor import codexrun, pricing, spending
 from advisor import llm as models
 from advisor.llm import Job, LLMTimeout
-from advisor.opencodex import Opencodex
+from advisor.opencodex import Opencodex, _attempts
 from advisor.store import Store
 
 
 def recorded(store: Store) -> list[dict]:
     return store.query("SELECT * FROM model_calls ORDER BY id")
+
+
+def test_anthropic_56_list_prices_and_only_documented_priority_tiers():
+    assert pricing.rates("anthropic/claude-opus-5-6") == pricing.Rates(4, 20, 0.2, 5)
+    assert pricing.rates("anthropic/claude-opus-5-6--fast") == pricing.Rates(8, 40, 0.4, 10)
+    assert pricing.rates("anthropic/claude-sonnet-5-6") == pricing.Rates(2, 10, 0.1, 2.5)
+    assert pricing.rates("anthropic/claude-sonnet-5-6--fast") is None
+
+
+def test_subscription_pool_receipts_hide_account_labels_and_preserve_api_billing():
+    billing = {"anthropic": "subscription", "anthropic-apikey": "consent"}
+    entry = {
+        "attempts": [
+            {"provider": owner, "model": "claude-opus-5-6"}
+            for owner in ("anthropic-pabc123", "anthropic-apikey-p123abc", "anthropic-proxy")
+        ]
+    }
+    rows = _attempts(entry, 0, billing)
+    assert [(row["provider"], row["channel"]) for row in rows] == [
+        ("anthropic", "subscription"),
+        ("anthropic-apikey", "metered"),
+        ("anthropic-proxy", ""),
+    ]
 
 
 def test_an_advisor_is_a_call_of_its_own_model_and_is_taken_out_of_the_run():

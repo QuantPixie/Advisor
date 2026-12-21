@@ -15,9 +15,143 @@ from advisor.opencodex import catalogue
 SOL = "combo/gpt-6.2-sol"
 ASTRA = "combo/gpt-6.3-astra"
 OPUS = "combo/claude-opus-5-5"
+DIRECT_ASTRA = "gpt-6.3-astra"
+DIRECT_OPUS = "anthropic/claude-opus-5-6"
 OK = codexrun.Ran('{"items":[]}', [], {"input_tokens": 4, "output_tokens": 2}, "completed")
 BUSY = codexrun.Ran("", [], {}, "failed", "busy", "serverOverloaded", http_status=503)
 TIMEOUT = codexrun.Ran("", [], {}, "timeout")
+
+
+def subscriptions():
+    return catalogue(
+        [
+            {"id": name, "owned_by": owner}
+            for name, owner in (
+                (DIRECT_ASTRA, "openai"),
+                (DIRECT_OPUS, "anthropic"),
+                (DIRECT_OPUS + "--fast", "anthropic"),
+                ("anthropic-apikey/claude-opus-5-6", "anthropic-apikey"),
+                ("cursor/claude-opus-5-6", "cursor"),
+                ("combo/unlisted", "openai"),
+            )
+        ],
+        {
+            "providerBilling": {
+                "openai": "subscription",
+                "anthropic": "subscription",
+                "anthropic-apikey": "consent",
+                "cursor": "subscription",
+            }
+        },
+    )
+
+
+def test_default_backups_require_a_second_direct_subscription_and_exclude_order_readings():
+    rows = subscriptions()
+    defaults = settings.DEFAULTS["llm"]
+    disabled = {
+        "gate",
+        "checkpoint",
+        "checkpoint_fast",
+        "checkpoint_source",
+        "event_search",
+        "event_corroboration",
+        "event_criteria",
+        "event_judge",
+        "event_review",
+        "intraday",
+        "calibration_judge",
+    }
+    assert set(defaults["fallbacks"]) == set(llm.TASKS)
+    assert {key for key, value in defaults["fallbacks"].items() if not value} == disabled
+    for task, chosen in defaults["fallbacks"].items():
+        assert llm.backup_model(task, DIRECT_ASTRA, chosen, rows) == ("" if task in disabled else DIRECT_OPUS)
+        assert llm.backup_model(task, DIRECT_OPUS, chosen, rows) == ("" if task in disabled else DIRECT_ASTRA)
+        if task in disabled:
+            assert llm.backup_candidates(task, rows) == {}
+
+    def automatic(catalog, primary=DIRECT_ASTRA):
+        return llm.backup_model("discussion", primary, llm.AUTO_BACKUP, catalog)
+
+    assert not automatic(rows[:1] + rows[2:])  # priority, API, relay and combo are all ineligible
+    assert not automatic(rows, "combo/unlisted")
+    assert not automatic(rows, "missing/model")
+    assert not automatic([rows[0], rows[1] | {"subscription": False}])
+    assert not automatic([rows[0], rows[1] | {"metered": True}])
+    assert not automatic([rows[0], rows[1] | {"route": []}])
+    mixed = {"id": "combo/both", "route": [{"id": DIRECT_ASTRA}, {"id": DIRECT_OPUS}]}
+    assert not automatic([*rows, mixed], mixed["id"])
+    assert llm.strongest(llm.on_offer(rows)[0]) == [DIRECT_OPUS, DIRECT_ASTRA]
+
+
+def test_backup_effort_validation_and_persistent_opt_out(tmp_path):
+    config = Config("127.0.0.1", 0, tmp_path, "", "http://demo.invalid", True)
+    app = create_app(config)
+    app.state.engine.llm.opencodex._catalog = time.monotonic(), subscriptions()
+    with TestClient(app) as client:
+
+        def save(**values):
+            return client.put("/api/settings", json={"llm": values})
+
+        for invalid in (
+            {"unknown": "low"},
+            {"discussion": "ultra"},
+            {"discussion": 2},
+            {"discussion": "none"},
+            {"intraday": "high"},
+            [],
+        ):
+            assert save(fallback_efforts=invalid).status_code == 400
+        assert save(fallbacks={"event_judge": llm.AUTO_BACKUP}).status_code == 400
+        assert (
+            save(
+                fallbacks={"event_judge": DIRECT_OPUS},
+                tasks={"event_judge": {"model": DIRECT_ASTRA}},
+                fallback_efforts={"event_judge": "medium"},
+            ).status_code
+            == 200
+        )
+        result = save(fallback_efforts={"discussion": "high"})
+        assert result.json()["llm"]["fallback_efforts"]["discussion"] == "high"
+        disabled = save(fallbacks={"discussion": ""})
+        assert disabled.json()["llm"]["fallback_efforts"]["discussion"] == ""
+        assert save(fallback_efforts={"discussion": "low"}).status_code == 400
+    restarted = create_app(config)
+    with TestClient(restarted) as client:
+        current = client.get("/api/settings").json()["llm"]
+        assert current["fallbacks"]["discussion"] == ""
+        assert current["fallbacks"]["event_judge"] == DIRECT_OPUS
+        assert current["fallback_efforts"]["event_judge"] == "medium"
+        assert current["fallbacks"]["reading"] == llm.AUTO_BACKUP
+        restored = client.put("/api/settings", json={"llm": {"fallbacks": {"discussion": llm.AUTO_BACKUP}}})
+        assert restored.json()["llm"]["fallbacks"]["discussion"] == llm.AUTO_BACKUP
+
+
+async def test_different_backup_effort_reaches_the_wire_and_the_ledger(runner, monkeypatch):
+    backend = runner._backends[0]
+    backend._choices["triage"] = {"model": DIRECT_ASTRA, "effort": "low"}
+    backend.fallbacks["triage"] = llm.AUTO_BACKUP
+    backend.fallback_efforts = {"triage": "high"}
+    rows = subscriptions()
+    runner.opencodex._catalog = time.monotonic(), rows
+    runner.opencodex.models.return_value = rows
+    calls = []
+    runner.ledger = calls.append
+    wire = AsyncMock(side_effect=[BUSY, OK])
+    monkeypatch.setattr(codexrun, "turn", wire)
+    await runner.probe("triage")
+    expected = [(DIRECT_ASTRA, "low"), (DIRECT_OPUS, "high")]
+    assert [(item.kwargs["model"], item.kwargs["effort"]) for item in wire.await_args_list] == expected
+    assert [(call["model"], call["effort"]) for call in calls] == expected
+    row = next(row for row in await runner.plan() if row["task"] == "triage")
+    assert (row["backup_model"], row["backup_effort"]) == expected[-1]
+    backend.fallback_efforts = {}
+    job = llm.Job("triage", DIRECT_ASTRA, "xhigh", False)
+    assert (await backend.standby(job)).effort == llm.TASKS["triage"].effort
+    backend.fallbacks["triage"] = DIRECT_OPUS
+    assert (await backend.standby(job)).effort == "xhigh"
+    backend.fallback_efforts = {"triage": "none"}
+    assert (await backend.standby(job)).effort == "low"
 
 
 def routes():
@@ -74,7 +208,10 @@ def test_fallback_checks_every_leg_and_priority_alias_and_never_changes_the_comb
 
 def test_settings_validate_the_pair_on_either_edit_and_retain_the_primary(tmp_path):
     app = create_app(Config("127.0.0.1", 0, tmp_path, "", "http://demo.invalid", True))
-    app.state.engine.llm.opencodex._catalog = time.monotonic(), routes()
+    app.state.engine.llm.opencodex._catalog = (
+        time.monotonic(),
+        [*routes(), {"id": "gpt-6.3-astra", "provider": "openai"}],
+    )
     with TestClient(app) as client:
 
         def save(**values):

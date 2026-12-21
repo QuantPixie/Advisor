@@ -64,7 +64,7 @@ from .event_watch import (
 )
 from .intraday_agents import IntradayError
 from .jev import KEY_FIELDS, USES
-from .llm import TASKS, LLMError
+from .llm import AUTO_BACKUP, AUTO_BACKUP_TASKS, TASKS, LLMError
 from .notify import LEVELS, Message, describe_channels, dispatch
 from .opencodex import HARNESSES, MODES
 from .planner import AVAILABILITY, CHECKPOINT_MODES, JUDGES, WEEKDAY_LABELS, settings_problem
@@ -2036,18 +2036,37 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         tasks = models.get("tasks")
         current_llm = engine.settings["llm"]
         backups = models.get("fallbacks", {})
-        if not isinstance(backups, dict) or any(
-            task not in TASKS or not isinstance(value, str) for task, value in backups.items()
+        backup_efforts = models.get("fallback_efforts", {})
+        if any(
+            not isinstance(group, dict)
+            or any(task not in TASKS or not isinstance(value, str) for task, value in group.items())
+            for group in (backups, backup_efforts)
         ):
             raise HTTPException(400, wording.say("备用模型设置无效，请按任务选择模型。"))
+        choices = []
         for task in TASKS:
             saved = current_llm["tasks"][task]
             before = current_llm["fallbacks"][task]
             backup = backups.get(task, before).strip()
+            prior_effort = current_llm["fallback_efforts"][task]
+            effort = backup_efforts.get(task, prior_effort).strip()
+            if (backup == AUTO_BACKUP and task not in AUTO_BACKUP_TASKS) or (
+                task in ("intraday", "calibration_judge") and (backup or effort)
+            ):
+                raise HTTPException(400, wording.say("备用模型设置无效，请按任务选择模型。"))
+            if not backup:
+                if task in backup_efforts and effort:
+                    raise HTTPException(400, wording.say("备用模型设置无效，请按任务选择模型。"))
+                if prior_effort:
+                    models.setdefault("fallback_efforts", {})[task] = ""
+                continue
             overrides = tasks.get(task) if isinstance(tasks, dict) else None
-            primary = (saved | overrides if isinstance(overrides, dict) else saved)["model"]
-            if backup and (backup != before or primary != saved["model"]):
-                problem = engine.llm.backup_problem(task, str(primary or "").strip(), backup)
+            primary = str(
+                (saved | overrides if isinstance(overrides, dict) else saved)["model"] or ""
+            ).strip()
+            changed = backup != before or primary != saved["model"]
+            if backup != AUTO_BACKUP and changed:
+                problem = engine.llm.backup_problem(task, primary, backup)
                 if problem:
                     raise HTTPException(
                         400,
@@ -2055,7 +2074,9 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
                             "{task}：{problem}", task=wording.say(TASKS[task].label), problem=problem
                         ),
                     )
-        choices = []
+            if effort and (effort != prior_effort or changed):
+                _, target = engine.llm.backup_for(task, primary, backup)
+                choices.append({"model": target, "effort": effort})
         if isinstance(tasks, dict):
             for task, overrides in tasks.items():
                 if isinstance(overrides, dict):
