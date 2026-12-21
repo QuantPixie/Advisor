@@ -81,6 +81,7 @@ include = [
   "/docs",
   "/.env.example",
   "/AGENTS.md",
+  "/agent-guide",
   "/CODE_OF_CONDUCT.md",
   "/CONTRIBUTING.md",
   "/CONTRIBUTING.zh.md",

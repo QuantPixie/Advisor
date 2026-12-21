@@ -10,8 +10,8 @@ pull requests may be written in English or Chinese.
 ## Before you start
 
 - **Read [AGENTS.md](AGENTS.md).** Its invariants are promises to the person whose money is involved,
-  not conventions, and tests enforce several of them. Its "Where things go" table says which module a
-  change belongs in.
+  not conventions, and tests enforce several of them. See the [code layout](docs/code-layout.md) and the
+  [module table](agent-guide/modules.md) for the files and tests to change together.
 - **Talk first about anything large**, and about anything that would loosen an invariant: open an
   issue describing the problem before writing the code.
 - **A security problem is not an issue.** Report it privately, as [SECURITY.md](SECURITY.md) says.
@@ -20,13 +20,19 @@ pull requests may be written in English or Chinese.
 
 You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/). The front end has no build step.
 
+**Trying the demo?** You can start without entering credentials. Even with an empty data directory,
+Advisor can use an already connected local model through shared OpenCodex. News triage, analyses
+and assistant replies can use subscription quota or incur charges. To explore without running
+local models, open the [read-only dashboard](https://quantpixie.com/demo/).
+
 ```bash
 uv sync --locked
 ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600, simulated prices, no keys needed
 ```
 
-Demo mode simulates prices, option chains and a small portfolio, and still collects real news and
-filings. A model channel is needed only to write analyses; see [Models and OpenCodex](docs/models.md) for setup. Use `uv run python`, never a bare `python`.
+With no providers connected, demo prices, chains and holdings are simulated. News and filings can
+still be real. Check the brokerage account separately if one is connected. See
+[Models and OpenCodex](docs/models.md) for setup. Use `uv run python`, never a bare `python`.
 
 ## The checks
 

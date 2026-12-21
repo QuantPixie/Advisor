@@ -2,6 +2,10 @@
 
 Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to the README](../README.md)
 
+[Overview and pending actions](#overview-and-pending-actions) · [Stock page](#stock-page) · [News and alerts](#news-and-alerts) · [Logs and settings](#logs-and-settings) · [Troubleshooting](#troubleshooting) · [Live charts](#live-charts) · [Minute reconciliation](#minute-reconciliation-on-matching-alpaca-feeds)
+
+## Overview and pending actions
+
 **First analysis.** In Settings, enter and save the data provider’s credentials. A manual test uses quota and verifies only the selected task. Under **Models → Connection**, check the account, including any shared service. The overview uses the last completed model task since startup or reconfiguration. A configured backend without a result is unverified. A success applies only to the named task. A failure need not mean a connection problem. Opening the overview runs no test. Check **Tasks & prompts** for details. A manual model test saves the current settings and may incur charges.
 
 **Local demo.** Simulated prices can appear with fictional holdings, a paper account or a live account. Check the account label separately. An unknown account type offers no assurance of simulation. News and filings can be real, and model calls can still cost money.
@@ -77,6 +81,9 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     events and everything outside the regular session are as they were. The stream's state in the
     overview's header, and the note beside the "intraday quote refresh interval" in Settings, say
     which of the two is in force.
+
+## Stock page
+
 - **Stock** shows **What to do now** on the right, including the advice for your position, the stop and preauthorizations.
   While waiting, it shows the nearest price level and its distance from the latest price. Select **Review now** or **Arrange in advance** to inspect the next action. Use **Summarize** or **View rationale** for more context.
   In Simple view the separate ticket starts folded for a plan, except when there are working orders, submissions or an unresolved order status.
@@ -448,6 +455,9 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     is never handed to the model to guess at. Nor can news
     settle such an event: when a story is weighed against the plan, it is not among what the plan is
     said to be waiting for.
+
+## News and alerts
+
 - **News** lets you search titles, summaries and publishers or select a stock. Open the filters for source, importance,
   direction, date range and noise. The filter button counts active extra filters. Reset clears all filters.
   Open a story for credibility, related coverage, analysis and research.
@@ -467,6 +477,9 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   A refusal, a timeout awaiting a response or an interrupted send requires review. Check the inbox and the current recipient before choosing **Send again** for one more attempt on that channel. A duplicate may arrive. **Dismiss warning** removes the warning without recording success. Sending again never repeats an order.
 - **[Team](team.md)** starts with your desk and trading permissions, followed by roles, triggers and recent activity.
 - **[Models](models.md)** groups decision models, tasks and prompts, connections, and usage and performance.
+
+## Logs and settings
+
 - **Logs** shows recent activity with timestamps, the affected area and details. Choose **Errors only**
   to find failures. The navigation shows a red warning when a new error is logged. Opening the log
   clears the warning in that browser and keeps the record in the log.
@@ -480,7 +493,7 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   dashboard itself has been updated, a page that was already open says so and loads the new version when
   you tap the notice; nothing reloads by itself.
   What the model writes follows the language chosen from its next call on: the
-  [README's Limits](../README.md#limits) say what stays as it was.
+  [README's Limits](../README.md#limits-and-license) say what stays as it was.
 
 The scorecard covers 180 days of advice and compares each stock with the S&P 500 ETF. These are stock returns, not trading profits. A positive unrounded excess return counts as correct for a bullish call, a negative one for a bearish call. Ties (including the benchmark against itself) stay in the average but have no verdict. Neutral calls also have no verdict. Fewer than 20 directional verdicts triggers a small-sample warning. A larger count alone does not prove accuracy.
 
@@ -505,6 +518,20 @@ Enter a loss budget in dollars or as a percentage of equity to compare ways thro
 **Reading a stock chart.** Hold or hover to inspect prices. Tap a bar to see news for that day. To keep the chart in view, open **Price data** and focus the slider. Use the left and right arrows or the previous and next buttons to read each bar’s open, high, low, close and volume. The table shows up to 20 rows around your selection. Reopen it to refresh the snapshot. Hide price labels to see the chart underneath. On narrow screens the action button sits below the chart. Repeated source errors appear once with the affected sources listed.
 
 <a id="live-charts"></a>
+
+## Troubleshooting
+
+In **Logs**, choose **Errors only**. Note the time, affected area and first error. Opening the log
+clears the warning in this browser. Check for a later successful reading to confirm recovery.
+
+| What you see | What to check next |
+| --- | --- |
+| Demo prices or unexpected holdings | Check **Settings → Markets & news** and the brokerage account separately. A simulated quote says nothing about the account. A paper account simulates broker execution. Verify the account and mode in the preview before confirming anything. |
+| An order has no receipt or needs approval | Do not resubmit. Check the original broker account and approval request. Follow [missing receipts](orders.md#missing-receipts-and-broker-approval) before trying another order. |
+| A strategy ran but no order appeared | A [backtest](intraday.md#read-the-report) simulates results. Check the watch and [approval scope](intraday.md#choose-how-to-approve-entries). Advance approval can allow future orders under its terms. |
+| A chart stopped updating | Check the selected source, feed, timestamp and session. Compare with [intraday history](#live-charts) and the main quote. A chart gap gives no evidence of a fill. |
+| No analysis or unexpected usage | Check **Models → Connection** and [usage and cost](models.md#usage-and-cost). Shared local models can run even in demo mode. Verify actual charges with the provider before repeating a task. |
+| The service fails after an upgrade | Stop the failed instance. Keep its data and logs private. Recover the previous version with its matching [backup](backup.md) in isolation. Verify records offline and reconcile outstanding orders with the broker before resuming. |
 
 ## Live charts
 

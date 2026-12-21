@@ -2,6 +2,8 @@
 
 Languages: [English](models.md) | [中文](zh/models.md)　·　[Back to the README](../README.md)
 
+[Task assignments](#standard-models-task-assignments) · [Fallback models](#fallback-models) · [Usage and cost](#usage-and-cost) · [Decision models](#decision-models) · [Replay and calibration](#news-replay-and-calibration)
+
 The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. GPT-6.3 Astra Fast uses the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for Astra. News calibration and intraday backtests keep separate records.
 
 **Models** opens on decision models. Choose **Tasks & prompts** to edit assignments or prompts, **Connection** to check OpenCodex, or **Usage & performance** for costs and timings. Switching sections keeps unsaved edits in place.
@@ -477,6 +479,8 @@ own, outside the run. Through Claude Code an advisor is consulted on the model i
 combo, because there it shares the run, opencodex follows one combo within a run, and with the judging
 model and an advisor both on combos the run cannot go on once the advisor has answered.
 
+## Usage and cost
+
 Open **Models → Usage & performance → Analysis timing** to see analyses queued in the last 30 days in the current market
 data mode. Select a trigger to see its unfinished jobs, attempts, failures and total measured model
 time. The failure rate uses attempts with a known success or failure, including unsuccessful attempts
@@ -501,7 +505,7 @@ at API list prices. Zero (the default) turns it off. The service checks about on
 running. Restarting does not repeat that day's reminder. Normal delivery rules apply. The reminder
 does not pause models, change the daily analysis limit or affect orders.
 
-The estimate uses API list prices and is for comparison, including on subscriptions. When OpenCodex
+The estimate uses API list prices for comparison, including on subscriptions. Check your provider’s bill for actual charges. When OpenCodex
 provides request details, the dashboard reads the serving model, channel and speed tier from its logs,
 including for manually selected combos. The details can arrive after the call. Usage that cannot be
 priced stays in the token counts, including calls that requested Fast when the applied tier is unknown.

@@ -54,6 +54,11 @@ macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz
 preview is signed ad hoc and not notarized. The Windows preview has no
 publisher certificate. See [desktop setup](docs/desktop.md).
 
+**Trying the demo?** You can start without entering credentials. Even with an empty data directory,
+Advisor can use an already connected local model through shared OpenCodex. News triage, analyses
+and assistant replies can use subscription quota or incur charges. To explore without running
+local models, open the [read-only dashboard](https://quantpixie.com/demo/).
+
 To run from source with Python 3.12+ and [uv](https://docs.astral.sh/uv/), run these commands from
 the repository on macOS or Linux. On Windows, use `$env:ADVISOR_DEMO = "1"` in
 PowerShell before running `uv run advisor`.
@@ -63,8 +68,7 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-Open [http://127.0.0.1:8600](http://127.0.0.1:8600). Demo mode needs no broker
-or model credentials. Open **Settings → Markets & news** to connect providers, save your choices and
+Open [http://127.0.0.1:8600](http://127.0.0.1:8600). Open **Settings → Markets & news** to connect providers, save your choices and
 test each task. Connect your broker separately. Under **Models → Tasks & prompts**, each standard task can have a primary model
 and an optional [fallback from another provider](docs/models.md#fallback-models). Either can use an
 OpenCodex combo that switches to metered billing when its subscription runs out. The
@@ -99,7 +103,9 @@ conditions and limit prices, you confirm the pre-authorization. See [Disclosure 
 | [Website](docs/website.md) | Brand assets, local preview and Cloudflare deployment |
 | [Orders](docs/orders.md) | Order previews, Disclosure Sniper and broker support |
 | [Limits and verification](docs/limits.md) | Data coverage, language boundaries and broker checks |
-| [Contributing](CONTRIBUTING.md) | Code layout, checks and how to report issues |
+| [Backup and recovery](docs/backup.md) | Save a consistent snapshot and verify a restore |
+| [Code layout](docs/code-layout.md) | Find the modules behind a feature |
+| [Contributing](CONTRIBUTING.md) | Checks and how to report issues |
 | [Trademark policy](TRADEMARKS.md) | How to credit the project and identify independent forks |
 
 ## Limits and license

@@ -141,7 +141,7 @@ function sources({ lang, t }) {
       </section>`).join("")}`;
 }
 
-function sourceGuide({ t, icon }) {
+function sourceGuide({ t, icon, home }) {
   const published = process.env.DESKTOP_PREVIEW === "desktop-v1.0.0";
   const assets = repo + "/releases/download/desktop-v1.0.0";
   const installers = [
@@ -158,6 +158,9 @@ function sourceGuide({ t, icon }) {
     <a href="${repo}" target="_blank" rel="noopener noreferrer">${icon("star")}${t("Star on GitHub", "在 GitHub 上点星")}</a></div>
     <section id="get-started"><h2>${t("Run from source", "从源码启动")}</h2>
       <p>${t("Install Python 3.12+ and uv. Clone the repository, or extract the ZIP and start at the uv sync step in the extracted directory.", "安装 Python 3.12 或更高版本和 uv。克隆仓库，或解压 ZIP 后在解压目录从 uv sync 这一步开始运行。")}</p>
+      <p>${t("Even with an empty data directory, the demo can use a local model already connected through shared OpenCodex. News triage, analyses and assistant replies can use subscription quota or incur charges.", "即使用空数据目录，演示也可能通过共享的 OpenCodex 调用本机已接入的模型。新闻初筛、研判和助理回答都可能消耗订阅额度或产生费用。")}
+      <a href="${home}demo/">${t("Explore the read-only dashboard without running local models", "浏览只读研究台，无需调用本机模型")}</a></p>
+
       <pre><code>git clone ${repo}.git
 cd Advisor
 uv sync --locked

@@ -2,9 +2,13 @@
 
 Languages: [English](orders.md) | [中文](zh/orders.md)　·　[Back to the README](../README.md)
 
+[Single orders](#single-orders) · [Missing receipts](#missing-receipts-and-broker-approval) · [Batch submission](#batch-submission) · [Advance confirmation](#advance-confirmation) · [Options](#option-orders) · [Disclosure Sniper](#disclosure-sniper)
+
 The [intraday desk](intraday.md) needs your advance approval for a complete plan or, separately, for recurring rules on a completed Alpaca replay. Applying a study alone only starts observation. Recurring approval allows whole-share day limit brackets, cancellation of their own unfilled or protective orders and exits of incremental shares under the signed terms, including when the page is closed. Be ready to take over. A timely fill after cancelling protection is uncertain.
 
 Each executable strategy in **Parallel strategies** requires its own approval and funding limits. Check the triggers, slice sizes, exits and fallback before approving. Priority only affects competing future entries in the same symbol. The service monitors exits, and market sales may slip. Previewing, watching or reordering grants no authority.
+
+## Single orders
 
 Orders start disabled. The dashboard needs a password, a readable brokerage account, a verified
 session clock and your order switch on. The [broker and data tables](sources.md) show which
@@ -31,14 +35,19 @@ to send that order once.
 - The preview is tied to the current account and main quote connection. Changing the main quote
   requires a fresh preview. Changing brokerage accounts or trading credentials also switches
   "Submit orders from the dashboard" off until you enable it for the new account.
-- One confirmation is one order. It is acted on once, as one piece of work, and the order is written
-  to the `orders` table before it is sent: a second click, a lost response or a restart is answered by
-  that work or from its record instead of making another. A submission is sent once and never retried.
+- A single ticket sends one order. A batch covers the orders listed for confirmation in the preview.
+  Check the count and each ticket. Immediate buys go one by one and stop at the first failure,
+  unknown result or request for broker approval. Check each result, including any orders left unsent.
+  Orders approved in advance wait for their own conditions. Advisor records each submission in
+  `orders` before sending it once. Another click, a lost response or a restart never resends it.
 - For single stock orders and batches of plan buys, the desk checks open orders and the past
   ten minutes of dashboard submissions on the same account. A possible duplicate that appeared
   after preview stops that order and the rest of its batch. Earlier orders remain submitted.
   Check the original orders, then preview and confirm again if you still want another order.
   The desk cannot see orders placed elsewhere after its last broker check.
+
+## Missing receipts and broker approval
+
 - A submission without a broker response stays marked "Outcome unknown". A missing lookup cannot
   establish that the order failed. The dashboard checks the original receipt with the original
   account and blocks further orders for that symbol even if you switch accounts.
@@ -112,6 +121,9 @@ to send that order once.
   the new price: what has filled stays filled, and the order's place in the queue starts again. An
   order still queued for the open cannot be given another price: Alpaca refuses, and the dashboard
   says so and what to do instead.
+
+## Batch submission
+
 - **The whole buy plan under one confirmation.** Where the broker supports attached stops, the
   remaining tranches of a plan can be checked and confirmed together: each rests at its price as a good-till-cancelled limit order, with the
   plan's stop attached where it can go with a buy (see the point above). They are sent one after another, each checked against the account as it is
@@ -121,10 +133,13 @@ to send that order once.
   that the last share is gone, its untriggered stop, target and event sales can no longer submit,
   in any session. Buying the stock again requires fresh confirmation. Shares that are held but reserved
   or protected by puts still count as held. Broker orders and outstanding receipts retain their own status.
+
+## Advance confirmation
+
 - **Orders confirmed in advance (off by default).** Switched on under "Access and orders", this lets
   you confirm an order for one step of a plan ahead of time: when the price gets there, or a key
-  date's question is answered, the system can send it to the connected broker without asking again. It is the only case
-  in which an order leaves in your absence, so: each one is confirmed on its own; a buy names its
+  date's question is answered, the system can send it to the connected broker without asking again. You can
+  approve eligible steps together. Event outcomes require individual approval. A buy names its
   shares and a sale names a share of whatever is held when it fires; it is checked like any other order
   against the account as it is then (the cap, no shorting, the same account) and not sent if a check
   fails; it is sent once; it is out of service the moment you deal with the step by hand, the keys
@@ -308,6 +323,9 @@ to send that order once.
   Each is checked once more as it is put on file (has the plan been replaced, has the way of its step
   been changed) and answers for itself; each can be taken back on its own afterwards, and each is
   still checked against the account as it is when it is sent.
+
+## Option orders
+
 - **Option orders (off by default).** With "Allow option orders" switched on as
   well, under "Access and orders", the use of options you chose for a step of the plan (above) and
   every option the account holds can be checked and then sent or closed from the dashboard; so far

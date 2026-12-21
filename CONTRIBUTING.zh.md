@@ -8,20 +8,24 @@
 ## 动手之前
 
 - **先读 [AGENTS.md](AGENTS.md)。** 里面的不变量不是编码习惯，而是对出钱的那个人的承诺，其中好几条有测试守着。
-  “Where things go”一表写明了每类改动该落在哪个模块。
+  见[代码结构](docs/zh/code-layout.md)和[模块与测试对照表（英文）](agent-guide/modules.md)。
 - **大的改动先商量**，会放松某条不变量的改动更要先商量：写代码之前先开一个 issue，把要解决的问题说清楚。
-- **安全问题不要开 issue。** 请按 [SECURITY.md](SECURITY.md) 私下报告。
+- **安全问题不要开 issue。** 请按 [SECURITY.md（英文）](SECURITY.md) 私下报告。
 
 ## 环境
 
 需要 Python 3.12 或更新的版本，以及 [uv](https://docs.astral.sh/uv/)。前端没有构建步骤。
+
+**试用前请留意模型用量。** 演示可以不填凭证直接启动。即使用空数据目录，也可能通过共享的 OpenCodex
+调用本机已接入的模型。新闻初筛、研判和助理回答都可能消耗订阅额度或产生费用。
+想先看看界面、避免调用本机模型，可打开[只读研究台](https://quantpixie.com/zh/demo/)。
 
 ```bash
 uv sync --locked
 ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600，模拟行情，不需要任何密钥
 ```
 
-演示模式模拟行情、期权链和一个小持仓，新闻和财报仍然是真实采集的。只有写研判才需要模型通道，可选的通道见
+未接入数据源和券商时，演示行情、期权链和持仓均为模拟，新闻和公告仍可来自真实来源。已接入券商时请单独核对账户。模型设置见
 [模型与 OpenCodex](docs/zh/models.md)。运行 Python 一律用 `uv run python`，不要直接用 `python`。
 
 ## 检查

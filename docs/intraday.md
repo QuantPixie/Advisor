@@ -2,6 +2,10 @@
 
 [English](intraday.md) | [中文](zh/intraday.md)　·　[Back to the README](../README.md)
 
+[Draft a strategy](#start-on-the-desk) · [First backtest](#from-an-idea-to-a-first-test) · [Funding](#separate-research-and-live-limits) · [Control usage](#control-usage) · [Read the report](#read-the-report) · [Approvals](#choose-how-to-approve-entries) · [Exits](#entry-checks-and-exits)
+
+[Monitor](#portfolio-monitor) · [Parallel strategies](#parallel-strategies) · [Host setup](#host-setup) · [Local replay](#local-replay)
+
 **Automatic trading is off by default.** Describe the idea, review the draft, backtest one strategy or a combination, then decide which strategies to watch. Your strategies can run alongside verified host programs. Each needs its own approval. They share account buying power. Importing, ranking or testing a strategy gives it no trading authority.
 
 ![Intraday desk in demo mode](images/intraday-en.png)
