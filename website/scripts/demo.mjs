@@ -38,7 +38,7 @@ export function buildViewer() {
   return (head, t, repo) => template
     .replace('<html lang="zh-CN">', `<html lang="${t("en", "zh-Hans")}">`)
     .replace("<title>QuantPixie Advisor</title>", head)
-    .replace(/<script>[\s\S]+?<\/script>/, '<link rel="stylesheet" href="/assets/visitor.css">\n  <script src="/assets/theme.js"></script>\n  <script src="/static/boot.js"></script>')
+    .replace(/<script>[\s\S]+?<\/script>/, '<link rel="stylesheet" href="/assets/visitor.css">\n  <script src="/assets/theme.js" data-viewer></script>\n  <script src="/static/boot.js"></script>')
     .replace('<div id="app"></div>', `<div id="app"></div>
       <noscript><h1>QuantPixie Advisor</h1>
         <p>${t("Turn on JavaScript to open the read-only dashboard.", "启用 JavaScript 即可打开只读看板。")}</p>

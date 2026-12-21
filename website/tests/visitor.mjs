@@ -322,7 +322,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
 }
 
 export async function checkRefresh(browser, base, widths) {
-  const page = await browser.newPage({ reducedMotion:"reduce" });
+  const page = await browser.newPage({ reducedMotion:"reduce", colorScheme:"dark" });
   const at = selector => page.locator(selector);
   const requests = [];
   page.on("request", r => {
@@ -341,6 +341,18 @@ export async function checkRefresh(browser, base, widths) {
   assert.equal(await at("html").getAttribute("data-theme"), "light");
   const toolbar = at('meta[name="theme-color"]');
   assert.equal(await toolbar.getAttribute("content"), "#ffffff");
+  if (local) {
+    // The site supplies the initial choice only. An explicit System preference must survive reload.
+    await page.goto(base + "/demo/#/settings?group=display");
+    const system = page.getByRole("tab", { name: "System", exact: true });
+    await system.click();
+    await page.reload();
+    await system.waitFor();
+    assert.equal(await system.getAttribute("aria-selected"), "true");
+    assert.equal(await toolbar.getAttribute("content"), "#000000");
+    await page.goto(base + "/demo/#/");
+    await at(".watchlist-row").first().waitFor();
+  }
   for (const width of widths) {
     await page.setViewportSize({width,height:width < 768 ? 780 : 900});
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);

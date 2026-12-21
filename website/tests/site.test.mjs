@@ -188,7 +188,8 @@ test("the Q and spark share the same ink in the downloadable marks and icons", a
 });
 
 test("product views are vector drawings with readable text and no screenshot or bitmap", () => {
-  for (const file of readdirSync("dist", { recursive: true })) {
+  for (const path of readdirSync("dist", { recursive: true })) {
+    const file = path.replaceAll("\\", "/");
     if (!file.endsWith(".html")) continue;
     const html = read("/" + file);
     // Only the two procedural background sizes are allowed in homepage content.
