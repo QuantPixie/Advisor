@@ -49,6 +49,7 @@ USES = (
     "consistency",
     "plan_basis",
     "event_source",
+    "event_match",
     "intraday",
 )
 OUTCOMES = ("applied", "shadow", "passed", "unavailable")
@@ -244,10 +245,12 @@ class Jev:
             state, questions, use="intraday_replay" if historical else "intraday", replay_use="intraday"
         )
 
-    async def ask(self, use: str, state: dict | str, questions: dict[str, dict]) -> Asked | None:
+    async def ask(
+        self, use: str, state: dict | str, questions: dict[str, dict], *, reserve=None
+    ) -> Asked | None:
         if self.mode(use) == "off":
             return None
-        return await self._request(state, questions, use=use)
+        return await self._request(state, questions, use=use, reserve=reserve)
 
     def record(
         self,
@@ -326,6 +329,7 @@ class Jev:
         key: str | None = None,
         use: str = "",
         replay_use: str = "",
+        reserve=None,
     ) -> Asked | None:
         config = self._settings["jev"]
         provider = provider if provider in PROVIDERS else self.provider
@@ -361,6 +365,10 @@ class Jev:
                     return None  # never discard part of the evidence to make it fit
                 async with self._slots:
                     if not unchanged():
+                        return None
+                    if reserve is not None and (
+                        self.mode(use) == "off" or not reserve(model_id(provider, model), len(body))
+                    ):
                         return None
                     sent.update(model=model_id(provider, model), state="failed", provider=provider)
                     content = await self._exchange(PROVIDERS[provider].endpoint, key, body)

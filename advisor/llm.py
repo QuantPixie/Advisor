@@ -146,6 +146,22 @@ TASKS: dict[str, Task] = {
     ),
     # Asked before a full analysis of fresh news: a quick reading of what it means for the plan in force,
     # so that a retold story does not cost the strongest model a quarter of an hour.
+    "event_search": Task(
+        "事件联网查证",
+        "核对与监测事件有关的公开线索，只使用订阅直连",
+        "fast",
+        True,
+        "event_search",
+        "low",
+    ),
+    "event_corroboration": Task(
+        "独立报道核实",
+        "核实两份报道是否各自直接证实了同一件事",
+        "deep",
+        False,
+        "event_review",
+        "high",
+    ),
     "event_criteria": Task(
         "生成公告核对清单",
         "按事件判据生成核对清单，用历史文件演练",
@@ -1852,6 +1868,8 @@ PREFERENCES: dict[str, tuple[str, ...]] = {
     "checkpoint": _BALANCED,
     "checkpoint_fast": _BALANCED,
     "checkpoint_source": _BALANCED,
+    "event_search": (_SOL, _TERRA, _ASTRA),
+    "event_corroboration": (_ASTRA, _SOL, _TERRA),
     "event_review": _STRONG,
     "event_criteria": _STRONG,
     "event_judge": _BALANCED,  # its yes or no may send a signed order: not the very cheapest
@@ -2102,6 +2120,7 @@ class LLM:
             "checkpoint": asyncio.Semaphore(2),
             "checkpoint_fast": asyncio.Semaphore(3),  # never queue behind chat, retries or full reports
             "checkpoint_source": asyncio.Semaphore(1),
+            "event_search": asyncio.Semaphore(1),
             "draft_check": asyncio.Semaphore(2),
             "intraday": asyncio.Semaphore(1),
             "calibration_judge": asyncio.Semaphore(1),

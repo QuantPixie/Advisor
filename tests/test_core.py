@@ -465,6 +465,8 @@ async def test_every_task_is_told_its_prompt_in_the_readers_wording():
         "checkpoint",
         "checkpoint",  # same evidence requirements for the time-sensitive first reading
         "checkpoint_source",
+        "event_search",
+        "event_corroboration",
         "event_criteria",
         "event_review",
         "event_judge",
@@ -596,6 +598,8 @@ def test_tasks_are_allocated_across_the_models_on_offer():
         "checkpoint_fast": "gpt-6.2-sol",
         "checkpoint_source": "gpt-6.2-sol",
         "draft_check": "anthropic/claude-opus-5-5",
+        "event_search": "gpt-6.2-sol",
+        "event_corroboration": "gpt-6.3-astra",
         "event_review": "anthropic/claude-opus-5-5",
         "event_criteria": "anthropic/claude-opus-5-5",
         "event_judge": "gpt-6.2-sol",  # its yes or no may send a signed order: not the cheapest model's job

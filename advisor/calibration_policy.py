@@ -58,6 +58,10 @@ def rule(use: str, saved: str = "") -> str:
         )
     if use == "plan_basis":
         return wording.say("仅当计划首稿只缺退出触发方式时观察补写。只记录脱敏线索，不能正式启用或代填。")
+    if use == "event_match":
+        return wording.say(
+            "只追加线索。相关概率至少 80%、置信度至少 75% 时提醒并唤醒查证，不能过滤新闻、判定走向或下单。"
+        )
     if use == "event_source":
         return wording.say(
             "须逐份演练历史原文并确认清单。初判的概率和置信度均须达到 95%，"

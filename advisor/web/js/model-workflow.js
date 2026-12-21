@@ -83,7 +83,7 @@ export function ModelWorkflow({ decisions, roles = [] }) {
         <${FlowNode} icon="check" title=${t("你确认订单")} note=${t("当场确认或提前授权")} />
         <div class="flow-reading">
           <${DecisionRoute} uses=${uses} names=${["event_source"]} />
-          <div>${t("用于已确认的公告狙击授权。标准模型同时独立复核。")}</div>
+          <div>${t("用于已确认的事件狙击授权。标准模型同时独立复核。")}</div>
         </div>
         <${FlowNode} icon="shield" title=${t("下单台")} note=${t("核对账户，只提交你确认的单")} />
       </div>

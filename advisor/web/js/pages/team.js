@@ -150,13 +150,13 @@ function Audit({ audit, decisionNames }) {
   const watches = audit.watches;
   const asked = useMeta().triggers || {};
   return html`<${Card} title=${t`最近 ${audit.days} 天各环节做了什么`} icon="chart" fold="team-audit"
-    summary=${t`研判 ${audit.analyses.reduce((n, row) => n + row.written, 0)} 份，公告狙击 ${Object.values(watches.by_status).reduce((n, v) => n + v, 0)} 份`}
+    summary=${t`研判 ${audit.analyses.reduce((n, row) => n + row.written, 0)} 份，事件狙击 ${Object.values(watches.by_status).reduce((n, v) => n + v, 0)} 份`}
     sub="根据本机记录统计消息处理、研判、提醒和订单执行情况。">
     <dl class="event-facts team-facts">
       <dt>消息去向</dt><dd>${tally(audit.news, NEWS_STATUS)}</dd>
       <dt>研判</dt><dd>${audit.analyses.length ? audit.analyses.map((row) => html`<div key=${row.trigger}>
         ${t`${asked[row.trigger] || row.trigger}：发起 ${row.asked}，写成 ${row.written}`}${row.median_news_to_alert_seconds != null && t`，消息到提醒中位 ${Math.round(row.median_news_to_alert_seconds)} 秒`}</div>`) : t("无")}</dd>
-      <dt>公告狙击</dt><dd>${tally(watches.by_status, WATCH_STATUS)}
+      <dt>事件狙击</dt><dd>${tally(watches.by_status, WATCH_STATUS)}
         ${watches.disagreements > 0 && html`<div class="small">${t`初判与独立复核不同 ${watches.disagreements} 次`}</div>`}
         ${watches.shadowed > 0 && html`<div class="small">${t`影子判读 ${watches.shadowed} 次，与初判一致 ${watches.shadow_agreed} 次`}</div>`}</dd>
       <dt>日内交易台</dt><dd><a href="#/intraday?tab=ledger">

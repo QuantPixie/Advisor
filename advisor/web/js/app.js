@@ -10,7 +10,7 @@ import { render, useEffect, useLayoutEffect, useState } from "./lib.js";
 import { Icon, LanguageSwitch, onDemand, Meta, Modal, Segmented, setBrokerName, toast, Toasts, useAsync, useLive, useRoute } from "./ui.js";
 
 // What the reader works with, then how the service is set up and what it is doing.
-const WORK = [["", t("概览"), "home"], ["news", t("新闻库"), "news"], ["intraday", t("日内交易台"), "clock"], ["alerts", t("提醒"), "bell"]];
+const WORK = [["", t("概览"), "home"], ["news", t("新闻库"), "news"], ...(visitor ? [] : [["events", t("事件狙击"), "eye"]]), ["intraday", t("日内交易台"), "clock"], ["alerts", t("提醒"), "bell"]];
 const SYSTEM_NAV = [["team", t("团队"), "layers"], ["models", t("模型"), "spark"], ["activity", t("日志"), "doc"], ["settings", t("设置"), "settings"]];
 // A URL is only ever a lookup key. Only the pages named here become imports.
 const routes = Object.create(null);

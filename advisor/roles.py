@@ -23,6 +23,7 @@ ROLE_TASKS: dict[str, tuple[str, ...]] = {
         "brief",
         "calibration_judge",
         "checkpoint_source",
+        "event_search",
     ),
     "planner": (
         "allocation",
@@ -36,12 +37,12 @@ ROLE_TASKS: dict[str, tuple[str, ...]] = {
         "compaction",
         "event_criteria",
     ),
-    "trader": ("event_judge", "event_review", "intraday"),
+    "trader": ("event_judge", "event_review", "event_corroboration", "intraday"),
     "reader": (),
 }
 ROLE_JEV: dict[str, tuple[str, ...]] = {
     "lead": (),
-    "researcher": ("screen", "same_story", "research", "sentinel"),
+    "researcher": ("screen", "same_story", "research", "sentinel", "event_match"),
     "planner": ("expedite", "consistency", "plan_basis"),
     "trader": ("event_source", "intraday"),
     "reader": (),

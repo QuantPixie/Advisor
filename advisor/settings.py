@@ -142,6 +142,14 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # stop. Without a stop the rule's own table stands, which is what 10 here comes to.
         "position_max_pct": 20.0,
     },
+    "events": {
+        "enabled": False,  # no extra polling, prompts or cash before opting in
+        "automatic": True,
+        "paid": False,
+        "daily_cents": 500,
+        "brave_api_key": "",
+        "native_search": False,  # only a subscription that includes its own web tool
+    },
     "trading": {
         "enabled": False,  # the reader must switch this on, and only once a password protects the dashboard
         "max_order_pct": 25.0,  # largest single buy, as a share of account equity: a guard against typos
@@ -154,6 +162,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # A pushed press-release headline alone may do so too, where the reader signed for that: it
         # has no body to be proved by, so it is a switch of its own on top of the one above.
         "standing_on_wire": False,
+        "standing_on_media": False,  # two independently sourced full reports, signed per event
         # Who gives that quick reading (``event_watch.SOURCE_JUDGES``): a watch is signed for one, and
         # choosing another ends the watches signed for the first. A second reader may read beside it, for
         # the record only (``source_shadow``, blank: none): what it finds is compared and never acted on.
@@ -194,6 +203,7 @@ ENV_OVERRIDES: dict[tuple[str, str], str] = {
     ("broker", "alpaca_key_id"): "ALPACA_TRADING_KEY_ID",
     ("broker", "alpaca_secret_key"): "ALPACA_TRADING_SECRET_KEY",
     ("sources", "sec_user_agent"): "SEC_USER_AGENT",
+    ("events", "brave_api_key"): "ADVISOR_BRAVE_API_KEY",
     ("jev", "api_key"): "TYPESAFE_API_KEY",
     ("jev", "openai_api_key"): "OPENAI_API_KEY",
     ("jev", "liquid_api_key"): "LIQUID_API_KEY",
@@ -204,6 +214,7 @@ SECRET_KEYS = SECRET_FIELDS | {
     "api_key",
     "openai_api_key",
     "liquid_api_key",
+    "brave_api_key",
     "password",
     "bot_token",
     "device_key",

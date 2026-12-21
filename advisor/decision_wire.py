@@ -60,8 +60,7 @@ PROVIDERS: dict[str, Provider] = {
         "LIQUID_API_KEY",
         "https://console.liquid.ai/dashboard/api-keys",
         "https://docs.liquid.ai/api/guides/decisions",
-        # d1.3-ultra is not on Liquid's own price page yet; this is the price OpenRouter and Artificial
-        # Analysis list for it, the same as the d1.2-ultra Liquid publishes.
+        # https://www.liquid.ai/pricing (hosted input prices, no generated tokens).
         {"d1.3-ultra": 0.042, "d1.2-ultra": 0.042, "d1.2": 0.02},
     ),
 }

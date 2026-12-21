@@ -28,9 +28,12 @@ Open a stock's news history to trace a claim back to its source and read later c
 - **Read the evidence.** See the event, the sources behind the analysis, how it
   changes the plan and what could invalidate the conclusion. Rules check the
   analyst's draft and determine position limits.
+- **[Event Sniper](docs/event-sniper.md).** Follow an event across news, official releases,
+  page changes, trading halts and price moves. Ask the assistant to combine sources and show
+  expected delays and daily costs. Monitoring can run without order permission.
 - **[Mix data sources by task](docs/sources.md).** Your primary quote also serves order checks.
   Choose separate providers for daily history, intraday history, live charts, options research and movers.
-  Combine news and earnings feeds. Once enabled, RTPR releases are archived and analysed by default, and archiving can be switched off for personal reading only. Disclosure Sniper can combine an RTPR alert with an 8-K, or trigger on an RTPR headline alone behind a separate switch.
+  Combine news and earnings feeds. Once enabled, RTPR releases are archived and analysed by default, and archiving can be switched off for personal reading only. Event Sniper can combine an RTPR alert with an 8-K, or trigger on an RTPR headline alone behind a separate switch.
 - **Follow price and volume.** Overlay plan levels, cost basis and broker fills on views from one minute
   to one month. Trades, aggregate bars or price updates can move the current intraday candle.
   Price-only feeds leave volume blank. Finished candles are checked against your intraday history provider.
@@ -78,8 +81,8 @@ can confirm an order as you place it, or turn on advance confirmation for
 supported steps and approve the exact conditions ahead of time. With the
 service running, an order confirmed in advance can be sent when those
 conditions are met. The order desk checks the broker again before sending.
-A stock's plan can draft Disclosure Sniper orders for a pending event. After reviewing the source,
-conditions and limit prices, you confirm the pre-authorization. See [Disclosure Sniper](docs/orders.md#disclosure-sniper) and [Source and verification limits](docs/limits.md#disclosure-sniper).
+A stock's plan can draft Event Sniper orders for a pending event. After reviewing the source,
+conditions and limit prices, you confirm the pre-authorization. See [Event Sniper](docs/orders.md#event-sniper) and [Source and verification limits](docs/limits.md#event-sniper).
 
 ## Guides
 
@@ -97,7 +100,8 @@ conditions and limit prices, you confirm the pre-authorization. See [Disclosure 
 | [Assistant](docs/assistant.md) | Questions, tools and proposals |
 | [Public paper portfolio](docs/paper-demo.md) | Read-only charts, news, redacted reports and separate paper trades |
 | [Website](docs/website.md) | Brand assets, local preview and Cloudflare deployment |
-| [Orders](docs/orders.md) | Order previews, Disclosure Sniper and broker support |
+| [Event Sniper](docs/event-sniper.md) | Monitoring, expected delays, shared cost limits and signed evidence |
+| [Orders](docs/orders.md) | Order previews, Event Sniper and broker support |
 | [Limits and verification](docs/limits.md) | Data coverage, language boundaries and broker checks |
 | [Contributing](CONTRIBUTING.md) | Code layout, checks and how to report issues |
 | [Trademark policy](TRADEMARKS.md) | How to credit the project and identify independent forks |

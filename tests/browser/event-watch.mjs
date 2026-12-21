@@ -36,7 +36,7 @@ const pageHtml = `<!doctype html><meta charset="utf-8"><meta name="viewport" con
 import {PlanCard} from "/static/js/plan.js";import {Meta,Toasts} from "/static/js/ui.js";const meta = { source_judges: { jev: "Jev 决策模型" } };
 render(html\`<\${Meta.Provider} value=\${meta}><\${PlanCard} symbol="NVDA" working=\${[]} plan=\${${JSON.stringify(plan)}}/><\${EventWatchCard} symbol="NVDA" plan=\${${JSON.stringify(plan)}}/><\${Toasts} /><//>\`,document.querySelector("#mount"));</script>`;
 const base = "/api/stocks/NVDA/event-watch";
-const disabledReason = "请在设置中开启公告狙击、SEC 数据和所选的判读模型。";
+const disabledReason = "请在设置中开启事件狙击、SEC 数据和所选的判读模型。";
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
 try {
   for (const width of [1280, 390]) {
@@ -151,16 +151,16 @@ try {
     };
     const button = (s) => page.getByRole("button", { name: s, exact: true });
     await page.goto("http://demo.invalid/");
-    const cardToggle = page.getByRole("button", { name: /公告狙击/ });
+    const cardToggle = page.getByRole("button", { name: /事件狙击/ });
     assert.equal(await cardToggle.getAttribute("aria-expanded"), "false");
     await cardToggle.click();
     const selector = page.getByLabel("计划事件");
     assert.equal(await selector.locator("option").count(), 5);
     await page.getByRole("button", { name: /事件：年度销售披露/ }).click();
-    await button("起草公告狙击订单").click();
+    await button("起草事件狙击订单").click();
     await page.getByText(disabledReason, { exact: false }).waitFor();
     await page.getByText("订单草稿", { exact: true }).waitFor();
-    assert.ok(await button("核对公告狙击").isDisabled());
+    assert.ok(await button("核对事件狙击").isDisabled());
     assert.equal(await page.getByLabel("公告类型").count(), 0);
     assert.deepEqual(calls, []);
     blocked = ""; await refresh();
@@ -169,11 +169,11 @@ try {
       await page.getByText("草稿缺少可确认的限价或数量。可以编辑；在补齐之前不会进入预授权核对。", { exact: true }).waitFor();
       await button("编辑草稿").click();
       assert.equal(await page.getByLabel("最高买价（美元）").inputValue(), "");
-      assert.ok(await button("核对公告狙击").isDisabled());
+      assert.ok(await button("核对事件狙击").isDisabled());
       await page.getByLabel("最高买价（美元）").scrollIntoViewIfNeeded();
       await snap("missing-max");
       await page.getByLabel("最高买价（美元）").fill("120");
-      await button("核对公告狙击").click();
+      await button("核对事件狙击").click();
     }
     await dialog.getByText("确认时同时撤销以下冲突预授权").waitFor();
     await dialog.getByText("Jev 决策模型", { exact: true }).waitFor();
@@ -200,10 +200,10 @@ try {
     await page.getByText(/Other contemporaneous SEC filings/).waitFor();
     await page.getByText("查看演练逐项回答").click(); await page.getByText("Prior-year sales unavailable.").waitFor();
     await page.getByLabel("公告类型").selectOption("10-Q"); assert.equal(await page.getByText("上期原文未列比较基数").count(), 0);
-    assert.equal(await button("核对公告狙击").isDisabled(), true);
+    assert.equal(await button("核对事件狙击").isDisabled(), true);
     rehearsal = width === 390 ? { ...rehearsal, outcome:"a", abstained_why:"", in_sample:false, baseline_doc_id:"0001045810-24-000013" } : { ...rehearsal, source_gate:{eligible:true,reason:"",routine:["8-K 0001045810-26-000012 (items: 2.02, 9.01)"]} };
     await page.getByLabel("公告类型").selectOption("10-K"); await button("生成核对清单").click();
-    await button("核对公告狙击").click();
+    await button("核对事件狙击").click();
     await dialog.waitFor(); await dialog.getByText("无法凭所选公告判定的走向").waitFor();
     await dialog.getByText("已提交的原文不能证明仍未提交。", {exact:false}).waitFor();
     for (const branch of branches) {
@@ -222,7 +222,7 @@ try {
     await dialog.getByText("只在已授权的时段提交。").waitFor(); await snap("authorize");
     assert.deepEqual(calls, [base+"/checks",base+"/confirmation", base+"/checks", base + "/confirmation"]);
     await dialog.getByRole("button", { name: "返回修改" }).click();
-    await button("核对公告狙击").click(); await button("确认公告狙击").click();
+    await button("核对事件狙击").click(); await button("确认事件狙击").click();
     await page.getByText("等待公告", { exact: true }).waitFor();
     Object.assign(rows[0], { status: "decided", disagreement: true,
       doc_id: "0001045810-26-000013", url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000013/nvda-10k.htm",
@@ -254,15 +254,15 @@ try {
     assert.match(await page.locator(".toasts").innerText(), /已接受/);
     assert.equal(calls.filter((p) => p.endsWith("/correction")).length, 1);
     await page.getByText("纠偏单回执", { exact: true }).click();
-    const saved = page.getByText("公告狙击已生效", { exact: true });
+    const saved = page.getByText("事件狙击已生效", { exact: true });
     if (await saved.isVisible()) await saved.click();
     assert.ok(polls >= 3);
     await selector.selectOption("c5");
     await page.getByText("当前计划缺少可核实的公告类型或日期。草稿可查看，暂不能确认预授权。").waitFor();
-    assert.equal(await button("核对公告狙击").isDisabled(), true);
+    assert.equal(await button("核对事件狙击").isDisabled(), true);
     assert.deepEqual(currentCalls, []);
     await page.getByRole("button", { name: /事件：公司处罚披露/ }).click();
-    await button("起草公告狙击订单").click();
+    await button("起草事件狙击订单").click();
     await dialog.getByText("8-K · 公司临时报告", { exact: true }).waitFor();
     await dialog.getByText("公司 8-K 只按申报正文中的直接证据判定。").waitFor();
     assert.equal(await dialog.getByText("报告期截止日").count(), 0);
@@ -285,10 +285,10 @@ try {
     await snap("litigation-review");
     await dialog.getByRole("button", { name: "返回修改" }).click();
     await page.getByLabel("公告类型").selectOption("8-K+SEC-LR");
-    assert.equal(await button("核对公告狙击").isDisabled(), true);
+    assert.equal(await button("核对事件狙击").isDisabled(), true);
     assert.equal(await page.getByText("查看核对清单和演练", { exact: true }).count(), 0);
     await button("生成核对清单").click();
-    await button("核对公告狙击").click();
+    await button("核对事件狙击").click();
     await dialog.getByText("公司 8-K 或 SEC 民事诉讼公告", { exact: true }).waitFor();
     await dialog.getByText("补充演练样本 · LR-26711").click();
     assert.equal(await dialog.getByRole("link", { name: "LR-26711", exact: true }).getAttribute("href"), litigation.url);
@@ -297,7 +297,7 @@ try {
     await dialog.getByRole("button", { name: "返回修改" }).click();
     await page.getByLabel("公告类型").selectOption("RTPR+8-K");
     await button("生成核对清单").click();
-    await button("核对公告狙击").click();
+    await button("核对事件狙击").click();
     await dialog.getByText(/须同时收到同股 RTPR 标题推送/).waitFor();
     await snap("wire-review");
     await dialog.getByRole("button", { name: "返回修改" }).click();
@@ -309,7 +309,7 @@ try {
     await page.getByLabel("标题须出现的公司名称").fill("NVIDIA，Nvidia Corp");
     await page.getByLabel("自拟样本标题（可选）").fill(sampleHeadline);
     await button("生成核对清单").click();
-    await button("核对公告狙击").click();
+    await button("核对事件狙击").click();
     await dialog.getByText("RTPR 新闻稿标题（仅凭标题触发）", { exact: true }).waitFor();
     await dialog.getByText("NVIDIA / Nvidia Corp", { exact: true }).waitFor();
     await dialog.getByText(/只读 RTPR 推送的这只股票的新闻稿标题/).waitFor();

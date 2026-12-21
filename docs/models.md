@@ -2,6 +2,8 @@
 
 Languages: [English](models.md) | [中文](zh/models.md)　·　[Back to the README](../README.md)
 
+[Event Sniper](event-sniper.md) adds fast screening (`event_match`) and subscription research (`event_search`) for the researcher. Screening can add a lead at 80% probability and 75% confidence. It cannot suppress a report or decide a plan. With the extra media switch and a signed grant, the trader checks two independent reports (`event_corroboration`) before both readings of each original. New channels require a verified direct subscription for standard-model tasks.
+
 The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. GPT-6.3 Astra Fast uses the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for Astra. News calibration and intraday backtests keep separate records.
 
 **Models** opens on decision models. Choose **Tasks & prompts** to edit assignments or prompts, **Connection** to check OpenCodex, or **Usage & performance** for costs and timings. Switching sections keeps unsaved edits in place.
@@ -34,14 +36,14 @@ flowchart LR
     A --> CK{{"Check: conclusion check"}}
     CK --> P["Alert to you"]
     P --> U["You confirm"] --> D["Order desk"]
-    U --> F["Confirmed Disclosure Sniper authorization"] --> E{{"Initial disclosure assessment<br/>independent review by a standard model"}}
+    U --> F["Confirmed Event Sniper authorization"] --> E{{"Initial disclosure assessment<br/>independent review by a standard model"}}
     E -- "confirmed orders that meet the conditions" --> D
 ```
 
 Boxes are steps of a standard model and hexagons are decision models; a dotted line means "skipped when
 sure". A decision model's uses are of three kinds: the four **⚡ speed** uses skip or shorten a standard
 model's step, the **checks** add a warning or only record and save nothing, and the **Disclosure assessment**
-applies to confirmed Disclosure Sniper authorizations.
+applies to confirmed Event Sniper authorizations.
 
 ## Decision models
 
@@ -100,9 +102,9 @@ nothing, so you can see how a model judges before trusting it. Under the card, a
 days how often each use was asked, how often its answer was acted on, how often the step went to the standard
 model, and how long it took.
 
-**Changing the model.** A Disclosure Sniper authorization is tied to the assessment model used in its rehearsal.
+**Changing the model.** An Event Sniper authorization is tied to the assessment model used in its rehearsal.
 Changing the assessment model, decision model or its provider voids the affected pre-authorizations and notifies you.
-The Models page shows how many are affected before a decision model change. See [Disclosure Sniper](orders.md#disclosure-sniper).
+The Models page shows how many are affected before a decision model change. See [Event Sniper](orders.md#event-sniper).
 
 **When a result cannot be used.** An inconclusive or failed decision model call leaves the normal news process in place.
 A disclosure assessment with insufficient evidence or a missed deadline cannot trigger an order. You confirm orders and the desk submits them.

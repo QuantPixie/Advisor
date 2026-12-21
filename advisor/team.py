@@ -109,6 +109,13 @@ TRIGGERS: tuple[Trigger, ...] = (
         "不会下单：新闻读出的结果不会触发任何预授权",
     ),
     Trigger("scheduled", "定期复评", "planner", "没有新消息时重新审视计划", "不会下单"),
+    Trigger(
+        "event_monitor",
+        "事件监测发现新线索",
+        "researcher",
+        "检查来源和时间，必要时联网查证",
+        "只提醒，不会下单",
+    ),
     Trigger("anomaly", "行情异动", "planner", "重新研判", "不会下单"),
     Trigger(
         "opportunity",
@@ -157,10 +164,10 @@ TRIGGERS: tuple[Trigger, ...] = (
     ),
     Trigger(
         "source",
-        "预授权列明的公告或新闻稿标题发布",
+        "预授权列明的事件证据到齐",
         "trader",
-        "按核对清单初判公告，标准模型同时独立复核",
-        "公告符合已确认的触发和判定规则时，下单台提交该走向的限价单",
+        "按核对清单初判，标准模型独立复核",
+        "证据符合已确认的触发和判定规则时，下单台提交该走向的限价单",
     ),
     Trigger(
         "intraday",
@@ -224,7 +231,7 @@ TIERS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     (
         "agent",
         "Agent 交易员（beta）",
-        "公告狙击生效后，按核对清单判断公告，满足条件时提交你确认的限价单",
+        "事件狙击生效后，按核对清单判断公告，满足条件时提交你确认的限价单",
         ("standing", "standing_on_source"),
     ),
 )
@@ -325,12 +332,12 @@ async def view(engine: Engine) -> dict[str, Any]:
         "trader": {
             "ready": current == "agent",
             "note": wording.say(
-                "公告狙击已开启。判读模型为 {judge}，生效中 {armed} 份",
+                "事件狙击已开启。判读模型为 {judge}，生效中 {armed} 份",
                 judge=wording.say(SOURCE_JUDGES.get(judge, judge)),
                 armed=len(armed),
             )
             if current == "agent"
-            else wording.say("公告狙击未开启。公告发布后由你处理"),
+            else wording.say("事件狙击未开启。公告发布后由你处理"),
             "judge": judge,
             "shadow": trading.get("source_shadow") or "",
             "jev_ready": engine.jev.enabled,

@@ -28,7 +28,7 @@ IR_FEEDS = {
     "GOOGL": "https://abc.xyz/rss/pressrelease.aspx",
     "KLAC": "https://ir.kla.com/news-events/press-releases/rss",
     "MU": "https://investors.micron.com/rss/pressrelease.aspx",
-    "NVDA": "https://investor.nvidia.com/rss/pressrelease.aspx",
+    "NVDA": "https://nvidianews.nvidia.com/cats/press_release.xml",
     "SNDK": "https://investor.sandisk.com/rss/news-releases.xml",
     "OKLO": "https://investor.oklo.com/rss/pressrelease.aspx",
     "WULF": "https://investors.terawulf.com/news-events/press-releases/rss",
