@@ -602,7 +602,7 @@ function Incomplete({ run, locate }) {
       <span>${v.day} · ${v.symbol} · ${t`需卖 ${v.shares} 股，买盘 ${v.available} 股`}</span>
       <button type="button" class="btn small" onClick=${() => locate(v.day)}>查看当日明细</button>
     </div>`)}
-    ${run.context.metrics && html`<span>以下仅统计已计价的成交。结果不完整，不能应用。</span>`}
+    ${run.context.metrics && html`<span>仅列已计价的成交供排查。结果不完整，不显示夏普，不能比较或应用。</span>`}
   </div>`;
 }
 
@@ -687,7 +687,7 @@ function Report({ id, onEdit, onFunding, active, retry, underway, refresh, track
         ${s.news_minutes > 0 && html`<${NewsScope} s=${s} />`}`}
         <${ReplaySummary} run=${run} />
         ${!running && run.state !== "complete" && html`<${Incomplete} run=${run} locate=${locate} />`}
-        ${m && html`<${Facts} items=${[
+        ${run.state === "complete" && m && html`<${Facts} items=${[
           [t("净损益"), cash(m.net), dot(m.net)], [t("年化夏普"), num(m.sharpe)], [t("最大回撤"), `${num(m.drawdown_pct)}%`],
           [t("成交笔数"), n.closed || 0], [t("胜率"), n.closed ? `${num(100 * (n.wins || 0) / n.closed, 1)}%` : "—"],
           [t("末段夏普"), num(tail?.sharpe)],
@@ -727,7 +727,7 @@ function Report({ id, onEdit, onFunding, active, retry, underway, refresh, track
       </div>
     <//>
     <${Comparison} study=${run} />
-    ${run.context.years && html`<${Card} title="年度与窗口损益" icon="clock" fold="intraday-years"
+    ${run.state === "complete" && run.context.years && html`<${Card} title="年度与窗口损益" icon="clock" fold="intraday-years"
       summary=${t`${m.days} 个交易日 · ${m.active} 个非零损益日`}>
       <div class="stack">
         <div class="day-returns small">

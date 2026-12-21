@@ -7,10 +7,14 @@ const pageHtml = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" hr
 <main class="sheet"></main><script type="module">
 import { render, html } from "/static/js/lib.js";
 import { Meta } from "/static/js/ui.js";
-import { AddSymbol } from "/static/js/pages/overview.js";
+import { AssistantEntry, AssistantDock } from "/static/js/assistant.js";
+import { AddSymbol, DemoNotice, ModelStatus } from "/static/js/pages/overview.js";
 import { NewsPage } from "/static/js/pages/news.js";
+const show = document.createElement("section");
+document.body.append(show);
+window.preview = (portfolio, data) => render(html\`<\${DemoNotice} portfolio=\${portfolio} /><\${ModelStatus} data=\${data} />\`, show);
 const meta = { tiers: {1: "Primary"}, providers: {} };
-render(html\`<\${Meta.Provider} value=\${meta}><\${AddSymbol} /><\${NewsPage} params=\${{}} /><//>\`, document.querySelector("main"));
+render(html\`<\${Meta.Provider} value=\${meta}><\${AddSymbol} /><\${AssistantEntry} /><\${AssistantDock} /><\${NewsPage} params=\${{}} /><//>\`, document.querySelector("main"));
 </script>`;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
 try {
@@ -34,6 +38,9 @@ try {
       if (path.startsWith("/static/")) {
         return route.fulfill({ body: await readFile(new URL(path.slice(8), web)), contentType: types[path.split(".").at(-1)] });
       }
+      if (path === "/api/assistant" && req.method() === "GET") return route.fulfill({ json: {
+        thread: 1, threads: [], messages: [{ id: 1, role: "reader", text: "Previous question" }],
+      } });
       if (path === "/api/session") return route.fulfill({ json: { language: "zh" } });
       if (path === "/api/overview") return route.fulfill({ json: { watchlist: [] } });
       if (path === "/api/watchlist" && req.method() === "POST") {
@@ -103,6 +110,31 @@ try {
   await page.getByText("Initial", { exact: true }).waitFor();
   assert.equal(await input.inputValue(), "");
   assert.equal(await page.locator("#news-filters select").last().inputValue(), "");
+  for (const [portfolio, label] of [
+    [{ simulated: true, account: { paper: false } }, "模拟持仓"], [null, "账户类型未核实"],
+    [{ account: { paper: false } }, "实盘"], [{ account: { paper: true } }, "模拟盘"],
+  ]) {
+    await page.evaluate(data => window.preview(data, { llm_ready: true }), portfolio);
+    const notice = await page.locator(".banner.demo").innerText();
+    assert.ok(notice.includes(label) && notice.includes("费用"));
+  }
+  const channel = page.locator('.banner a[href="#/models?group=channel"]');
+  assert.match(await channel.locator("xpath=../..").innerText(), /尚无任务结果/);
+  for (const [ready, ok, result] of [[false, false, "尚未配置"], [true, false, "任务失败"], [true, true, "任务成功"]]) {
+    await page.evaluate(([ready, ok]) => window.preview(null, {
+      llm_ready: ready, last_model_task: { ok, label: "Example", at: 1767225600 },
+    }), [ready, ok]);
+    assert.ok((await channel.locator("xpath=../..").innerText()).includes(result));
+  }
+  await page.locator(".ask-starters button").first().click();
+  assert.ok(await page.locator(".ask input").inputValue());
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("qp:assistant-open")));
+  await page.getByText("Previous question").waitFor();
+  const draft = page.locator(".assistant textarea");
+  await draft.fill("Draft");
+  await page.locator(".dock-foot summary").click();
+  await page.locator(".dock-foot .starter").first().click();
+  assert.match(await draft.inputValue(), /^Draft\n我的账户/);
   assert.deepEqual(errors, []);
   console.log("Passed symbol and news search races, keyboard selection, retry and reset.");
 } finally {

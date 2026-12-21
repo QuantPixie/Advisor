@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import time
+from bisect import bisect_right
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -32,7 +33,18 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from . import brief as quick_read
-from . import comparison, decision_cutoffs, fact_history, health, riskbook, timing, tuning, wording
+from . import (
+    closing_stop,
+    comparison,
+    decision_cutoffs,
+    fact_history,
+    health,
+    riskbook,
+    spending,
+    timing,
+    tuning,
+    wording,
+)
 from . import team as roles
 from .analyst import TRIGGERS, Analyst
 from .analytics import cite, credibility, newsflow, track
@@ -53,7 +65,7 @@ from .event_watch import SOURCE_JUDGES, EventWatcher
 from .intraday import Intraday, IntradayError
 from .jev import KEY_FIELDS, OUTCOMES, USES, Jev
 from .livebars import FINAL, LiveBars, fold_minutes, in_night
-from .llm import EFFORTS, LLM, DraftRejected, LLMError, ReviewConflict
+from .llm import EFFORTS, LLM, TASKS, DraftRejected, LLMError, ReviewConflict
 from .narration import Progress, narrated
 from .newsroom import POLL_LOOKBACK, Newsroom, TriageRound
 from .notify import CHANNELS, LEVELS, Message, channel_defaults, destination, dispatch, push_decision
@@ -83,7 +95,6 @@ from .util import (
     iso,
     market_day,
     parse_iso,
-    pct_change,
     trade_day,
     utcnow,
 )
@@ -424,6 +435,7 @@ class Engine:
         self._news_poll_started: dict[str, float] = {}  # monotonic starts of the independent polls
         self._session_open = is_market_open()
         self.event_watcher: EventWatcher | None = None
+        self._budget_start: datetime | None = None
         self._wakes = {
             name: asyncio.Event()
             for name in (
@@ -432,6 +444,7 @@ class Engine:
                 "market",
                 "analysis",
                 "digest",
+                "model_budget",
                 "plan",
                 "checkpoint_review",
                 "position_review",
@@ -822,6 +835,7 @@ class Engine:
             ("market", self._market_cycle),
             ("analysis", self._analysis_cycle),
             ("digest", self._digest_cycle),
+            ("model_budget", self._model_budget_cycle),
             ("plan", self._plan_cycle),
             ("early", self._early_cycle),
             ("comparison", self._comparison_cycle),
@@ -3105,6 +3119,42 @@ class Engine:
 
     # --- digest loop ------------------------------------------------------------------
 
+    async def _model_budget_cycle(self) -> float:
+        """Compare retained usage to list prices, independent of work admission and trading."""
+        limit = self.settings["alerts"]["daily_model_budget_usd"]
+        start = utcnow().astimezone(MARKET_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+        if limit > 0:
+            if self._budget_start and self._budget_start < start:
+                # Include completions between the previous check and New York midnight.
+                await self._check_budget(self._budget_start, limit)
+            self._budget_start = start
+            await self._check_budget(start, limit)
+        else:
+            self._budget_start = None
+        return 60.0
+
+    async def _check_budget(self, start: datetime, limit: float) -> None:
+        day = start.date().isoformat()
+        if not self.store.budget_recorded(day):
+            usage = await asyncio.to_thread(spending.budget_usage, self.store, start)
+            if limit == self.settings["alerts"]["daily_model_budget_usd"] and (usage["cost"] or 0) >= limit:
+                notice = {
+                    "level": "notice",
+                    "title": wording.say("已达到每日模型预算"),
+                    "body": wording.say(
+                        "美东时间 {day} 按 API 标价估算已用 ${cost}，预算 ${limit}。"
+                        "另有 {missing} 次调用未报告用量、{unknown} tokens 无法计价。"
+                        "实际账单可能不同。模型继续运行。",
+                        day=day,
+                        cost=f"{usage['cost']:.4f}",
+                        limit=f"{limit:g}",
+                        missing=usage["unreported"],
+                        unknown=usage["unpriced_tokens"],
+                    ),
+                }
+                if alert_id := self.store.budget_alert(day, notice):
+                    await self._deliver_alert(alert_id=alert_id, symbol="", advisory_id=None, **notice)
+
     async def _digest_cycle(self) -> float:
         rules = self.settings["alerts"]
         local = utcnow().astimezone(ZoneInfo(rules["timezone"]))
@@ -3242,6 +3292,9 @@ class Engine:
         }
         context.pop("share_scope", None)
         context.pop("share_epoch", None)
+        if advisory.get("id") and (job_id := self.store.advisory_usage_job(advisory["id"])):
+            if usage := spending.job_usage(self.store, job_id):
+                context["job_usage"] = usage
         if sections:
             context["sources"] = context["sources"] | sections
         return advisory | {
@@ -3330,6 +3383,11 @@ class Engine:
                 "unread_alerts": self.store.unread_alerts(),
             },
             "llm_ready": self.llm.ready,
+            "last_model_task": (
+                {"label": wording.say(TASKS[last["task"]].label), "ok": last["ok"], "at": last["at"]}
+                if (last := getattr(self.llm, "last_task", None)) and last["task"] in TASKS
+                else None
+            ),
             "analysis_outage": self.outage(),
             "triage": self._triage_status(),
             # Every analysis asked for and not yet written: where it stands and what it waits for.
@@ -3389,6 +3447,8 @@ class Engine:
             ),
             "plan": self.planner.view(symbol, snapshot["position"]),
             "background": self.dossier.view(symbol),
+            "plan_quiet": self.settings["alerts"]["quiet_enabled"]
+            and not self.settings["plan"]["break_quiet_hours"],
             "watch": {
                 key: watch[key]
                 for key in (
@@ -3705,63 +3765,70 @@ class Engine:
         if mode == "none" and history is not None:
             # Fixed horizons need only settled sessions. Do not turn the latest close into a quote.
             mode = "simulated" if history.name == "demo" else "live"
-        benchmark_now = (self.research.quote(BENCHMARK) or {}).get("price")
-        scored = [
-            # Advice given on simulated prices is never scored against real ones.
-            row
-            for row in self.store.advisory_ledger(iso(utcnow() - timedelta(days=SCORECARD_DAYS)))
-            if row.pop("data_mode") == mode
-        ]
-        # Finished sessions of each stock advised on and of the benchmark, asked for together. A stock
-        # since taken off the watchlist is read as what is only compared with is (``reference_bars``):
-        # were it refused, that must not put off the watchlist's own bars.
+        now = utcnow()
+        since = now - timedelta(days=SCORECARD_DAYS)
+        ledger = [row for row in self.store.advisory_ledger(iso(since)) if row.pop("data_mode") == mode]
         series: dict[str, list[list[Any]]] = {}
-        if history is not None and scored:
-            series = await self.research.reference_bars([BENCHMARK, *(row["symbol"] for row in scored)])
+        closes = []
+        if history is not None and ledger:
+            series = await self.research.reference_bars([BENCHMARK, *(row["symbol"] for row in ledger)])
+            if hasattr(history, "intraday_calendar"):
+                first, through = market_day(since) - timedelta(days=10), market_day(now) + timedelta(days=10)
+                with contextlib.suppress(SourceError, ValueError, TypeError, OverflowError):
+                    calendar = await self.reviews.reader.shared(
+                        ("score-calendar", id(history), first, through),
+                        3600,
+                        lambda: history.intraday_calendar(first, through),
+                    )
+                    closes, _ = closing_stop.sessions(calendar, since, now)
             if history is not self.research.history or revision != self.research.market_revision:
                 raise SourceChanged()
+        calendar_available = bool(closes)
+        if not closes:
+            closes = track.closes_from_bars(list(series.values()))
+        # The live table can use a session that just closed. Today's daily bar might still be forming.
+        settled = [end for end in closes if market_day(end) < market_day(now)]
         market = series.get(BENCHMARK, [])
-        rows, ledger = [], []
-        for row in scored:
+        benchmark_now = (self.research.quote(BENCHMARK) or {}).get("price")
+        rows = []
+        for row in ledger:
             symbol, direction = row["symbol"], BULLISHNESS[row["stance"]]
+            written = parse_iso(row["created_at"])
             row |= {
                 "direction": direction,
-                "horizons": track.aged(series.get(symbol, []), market, parse_iso(row["created_at"])),
+                "horizons": track.aged(series.get(symbol, []), market, written, closes=settled, raw=True),
+                "current": None,
             }
-            ledger.append(row)
-            now = (self.research.quote(symbol) or {}).get("price")
-            age_days = (utcnow() - parse_iso(row["created_at"])).days
-            if now is None or age_days < 1:
+            if not closes:
+                row["current"] = {"no_calendar": True}
                 continue
-            gain = pct_change(now, row["price"])
-            market_gain = pct_change(benchmark_now, row["benchmark_price"])
-            excess = None if gain is None or market_gain is None else gain - market_gain
+            if bisect_right(closes, written) + 1 >= len(closes):
+                continue
+            price = (self.research.quote(symbol) or {}).get("price")
+            gain = track.change(price, row["price"])
+            market_gain = gain if symbol == BENCHMARK else track.change(benchmark_now, row["benchmark_price"])
+            current = row["current"] = track.returns(gain, market_gain)
+            if gain is None:
+                continue
             rows.append(
                 {
-                    **row,
-                    "age_days": age_days,
-                    "price_now": now,
-                    "return_pct": round(gain or 0, 1),
-                    "benchmark_pct": None if market_gain is None else round(market_gain, 1),
-                    "excess_pct": None if excess is None else round(excess, 1),
-                    "correct": None if excess is None or direction == 0 else (excess > 0) == (direction > 0),
+                    **{k: v for k, v in row.items() if k != "current"},
+                    "horizons": {
+                        n: track.displayed(span) if span else None for n, span in row["horizons"].items()
+                    },
+                    "age_days": (now - written).days,
+                    "price_now": price,
+                    **track.displayed(current),
+                    "correct": track.correct(direction, current["excess_pct"]),
                 }
             )
 
         def group(label: str, members: list[dict[str, Any]]) -> dict[str, Any]:
-            judged = [member for member in members if member["correct"] is not None]
+            stats = track.tally(members)
             return {
                 "label": wording.say(label),
-                "count": len(members),
-                "average_return_pct": round(sum(m["return_pct"] for m in members) / len(members), 1)
-                if members
-                else None,
-                "average_excess_pct": round(sum(m["excess_pct"] for m in judged) / len(judged), 1)
-                if judged
-                else None,
-                "hit_rate_pct": round(100 * sum(m["correct"] for m in judged) / len(judged))
-                if judged
-                else None,
+                **stats,
+                "hit_rate_pct": round(100 * stats["right"] / stats["leaned"]) if stats["leaned"] else None,
             }
 
         began = track.calls(ledger)
@@ -3777,10 +3844,12 @@ class Engine:
 
         return {
             "benchmark": BENCHMARK,
+            "calendar_available": calendar_available,
+            "coverage": {n: track.tally(began, n) for n in track.HORIZONS},
             "groups": [
-                group("看多建议（买入 / 逢低分批）", [r for r in rows if BULLISHNESS[r["stance"]] > 0]),
-                group("中性建议（持有 / 观望）", [r for r in rows if BULLISHNESS[r["stance"]] == 0]),
-                group("看空建议（减仓 / 回避）", [r for r in rows if BULLISHNESS[r["stance"]] < 0]),
+                group("看多建议（买入 / 逢低分批）", [r for r in ledger if r["direction"] > 0]),
+                group("中性建议（持有 / 观望）", [r for r in ledger if r["direction"] == 0]),
+                group("看空建议（减仓 / 回避）", [r for r in ledger if r["direction"] < 0]),
             ],
             "rows": rows[::-1][:60],
             # The same three kinds of advice, counted by the view taken (one for each run of advice on a

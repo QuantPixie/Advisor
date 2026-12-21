@@ -746,6 +746,19 @@ def fill(
     )
 
 
+def reported(run: dict) -> dict:
+    """Keep the saved diagnostics intact but never offer a partial Sharpe, even for old runs."""
+    if run["state"] == "complete":
+        return run
+    info = dict(run["context"])
+    for field in ("metrics", "tail"):
+        if info.get(field):
+            info[field] = info[field] | {"sharpe": None}
+    for field in ("years", "members", "interval"):
+        info.pop(field, None)
+    return run | {"context": info}
+
+
 def performance(days: Iterable[float], capital: float) -> dict:
     """Fixed sleeve, zero cash benchmark, all sessions included. Sample standard deviation."""
     pnl = list(days)

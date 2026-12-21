@@ -10,7 +10,7 @@ import { render, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
 import { Icon, LanguageSwitch, onDemand, Meta, Modal, Segmented, setBrokerName, toast, Toasts, useAsync, useLive, useRoute } from "./ui.js";
 
 // What the reader works with, then how the service is set up and what it is doing.
-const WORK = [["", t("概览"), "home"], ["news", t("新闻库"), "news"], ["intraday", t("日内交易台"), "clock"], ["alerts", t("提醒"), "bell"]];
+const WORK = [["", t("概览"), "home"], ["news", t("新闻库"), "news"], ["intraday", t("日内交易台"), "clock"], ["alerts", t("全部提醒"), "bell"]];
 const SYSTEM_NAV = [["team", t("团队"), "layers"], ["models", t("模型"), "spark"], ["activity", t("日志"), "doc"], ["settings", t("设置"), "settings"]];
 // A URL is only ever a lookup key. Only the pages named here become imports.
 const routes = Object.create(null);
@@ -111,7 +111,7 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
       ${dataMode === "simulated" && html`<div class="mode-indicator"><span class="mode-dot"></span>演示模式（模拟行情）</div>`}
       <div class="pref-row">
         <${LanguageSwitch} compact />
-        <div class="segmented" role="group" aria-label="主题">
+        <div class="segmented" role="group" aria-label="外观主题">
           ${THEMES.map(([key, label, icon]) => html`<button type="button" class=${key === (theme || system) ? "on" : ""}
             title=${label} aria-label=${label} aria-pressed=${key === (theme || system)} onClick=${() => choose("theme", key)}>
             <${Icon} name=${icon} size=${12} width=${1.75} /></button>`)}
@@ -310,7 +310,7 @@ function App() {
       ${meta.data_mode === "simulated" && html`<span class="demo-tag">演示数据</span>`}
       <nav class="quick-nav" aria-label="常用功能">
         <a class="repo-star" href=${PROJECT} aria-label=${STAR} title=${STAR} target="_blank" rel="noopener noreferrer"><${Icon} name="star" size=${19} /></a>
-        <a href="#/alerts" aria-label=${unread > 0 ? t`提醒 · ${unread} 条未读` : t("提醒")} aria-current=${section === "alerts" ? "page" : null}>
+        <a href="#/alerts" aria-label=${unread > 0 ? t`提醒 · ${unread} 条未读` : t("全部提醒")} aria-current=${section === "alerts" ? "page" : null}>
           <${Icon} name="bell" size=${18} />${unread > 0 && html`<i></i>`}
         </a>
         <button aria-label="助理" onClick=${() => openAssistant()}><${Icon} name="chat" size=${18} /></button>

@@ -92,6 +92,19 @@ def test_settings_validate_the_pair_on_either_edit_and_retain_the_primary(tmp_pa
         assert save(fallbacks={"triage": ""}).json()["llm"]["tasks"]["triage"]["model"] == OPUS
 
 
+async def test_last_task_is_passive_and_scoped_to_the_current_configuration(runner, monkeypatch):
+    wire = AsyncMock(side_effect=[BUSY, OK, TIMEOUT, BUSY])
+    monkeypatch.setattr(codexrun, "turn", wire)
+    assert runner.ready and runner.last_task is None and not wire.called
+    await runner.probe("triage")
+    assert runner.last_task["task"] == "triage" and runner.last_task["ok"] is True
+    with pytest.raises(llm.ModelBusy):
+        await runner.probe("triage")
+    assert runner.ready and runner.last_task["ok"] is False
+    runner.configure(settings.DEFAULTS["llm"])
+    assert runner.last_task is None and wire.await_count == 4
+
+
 @pytest.mark.parametrize("task", llm.TASKS)
 async def test_each_standard_task_can_switch_once_and_records_both_attempts(runner, monkeypatch, task):
     calls = []

@@ -489,6 +489,18 @@ Open **Models → Usage & performance → Usage and cost** to see the past 24 ho
 calls, tokens, estimated cost and errors by model or task. Advisor usage is counted under the advisor's
 model and the task that consulted it. Decision models are listed by use where recorded.
 
+Expand **Costs by analysis trigger and outcome** for calls that ended in the selected period.
+The latest 20 linked analyses and each stock's analysis show all retained attempts, including retries
+outside the period, with the last attempt broken out. These details already count in the chart for
+their respective dates. Calls from other tasks and older calls without exact job and attempt IDs
+remain unlinked. Missing usage and unpriced tokens are shown separately and excluded from the estimate.
+
+Under **Settings → Analysis & plans → Alert rules**, set **Daily model budget (USD)** to receive
+one reminder per New York calendar day when known usage across all models reaches that amount
+at API list prices. Zero (the default) turns it off. The service checks about once a minute while
+running. Restarting does not repeat that day's reminder. Normal delivery rules apply. The reminder
+does not pause models, change the daily analysis limit or affect orders.
+
 The estimate uses API list prices and is for comparison, including on subscriptions. When OpenCodex
 provides request details, the dashboard reads the serving model, channel and speed tier from its logs,
 including for manually selected combos. The details can arrive after the call. Usage that cannot be

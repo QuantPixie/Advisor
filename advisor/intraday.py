@@ -434,7 +434,7 @@ class Intraday:
             watching=self.presence(),
             issue=self.issue,
             decision=self.engine.jev.mode("intraday"),
-            history=self.store.intraday_history(),
+            history=[rules.reported(run) for run in self.store.intraday_history()],
             busy=redacted(self.store.intraday_busy()),
             live=[redacted(v) for v in self.store.intraday_recent(50, offset)],
             usage=self.store.intraday_meter(market_day().isoformat()),

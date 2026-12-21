@@ -311,7 +311,7 @@ function TaskSettings({ settings, models, prompts, onPrompt, onChanged }) {
         <div class="field wide"><${Toggle} form=${form} name="web_research" label="联网查证"
           hint="分析前先让模型上网核实消息、补充背景" /></div>
       </div>
-      <div class="small muted">模型可从清单中选，也可直接填写。逐项测试会先保存当前配置。</div>
+      <div class="small muted">模型可从清单中选，也可直接填写。逐项测试会先保存当前配置，再调用模型，可能消耗额度或产生费用。</div>
       <div class="small muted">主模型按所选组合的规则切换线路。执行失败后，才会向另一家提供商的备用模型重试一次。两边的组合都可能按量计费。</div>
       <${TaskTable} form=${form} savedTasks=${settings.llm.tasks} plan=${plan} catalog=${opencodex.models} decisions=${models.jev}
         results=${results} testing=${testing} probing=${probing} saving=${saving} onTest=${save} told=${told} />

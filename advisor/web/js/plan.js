@@ -1359,7 +1359,7 @@ function PlanSizing({ symbol, written, plan, amount, onAmount, sizing, onMultipl
         ${amount != null && html`<div><button type="button" class="ticket-link" disabled=${busy} onClick=${() => apply(multiplier, lots, target)}>${target ? t`恢复 ${integer(target)} 股目标` : lots ? t`恢复凑成 ${lots} 手的计划` : t`恢复 ${multiplier} 倍计划`}</button></div>`}
         <div class="small muted">${budget.target_value == null
           ? t("账户净值暂缺，可填写预算估算各档股数。")
-          : t`1 倍仓位按净值 ${usd(budget.equity)} × 单只仓位上限 ${budget.cap_pct}% × 把握 ${budget.conviction}% 计算。${budget.held_value > 0 ? t`当前持有 ${usd(budget.held_value)}。` : ""}`}${budget.target_value != null && multiplier !== 1
+          : t`1 倍仓位按净值 ${usd(budget.equity)} × 单只仓位上限 ${budget.cap_pct}% ×（主观把握分 ${budget.conviction} ÷ 100）计算。${budget.held_value > 0 ? t`当前持有 ${usd(budget.held_value)}。` : ""}`}${budget.target_value != null && multiplier !== 1
           ? t("倍数放大的是金额：每一批的金额乘以倍数，再按它自己的价位取整股。") : ""}</div>
         ${budget.to_buy === 0 && budget.held_value > 0 && amount == null && html`<div class="small muted">现有持仓已达到计划仓位。可以填入追加预算，查看各档股数。</div>`}
       </div></details>`}
@@ -1395,7 +1395,7 @@ export function SettlementCheck({ symbol, plan, onChanged }) {
     </div></div>`;
 }
 
-export function PlanCard({ symbol, plan: written, trading, working, unsettled, optionOrders, onDraft, onOrders, onChanged, sizing, onMultiplier, onRetrySizing }) {
+export function PlanCard({ symbol, analysis, plan: written, trading, working, unsettled, optionOrders, onDraft, onOrders, onChanged, sizing, onMultiplier, onRetrySizing }) {
   const [amount, setAmount] = useState(null);
   useEffect(() => { setAmount(null); setTogether(null); }, [written.budget.multiplier, written.budget.lots, written.budget.target_shares]);
   const [picked, setPicked] = useState(() => written.graph?.events.find((event) => eventState(event) === "due")?.id ?? null);
@@ -1438,10 +1438,12 @@ export function PlanCard({ symbol, plan: written, trading, working, unsettled, o
       html`<div key=${event.id} class="stack tight"><b>${event.what}</b><${ReviewInfo} event=${event} /></div>`)}
     <div class="stack tight">
       ${plan.price_checks?.some((line) => line.legacy) && html`<div class="small muted">原计划中的到价核对已由系统接手，交易限制仍按原计划执行。</div>`}
-      <div style="font-size: 15px; line-height: 1.65"><${LiveInstructions} plan=${plan} text=${plan.summary} /></div>
+      ${analysis && plan.summary && !olderCheck(plan.summary) && [analysis.summary, analysis.action.holders, analysis.action.non_holders].includes(plan.summary)
+        ? html`<details class="ticket-basis"><summary>计划说明与研判相同，展开查看原文</summary><${Cited} text=${plan.summary} /></details>`
+        : html`<div style="font-size: 15px; line-height: 1.65"><${LiveInstructions} plan=${plan} text=${plan.summary} /></div>`}
       <div class="row wrap small muted" style="gap: 4px 12px">
         <span>第 ${plan.versions.length} 版 · ${ago(plan.written_at)}更新</span>
-        ${plan.change && plan.change !== "首版计划" && html`<span><b>这一版改了：</b><${Cited} text=${plan.change} /></span>`}
+        ${plan.change && plan.change !== analysis?.change_from_previous && plan.change !== "首版计划" && html`<span><b>这一版改了：</b><${Cited} text=${plan.change} /></span>`}
       </div>
       ${(plan.moved?.length > 0 || kept.length > 0) && html`<div class="row wrap" style="gap: 6px">${(plan.moved || []).map((line) => html`<${Chip} key=${line} icon="refresh">${line}<//>`)}
         ${kept.length > 0 && html`<${Chip} icon="check" title=${kept.map((row) => `${row.condition} → ${row.summary}`).join("\n")}>这版计划沿用了 ${kept.length} 条预授权<//>`}</div>`}

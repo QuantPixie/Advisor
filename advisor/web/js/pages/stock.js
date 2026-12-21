@@ -3,6 +3,7 @@ import "../../vendor/lightweight-charts.js";
 
 import { useQuoteFeed } from "../visitor.js";
 import { api, query } from "../api.js";
+import { JobUsage } from "../model-usage.js";
 import { AttemptTimes } from "../analysis-timing.js";
 import { OptionLadder, ProbabilityBar, QuarterBars, ScenarioRanges, scenarioName } from "../charts.js";
 import { ago, dateTime, day, integer, pct, plain, price, usd } from "../format.js";
@@ -56,7 +57,7 @@ function RejectedDraft({ draft }) {
       ${draft.summary && html`<div><${Cited} text=${draft.summary} /></div>`}
       ${draft.action?.holders && html`<div><b>给持有者</b> · <${Cited} text=${draft.action.holders} /></div>`}
       ${draft.action?.non_holders && html`<div><b>给未持有者</b> · <${Cited} text=${draft.action.non_holders} /></div>`}
-      ${draft.exit_condition && html`<div><b>认错离场</b> · <${Cited} text=${draft.exit_condition} /></div>`}
+      ${draft.exit_condition && html`<div><b>退出条件</b> · <${Cited} text=${draft.exit_condition} /></div>`}
       ${draft.plan_summary && html`<div><b>草稿计划</b> · <${Cited} text=${draft.plan_summary} /></div>`}
       ${draft.events.length > 0 && html`<div><b>草稿里要等的事</b>
         <ul>${draft.events.map((event) => html`<li key=${event.id}>${event.what}：${event.question}
@@ -67,6 +68,16 @@ function RejectedDraft({ draft }) {
 
 /** What set an analysis off, in the analyst's words: the reader has not read the news it goes on to judge. */
 const Cause = ({ event }) => event?.what && html`<div class="small muted" style="line-height: 1.7"><b>起因：</b><${Cited} text=${event.what} /></div>`;
+
+function Conviction({ advisory }) {
+  const { model_conviction: raw, conviction_cap: cap } = advisory.analysis;
+  return html`<div class="stack tight">
+    <${Meter} label="把握程度" value=${advisory.conviction} />
+    <div class="small muted">${raw == null ? t("这份研判未单独记录模型原分。")
+      : cap == null ? t`模型原分 ${raw}，未限分。` : t`模型原分 ${raw}，规则上限 ${cap}。`}
+      把握程度是主观评分，不代表胜率。最终分用于计算默认仓位，不提高仓位上限。</div>
+  </div>`;
+}
 
 /**
  * The conclusion. `onEvidence()` opens what this analysis rests on that belongs to the story behind it:
@@ -91,6 +102,8 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
     ? `${price(analysis.action.entry_low)} – ${price(analysis.action.entry_high)}` : null;
   const model = advisory.model && html`<${Chip} icon="spark" title=${context.cost ? t`用时 ${context.cost.seconds} 秒，读写共 ${integer(context.cost.tokens)} tokens` : t("写这份研判的模型")}>
         ${advisory.model.replace(/^\w+:/, "")}<//>`;
+  const before = analysis.change_from_previous && analysis.change_from_previous !== "首次分析" && html`
+    <div class="advice"><b>本次变化：</b><${Cited} text=${analysis.change_from_previous} /></div>`;
   const lead = html`<div class="row wrap">
       <${StanceBadge} stance=${advisory.stance} large />
       ${analysis.original_stance && html`<${Chip} icon="shield" title="模型原本的建议被规则下调">
@@ -103,8 +116,12 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
     </div>
     ${review}
     <h2 class="verdict-headline">${analysis.headline}</h2>
+    ${before}
+    ${analysis.if_wrong?.exit_condition && html`<div class="advice"><b>退出条件</b> · <${Cited} text=${analysis.if_wrong.exit_condition} /></div>`}
     <${Cause} event=${analysis.event} />
-    <p class="verdict-summary"><${Cited} text=${analysis.summary} /></p>
+    ${view === "full" ? html`<p class="verdict-summary"><${Cited} text=${analysis.summary} /></p>`
+      : html`<details class="ticket-basis"><summary>研判依据与数据</summary><p class="verdict-summary"><${Cited} text=${analysis.summary} /></p></details>`}
+    ${context.job_usage && html`<${JobUsage} usage=${context.job_usage} />`}
     ${analysis.guardrails.map((note) => html`<div class="note"><${Icon} name="shield" /><div><b>风控规则介入：</b>${note}</div></div>`)}`;
   const found = (analysis.research || []).length;
   const basisLabel = context.research?.reused_from ? t("可信度与沿用证据")
@@ -121,10 +138,8 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
   const cases = [["holders", t("如果你已持有"), "wallet", holding], ["non_holders", t("如果你还没买"), "target", !holding]];
   const advice = ([key, label, icon, mine]) => html`<div class="advice" key=${key} style=${mine ? "box-shadow: inset 0 0 0 1.5px var(--ink)" : ""}>
     <div class="label small"><${Icon} name=${icon} size=${13} />${mine ? t`${label}（你的情况）` : label}</div>
-    <${Cited} text=${analysis.action[key]} />
+    ${mine ? t("见「现在该做什么」中的持仓建议。") : html`<${Cited} text=${analysis.action[key]} />`}
   </div>`;
-  const before = analysis.change_from_previous && analysis.change_from_previous !== "首次分析" && html`
-    <div class="small muted"><b>与上次相比：</b><${Cited} text=${analysis.change_from_previous} /></div>`;
   const cap = analysis.position_cap_basis;
   const capFormula = cap && t`研判时：基础值 ${cap.before_discounts_pct}% × 波动系数 ${cap.volatility_factor} × 操纵风险系数 ${cap.manipulation_factor}，计算下限 ${cap.minimum_cap_pct}%。`;
   // Where the reader's risk budget, and not the grade, is what the ceiling came to.
@@ -132,7 +147,7 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
     ? t`止损在买入价下方 ${cap.at_risk_pct}%（这份计划在等事件，已计入止损位以下的跳空和滑点）：按风险预算，仓位最多占净值的 ${plain(cap.risk_budget_ceiling_pct, 1)}%，上限由预算封顶。`
     : t`止损在买入价下方 ${cap.at_risk_pct}%：按风险预算，仓位最多占净值的 ${plain(cap.risk_budget_ceiling_pct, 1)}%，上限由预算封顶。`);
   const capRoom = cap?.portfolio_room_pct != null && t`研判时整个账户的风险预算还剩净值的 ${plain(cap.portfolio_room_pct, 1)}% 可以给这只股票。`;
-  const figures = html`<${Meter} label="把握程度" value=${advisory.conviction} />
+  const figures = html`<${Conviction} advisory=${advisory} />
     <${RiskMeter} label="消息操纵风险" score=${analysis.manipulation.risk} level=${analysis.manipulation.level} />
     <div class="meter"><div class="meter-head"><span>可持有性（判断错了能否拿住）</span>
       <b class="row" style="gap:8px">${context.holdability.label}<${Grade} grade=${context.holdability.grade} /></b></div></div>
@@ -149,7 +164,7 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
     <div class="small muted"><${Cited} text=${analysis.caveats} /></div>`;
   if (view === "full") {
     return html`<div class="grid two">
-      <div class="verdict">${lead}${advisers}<div class="grid pairs">${cases.map(advice)}</div>${before}<div>${evidence}</div></div>
+      <div class="verdict">${lead}${advisers}<div class="grid pairs">${cases.map(advice)}</div><div>${evidence}</div></div>
       <div class="stack">${figures}</div>
     </div>`;
   }
@@ -157,7 +172,7 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
   // is in the action card beside it, where what to do next is.
   return html`<div class="verdict">${lead}
     <div class="row wrap" style="gap: 6px">
-      <${Chip} title="模型对这个判断有多大把握，0 到 100">把握 ${advisory.conviction}<//>
+      <${Chip} title="主观评分，不代表胜率。展开参数可查看原分和限分。">主观把握 ${advisory.conviction}<//>
       <${Chip} title="这条消息有没有可能是为了影响股价而放出来的">消息操纵风险 ${analysis.manipulation.level}<//>
       <${Chip} title="判断错了、买入后下跌，能不能长期拿着等它回来">可持有性 ${context.holdability.grade} · ${context.holdability.label}<//>
       ${evidence}
@@ -165,7 +180,7 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
     <details class="plan-more"><summary>${advisers ? t("参数、持仓建议与顾问意见") : t("参数与持仓建议")}</summary>
       <div class="row wrap small muted">${dateTime(advisory.created_at)} ${model}</div>
       <div class="grid two" style="margin-top: 10px">
-        <div class="stack">${cases.map(advice)}${advisers}${before}</div>
+        <div class="stack">${cases.filter(([, , , mine]) => !mine).map(advice)}${advisers}</div>
         <div class="stack">${figures}</div>
       </div></details>
   </div>`;
@@ -274,7 +289,7 @@ function IfWrong({ advisory, holdability, market }) {
       ${holdability.product?.as_of && html`<div class="small muted">${t`按 SEC 申报的持仓和净资产评分，数据截至 ${holdability.product.as_of}，之后的变化不在评分里。`}</div>`}
       ${view && html`<div style="line-height:1.65"><${Cited} text=${view.reasoning} /></div>
         <div class="advice"><div class="label small"><${Icon} name="alert" size=${13} />最坏情况</div><${Cited} text=${view.worst_case} /></div>
-        <div class="advice"><div class="label small"><${Icon} name="logout" size=${13} />什么时候必须认错离场</div><${Cited} text=${view.exit_condition} /></div>`}
+        <div class="advice"><div class="label small"><${Icon} name="logout" size=${13} />什么条件下需要退出</div><${Cited} text=${view.exit_condition} /></div>`}
       ${worst && html`<div class="small muted">${worst.underwater_days
         ? t`历史参照：${worst.peak_day} 起最深回撤 ${worst.depth_pct}%，用了 ${worst.underwater_days} 天才回到原位。`
         : t`历史参照：${worst.peak_day} 起最深回撤 ${worst.depth_pct}%，至今尚未收复。`}</div>`}
@@ -532,7 +547,7 @@ function PastAdvisory({ id, current = false, onClose }) {
       <${Cause} event=${data.analysis.event} />
       <p style="color: var(--ink-2); line-height:1.75"><${Cited} text=${data.analysis.summary} /></p>
       ${data.analysis.guardrails.map((note) => html`<div class="note"><${Icon} name="shield" /><div>${note}</div></div>`)}
-      <${Meter} label="把握程度" value=${data.conviction} />
+      <${Conviction} advisory=${data} />
       <div class="advice"><div class="label small">已持有</div><${Cited} text=${data.analysis.action.holders} /></div>
       <div class="advice"><div class="label small">未持有</div><${Cited} text=${data.analysis.action.non_holders} /></div>
       <${AttemptTimes} timing=${data.context.timing} />
@@ -612,6 +627,9 @@ function ActionCard({ symbol, data, working, last, gain, job, onAnalyse, onWhy }
         ${advance > 0 && html`<div><span>预授权</span><b>${t`${advance} 条生效中`}</b></div>`}
         ${job && html`<div><span>研判</span><b class="small">${JOB_LABEL[job]}</b></div>`}
       </div>
+      ${stop && html`<div class="small muted">${data.watch.muted ? t("这只股票已静音，普通止损提醒只记在看板。")
+        : data.plan_quiet ? t("免打扰时段内，普通止损提醒只记在看板。") : t("普通止损提醒可在免打扰时段推送。")}
+        系统尝试执行预授权后，结果按紧急提醒推送，不受静音或免打扰限制。</div>`}
       ${briefing && html`<div class="action-brief"><${WorkLive} told=${reading} label=${t("正在提炼最新情况…")} /></div>`}
       ${brief && !briefing && html`<div class="action-brief stack tight">
         ${brief.points.map((point, index) => html`<div key=${index}>· ${point.text}</div>`)}
@@ -669,7 +687,7 @@ export function StockPage({ symbol }) {
     setReloads((value) => value + 1);
   });
   useLive(["settings"], ({ sections }) => {
-    if (sections?.length && !sections.some((section) => ["sources", "broker", "trading", "plan"].includes(section))) return;
+    if (sections?.length && !sections.some((section) => ["sources", "broker", "trading", "plan", "alerts"].includes(section))) return;
     reload();
     setReloads((value) => value + 1);
   }, 0);
@@ -1019,7 +1037,7 @@ export function StockPage({ symbol }) {
           <//></div>
           ${data.plan && html`<div class="section-gap" id="plan"><${Card} title="操作计划" icon="target"
             sub="系统跟踪价位与事件，核对后给出下一步建议。">
-            <${PlanCard} key=${planId} symbol=${symbol} plan=${tick ? { ...data.plan, price: tick.price } : data.plan} trading=${data.trading} onDraft=${draftStep}
+            <${PlanCard} key=${planId} analysis=${planId === advisory?.id ? advisory?.analysis : null} symbol=${symbol} plan=${tick ? { ...data.plan, price: tick.price } : data.plan} trading=${data.trading} onDraft=${draftStep}
               sizing=${activeSizing} onMultiplier=${changeMultiplier} onRetrySizing=${retrySizing}
               working=${working} unsettled=${unsettled} optionOrders=${orders.data?.options} onOrders=${toOrders} onChanged=${() => { orders.reload(); reload(); }} />
           <//></div>`}

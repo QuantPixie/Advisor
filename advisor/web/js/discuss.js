@@ -214,7 +214,7 @@ export function DiscussionPanel({ symbol, seed, onSeedUsed, onClose, onReanalyse
       <div class="segmented" role="tablist">${kinds.map((key) => html`<button type="button" key=${key} role="tab" class=${key === kind ? "on" : ""}
         aria-selected=${key === kind} onClick=${() => setKind(key)}>${KIND[key]}</button>`)}</div>
       <textarea class="input" rows="3" ref=${box} value=${text}
-        placeholder=${!ready ? t("还没有配置可用的模型通道，请先到设置里配置")
+        placeholder=${!ready ? t("尚未配置模型通道，请前往「模型 → 模型通道」。")
           : answering ? t("分析师还在答。可以接着写：排入队列等它答完，直接引导让它停下改答这条") : PLACEHOLDER[kind]}
         disabled=${!ready} onInput=${(event) => setText(event.target.value)}
         onKeyDown=${(event) => { const how = sendKey(event); if (how) { event.preventDefault(); if (canSend) send(kind, quote, text, how); } }}></textarea>

@@ -163,8 +163,8 @@ function Portfolio({ portfolio, onChanged, fresh, full }) {
   };
   const offerWatch = positions.some((row) => !row.watched);
   return html`<${Card} flush title="持仓" icon="wallet" class="portfolio-card"
-    sub=${portfolio.simulated ? t("模拟持仓")
-      : t`来自你的 ${account.broker} ${account.paper ? t("模拟盘") : t("实盘")}账户，只读取，不下单`}>
+    sub=${portfolio.simulated || typeof account.paper !== "boolean" ? accountKind(portfolio)
+      : t`来自你的 ${account.broker} ${accountKind(portfolio)}账户，只读取，不下单`}>
     <div class=${`portfolio-body ${full ? "full" : "compact"}`}>
       <div class="minis">
         <div class="mini"><span>账户净值</span><b class="num"><${Moving} value=${equity}>${price(equity)}<//></b>${today != null && html`<${Delta} value=${today} />`}</div>
@@ -315,41 +315,64 @@ export function AdvisoryItem({ advisory, onClick }) {
 function Scorecard() {
   const { data } = useAsync(() => api.get("/scorecard"), []);
   if (!data) return null;
-  const judged = data.groups.reduce((total, group) => total + group.count, 0);
+  const judged = data.groups.reduce((total, group) => total + (group.leaned || 0), 0);
   const taken = (data.views || []).reduce((total, view) => total + view.count, 0);
   return html`<${Card} title="建议复盘" icon="scale" sub=${t`过去 180 天的建议放到今天看对了多少，对照同期持有 ${data.benchmark}`}>
-    ${judged === 0 ? html`<div class="muted">建议发出满一个交易日后开始统计。样本少时结论不可靠，这里会如实显示样本数。</div>` : html`
-      <div class="table-wrap score-table" role="region" aria-label=${t("建议复盘")} tabindex="0">
-        <table class="data">
-          <thead><tr><th>类别</th><th class="right">样本</th><th class="right">平均涨跌</th><th class="right">相对大盘</th><th class="right">方向正确</th></tr></thead>
-          <tbody>${data.groups.map((group) => html`<tr>
-            <td>${group.label}</td><td class="right num">${group.count}</td>
-            <td class="right"><${Delta} value=${group.average_return_pct} digits=${1} /></td>
-            <td class="right"><${Delta} value=${group.average_excess_pct} digits=${1} /></td>
-            <td class="right num">${group.hit_rate_pct == null ? "—" : `${group.hit_rate_pct}%`}</td></tr>`)}</tbody>
-        </table>
-      </div>
-      ${judged < 20 && html`<div class="small muted" style="margin-top: 12px">目前只有 ${judged} 条样本，不足以评价建议质量，仅供参考。</div>`}`}
-    ${taken > 0 && html`<div class="stack" style="margin-top: 18px">
+    <p class="small muted">从建议发出后的首个收盘起，再过一个交易日，按写入价和最新报价逐份统计。方向按未舍入的超额判断，中性建议和平局不计入正确率。基准与自身相比算平局。</p>
+    ${taken > 0 && data.calendar_available === false && html`<p class="note">交易日历不可用。按已有日线日期和美东 16 时估算，可能遗漏缺失的交易日或提前收市。</p>`}
+    <div class="table-wrap score-table" role="region" aria-label=${t("建议复盘")} tabindex="0">
+      <table class="data">
+        <thead><tr><th>类别</th><th class="right">平均涨跌</th><th class="right">相对大盘</th><th class="right">方向正确</th></tr></thead>
+        <tbody>${data.groups.map((g) => html`<tr>
+          <td>${g.label}</td>
+          <td class="right"><${Delta} value=${g.average_return_pct} digits=${1} /><div class="small muted">${g.count} 份</div></td>
+          <td class="right"><${Delta} value=${g.average_excess_pct} digits=${1} /><div class="small muted">${g.matched != null && t`${g.matched} 份`}</div></td>
+          <td class="right num">${g.hit_rate_pct == null ? "—" : `${g.hit_rate_pct}%`}
+            <div class="small muted">${g.leaned ? `${g.right}/${g.leaned}` : ""}${g.ties > 0 && html`<div>平局 ${g.ties}</div>`}</div></td></tr>`)}</tbody>
+      </table>
+    </div>
+    ${data.groups.map((group) => {
+      const gaps = omissions(group);
+      return gaps && html`<div class="small muted">${group.label} · ${gaps}</div>`;
+    })}
+    ${judged < 20 && html`<div class="small muted" style="margin-top: 12px">目前可判方向的建议只有 ${judged} 份，不足以评价建议质量。</div>`}
+    ${taken > 0 && html`<div class="stack score-periods" style="margin-top: 18px">
       <div class="stack tight">
         <div class="label">走过同样长的时间之后</div>
-        <div class="small muted" style="line-height: 1.7">上表拿今天的价格去比，建议越早、行情越涨就越好看。这里每一段看法只算一次（同一只股票上方向相同的连续建议算一段），都从建议写出后的第一个收盘价起算，走满同样多的交易日，看它比同期的 ${data.benchmark} 多涨或少涨了多少。</div>
+        <div class="small muted" style="line-height: 1.7">上表用最新报价，行情上涨时早期建议更占优势。下表将同一只股票连续同方向的建议合为一段，从段首建议后的首个收盘起算，按已结算日线比较同期超额。同股各段可能重叠，不能视为独立样本。</div>
       </div>
+      ${data.coverage && html`<div class="minis">${data.sessions.map((n) => {
+        const c = data.coverage[n];
+        return html`<div class="mini" key=${n}><span>${n} 个交易日后</span>
+          <b>${c.count} 段 · ${c.symbols} 只股票</b>
+          <span class="small muted">可判方向 ${c.leaned} 段，同股重叠 ${c.overlap} 段</span>
+          ${c.leaned < 20 && html`<span class="small muted">可判不足 20 段，样本较少</span>`}
+        </div>`;
+      })}</div>`}
       ${data.views.filter((view) => view.count > 0).map((view) => html`<div class="stack tight" key=${view.label}>
         <div class="row between wrap"><span>${view.label}</span><span class="small muted">${view.count} 段看法，共 ${view.advisories} 份建议</span></div>
         <div class="minis">${data.sessions.map((sessions) => html`<div class="mini" key=${sessions}>
           <span>${sessions} 个交易日后</span><${Aged} span=${view.horizons[sessions]} /></div>`)}</div>
       </div>`)}
-      ${taken < 20 && html`<div class="small muted">独立的看法目前只有 ${taken} 段，谈不上统计意义：这里只是把账记下来。</div>`}
     </div>`}
   <//>`;
 }
 
-/** What a set of views came to over one span: the average over the benchmark, and what it rests on. */
+function omissions(s) {
+  return [
+    s.pending && t`未到期 ${s.pending}`, s.missing_price && t`缺股价 ${s.missing_price}`,
+    s.missing_benchmark && t`缺基准 ${s.missing_benchmark}`, s.unknown_calendar && t`日期不明 ${s.unknown_calendar}`,
+    s.interior_gaps && t`中间缺日 ${s.interior_gaps}`,
+  ].filter(Boolean).join(t("，"));
+}
+
 function Aged({ span }) {
-  if (!span.count) return html`<b class="num">—</b><span class="small muted">${span.pending ? t`${span.pending} 段未到期` : ""}</span>`;
-  const basis = [t`${span.count} 段`, span.leaned ? t`方向对了 ${span.right}/${span.leaned}` : null, span.pending ? t`${span.pending} 段未到期` : null];
+  const basis = [
+    span.matched != null && t`超额样本 ${span.matched}`,
+    span.leaned && t`方向对了 ${span.right}/${span.leaned}`, span.ties && t`平局 ${span.ties}`, omissions(span),
+  ];
   return html`<${Delta} value=${span.average_excess_pct} digits=${1} />
+    ${span.count > 0 && html`<span class="small muted">平均涨跌 ${pct(span.average_return_pct, 1)}（${span.count} 段）</span>`}
     <span class="small muted">${basis.filter(Boolean).join(t("，"))}</span>`;
 }
 
@@ -439,6 +462,35 @@ function ClosingPrices({ rows }) {
   </section>`;
 }
 
+function accountKind(portfolio) {
+  if (portfolio?.simulated) return t("模拟持仓");
+  const paper = portfolio?.account?.paper;
+  return paper === true ? t("模拟盘") : paper === false ? t("实盘") : t("账户类型未核实");
+}
+
+export function ModelStatus({ data }) {
+  if (api.readOnly || data.analysis_outage) return null;
+  const last = data.last_model_task;
+  const status = !data.llm_ready ? t("尚未配置模型通道，无法初筛与研判。")
+    : !last ? t("后台已配置模型通道，尚无任务结果。请核对账号，手动测试可能消耗额度。")
+    : last.ok ? t`最近一次模型任务成功 · ${last.label} · ${dateTime(last.at * 1000)}`
+    : t`最近一次模型任务失败 · ${last.label} · ${dateTime(last.at * 1000)}。请查看任务详情。`;
+  return html`<div class=${data.llm_ready && last?.ok !== false ? "banner info" : "banner model"}>
+    <${Icon} name="info" /><div class="grow">${status}</div>
+    <div class="row wrap">
+      <a class="btn small" href="#/models?group=channel">查看模型通道</a>
+      ${data.llm_ready && !last?.ok && html`<a class="btn small" href="#/models?group=tasks">任务与提示词</a>`}
+    </div>
+  </div>`;
+}
+
+export function DemoNotice({ portfolio }) {
+  return html`<div class="banner demo"><${Icon} name="alert" />
+    <div class="grow"><b>模拟行情</b> · ${accountKind(portfolio)}
+      <div>新闻和财报可能来自真实来源。模型调用可能消耗额度或产生费用。请勿依据模拟行情投资。</div></div>
+    <a class="btn small" href="#/settings">接入行情数据</a></div>`;
+}
+
 export function OverviewPage() {
   const { data, error, reload, at } = useAsync(() => api.get("/overview"), []);
   useLive(["quotes", "advisory", "news", "job", "alert", "alerts-read", "settings", "plan", "acted", "orders", "reconnected"], reload);
@@ -495,9 +547,7 @@ export function OverviewPage() {
     ${error && html`<div class="banner" role="alert"><${Icon} name="alert" />
       <div class="grow"><b>概览未更新</b> ${error.message}</div>
       <button class="btn small" onClick=${reload}>重试</button></div>`}
-    ${data.data_mode === "simulated" && html`<div class="banner demo"><${Icon} name="alert" />
-      <div class="grow"><b>演示模式：</b>行情、期权和持仓为模拟数据，新闻和财报为真实资料。请勿据此投资。</div>
-      <a class="btn small" href="#/settings">接入行情数据</a></div>`}
+    ${data.data_mode === "simulated" && html`<${DemoNotice} portfolio=${data.portfolio} />`}
     ${data.data_mode === "none" && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>尚未接入行情：</b>新闻与财报照常工作，但没有价格、走势图和期权分析。</div>
       <a class="btn small" href="#/settings">接入行情数据</a></div>`}
@@ -521,9 +571,7 @@ export function OverviewPage() {
         <div class="small muted">已连续失败 ${data.analysis_outage.failures} 次，第一次在${ago(data.analysis_outage.since)}：${data.analysis_outage.error}</div>
         <div class="small muted">恢复后会补齐队列中的研判。点“重新研判”可立即重试。</div></div>
       <a class="btn small" href="#/models?group=channel">查看模型通道</a></div>`}
-    ${!data.llm_ready && html`<div class="banner model"><${Icon} name="alert" />
-      <div class="grow"><b>尚未配置模型通道：</b>新闻会照常采集，但无法初筛与研判。</div>
-      <a class="btn small" href="#/models?group=channel">配置模型</a></div>`}
+    ${!data.advisories.length && html`<${ModelStatus} data=${data} />`}
     </div>
 
     <div class=${`daily-board ${view}`}>
@@ -535,13 +583,17 @@ export function OverviewPage() {
     ${visitor && html`<${visitor.Portfolio} data=${data} full=${view === "full"} />`}
     ${data.portfolio && html`<${Portfolio} full=${view === "full"} portfolio=${data.portfolio} onChanged=${reload} fresh=${fresh} />`}
     <${Stress} stamp=${data} />
+    ${data.advisories.length > 0 && (!data.llm_ready || data.queue?.rows?.length > 0 || data.last_model_task?.ok === false)
+      && html`<${ModelStatus} data=${data} />`}
     <${QueueCard} queue=${data.queue} at=${at} />
 
     <${AssistantEntry} />
     <div class="grid two">
       <${Card} flush title="最新研判" icon="spark">
         ${data.advisories.length ? html`<div class="feed">${data.advisories.map((advisory) => html`<${AdvisoryItem} key=${advisory.id} advisory=${advisory} />`)}</div>`
-          : html`<${Empty} icon="spark" title="还没有研判">添加自选股并配置模型后，可查看首份研判。<//>`}
+          : html`<${Empty} icon="spark" title="还没有研判">${!watchlist.length ? t("添加自选股后，系统会安排首次研判。")
+            : !data.llm_ready ? t("已添加自选股，请配置模型通道。")
+            : data.queue?.rows?.length ? t("首份研判尚未完成，请查看研判队列。") : t("打开自选股，可查看研判进度或发起研判。")}<//>`}
       <//>
       <${Scorecard} />
     </div>

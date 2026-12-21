@@ -93,8 +93,8 @@ analyses remain available under **News and history**.
    or limit position size. For example, the service combines the model's
    manipulation score with rule-based signals. If the combined score is at
    least 70, a buy recommendation becomes a watch. A holdability grade of E
-   also blocks a buy recommendation. Without market data, conviction is
-   capped at 50 out of 100. Where the plan has a stop, the risk budget caps
+   also blocks a buy recommendation. Missing market data or a reported history of fewer than 30 trading
+   sessions caps conviction at 50 out of 100. Where the plan has a stop, the risk budget caps
    the position: the further the stop, the lower the ceiling.
 4. **Review the plan.** Every price level and event has a specific condition.
    A plan can record alternative outcomes and the associated action, or tell

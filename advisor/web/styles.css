@@ -839,6 +839,9 @@ table.data th:first-child, table.data td:first-child { padding-left: 16px; }
 table.data th:last-child, table.data td:last-child { padding-right: 16px; }
 /* The wider evidence: tables of many narrow figures, set inside a card's own margins. */
 .score-table { margin-inline: -16px; }
+@media (max-width: 640px) {
+  .score-periods .minis { grid-template-columns: 1fr; }
+}
 @media (max-width: 540px) {
   .score-table table.data :is(th, td) { padding-inline: 6px; }
   .score-table table.data th { white-space: normal; vertical-align: bottom; }

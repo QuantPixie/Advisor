@@ -38,7 +38,7 @@ from . import community, intraday_archive, intraday_portfolio, preferences, tool
 from .analyst import expiry_rules
 from .analytics import cite
 from .analytics.credibility import TIER_LABELS
-from .analytics.intraday import Study, study_from
+from .analytics.intraday import Study, reported, study_from
 from .connections import news_poll_defaults, news_switch_defaults
 from .discussion import digest, found_on_the_web
 from .llm import LLMError
@@ -196,11 +196,9 @@ class Assistant:
     def unready(self) -> str:
         """Why the assistant cannot answer just now; empty when it can."""
         if not self._llm.ready:
-            return wording.say("尚未配置可用的模型通道，请先到设置页配置")
+            return wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。")
         if not self._llm.can_use_tools:
-            return wording.say(
-                "助理要让模型调用看板的工具，只有 opencodex 通道做得到：请在设置里把模型通道换成 opencodex"
-            )
+            return wording.say("助理需要工具调用支持，请在「模型 → 模型通道」检查 opencodex。")
         return ""
 
     def view(self, thread: int = 0) -> dict[str, Any]:
@@ -1610,7 +1608,7 @@ class Assistant:
                 **{k: spec[k] for k in ("start", "end", "execution", "pool_usd") if k in spec},
             }
 
-        runs = self._store.intraday_history()
+        runs = [reported(run) for run in self._store.intraday_history()]
         result = {
             "defaults": Strategy().model_dump(mode="json"),
             "presets": PRESETS,
@@ -1725,6 +1723,7 @@ class Assistant:
             run = self._store.intraday_run(run_id)
             if not run:
                 raise Unanswerable("没有这次回测")
+            run = reported(run)
             result["selected"] = {k: run[k] for k in ("id", "spec", "state")}
             result["selected"]["results"] = {
                 k: run["context"].get(k)

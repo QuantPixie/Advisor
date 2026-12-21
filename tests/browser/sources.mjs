@@ -110,6 +110,7 @@ try {
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await test.click();
   await page.getByText("1 record").waitFor();
+  await page.getByText("所选项目已验证").waitFor();
   assert.deepEqual(checks, ["market"]);
   assert.deepEqual(updates, [{ sources: { ...routes, market_pinned: true, finnhub_news: true, rtpr_news: true, rtpr_push: true, rtpr_pipeline: true } }]);
   await page.reload();

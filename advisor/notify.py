@@ -21,7 +21,7 @@ import httpx
 
 from . import wording
 
-LEVELS = {"urgent": "紧急", "plan": "计划", "notice": "提醒", "digest": "简报", "info": "动态"}
+LEVELS = {"urgent": "紧急", "plan": "计划", "notice": "一般提醒", "digest": "简报", "info": "动态"}
 PUSH_TIMEOUT = httpx.Timeout(15.0, connect=8.0)
 
 
@@ -203,7 +203,7 @@ CHANNELS: dict[str, Channel] = {
     "ntfy": Channel(
         "ntfy（安卓 / 桌面推送）",
         "在 ntfy App 中订阅同名主题即可收到推送；主题名相当于密码，请取得难猜一些。",
-        (Field("topic", "主题"), Field("server", "服务器", "https://ntfy.sh")),
+        (Field("topic", "推送主题"), Field("server", "服务器", "https://ntfy.sh")),
         _ntfy,
     ),
     "serverchan": Channel(

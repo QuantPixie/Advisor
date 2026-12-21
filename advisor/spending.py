@@ -173,6 +173,60 @@ def _charges(part: dict, requested: str, kind: str) -> tuple[float | None, float
     return cost, inputs, 0
 
 
+def _usage() -> dict[str, Any]:
+    return {"calls": 0, "tokens": 0, "cost": None, "unreported": 0, "unpriced_tokens": 0}
+
+
+def _add(total: dict, usage: dict) -> None:
+    for key in ("calls", "tokens", "unreported", "unpriced_tokens"):
+        total[key] += usage[key]
+    if usage["cost"] is not None:
+        total["cost"] = (total["cost"] or 0) + usage["cost"]
+
+
+def _priced(row: dict) -> dict:
+    """Count a logical call once, pricing each physical receipt exactly as in the chart."""
+    row.update(_decode(row["metering"], dict))
+    result = _usage()
+    result["calls"] = 1
+    for part in _requests(row):
+        cost, _, unknown = _charges(part, row["model"], row["kind"])
+        if cost is not None:
+            result["cost"] = (result["cost"] or 0) + cost
+        result["tokens"] += part.get("tokens") or 0
+        result["unpriced_tokens"] += unknown
+    result["unreported"] = int(row["tokens"] is None and not result["tokens"])
+    return result
+
+
+def budget_usage(store: Store, start: datetime) -> dict:
+    result = _usage()
+    until = iso(start + timedelta(days=1))
+    for row in store.model_receipts(iso(start)):
+        if row["state"] != "invalid" and row["at"] < until:
+            _add(result, _priced(row))
+    return result
+
+
+def job_usage(store: Store, job_id: str) -> dict | None:
+    """A job may straddle a chart boundary. Count all its retained receipts, including retries."""
+    attempts: dict[int, dict] = defaultdict(_usage)
+    total = _usage()
+    for row in store.job_receipts(job_id):
+        usage = _priced(row)
+        _add(total, usage)
+        _add(attempts[row["number"]], usage)
+    if not attempts:
+        return None
+    last = store.last_attempt_number(job_id)
+    return {
+        "total": total,
+        "last": attempts.get(last),
+        "number": last,
+        "attempts": [dict(number=n, **entry) for n, entry in attempts.items()],
+    }
+
+
 def report(store: Store, days: int, timezone: str, labels: Mapping[str, str] | None = None) -> dict[str, Any]:
     """The page's figures over ``days``; ``labels`` names each task in the reader's language."""
     days = days if days in RANGES else 30
@@ -198,6 +252,9 @@ def report(store: Store, days: int, timezone: str, labels: Mapping[str, str] | N
 
     cache = CacheStats()
     by_config: dict[tuple, CacheStats] = defaultdict(CacheStats)
+    groups: dict[tuple, dict] = defaultdict(_usage)
+    recent: dict[str, dict] = {}
+    unlinked = _usage()
     local_labels: dict[str, str] = {}
     for row in store.model_receipts(since):
         row.update(_decode(row["metering"], dict))
@@ -240,6 +297,23 @@ def report(store: Store, days: int, timezone: str, labels: Mapping[str, str] | N
                     served[name] = served.get(name, 0) + (part.get("tokens") or 0)
                 for stats in summaries:
                     stats.request(part, inputs)
+            usage = {
+                "calls": 1,
+                "cost": cost,
+                "tokens": tokens,
+                "unpriced_tokens": unpriced,
+                "unreported": int(row["tokens"] is None and not tokens),
+            }
+            if row["job_state"] and row["number"]:
+                key = row["trigger"], row["job_state"]
+                _add(groups[key], usage)
+                if row["job_id"] not in recent:
+                    groups[key]["jobs"] = groups[key].get("jobs", 0) + 1
+                    recent[row["job_id"]] = {
+                        k: row[k] for k in ("symbol", "trigger", "job_state", "queued_at")
+                    }
+            else:
+                _add(unlinked, usage)
         for group, key, entry, others, other in (
             ("models", model, by_model, "tasks", task),
             ("tasks", task, by_task, "models", model),
@@ -292,6 +366,18 @@ def report(store: Store, days: int, timezone: str, labels: Mapping[str, str] | N
         fields["label"] = labels.get(fields["task"], fields["task"])
         configurations.append(fields | {"cache": stats.summary()})
     return {
+        "analyses": {
+            "groups": [
+                dict(trigger=trigger, state=state, **usage) for (trigger, state), usage in groups.items()
+            ],
+            "unlinked": unlinked,
+            "recent": [
+                job | {"usage": job_usage(store, job_id)}
+                for job_id, job in sorted(
+                    recent.items(), key=lambda item: item[1]["queued_at"], reverse=True
+                )[:20]
+            ],
+        },
         "days": days,
         "cache": cache.summary(),
         "configurations": configurations,

@@ -222,7 +222,7 @@ function SourceCheck({ status, dirty, reloadStatus }) {
         ${checks.map(([key, provider]) => html`<option value=${key} key=${key}>${label(key)} · ${provider}</option>`)}
       </select>
       <button class="btn" onClick=${test} disabled=${testing || dirty}>${testing && html`<span class="spinner"></span>`}测试此项</button>
-      <span role="status"><${Outcome} result=${result} /></span>
+      <span role="status">${result?.ok && html`<b>所选项目已验证</b>`}<${Outcome} result=${result} /></span>
     </div>
     <div class="small muted">${dirty ? t("先保存设置，再测试已启用的来源。") : t("只读查询 AAPL 或异动榜，会占用接口额度。推送状态见上方，不会另开连接。")}</div>
   </div>`;
@@ -252,7 +252,7 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
   if (status?.robinhood?.connected) calendars.push(["robinhood", meta.providers.robinhood]);
   const dirty = Object.keys(form.draft).some((key) => form.draft[key] !== settings.sources[key]);
   const card = ([name, provider]) => html`<${Provider} key=${name} provider=${provider} role="market" form=${form} onSaved=${onSaved}
-    state=${filledIn(form, provider.market) && html`<${Chip} icon="check">${provider.market.fields.length ? t("已填写") : t("可用")}<//>`} />`;
+    state=${filledIn(form, provider.market) && html`<${Chip} icon="check">${!provider.market.fields.length ? t("可用") : provider.market.fields.some(({ key }) => form.draft[key] !== settings.sources[key]) ? t("已填写") : t("已保存")}<//>`} />`;
   const now = !status ? null : status.data_mode === "none" ? ["info", t("当前：未接入")]
     : status.data_mode === "simulated" ? ["info", t("当前：模拟行情（演示模式）")]
     : status.errors.quotes ? ["alert", t`当前：${status.market.label}（连接失败）`]
@@ -267,8 +267,23 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
     sub="行情凭证只读，券商账户单独接入。"
     actions=${now && html`<${Chip} icon=${now[0]}>${now[1]}<//>`}>
     <div class="stack loose">
-      <${Routes} form=${form} status=${status} connected=${connected} />
+      <div class="stack">
+        <div><h3>接入数据源</h3>
+          <div class="small muted">选择数据商填写凭证并保存，再分项测试。保存不代表已验证，测试只核实所选项目。</div>
+          <div class="small muted">SIP 汇集多家交易所的股票报价，OPRA 提供美国上市期权的综合行情。</div></div>
+        <div class="provider-list">${[...saved, ...others].map(([key, provider]) => provider.signs_in
+          ? html`<details key=${key} class=${status?.[key]?.market?.reauthorize ? "provider-option attention" : "provider-option"}>
+            <summary>${provider.label}${status && html`<${SignIn} state=${status[key]?.market} />`}</summary>
+            <${BrokerOAuth} name=${key} provider=${provider} role="market"
+              state=${status?.[key]?.market} locked=${session.auth_required} onChanged=${reloadStatus} />
+          </details>`
+          : html`<details key=${key} class="provider-option">
+            <summary>${provider.label}${filledIn(form, provider.market) && html`<${Icon} name="check" size=${15} />`}</summary>
+            ${card([key, provider])}
+          </details>`)}</div>
+      </div>
       <${SourceCheck} status=${status} dirty=${dirty} reloadStatus=${reloadStatus} />
+      <${Routes} form=${form} status=${status} connected=${connected} />
       <hr class="divider" style="margin: 0" />
       <div class="stack">
         <div><h3>新闻来源（多选）</h3>
@@ -310,20 +325,6 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
           hint=${status?.routes?.problems[`${name}_calendar`] || provider.usage?.calendar} />`)}</div>
       </div>`}
       <hr class="divider" style="margin: 0" />
-      <div class="stack">
-        <div><h3>接入数据源</h3>
-          <div class="small muted">选择数据商填写凭证。可用数据取决于订阅。</div></div>
-        <div class="provider-list">${[...saved, ...others].map(([key, provider]) => provider.signs_in
-          ? html`<details key=${key} class=${status?.[key]?.market?.reauthorize ? "provider-option attention" : "provider-option"}>
-            <summary>${provider.label}${status && html`<${SignIn} state=${status[key]?.market} />`}</summary>
-            <${BrokerOAuth} name=${key} provider=${provider} role="market"
-              state=${status?.[key]?.market} locked=${session.auth_required} onChanged=${reloadStatus} />
-          </details>`
-          : html`<details key=${key} class="provider-option">
-            <summary>${provider.label}${filledIn(form, provider.market) && html`<${Icon} name="check" size=${15} />`}</summary>
-            ${card([key, provider])}
-          </details>`)}</div>
-      </div>
       <div class="form-grid">
         <${Text} form=${form} name="quote_poll_seconds" label="盘中行情刷新间隔（秒）" type="number" hint=${pace} />
         <${Text} form=${form} name="backfill_days" label="新加股票时回补新闻的天数" type="number" />
@@ -643,6 +644,8 @@ function Rules({ settings, onSaved }) {
         <${Text} form=${alerts} name="min_importance" label="推送的最低重要度" type="number" hint="低于它只记录在看板里" />
         <${Text} form=${alerts} name="urgent_importance" label="紧急提醒的重要度" type="number" hint="紧急提醒无视免打扰与冷却" />
         <${Text} form=${alerts} name="cooldown_minutes" label="同一股票的提醒冷却（分钟）" type="number" />
+        <${Text} form=${alerts} name="daily_model_budget_usd" type="number" label="每日模型预算（美元）"
+          hint="按美东自然日和 API 标价估算，达到预算每天提醒一次，继续运行。填 0 关闭。" />
         <${Text} form=${alerts} name="timezone" label="时区" placeholder="America/New_York" hint="免打扰与简报时间按此时区计算" />
         <${Field} label="定时简报时间" hint="用逗号分隔，工作日发送，例如 08:30, 16:30">
           <input class="input" value=${times} onInput=${(event) => setTimes(event.target.value)} /><//>
@@ -682,7 +685,7 @@ function Plan({ settings, onSaved }) {
     <div class="stack loose">
       <div class="stack">
         <div><div style="font-weight: 650">我什么时候能手动操作</div>
-          <div class="small muted" style="margin-top: 2px">分析师会照这个来安排计划：你不在的时候，需要动手的步骤要么能预授权或提前挂单，要么排到你能操作的时间。价位到了的提醒也会攒到那个时间之前一起发给你；止损触发除外，它任何时候都会立刻通知。</div></div>
+          <div class="small muted" style="margin-top: 2px">分析师会把手动步骤排在你方便的时间，或提供预授权、提前挂单的选择。到价提醒会在操作时间前汇总。止损触发后立即记入看板，普通止损提醒仍受个股静音和免打扰设置限制。系统尝试执行预授权后，无论是否提交，结果都按紧急提醒推送。</div></div>
         <div class="form-grid">
           <${Choice} form=${form} name="availability" label="操作频率" options=${meta.plan.availability} />
           ${scheduled && html`<${Text} form=${form} name="act_time" label="通常在几点操作" type="time" hint=${t`按提醒规则里的时区（${settings.alerts.timezone}）`} />`}
@@ -702,7 +705,7 @@ function Plan({ settings, onSaved }) {
           ${judging && html`<${Choice} form=${form} name="judge_by" label="由谁判断" options=${meta.plan.judges}
             hint="指标快而且不花模型调用；需要读新闻才能回答的问题只能交给模型" />`}
           <div class="stack tight" style="justify-content:center"><${Toggle} form=${form} name="break_quiet_hours" label="可以打破免打扰"
-            hint="计划的节点有时效，关掉后免打扰时段内只记在看板里" /></div>
+            hint="关掉后，免打扰时段内的普通计划提醒只记在看板。开启也不会解除个股静音。" /></div>
         </div>
       </div>
       <hr class="divider" style="margin: 0" />
@@ -965,7 +968,7 @@ function Appearance() {
       <div class="row between wrap"><span class="language-text"><span class="label">${LANGUAGE}</span>
         <div class="small muted">${api.readOnly ? t("中英文版共用行情和研判。翻译在脱敏后生成，可在新闻详情中对照原文。") : t("页面和推送出去的提醒、简报都用选定的语言；模型写的内容（研判、新闻解读、分析师和助理的回答）仍是中文，换语言之前写下的也保持原样")}</div></span>
         <${LanguageSwitch} /></div>
-      <div class="row between wrap"><span class="label">${t("主题")}</span>
+      <div class="row between wrap"><span class="label">${t("外观主题")}</span>
         <${Segmented} options=${THEMES} value=${theme} onChange=${(value) => choose("theme", value)} /></div>
       <div class="row between wrap"><span><span class="label">${t("涨跌配色")}</span>
         <div class="small muted">${t("三套配色在色觉障碍下都能分辨；涨跌同时用箭头和正负号表示")}</div></span>

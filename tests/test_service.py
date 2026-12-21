@@ -3405,6 +3405,33 @@ async def test_what_the_desk_tells_the_reader_is_in_their_language_and_it_checks
         engine.discuss("NVDA", "ask", "  ", "")
 
 
+@pytest.mark.parametrize("muted", [True, False])
+@pytest.mark.parametrize("breaks_quiet", [True, False])
+async def test_stop_alerts_follow_the_stock_page_settings_unless_an_order_was_attempted(
+    engine: Engine, monkeypatch, muted, breaks_quiet
+):
+    advisory, _, _ = await a_plan_for(engine)
+    engine.store.update_watch("NVDA", {"muted": int(muted)})
+    engine.settings.update(
+        {
+            "alerts": {
+                "quiet_enabled": True,
+                "quiet_start": "23:00",
+                "quiet_end": "07:00",
+                "timezone": "UTC",
+            },
+            "plan": {"break_quiet_hours": breaks_quiet},
+        }
+    )
+    monkeypatch.setattr("advisor.engine.utcnow", lambda: utcnow().replace(hour=1))
+    page = await engine.stock("NVDA")
+    assert page["plan_quiet"] is not breaks_quiet and bool(page["watch"]["muted"]) is muted
+    for level in ("plan", "urgent"):
+        await engine.planner._tell("NVDA", advisory, level=level, title="stop", lines=[])
+        alert = engine.store.alerts(limit=1)[0]
+        assert ("held" in alert["deliveries"]) == (level == "plan" and (muted or not breaks_quiet))
+
+
 async def test_a_reader_with_set_hours_gets_one_list_before_them_and_stops_at_once(
     engine: Engine, monkeypatch, session_open
 ):
@@ -6116,6 +6143,8 @@ async def test_a_fact_found_on_the_web_shows_the_passage_the_researcher_copied(e
     )
     advisory = await engine.analyst.analyse(engine.store.watch("NVDA"), trigger="manual", news_ids=[])
     sources = advisory["context"]["sources"]
+    assert sources["r1"]["quote_status"] == "memo" and sources["r2"]["quote_status"] == "mismatch"
+    assert advisory["analysis"]["model_conviction"] == engine.llm.reply.conviction
     assert sources["r1"]["quote"] == said  # the drawer shows the words the researcher copied from the page
     assert sources["r2"]["quote"] == ""  # a passage the research never carried was read by no one
     assert [finding["quote"] for finding in advisory["analysis"]["research"]] == [said, ""]
@@ -9061,6 +9090,7 @@ async def test_nvda_advisory_is_published_only_after_account_and_same_outcome_ch
     """Exercise the real analysis writer, reviewer, rewrite and store boundary, with offline replies."""
     from test_core import Backend, make_llm
 
+    from advisor import timing
     from advisor.llm import DraftRejected, Reply
 
     broker, _, watch, previous = await a_live_plan(engine)
@@ -9109,6 +9139,7 @@ async def test_nvda_advisory_is_published_only_after_account_and_same_outcome_ch
             calls.append((job.task, keys[0]))
             if job.task == "draft_check":
                 asked = json.loads(user)
+                assert "_rule_codes" not in asked["account_checks"]
                 assert asked["account_checks"]["shares"] == 40
                 if len([t for t, _ in calls if t == "draft_check"]) == 1:
                     assert any("0 张" in r for r in asked["rule_findings"])
@@ -9124,20 +9155,30 @@ async def test_nvda_advisory_is_published_only_after_account_and_same_outcome_ch
 
     model = make_llm(Canned("test", []))
     engine.analyst._llm = model
+    trace = timing.Attempt()
     try:
-        if fix_draft:
-            saved = await engine.analyst.analyse(watch, trigger="manual", news_ids=[], web_research=False)
-            assert (
-                saved["context"]["draft_check"]["passed"] and saved["context"]["draft_check"]["account_as_of"]
-            )
-            plan = saved["analysis"]["plan"]
-            assert plan["options"]["protection"] == "none"
-            assert "撤掉买单" in plan["checkpoints"][0]["outcomes"][1]["then"]
-            assert saved["context"]["cost"]["tokens"] == 70  # the text edits are asked for first
-        else:
-            with pytest.raises(DraftRejected, match="发布前核对"):
-                await engine.analyst.analyse(watch, trigger="manual", news_ids=[], web_research=False)
-            assert engine.store.latest_advisory("NVDA")["id"] == previous["id"]
+        with timing.using_attempt(trace):
+            if fix_draft:
+                saved = await engine.analyst.analyse(watch, trigger="manual", news_ids=[], web_research=False)
+                assert (
+                    saved["context"]["draft_check"]["passed"]
+                    and saved["context"]["draft_check"]["account_as_of"]
+                )
+                plan = saved["analysis"]["plan"]
+                assert plan["options"]["protection"] == "none"
+                assert "撤掉买单" in plan["checkpoints"][0]["outcomes"][1]["then"]
+                assert saved["context"]["cost"]["tokens"] == 70  # the text edits are asked for first
+            else:
+                with pytest.raises(DraftRejected, match="发布前核对"):
+                    await engine.analyst.analyse(watch, trigger="manual", news_ids=[], web_research=False)
+                assert engine.store.latest_advisory("NVDA")["id"] == previous["id"]
+        checks = [s for s in trace.stages if s["name"] == "draft_check"]
+        assert checks[0]["issue_counts"]["options"] >= 1
+        assert sum(checks[0]["issue_counts"].values()) == checks[0]["issues"]
+        assert bool(checks[1]["issue_counts"]) != fix_draft
+        edits = next(s for s in trace.stages if s["name"] == "edits")
+        assert "plan" in edits["rewrite"] and edits["rewrite_causes"]
+        assert "40股" not in json.dumps(trace.stages, ensure_ascii=False)
         assert sum(t == "draft_check" for t, _ in calls) == 2
         assert not broker.sent
     finally:

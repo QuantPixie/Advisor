@@ -441,7 +441,7 @@ def differences() -> list[str]:
     """How a row of the comparison differs from an order the dashboard would draft, said with it."""
     return [
         wording.say(
-            "这里每种做法都按同一笔可亏金额定量；计划里的买入数量由规则按仓位上限和把握程度定，两者通常不一样。"
+            "这里每种做法都按同一笔可亏金额定量。计划默认按仓位上限和把握程度的最终分计算买入数量，两者通常不同。把握程度是主观评分，不代表胜率。"
         ),
         wording.say(
             "期权按整张（100 股）算，买入按卖一价、卖出按买一价；"

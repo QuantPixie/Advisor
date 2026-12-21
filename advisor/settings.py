@@ -120,6 +120,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "quiet_start": "23:00",
         "quiet_end": "07:00",
         "timezone": "America/New_York",
+        "daily_model_budget_usd": 0.0,  # list-price reminder only, per New York calendar day
         "digest_times": ["08:30", "16:30"],
     },
     "plan": {

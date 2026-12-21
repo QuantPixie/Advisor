@@ -18,7 +18,7 @@ from bisect import bisect_left, bisect_right
 from datetime import date, datetime
 from typing import Any
 
-from ..util import MARKET_CLOSE, MARKET_TZ, pct_change
+from ..util import MARKET_CLOSE, MARKET_TZ, finite, market_day, pct_change
 
 HORIZONS = (5, 20, 60)  # sessions after the first close: a week, a month, a quarter
 
@@ -42,35 +42,63 @@ def first_close(days: list[str], written: datetime) -> int | None:
     return after if after < len(days) else None
 
 
+def closes_from_bars(series: list[list[list[Any]]]) -> list[datetime]:
+    """For daily-only providers, approximate session dates jointly, never on one stock alone."""
+    return [
+        datetime.combine(date.fromisoformat(day), MARKET_CLOSE, MARKET_TZ)
+        for day in sorted({bar[0] for bars in series for bar in bars})
+    ]
+
+
+def change(end: Any, start: Any) -> float | None:
+    end, start = finite(end), finite(start)
+    return pct_change(end, start) if end and start and min(start, end) > 0 else None
+
+
+def returns(gain: float | None, market: float | None) -> dict[str, Any]:
+    return {
+        "return_pct": gain,
+        "benchmark_pct": market,
+        "excess_pct": None if gain is None or market is None else gain - market,
+    }
+
+
+def displayed(span: dict[str, Any]) -> dict[str, Any]:
+    return {k: round(v, 1) if k.endswith("_pct") and v is not None else v for k, v in span.items()}
+
+
 def aged(
     bars: list[list[Any]],
     benchmark: list[list[Any]],
     written: datetime,
     horizons: tuple[int, ...] = HORIZONS,
+    *,
+    closes: list[datetime] | None = None,
+    raw: bool = False,
 ) -> dict[int, dict[str, Any] | None]:
-    """For each horizon, what the stock and the benchmark did from the first close after ``written``
-    to the close that many sessions later; None for a horizon that has not run its course."""
-    start = first_close([bar[0] for bar in bars], written)
+    """Keep the target session fixed even when prices are missing. Only a future close is pending."""
+    if closes is None:
+        closes = closes_from_bars([bars, benchmark])
+    start = bisect_right(closes, written)
+    stock = {bar[0]: bar[4] for bar in bars}
     market = {bar[0]: bar[4] for bar in benchmark}
     spans: dict[int, dict[str, Any] | None] = {}
     for sessions in horizons:
-        if start is None or start + sessions >= len(bars):
+        if not closes:
+            spans[sessions] = {"no_calendar": True, **returns(None, None)}
+            continue
+        if start + sessions >= len(closes):
             spans[sessions] = None
             continue
-        opened, closed = bars[start], bars[start + sessions]
-        gain = pct_change(closed[4], opened[4])
-        beside = pct_change(market.get(closed[0]), market.get(opened[0]))
-        spans[sessions] = (
-            None
-            if gain is None
-            else {
-                "from": opened[0],
-                "to": closed[0],
-                "return_pct": round(gain, 1),
-                "benchmark_pct": None if beside is None else round(beside, 1),
-                "excess_pct": None if beside is None else round(gain - beside, 1),
-            }
-        )
+        days = [market_day(end).isoformat() for end in closes[start : start + sessions + 1]]
+        first, last = days[0], days[-1]
+        gain = change(stock.get(last), stock.get(first))
+        beside = change(market.get(last), market.get(first))
+        span = {"from": first, "to": last, **returns(gain, beside)}
+        if any(day not in stock or day not in market for day in days[1:-1]):
+            span["interior_gap"] = True
+        # Older callers consume rounded fields and may pass them straight on to tally.
+        spans[sessions] = span if raw else displayed(span) | {"raw_excess_pct": span["excess_pct"]}
     return spans
 
 
@@ -87,21 +115,56 @@ def calls(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return began
 
 
-def tally(views: list[dict[str, Any]], sessions: int) -> dict[str, Any]:
-    """What a set of views came to over one horizon: how many have run it and how many are still to,
-    their average return and return over the benchmark, and how often the lean was the right way -
-    counted only over views that leaned, and had a benchmark to be measured against."""
-    run = [view["horizons"][sessions] for view in views if view["horizons"].get(sessions)]
-    over = [span["excess_pct"] for span in run if span["excess_pct"] is not None]
-    leaned = [
-        (view["horizons"][sessions]["excess_pct"] > 0) == (view["direction"] > 0)
-        for view in views
-        if view["direction"] and (view["horizons"].get(sessions) or {}).get("excess_pct") is not None
-    ]
+def correct(direction: int, excess: float | None) -> bool | None:
+    """Neutral advice and exact ties have no directional verdict."""
+    return (direction > 0) == (excess > 0) if direction and excess else None
+
+
+def tally(views: list[dict[str, Any]], sessions: int | None = None) -> dict[str, Any]:
+    """Use separate denominators for returns, matched returns and directional verdicts.
+    Views arrive oldest first. Touching windows share a price, but no return interval."""
+    gains, over, leaned = [], [], []
+    last: dict[str, str] = {}
+    symbols = set()
+    pending = missing = ties = overlap = gaps = unknown = 0
+    for view in views:
+        span = view["horizons"].get(sessions) if sessions is not None else view["current"]
+        if span is None:
+            pending += 1
+            continue
+        if span.get("no_calendar"):
+            unknown += 1
+            continue
+        if span["return_pct"] is None:
+            missing += 1
+            continue
+        gains.append(span["return_pct"])
+        symbol = view["symbol"]
+        symbols.add(symbol)
+        if "from" in span:
+            overlap += span["from"] < last.get(symbol, "")
+            last[symbol] = span["to"]
+            gaps += bool(span.get("interior_gap"))
+        excess = span.get("raw_excess_pct", span["excess_pct"])
+        if excess is None:
+            continue
+        over.append(excess)
+        ties += bool(view["direction"] and excess == 0)
+        verdict = correct(view["direction"], excess)
+        if verdict is not None:
+            leaned.append(verdict)
     return {
-        "count": len(run),
-        "pending": len(views) - len(run),
-        "average_return_pct": round(sum(span["return_pct"] for span in run) / len(run), 1) if run else None,
+        "count": len(gains),
+        "matched": len(over),
+        "pending": pending,
+        "missing_price": missing,
+        "missing_benchmark": len(gains) - len(over),
+        "unknown_calendar": unknown,
+        "ties": ties,
+        "symbols": len(symbols),
+        "overlap": overlap,
+        "interior_gaps": gaps,
+        "average_return_pct": round(sum(gains) / len(gains), 1) if gains else None,
         "average_excess_pct": round(sum(over) / len(over), 1) if over else None,
         "right": sum(leaned) if leaned else None,
         "leaned": len(leaned),

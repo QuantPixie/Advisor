@@ -2,6 +2,12 @@
 
 Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to the README](../README.md)
 
+**First analysis.** In Settings, enter and save the data provider’s credentials. A manual test uses quota and verifies only the selected task. Under **Models → Connection**, check the account, including any shared service. The overview uses the last completed model task since startup or reconfiguration. A configured backend without a result is unverified. A success applies only to the named task. A failure need not mean a connection problem. Opening the overview runs no test. Check **Tasks & prompts** for details. A manual model test saves the current settings and may incur charges.
+
+**Local demo.** Simulated prices can appear with fictional holdings, a paper account or a live account. Check the account label separately. An unknown account type offers no assurance of simulation. News and filings can be real, and model calls can still cost money.
+
+**Reading an analysis.** The stock page highlights changes and exit conditions. In Simple view expand the supporting data to read the full rationale. An identical plan explanation can be expanded in place. Orders, approvals and historical versions retain their own records.
+
 **Signing out.** With a dashboard password, each sign-in lasts up to 30 days. Choose **Sign out** in Settings to end this session, including any copies of its cookie and live updates on tabs using it. Other sign-ins stay active. Changing the password ends all previous sessions. After upgrading from a version without server-side sessions, sign in again. Signing out does not cancel orders or revoke separate trading authorisations.
 
 **AI stock picks.** From the overview, compare the watchlist and, when available, the most active stocks, gainers and losers. The model can return up to three names. An unwatched stock stays a research idea until you add it. Open an existing plan to try the suggested size.
@@ -298,8 +304,10 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     and the option orders confirmed in advance are listed here too, to be taken back at any time - see
     [Placing orders](orders.md).
   - **How the plan is watched**: when a price or a date arrives you are told - at once if you can act at
-    any time, as one list shortly before your hours if you only act at set times. A stop is announced at
-    once, always, and the stock is analysed again. A dated event is announced ahead of time (the
+    any time, as one list shortly before your hours if you only act at set times. A triggered stop appears on the dashboard
+    immediately and prompts a fresh analysis. Ordinary stop alerts respect stock mute and the plan’s
+    quiet-hours setting. An attempted advance order triggers an urgent alert even when muted or in
+    quiet hours, whether the order was submitted or blocked. A dated event is announced ahead of time (the
     judgment to make, and what to do for each outcome), and when it comes the system can judge it, by
     the question's indicator or by the model, send you the conclusion, and move the plan on to the steps
     written for that outcome. It judges, reminds and follows the plan as written; it never places an
@@ -334,9 +342,18 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     a side drawer - the news item with its link to the original; the chart and figures for that part of
     the data (price action, options positioning, reported financials and valuation, ...) together with
     the numbers exactly as the analyst saw them at the time; or, for a fact found on the web, its source,
-    its link and the sentence or two the research copied from the original (the model's copy, which the
-    system has not checked against the page; the web research among what the analysis rests on shows
-    it too). Marks that point at nothing are removed by rule, so every mark on the page opens something.
+    its link and any excerpt. A match requires the same source name, URL and complete passage from one
+    memo entry. Only spacing and quotation style can differ. Signs, decimal points, currency and percent
+    symbols must match. A mismatch hides the passage but keeps the link. Without a memo or with only
+    interrupted search results, displayed excerpts are unverified leads. Advisor does not recheck the
+    page or validate the model's interpretation of the figures. Marks with no destination are removed.
+  - **Conviction** is a subjective score, not a win probability. Expand the analysis details to see
+    the model score, any rule cap and the final score. The default position is the per-stock ceiling
+    times the final score divided by 100. The score cannot raise that ceiling. Missing original scores
+    on older analyses are not inferred.
+  - **Draft review** appears under “Time by attempt” in the analysis evidence. New records show counts
+    of rule conflicts and reviewer findings by category and round, fields edited, and which parts needed
+    rewriting and why. Timing records do not store draft text or account details.
   - **Chart**: nine intervals from 1 minute to monthly; ranges 1D / 5D / 1M / 3M / 6M / YTD / 1Y / 5Y / All;
     candles, bars, line or area; moving averages, Bollinger bands, VWAP, volume, RSI and MACD; extended
     and overnight hours (intraday charts show trading outside the regular session - with Alpaca as the
@@ -465,15 +482,11 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   What the model writes follows the language chosen from its next call on: the
   [README's Limits](../README.md#limits) say what stays as it was.
 
-The scorecard compares advice from the last 180 days with simply holding the S&P 500 ETF over the
-same period, and always shows the sample size next to the hit rate. Compared with today's price, the
-older the advice and the higher the market, the better it looks; so beneath it "After the same stretch
-of time" counts each view once (a run of advice on one stock that leaned the same way is one view - a
-stock analysed dozens of times in a week while the view of it stayed the same is one view, not dozens
-of samples), follows it from the first close after the advice was written, and shows how much more or
-less it gained than the S&P 500 ETF after 5, 20 and 60 sessions. A span that has not run is said to be
-still running, never estimated. Both ends of a return come from one adjusted daily series, so a split
-is not mistaken for a crash.
+The scorecard covers 180 days of advice and compares each stock with the S&P 500 ETF. These are stock returns, not trading profits. A positive unrounded excess return counts as correct for a bullish call, a negative one for a bearish call. Ties (including the benchmark against itself) stay in the average but have no verdict. Neutral calls also have no verdict. Fewer than 20 directional verdicts triggers a small-sample warning. A larger count alone does not prove accuracy.
+
+- **Latest quote.** A call enters at the second close after publication. Its return uses the recorded price and latest quote. Each average shows its own sample size. A missing stock price rules out a return. A missing benchmark only rules out the comparison. Older calls can look better in a rising market.
+- **After the same stretch of time.** Consecutive calls on one stock in the same direction form one run, even without a price recorded at publication. From the first close after the initial call, compare adjusted daily closes 5, 20 and 60 sessions later. Today's bar is excluded. A gap between endpoints is flagged without moving the endpoint. Pending runs and missing prices are reported separately. Each horizon counts runs with stock returns, distinct stocks and later runs overlapping an earlier measured run on the same stock. Sharing just the boundary close does not count as overlap. These observations may be dependent.
+- **Calendar.** The history provider's session schedule accounts for early closes when available. Otherwise the page estimates closes at 4 pm New York time on dates seen in settled bars across the series. A missing date across all series or a short session can shift the window. With no dates at all, timing is unknown.
 
 The stop card estimates the gain or loss against purchase cost for the unprotected shares available to sell now, assuming a fill at the stop price. A fully protected holding has no current stop ticket. Portfolio risk separately measures a change from current stock and option values; an unavailable mark or mismatched expiry prevents a dollar estimate.
 

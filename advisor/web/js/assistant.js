@@ -57,6 +57,12 @@ function Pins({ pins, onDrop }) {
 /** The way in from the overview page: a question typed here opens the conversation with it already asked. */
 export function AssistantEntry() {
   const [text, setText] = useState("");
+  const input = useRef(null);
+  const fill = (words) => {
+    if (api.readOnly) return api.promptDownload();
+    setText(text ? text + " " + words : words);
+    input.current?.focus();
+  };
   const ask = (words) => {
     if (!words.trim()) return openAssistant();
     openAssistant({ text: words.trim(), send: true });
@@ -66,13 +72,13 @@ export function AssistantEntry() {
     <form class="ask-row" onSubmit=${(event) => { event.preventDefault(); ask(text); }}
       onKeyDown=${(event) => { if (event.key !== "Enter" || event.target.tagName !== "INPUT") return; event.preventDefault(); if (sendKey(event)) ask(text); }}>
       <span class="ask-mark"><${Icon} name="chat" size=${18} /></span>
-      <input class="input" readOnly=${api.readOnly} value=${text} onInput=${(event) => setText(event.target.value)} aria-label=${t("问助理")}
+      <input class="input" ref=${input} readOnly=${api.readOnly} value=${text} onInput=${(event) => setText(event.target.value)} aria-label=${t("问助理")}
         placeholder=${t("问助理：选股、查账户、让它改提示词或设置，或者任何关于这台看板的事")} title=${t`${sendKeys.queue} 提问`} />
       <button class="btn primary" title=${sendKeys.queue}><${Icon} name="arrow" size=${14} />${text.trim() ? t("提问") : t("打开对话")}</button>
     </form>
     <div class="row wrap ask-starters">
-      <span class="small muted">${t("试试：")}</span>
-      ${STARTERS.map((words) => html`<button type="button" key=${words} class="chip outline ask-chip" onClick=${() => ask(words)}>${words}</button>`)}
+      <span class="small muted">${t("点选后可编辑：")}</span>
+      ${STARTERS.map((words) => html`<button type="button" key=${words} class="chip outline ask-chip" onClick=${() => fill(words)}>${words}</button>`)}
     </div>
   </section>`;
 }
@@ -192,6 +198,11 @@ function Conversation({ seed, onSeedUsed, wide, onWide, onClose }) {
   const [pins, setPins] = useState([]);  // the conversations the next question goes with
   const [sending, setSending] = useState(false);
   const list = useRef(null), box = useRef(null), showing = useRef(0);
+  const fill = (event, words) => {
+    setText(text ? text + "\n" + words : words);
+    event.currentTarget.closest("details").open = false;
+    box.current?.focus();
+  };
   const messages = fresh || !view ? [] : view.messages;
   const waiting = messages.some((row) => row.status === "pending" || row.status === "queued");
   const unready = view?.unready || "";
@@ -287,8 +298,6 @@ function Conversation({ seed, onSeedUsed, wide, onWide, onClose }) {
         <div class="empty-title">想知道什么，直接问</div>
         <div>它会去查你的账户、任何一只股票的行情与财报、看板存下的新闻和研判，也会上网查证，然后回答你。它只读不改：要改提示词、调整设置、增减自选股或重新研判时，
           它把改动拟成卡片，你点“应用”才生效；它没有任何办法下单。和分析师聊到一半的事，可以在那段讨论上点“钉给助理”，它就知道你在谈什么。</div>
-        <div class="stack tight" style="align-items: stretch; width: 100%; margin-top: 4px">
-          ${STARTERS.map((words) => html`<button type="button" key=${words} class="btn starter" disabled=${Boolean(unready)} onClick=${() => send(words)}>${words}</button>`)}</div>
       </div>`}
       ${messages.map((row, index) => html`<${Message} key=${row.id} row=${row} told=${told[row.id]} last=${index === messages.length - 1}
         onDecided=${() => load()} onAsk=${(words) => send(words)} onWithdraw=${withdraw} />`)}
@@ -296,6 +305,10 @@ function Conversation({ seed, onSeedUsed, wide, onWide, onClose }) {
     <div class="dock-foot">
       ${unready && html`<div class="note"><${Icon} name="alert" /><div>${unready}</div></div>`}
       <${Pins} pins=${pins} onDrop=${(pin) => setPins(pins.filter((other) => !samePin(other, pin)))} />
+      <details class="ticket-basis"><summary>常用问题（点选后可编辑）</summary>
+        <div class="stack tight" style="align-items: stretch; width: 100%; margin-top: 4px">
+          ${STARTERS.map((words) => html`<button type="button" key=${words} class="btn starter" disabled=${Boolean(unready)} onClick=${(event) => fill(event, words)}>${words}</button>`)}</div>
+      </details>
       <textarea class="input" rows="3" ref=${box} value=${text} disabled=${Boolean(unready)}
         placeholder=${answering ? t("助理还在答。可以接着写：排入队列等它答完，直接引导让它停下改答这条")
           : t`问点什么。回车换行，${sendKeys.queue} 发送`}

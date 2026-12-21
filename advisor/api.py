@@ -40,7 +40,7 @@ from .access import SESSION_SECONDS, Gate, TooManyAttempts
 from .analyst import TRIGGERS
 from .analytics import checkpoints
 from .analytics.credibility import TIER_LABELS, flags_said
-from .analytics.intraday import Combination, LiveFunds, Study, track_key
+from .analytics.intraday import Combination, LiveFunds, Study, reported, track_key
 from .analytics.peers import MAX_PEERS
 from .analytics.peers import named as peers_named
 from .analytics.plan import MAX_LOTS, MAX_SAFE_SHARES, METRICS
@@ -707,11 +707,16 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         """A small model's few lines on one stock against its plan; said, kept nowhere, changing nothing."""
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("还没有可用的模型通道"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         try:
             said = await engine.brief(watch["symbol"])
         except LLMError as error:
-            raise HTTPException(502, wording.say("快速提炼没有完成：{error}", error=str(error))) from error
+            raise HTTPException(
+                502,
+                wording.say(
+                    "摘要生成失败，请到「模型 → 任务与提示词」查看任务记录。详情：{error}", error=str(error)
+                ),
+            ) from error
         if said is None:
             raise HTTPException(
                 409, wording.say("{symbol} 还没有计划，先等首次研判完成", symbol=watch["symbol"])
@@ -824,7 +829,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         if symbol:
             symbol = watched(symbol, advisory_id)["symbol"]
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("还没有可用的模型通道"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         try:
             return await allocation.suggest(engine, symbol, advisory_id)
         except ValueError as error:
@@ -934,7 +939,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         """Say something to the analyst; the answer arrives by itself and is announced on the event stream."""
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("尚未配置可用的模型通道，请先到设置页配置"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         try:
             said = engine.discuss(watch["symbol"], body.kind, body.text, body.quote, body.thread, body.how)
             return said | {"ready": True}
@@ -955,7 +960,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         """Redo the analysis in the light of a discussion; the reader's view is kept as their note."""
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("尚未配置可用的模型通道，请先到设置页配置"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         try:
             engine.reanalyse_after(watch["symbol"], answer_id)
         except ValueError as error:
@@ -1581,7 +1586,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def consolidate_background(symbol: str) -> dict[str, Any]:
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("尚未配置可用的模型通道，请先到设置页配置"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         outcome = await engine.consolidate(watch["symbol"])
         return {**outcome, "background": engine.dossier.view(watch["symbol"])}
 
@@ -1589,7 +1594,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def analyze(symbol: str) -> dict[str, Any]:
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("尚未配置可用的模型通道，请先到设置页配置"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         engine.request_analysis(watch["symbol"], trigger="manual", delay=0)
         return {"ok": True, "state": engine.job_state(watch["symbol"])}
 
@@ -1762,6 +1767,12 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     @router.put("/settings")
     async def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
+        alerts = patch.get("alerts")
+        if isinstance(alerts, dict) and "daily_model_budget_usd" in alerts:
+            amount = finite(str(alerts["daily_model_budget_usd"]))
+            if amount is None or amount < 0:
+                raise HTTPException(400, wording.say("每日模型预算请填写非负美元金额，填 0 关闭提醒。"))
+            alerts["daily_model_budget_usd"] = amount
         if "tuning" in patch:
             try:
                 patch["tuning"] = tuning.patch(engine.settings["tuning"], patch["tuning"])
@@ -2249,7 +2260,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         record = store.intraday_run(key)
         if not record:
             raise HTTPException(404, "run")
-        result = record | {
+        result = reported(record) | {
             "days": store.intraday_days(key, offset, limit),
             "curve": store.intraday_curve(key),
         }

@@ -16,7 +16,7 @@ from pathlib import Path
 from statistics import median, quantiles
 from typing import Any
 
-from . import fact_history, metering, wording
+from . import fact_history, metering, timing, wording
 from .analytics import intraday as day_rules
 from .analytics.credibility import JEV_UNRELATED
 from .analytics.ticket import describe_standing
@@ -681,6 +681,8 @@ CREATE INDEX IF NOT EXISTS jev_decisions_by_use ON jev_decisions (use, id);
 -- One row per call to a model (``llm._model_call``, an advisor consulted, a decision model asked),
 -- with the tokens it reported, so the Models page can say what each model used and cost over time.
 CREATE TABLE IF NOT EXISTS model_calls (
+    job_id             TEXT,
+    attempt_id         TEXT,
     id                 INTEGER PRIMARY KEY,
     at                 TEXT NOT NULL,                 -- when the call ended
     task               TEXT NOT NULL,
@@ -703,6 +705,7 @@ CREATE TABLE IF NOT EXISTS model_calls (
     model_requests     TEXT   -- per-model totals or ordered OpenCodex attempts as logs arrive
 );
 CREATE INDEX IF NOT EXISTS model_calls_by_at ON model_calls (at);
+CREATE TABLE IF NOT EXISTS model_budget_days (day TEXT PRIMARY KEY);
 """
 
 JSON_COLUMNS = frozenset(
@@ -778,6 +781,8 @@ ADDED_COLUMNS = (
     # The theme ETF beside the sector's, and what the reader asks of the search for peers and funds.
     ("watchlist", "theme_etf", "TEXT NOT NULL DEFAULT ''"),
     ("watchlist", "comparison_hint", "TEXT NOT NULL DEFAULT ''"),
+    ("model_calls", "job_id", "TEXT"),
+    ("model_calls", "attempt_id", "TEXT"),
     ("model_calls", "routed", "TEXT"),
     ("model_calls", "metering", "TEXT"),
     ("model_calls", "model_requests", "TEXT"),
@@ -922,6 +927,9 @@ class Store:
         for table, column, definition in ADDED_COLUMNS:
             if column not in {row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})")}:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS model_calls_by_job ON model_calls(job_id) WHERE job_id IS NOT NULL"
+        )
         self._backfill_versions()
         if version < SCHEMA_VERSION:
             self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -3201,7 +3209,7 @@ class Store:
         return self.query(
             "SELECT id, symbol, created_at, stance, conviction, headline, price, benchmark_price, "
             "json_extract(context, '$.data_mode') AS data_mode "
-            "FROM advisories WHERE created_at >= ? AND price IS NOT NULL ORDER BY id",
+            "FROM advisories WHERE created_at >= ? ORDER BY created_at,id",
             (since,),
         )
 
@@ -3237,9 +3245,11 @@ class Store:
         columns = (
             "at", "task", "backend", "model", "effort", "kind", "state", "error", "seconds",
             "tokens", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
-            "metering", "model_requests",
+            "metering", "model_requests", "job_id", "attempt_id",
         )  # fmt: skip
         values = {"at": iso(utcnow()), "backend": "", "effort": "", "kind": "call", "error": ""} | row
+        if "attempt_id" not in row:
+            values.update(timing.call_ids())
         values["metering"] = json.dumps(metering.metadata(row), separators=(",", ":"))
         parts = metering.model_aggregates(row.get("model_requests"))
         values["model_requests"] = json.dumps(parts, separators=(",", ":")) if parts else None
@@ -3270,15 +3280,49 @@ class Store:
                 (json.dumps(requests, separators=(",", ":")), called),
             )
 
+    def advisory_usage_job(self, advisory_id: int) -> str | None:
+        return self.scalar(
+            "SELECT id FROM analysis_jobs WHERE advisory_id = ? AND state != 'merged' "
+            "ORDER BY queued_at DESC, id LIMIT 1",
+            (advisory_id,),
+        )
+
+    def job_receipts(self, job_id: str) -> list[dict]:
+        return self.query(
+            "SELECT c.*, a.number FROM model_calls c JOIN analysis_attempts a "
+            "ON a.id=c.attempt_id AND a.job_id=c.job_id WHERE c.job_id=? AND c.state!='invalid' "
+            "ORDER BY a.number, c.id",
+            (job_id,),
+        )
+
+    def last_attempt_number(self, job_id: str) -> int | None:
+        return self.scalar("SELECT MAX(number) FROM analysis_attempts WHERE job_id=?", (job_id,))
+
+    def budget_recorded(self, day: str) -> bool:
+        return bool(self.scalar("SELECT 1 FROM model_budget_days WHERE day=?", (day,)))
+
+    def budget_alert(self, day: str, notice: dict) -> int | None:
+        with self.transaction():
+            if self.execute("INSERT OR IGNORE INTO model_budget_days VALUES (?)", (day,)).rowcount:
+                return self.add_alert(notice | {"created_at": iso(utcnow())})
+        return None
+
     def model_receipts(self, since: str) -> Iterator[dict[str, Any]]:
         """Bound memory and lock time even when the page reads all 90 days of individual receipts."""
         last = self.scalar("SELECT MAX(id) FROM model_calls") or 0
-        after = 0
+        # Start near the recent window instead of walking the entire ledger for each budget check.
+        first = self.scalar(
+            "SELECT MIN(id) FROM model_calls INDEXED BY model_calls_by_at WHERE at >= ?", (since,)
+        )
+        after = first - 1 if first is not None else last
         while after < last:
             rows = self.query(
-                "SELECT id,at,task,model,backend,kind,effort,state,seconds,tokens,input_tokens,"
-                "output_tokens,cache_read_tokens,cache_write_tokens,routed,metering,model_requests "
-                "FROM model_calls WHERE id > ? AND id <= ? AND at >= ? ORDER BY id LIMIT 1000",
+                "SELECT c.id,at,task,model,backend,kind,effort,c.state,c.seconds,tokens,input_tokens,"
+                "output_tokens,cache_read_tokens,cache_write_tokens,routed,metering,model_requests,"
+                "c.job_id,c.attempt_id,a.number,j.symbol,j.trigger,j.state AS job_state,j.queued_at "
+                "FROM model_calls c LEFT JOIN analysis_attempts a ON a.id=c.attempt_id AND a.job_id=c.job_id "
+                "LEFT JOIN analysis_jobs j ON j.id=a.job_id "
+                "WHERE c.id > ? AND c.id <= ? AND at >= ? ORDER BY c.id LIMIT 1000",
                 (after, last, since),
             )
             if not rows:

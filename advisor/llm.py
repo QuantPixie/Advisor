@@ -57,7 +57,7 @@ from .prompts import (
 )
 from .roles import OWNER, ROLE_PROMPT, ROLE_TASKS, may_consult, may_search
 from .schemas import PARTS, Analysis, DraftReview, Memo, Plan, TriageBatch, mended, parts, strict_schema
-from .timing import failed_state, stage
+from .timing import call_ids, failed_state, stage
 from .util import iso, utcnow
 
 log = logging.getLogger("advisor")
@@ -403,7 +403,15 @@ def _usage_total(usage: dict[str, Any]) -> int | None:
     return sum(known) if known else _count(usage.get("partial_tokens"))
 
 
-def _written(job: Job, backend: str, fields: dict[str, Any], state: str, error: str, seconds: float) -> None:
+def _written(
+    job: Job,
+    backend: str,
+    fields: dict[str, Any],
+    state: str,
+    error: str,
+    seconds: float,
+    ids: dict[str, str],
+) -> None:
     """Put one call on the record, and each advisor it consulted as a call of that advisor's model."""
     write = _ledger.get()
     if write is None:
@@ -449,7 +457,7 @@ def _written(job: Job, backend: str, fields: dict[str, Any], state: str, error: 
     for row in rows:
         if row["model"]:
             try:
-                write(row)
+                write(row | ids)
             except Exception as failure:  # the record must never cost the call its answer
                 log.warning("Could not record a model call: %s", type(failure).__name__)
 
@@ -476,6 +484,7 @@ def _request_details(
 
 @contextlib.contextmanager
 def _model_call(job: Job, backend: str) -> Iterator[dict[str, Any]]:
+    ids = call_ids()
     judgment = job.task in ("analysis", "review") and job.counsel
     # Some CLI backends research and judge within one opaque process.
     phase = stage("judgment", combined_research=job.research) if judgment else contextlib.nullcontext()
@@ -502,7 +511,7 @@ def _model_call(job: Job, backend: str) -> Iterator[dict[str, Any]]:
             _call_usage.reset(token)
             if state == "ok" and fields.get("state") in ("failed", "timeout"):
                 state = fields["state"]  # a step that failed and handed back what it had
-            _written(job, backend, fields, state, error, time.monotonic() - started)
+            _written(job, backend, fields, state, error, time.monotonic() - started, ids)
 
 
 class Reply(NamedTuple):
@@ -539,23 +548,32 @@ class Receipt(NamedTuple):
 DraftCheck = Callable[[Analysis], Awaitable[tuple[dict[str, Any], list[str]]]]
 
 
-def _review_issues(review: DraftReview, refusals: list[str]) -> list[tuple[str, str]]:
+def _review_issues(
+    review: DraftReview,
+    refusals: list[str],
+    *,
+    codes: list[str] | None = None,
+    counts: dict[str, int] | None = None,
+) -> list[tuple[str, str]]:
     """Count a step and its precise refusal once. Keep quotations, other steps and other conflicts."""
     seen: set[tuple[str, str, str]] = set()
     issues: list[tuple[str, str]] = []
 
-    def include(part: str, problem: str, event: str = "") -> None:
+    def include(part: str, problem: str, code: str, event: str = "") -> None:
         # The account check prefixes each constraint with its step. Preserve numbers and step ids.
         normalized = re.sub(r"\s*[:：]\s*", ":", problem.strip())
         key = part, event.strip(), re.sub(r"\s+", " ", normalized).rstrip("。.；;")
         if key not in seen:
             seen.add(key)
             issues.append((part, problem))
+            if counts is not None:
+                counts[code] = counts.get(code, 0) + 1
 
-    for refusal in refusals:
-        include("plan", refusal)
+    for index, refusal in enumerate(refusals):
+        include("plan", refusal, codes[index] if codes and index < len(codes) else "rule")
     for issue in review.issues:
-        include(issue.part, issue.problem, issue.boundary_event or "")
+        code = "boundary" if issue.boundary_event else "review_" + issue.part
+        include(issue.part, issue.problem, code, issue.boundary_event or "")
     return issues
 
 
@@ -2093,6 +2111,7 @@ class LLM:
                 config.get("fallbacks"),
             )
         ]
+        self.last_task: dict[str, Any] | None = None  # passive status for this configuration only
         self._proven: set[str] = set()
         self._lanes = {
             "triage": asyncio.Semaphore(TRIAGE_PARALLEL),
@@ -2366,7 +2385,7 @@ class LLM:
         refresh_material: RefreshMaterial | None,
         research_material: str | None,
     ) -> tuple[Reply, str]:
-        failure: LLMError = LLMUnavailable(wording.say("没有可用的模型通道，请在设置中配置"))
+        failure: LLMError = LLMUnavailable(wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         for backend in list(self._backends):
             try:
                 if tools is not None and not getattr(backend, "can_use_tools", False):
@@ -2538,6 +2557,7 @@ class LLM:
             fresh = await refresh_material() if refresh_material is not None else None
             return fresh + memo if fresh is not None else None
 
+        configured = self._backends
         started, receipts = time.monotonic(), []
         async with lane:
             tell("task", wording.say(TASKS[task].label))
@@ -2560,10 +2580,14 @@ class LLM:
                         updated if refresh_material is not None else None,
                     )
             except LLMError as error:
+                if configured is self._backends:
+                    self.last_task = {"task": task, "ok": False, "at": time.time()}
                 spent = sum(took.tokens for took in receipts)
                 self._record(task, seconds=time.monotonic() - started, tokens=spent, error=str(error))
                 raise
         seconds, tokens = time.monotonic() - started, sum(took.tokens for took in receipts)
+        if configured is self._backends:
+            self.last_task = {"task": task, "ok": True, "at": time.time()}
         told = receipts[0]  # the part that looked things up and asked the advisors: the others only wrote
         self._record(task, model=told.model, seconds=seconds, tokens=tokens)
         return result, told._replace(
@@ -2722,6 +2746,11 @@ class LLM:
                 return result
             with stage("draft_check", attempt=turn + 1) as audit:
                 facts, refusals = await draft_check(result)
+                codes = facts.pop("_rule_codes", [])
+                counts: dict[str, int] = {}
+                audit["issue_counts"] = counts
+                # A failed reviewer call must not erase the deterministic reasons already known.
+                _review_issues(DraftReview(issues=[]), refusals, codes=codes, counts=counts)
                 body = result.model_dump(exclude={"research", "background_notes", "background_brief"})
                 asked: dict[str, Any] = {"account_checks": facts, "rule_findings": refusals, "draft": body}
                 if turn:
@@ -2735,7 +2764,8 @@ class LLM:
                     task="draft_check",
                 )
                 receipts.append(cost)
-                issues = _review_issues(review, refusals)
+                counts.clear()
+                issues = _review_issues(review, refusals, codes=codes, counts=counts)
                 audit["issues"] = len(issues)
                 if not issues:
                     return result
@@ -2780,21 +2810,31 @@ class LLM:
                     )
                     receipts.append(took)
                     rewrite = set(edits.rewrite)
+                    causes = {"requested": sorted(rewrite)} if rewrite else {}
                     # A text edit alone cannot narrow what a structured step will do.
-                    if facts.get("requires_plan_rewrite"):
-                        rewrite.add("plan")
-                    if facts.get("requires_judgment_rewrite"):
-                        rewrite.add("judgment")
+                    required = [
+                        part for part in ("plan", "judgment") if facts.get(f"requires_{part}_rewrite")
+                    ]
+                    if required:
+                        rewrite.update(required)
+                        causes["required"] = required
                     merged = result.model_dump()
                     for _ in range(2):  # an edit that cannot be made as text sends its part to be rewritten
                         skip = {name for name in merged if part_of(name) in rewrite}
                         patched, applied, refused = apply_edits(merged, edits.edits, whole_schema, skip=skip)
                         if not refused or {part_of(path) for path in refused} <= rewrite:
                             break
+                        causes["invalid_edit"] = sorted({part_of(path) for path in refused} - rewrite)
                         rewrite |= {part_of(path) for path in refused}
                     if not applied and not rewrite:
                         rewrite = set(affected)  # nothing came back to apply: rewrite what was named
-                    edited.update(applied=len(applied), refused=len(refused), rewrite=sorted(rewrite))
+                        causes["no_edit"] = sorted(rewrite)
+                    edited.update(
+                        applied=len(applied),
+                        refused=len(refused),
+                        rewrite=sorted(rewrite),
+                        rewrite_causes=causes,
+                    )
                 if applied:
                     opening = first.model_validate({k: patched[k] for k in judgment_fields})
                     rest = {k: v for k, v in patched.items() if k not in judgment_fields}

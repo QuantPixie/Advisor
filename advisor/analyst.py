@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import date, datetime, timedelta
@@ -61,7 +60,6 @@ TRIGGERS = {
 }
 MANIPULATION_BLOCK = 70  # blended risk at which buy-side advice is withheld
 RECENT_NEWS_DAYS = 14
-MARKDOWN_LINK = re.compile(r"\[(.+?)\]\((\S+?)\)")
 # The sections of measured data a statement may cite, and where each sits in the material.
 EVIDENCE = {
     "market": "market",
@@ -184,11 +182,8 @@ def apply_guardrails(
     """
     result = analysis.model_dump()
     notes: list[str] = []
-    for finding in result["research"]:  # models like to write the source as a Markdown link
-        if linked := MARKDOWN_LINK.fullmatch(finding["source"].strip()):
-            finding["source"], finding["url"] = linked[1], finding["url"] or linked[2]
-        if not finding["url"].startswith(("https://", "http://")):
-            finding["url"] = ""  # the reader will click it: a web address or nothing
+    for finding in result["research"]:
+        finding["source"], finding["url"] = cite.source_link(finding["source"], finding["url"])
 
     total = sum(scenario["probability"] for scenario in result["scenarios"]) or 1
     for scenario in result["scenarios"]:
@@ -223,17 +218,21 @@ def apply_guardrails(
     elif grade == "D" and stance == "buy":
         stance = "accumulate"
         notes.append(wording.say("可持有性评级偏低，只适合小仓位分批参与，不宜一次性买入。"))
+    result["model_conviction"] = analysis.conviction
+    result["conviction_cap"] = None
     if market is None:
-        result["conviction"] = min(result["conviction"], 50)
+        result["conviction_cap"] = 50
         notes.append(wording.say("缺少行情数据，本次建议的把握程度已被限制在 50 以内。"))
     elif (sessions := market.get("history_sessions") or SEASONED_SESSIONS) < SEASONED_SESSIONS:
-        result["conviction"] = min(result["conviction"], 50)
+        result["conviction_cap"] = 50
         notes.append(
             wording.say(
                 "上市仅 {sessions} 个交易日，可参考的行情历史太短，本次建议的把握程度已被限制在 50 以内。",
                 sessions=sessions,
             )
         )
+    if result["conviction_cap"] is not None:
+        result["conviction"] = min(analysis.conviction, result["conviction_cap"])
     if stance != analysis.stance:
         result["original_stance"] = analysis.stance
     result["stance"] = stance
@@ -744,14 +743,29 @@ class Analyst:
                 numbers_at = basis_at
                 found["account_as_of"] = basis_at
             judgment = draft.model_dump()
-            conflicts = event_problems(judgment, raw)
-            conflicts.extend(exit_problems(judgment, raw, ruled["plan"], restrictions=restrictions))
-            if conflicts:
+            events = event_problems(judgment, raw)
+            exits = exit_problems(judgment, raw, ruled["plan"], restrictions=restrictions)
+            if events or exits:
                 found["requires_plan_rewrite"] = True
                 if invalidation_conflict(judgment["action"], restrictions):
                     found["requires_judgment_rewrite"] = True
-                reasons.extend(conflicts)
-            reasons.extend(plan_rules.exit_buy_conflicts(ruled["plan"]))
+            # Keep the rule of origin next to each refusal, without copying its text into timing.
+            codes = [
+                "equity"
+                if reason.startswith("正股买入 ")
+                else "replacement"
+                if reason.startswith("长期看涨只能作条件比较")
+                else "options"
+                for reason in reasons
+            ]
+            for code, problems in (
+                ("events", events),
+                ("exits", exits),
+                ("exit_buy", plan_rules.exit_buy_conflicts(ruled["plan"])),
+            ):
+                reasons.extend(problems)
+                codes.extend([code] * len(problems))
+            found["_rule_codes"] = codes
             # When the figures were read, and when the account was last read and found to agree.
             return found | {"numbers_as_of": numbers_at, "checked_at": checked_at}, reasons
 
@@ -791,7 +805,9 @@ class Analyst:
             result = guard(analysis)
             # A passage quoted from a source must have been read, and every marker in the text must
             # point at something that was in front of the analyst.
-            result["research"] = cite.quoted(result["research"], receipt.memo)
+            result["research"] = cite.quoted(
+                result["research"], receipt.memo, state=first_receipt.research_state
+            )
             shown = [int(item["ref"][1:]) for item in (*context["trigger_news"], *context["recent_news"])]
             evidence = {section: context[key] for section, key in EVIDENCE.items() if context.get(key)}
             result, sources = cite.settle(

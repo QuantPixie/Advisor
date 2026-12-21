@@ -10,14 +10,34 @@ const STAGES = {
   reuse: t("检查查证复用"), model: t("模型阶段"), research: t("联网查证"), webpage: t("阅读网页"),
   judgment: t("首段判断"), parallel_writing: t("并行写作"), plan: t("操作计划"), horizon: t("长期研判"),
   validation: t("校验"), rewrite: t("重写"), model_call: t("模型调用"), plan_repair: t("局部补写"),
-  save: t("保存研判"), alert: t("处理提醒"),
+  draft_check: t("草稿核对"), edits: t("修订草稿"), save: t("保存研判"), alert: t("处理提醒"),
 };
-const STATES = {
+export const STATES = {
   queued: t("排队中"), running: t("进行中"), succeeded: t("已完成"), retry: t("待重试"),
   failed: t("失败"), cancelled: t("已取消"), interrupted: t("已中断"), timeout: t("超时"),
   skipped: t("已跳过"),
 };
 const seconds = (value) => value == null ? "—" : t`${plain(value, value < 1 ? 3 : 1)} 秒`;
+
+const ISSUES = {
+  rule: t("执行限制"), equity: t("正股买入限制"), options: t("期权执行限制"), replacement: t("长期看涨替代限制"),
+  events: t("事件指令冲突"), exits: t("退出条件冲突"), exit_buy: t("退出与买入冲突"), boundary: t("事件判据"),
+  review_judgment: t("核对意见（判断）"), review_plan: t("核对意见（计划）"), review_horizon: t("核对意见（长期）"),
+};
+const REWRITES = {
+  requested: t("模型要求重写"), required: t("规则要求重写"), invalid_edit: t("局部修改不适用"), no_edit: t("没有可用修改"),
+};
+
+function reviewReasons(stage) {
+  if (!stage.issue_counts && !stage.rewrite_causes) return null;
+  const reasons = Object.entries(stage.issue_counts || {}).map(([code, count]) => `${ISSUES[code]} × ${count}`);
+  if (stage.issues === 0) reasons.push(t("未发现问题"));
+  if (stage.applied) reasons.push(t`已修改 ${stage.applied} 个字段`);
+  for (const [code, parts] of Object.entries(stage.rewrite_causes || {})) {
+    reasons.push([REWRITES[code], parts.map((part) => STAGES[part]).join(t("、"))].join(" · "));
+  }
+  return html`<div class="small muted">${t`第 ${stage.attempt} 轮`}${reasons.length ? " · " : ""}${reasons.join(" · ")}</div>`;
+}
 
 function callUsage(stage) {
   if (stage.name !== "model_call") return null;
@@ -41,8 +61,8 @@ export function AttemptTimes({ timing }) {
         <div class="small muted">${dateTime(attempt.started_at)} · ${t`排队 ${seconds(attempt.queue_seconds)}`} ·
           ${t`执行 ${seconds(attempt.seconds)}`} · ${t`模型 ${seconds(attempt.model_seconds)}`}</div>
         ${attempt.stages.map((stage) => html`<div class="row between small" key=${stage.id}>
-          <div>${STAGES[stage.name] || stage.name} ${stage.model || ""}${callUsage(stage)}</div>
-          <span>${stage.state !== "succeeded" && (STATES[stage.state] || stage.state)} ${seconds(stage.seconds)}</span>
+          <div>${STAGES[stage.name] || stage.name} ${stage.model || ""}${callUsage(stage)}${reviewReasons(stage)}</div>
+          <span class="nowrap">${stage.state !== "succeeded" && (STATES[stage.state] || stage.state)} ${seconds(stage.seconds)}</span>
         </div>`)}
       </div>`)}
     </div></details>`;
