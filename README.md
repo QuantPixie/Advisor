@@ -68,9 +68,11 @@ ADVISOR_DEMO=1 uv run advisor
 
 Open [http://127.0.0.1:8600](http://127.0.0.1:8600). Demo mode needs no broker
 or model credentials. Open **Settings → Markets & news** to connect providers, save your choices and
-test each task. Connect your broker separately. Under **Models → Tasks & prompts**, each standard task can have a primary model
-and an optional [fallback from another provider](docs/models.md#fallback-models). Either can use an
-OpenCodex combo that switches to metered billing when its subscription runs out. The
+test each task. Connect your broker separately. Under **Models → Tasks & prompts**, set the primary
+and [fallback](docs/models.md#fallback-models) and their reasoning efforts independently. Automatic
+routing prefers direct OpenAI and Anthropic subscriptions. By default, a failed step can send its
+material to the other provider. News checks against a plan, checkpoints and disclosure assessments
+start without a fallback. Review these choices when upgrading. The
 [connection guide](docs/connecting.md) lists the available providers and explains credentials, feeds and
 hosting the dashboard on another machine.
 

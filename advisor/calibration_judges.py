@@ -18,7 +18,7 @@ from uuid import uuid4
 import httpx
 
 from . import consult, metering, pricing
-from .llm import LLM, TASKS
+from .llm import LLM, TASKS, standard_subscription
 from .opencodex import PROXY_TOKEN, OpencodexError
 from .settings import Settings
 from .store import Store
@@ -53,51 +53,19 @@ SCHEMA = {
 }
 
 
-def _route(row: dict, vendor: str, pattern: str) -> list[str]:
-    """Only a subscription or a named chain for exactly the same vendor, model and tier."""
-    name = row["id"]
-    base = name.rsplit("/", 1)[-1]
-    if not re.fullmatch(pattern, base):
-        return []
-    if name != f"combo/{base}":
-        if (
-            name in (base, f"{vendor}/{base}")
-            and row.get("provider") == vendor
-            and row.get("metered") is False
-            and "route" not in row
-        ):
-            return [name]
-        return []
-    legs = row.get("route") or []
-    providers = row.get("target_providers") or []
-    if (
-        row.get("strategy") != "failover"
-        or not 1 <= len(legs) <= 2
-        or len(providers) != len(legs)
-        or legs[0].get("metered") is not False
-    ):
-        return []
-    for i, (leg, provider) in enumerate(zip(legs, providers, strict=True)):
-        if (
-            provider != (vendor if i == 0 else f"{vendor}-apikey")
-            or leg["id"] not in (base, f"{provider}/{base}")
-            or (i and leg.get("metered") is not True)
-        ):
-            return []
-    return [leg["id"] for leg in legs]
-
-
 def _panel(rows: list[dict]) -> dict[str, list[str]]:
+    """Blind reviews need two confirmed subscriptions, even if a same-model combo exists."""
     panel = {}
     for vendor, pattern in (("openai", r"gpt-6(?:\.\d+)?-astra"), ("anthropic", r"claude-opus-\d+(?:-\d+)?")):
-        options = {row["id"]: route for row in rows if (route := _route(row, vendor, pattern))}
+        options = [
+            row["id"]
+            for row in rows
+            if standard_subscription(row) == vendor and re.fullmatch(pattern, row["id"].rsplit("/", 1)[-1])
+        ]
         if not options:
             return {}
-        # Prefer a direct subscription, then the newest version, independent of catalogue order.
-        name = max(
-            options, key=lambda n: (not n.startswith("combo/"), list(map(int, re.findall(r"\d+", n))), n)
-        )
-        panel[name] = options[name]
+        name = max(options, key=lambda n: (list(map(int, re.findall(r"\d+", n))), n))
+        panel[name] = [name]
     return panel
 
 
@@ -121,7 +89,7 @@ def _unique(pairs: list[tuple]) -> dict:
 
 
 def _verdict(body: dict, model: str, route: list[str]) -> dict:
-    # The proxy can name either the original route or the model it actually served.
+    # A subscription can be returned as either the qualified or the unqualified name.
     if body.get("model") not in (model, model.rsplit("/", 1)[-1], *route):
         return {"error": "model"}
     if body.get("status") != "completed" or body.get("error"):

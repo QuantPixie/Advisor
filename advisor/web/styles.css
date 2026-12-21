@@ -1193,6 +1193,7 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
 .tasks .select { min-width: 130px; }
 .task-backup { margin-top: 10px; }
 .task-backup label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.task-backup label + label, .task-backup .small + label { margin-top: 8px; }
 .tasks .task-backup .select { width: 100%; max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 .tasks .task-model .small { overflow-wrap: anywhere; }
 /* "Auto: Very high" is wider than its Chinese, so in English the effort takes twenty pixels from the model.

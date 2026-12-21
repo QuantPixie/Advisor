@@ -4927,9 +4927,26 @@ class Store:
     def observations(self, row: dict, limit=5) -> list[dict]:
         return self.query(
             "SELECT source,at,published_at,title,url,state FROM event_observations WHERE monitor_id=? "
-            "AND revision=? ORDER BY id DESC LIMIT ?",
+            "AND revision=? AND state='lead' ORDER BY id DESC LIMIT ?",
             (row["id"], row["revision"], limit),
         )
+
+    def observed(self, row: dict, source: str, key: str) -> bool:
+        return bool(
+            self.one(
+                "SELECT 1 AS found FROM event_observations WHERE monitor_id=? AND revision=? AND source=? "
+                "AND doc_key=?",
+                (row["id"], row["revision"], source, key),
+            )
+        )
+
+    def filtered_headlines(self, since: str) -> int:
+        """Headlines set aside as unrelated. One that several events turned down counts once."""
+        return self.one(
+            "SELECT count(*) AS n FROM (SELECT title FROM event_observations WHERE at>=? "
+            "GROUP BY title HAVING sum(state='filtered')>0 AND sum(state='lead')=0)",
+            (since,),
+        )["n"]
 
     def reserve_event(
         self,
@@ -4985,6 +5002,9 @@ class Store:
                 == 1
             )
 
+    def event_receipt(self, receipt: str) -> bool:
+        return bool(self.one("SELECT 1 AS found FROM event_costs WHERE receipt=?", (receipt,)))
+
     def settle_event(self, receipt: str, amount: int, tokens: int | None = None) -> bool:
         if type(amount) is not int or amount < 0:
             return False
@@ -5009,6 +5029,11 @@ class Store:
     def cleanup_events(self, before: str) -> None:
         with self.transaction():
             self.execute("DELETE FROM event_observations WHERE at<?", (before,))
+            # Set-aside headlines are kept only while a search can return them again.
+            self.execute(
+                "DELETE FROM event_observations WHERE state='filtered' AND at<?",
+                (iso(utcnow() - timedelta(days=3)),),
+            )
             self.execute("DELETE FROM event_costs WHERE at<?", (before,))
             self.execute("DELETE FROM event_monitors WHERE expires_at<?", (before,))
 

@@ -210,7 +210,7 @@ function EditRecipe({ initial, data, close, saved }) {
         ${error && html`<div role="alert" class="note">${error}</div>`}
       </div>
       ${!data.enabled && html`<a href=${SETTINGS}>先在设置中启用事件监测</a>`}
-      <div class="row between wrap"><span class="muted small">仅发送提醒，不会确认或撤销订单。</span>
+      <div class="row between wrap"><span class="muted small">查到可靠消息时提醒，不会确认或撤销订单。</span>
         <button class="btn primary" type="submit" disabled=${busy || !data.enabled || !preview || !activeMethods(preview).length}>
           ${data.demo ? t("保存演示监测") : t("保存并启用")}</button></div>
     </form>
@@ -259,11 +259,12 @@ export function EventsPage({ params = {} }) {
         ${data.demo ? t("演示数据仅用于预览，不会联网或产生费用。") : t("事件监测已关闭。可以先预览方式和预计费用。")}
         <a href=${SETTINGS}>监测设置</a></div></div>`}
       <${Budget} data=${data} />
-      <${Card} title="跟踪的事件" icon="eye" sub="线索只发提醒。授权、订单和回执在各股票的计划中单独管理。"
+      <${Card} title="跟踪的事件" icon="eye" sub="线索留在本页。公司或官方有新原文、你添加的关注有新消息时才提醒。授权、订单和回执在各股票的计划中管理。"
         actions=${html`<button class="btn small" onClick=${state.reload} disabled=${state.loading}><${Icon} name="refresh" size=${14} />刷新</button>`}>
         <div class="event-controls">
           <div class="row wrap">${Object.entries(labels).map(([k, name]) => html`<button key=${k} aria-pressed=${filter === k}
             class="btn small" onClick=${() => setFilter(k)}>${name} ${groups[k].length}</button>`)}</div>
+          ${data.filtered > 0 && html`<span class="small muted">${t`今天滤掉 ${integer(data.filtered)} 条无关标题`}</span>`}
           <input class="input" type="search" placeholder="股票或事件" aria-label="搜索监测" value=${text} onInput=${(e) => setText(e.target.value)} />
         </div>
         ${rows.length ? rows.map((item) => html`<${MonitorRow} key=${item.id} item=${item} data=${data} onEdit=${edit} reload=${state.reload} />`)

@@ -194,7 +194,7 @@ JEV_USES: dict[str, dict[str, str]] = {
         "stage": "news",
         "task": "event_search",
         "name": "事件快筛",
-        "does": "发现可能相关的消息，唤醒查证和提醒，不判定结果",
+        "does": "判断新标题是否在讲监测的事件，相关的留作线索并唤醒查证，明显无关的只计数，不判定结果",
     },
     "event_source": {
         "kind": "trader",

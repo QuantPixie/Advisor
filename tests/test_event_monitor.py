@@ -1,8 +1,9 @@
 """Public discovery, scheduling and marginal costs. No external credentials or connected providers."""
 
 import asyncio
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -12,11 +13,12 @@ from test_service import a_live_plan, asking, config, engine  # noqa: F401
 from advisor import event_monitor
 from advisor import event_policy as policy
 from advisor.api import create_app
-from advisor.event_meter import Unavailable
+from advisor.event_meter import Repeated, Unavailable
 from advisor.event_sources import halts
 from advisor.jev import Asked, Choice
+from advisor.sources import SourceError
 from advisor.store import Store
-from advisor.util import iso, market_day, utcnow
+from advisor.util import MARKET_TZ, iso, market_day, utcnow
 
 
 def test_simultaneous_charges_are_admitted_once_and_unanswered_requests_remain_held(tmp_path):
@@ -69,7 +71,13 @@ def test_public_query_avoids_trade_information_and_unmetered_costs_are_not_brave
 
 
 @pytest.fixture
-def active(engine, monkeypatch):  # noqa: F811
+def told():
+    """Every alert the reader was sent."""
+    return []
+
+
+@pytest.fixture
+def active(engine, monkeypatch, told):  # noqa: F811
     monkeypatch.setattr(engine, "config", SimpleNamespace(demo=False))
     engine.settings.update(
         {
@@ -82,6 +90,7 @@ def active(engine, monkeypatch):  # noqa: F811
 
     async def alert(**kw):
         assert kw["level"] == "notice"
+        told.append((kw["symbol"], kw["body"]))
 
     monkeypatch.setattr(engine, "raise_alert", alert)
     return engine.discovery
@@ -203,6 +212,336 @@ async def test_budget_does_not_authorise_unknown_provider_and_skips_metered_fall
     assert not d.store.event_spending(str(market_day()))
 
 
+async def settle():
+    for _ in range(8):
+        await asyncio.sleep(0)
+
+
+class Tape:
+    """One stock's trades and quotes against a clock of their own, from 13:00 on a day of trading that
+    another one follows."""
+
+    def __init__(self, discovery, monkeypatch):
+        self.d = discovery
+        day = market_day() + timedelta(days=1)
+        while day.weekday() > 3:
+            day += timedelta(days=1)
+        self.now = datetime.combine(day, time(13), MARKET_TZ)
+        self.book = {}
+        self.asked = []
+        monkeypatch.setattr(event_monitor, "utcnow", lambda: self.now)
+        monkeypatch.setattr(discovery.app.research.market, "quotes", self.quotes)
+
+    async def quotes(self, symbols):
+        self.asked.append(symbols)
+        if self.book is None:
+            raise SourceError("demo", "quotes unavailable", 503)
+        return {
+            s: {"bid": b, "ask": a, "quote_at": iso(self.now)}
+            for s, (b, a) in self.book.items()
+            if s in symbols
+        }
+
+    async def follow(self, *symbols):
+        for symbol in symbols:
+            self.d.store.add_watch(symbol, symbol + " Inc", None)
+            add(self.d, symbol=symbol, methods=["move", "search"], query=symbol + " earnings")
+        self.d._reload(self.now.timestamp())
+
+    async def trade(self, after=20, **prices):
+        self.now += timedelta(seconds=after)
+        self.d.prices({s: (price, iso(self.now)) for s, price in prices.items()})
+        await settle()
+
+    async def quiet(self, times=20, after=20, **prices):
+        for _ in range(times):
+            await self.trade(after, **prices)
+
+    def leads(self, symbol):
+        return [
+            o["title"]
+            for r in self.d.store.monitors()
+            if r["symbol"] == symbol
+            for o in self.d.store.observations(r)
+        ]
+
+
+@pytest.fixture
+def tape(active, monkeypatch):
+    return Tape(active, monkeypatch)
+
+
+# Single small prints reported away from the exchanges after the close of 21 December 2026.
+@pytest.mark.parametrize(
+    ("symbol", "usual", "print_"),
+    [
+        ("SPY", 731.20, 704.4734),
+        ("SPY", 731.40, 681.7173),
+        ("GLD", 331.40, 308.4854),
+        ("GOOG", 286.00, 273.1146),
+        ("QQQ", 676.78, 653.509),
+    ],
+)
+@pytest.mark.parametrize("quoted", [True, False])
+async def test_one_print_far_from_its_market_is_no_move(tape, told, symbol, usual, print_, quoted):
+    await tape.follow(symbol)
+    tape.book = {symbol: (usual - 0.05, usual + 0.05)} if quoted else None
+    await tape.quiet(**{symbol: usual})
+    assert not tape.asked
+    await tape.trade(3, **{symbol: print_})
+    assert len(tape.asked) == 1
+    await tape.trade(3, **{symbol: usual})
+    # Struck from the tape as well: nothing later is measured against it.
+    await tape.quiet(**{symbol: usual + 0.02})
+    assert not tape.leads(symbol) and not tape.d._burst and not told
+    assert len(tape.asked) == 1
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+async def test_a_crash_is_a_lead_at_once_with_quotes_and_at_the_next_trade_without(tape, told, quoted):
+    await tape.follow("EXM")
+    tape.book = {"EXM": (91.9, 92.1), "SPY": (499.9, 500.1)} if quoted else None
+    await tape.quiet(EXM=100, SPY=500)
+    await tape.trade(1, EXM=92)
+    assert len(tape.leads("EXM")) == int(quoted)
+    await tape.trade(2, EXM=91.8, SPY=500)
+    (lead,) = tape.leads("EXM")
+    assert "-8." in lead and tape.d._burst and not told
+    await tape.quiet(EXM=91.5, SPY=500)  # one wave is one lead
+    assert len(tape.leads("EXM")) == 1
+
+
+async def test_a_jump_the_book_does_not_settle_waits_for_a_trade_that_keeps_it(tape):
+    await tape.follow("EXM")
+    tape.book = {"EXM": (96, 101)}  # a wide book, one side beyond the threshold and one short of it
+    await tape.quiet(EXM=100)
+    await tape.trade(2, EXM=94)
+    assert not tape.leads("EXM")
+    await tape.trade(2, EXM=99.5)
+    assert not tape.leads("EXM") and not tape.d._tape.jumps
+    await tape.trade(10, EXM=94)
+    await tape.trade(300, EXM=94)  # too late to bear the first one out
+    assert not tape.leads("EXM")
+
+
+async def test_the_first_trade_after_a_halt_is_held_against_the_price_before_it(tape):
+    await tape.follow("EXM")
+    await tape.quiet(EXM=100)
+    tape.book = {"EXM": (79.5, 80.5)}
+    await tape.trade(1500, EXM=80)
+    (lead,) = tape.leads("EXM")
+    assert "25" in lead and "-20.00" in lead and tape.d._burst
+
+
+async def test_a_split_overnight_is_neither_a_move_nor_a_volume_surge(tape):
+    await tape.follow("EXM")
+    await tape.quiet(EXM=1000)
+    tape.book = {"EXM": (99.9, 100.1)}
+    await tape.trade(22 * 3600, EXM=100)
+    await tape.quiet(EXM=100)
+    quote = {"price": 100, "as_of": iso(tape.now), "change_pct": -90}
+    tape.d.app.research.quote = lambda symbol: quote
+    market = {"liquidity": {"volume_ratio": 9.8}}
+    tape.d.market("EXM", market)
+    assert not tape.leads("EXM") and not tape.asked
+    quote["change_pct"] = -4
+    for ratio in (9.8, 10.4):
+        market["liquidity"]["volume_ratio"] = ratio
+        tape.d.market("EXM", market)
+    assert len(tape.leads("EXM")) == 1
+
+
+async def test_a_move_of_the_whole_market_is_kept_without_lookups(tape, told):
+    await tape.follow("EXM")
+    tape.book = {"EXM": (95.9, 96.1), "SPY": (479.5, 480.5)}
+    await tape.quiet(EXM=100, SPY=500)
+    await tape.trade(1, EXM=96, SPY=480)
+    assert len(tape.leads("EXM")) == 1 and not tape.d._burst and not told
+
+
+@pytest.fixture
+def reader(active, monkeypatch):
+    """The fast reader, and the headlines it was asked about."""
+    asked = []
+
+    def answer(verdict, sure=True):
+        async def ask(use, state, questions, *, reserve):
+            asked.append(state["title"])
+            assert reserve("liquid/d1.3-ultra", 100)
+            p = 0.95 if sure else 0.6
+            return Asked({q: Choice(verdict, p, p, {}) for q in questions}, 150, "liquid/d1.3-ultra", 120)
+
+        monkeypatch.setattr(active.app.jev, "ask", ask)
+        return asked
+
+    return answer
+
+
+def headline(title, key="1"):
+    at = iso(utcnow() - timedelta(minutes=1))
+    return event_monitor.Document("rss", "Google News", key, title, "https://news.example.test/" + key, at)
+
+
+def since_an_hour(discovery):
+    discovery.store.execute("UPDATE event_monitors SET changed_at=?", (iso(utcnow() - timedelta(hours=1)),))
+
+
+@pytest.mark.parametrize(
+    ("title", "verdict", "sure", "lead", "looked"),
+    [
+        ("EXM earnings beat estimates as orders jump", "yes", True, True, True),
+        ("EXM earnings preview: what to expect", "no", True, False, False),
+        ("EXM opens a plant in Ohio", "yes", True, True, True),
+        ("EXM opens a plant in Ohio", "no", False, False, False),
+        ("EXM earnings call moved, people say", "no", False, True, False),
+    ],
+)
+async def test_search_headlines_are_read_once_and_the_unrelated_only_counted(
+    active, monkeypatch, reader, told, title, verdict, sure, lead, looked
+):
+    d = active
+    d.store.add_watch("EXM", "Example Inc", None)
+    saved = add(d, methods=["news", "quick", "search"])
+    since_an_hour(d)
+    asked = reader(verdict, sure)
+
+    async def search(q):
+        return [{"title": title, "published_at": iso(at), "url": "https://news.example.test/1"}]
+
+    at = utcnow() - timedelta(minutes=1)
+    monkeypatch.setattr(d.app.rss, "event_search", search)
+    d._reload(utcnow().timestamp())
+    (row,) = d._rows.values()
+    for _ in range(2):  # the same result comes back with every search
+        await d._poll(("search", d._scope("search", row["spec"])), [row], 900, False)
+    assert asked == [title]
+    assert len(d.store.observations(row)) == int(lead)
+    assert (saved["id"] in d._investigate) == looked
+    summary = d.summary()
+    assert summary["filtered"] == int(not lead) and summary["calls"] == 1
+    await settle()
+    assert told == ([("EXM", title)] if verdict == "yes" else [])  # the reader added this one
+
+
+async def test_a_headline_on_a_plan_event_is_kept_without_an_alert(active, reader, told):
+    d = active
+    point = asking(None, "事件披露", "有没有公告？", "卖出", "继续", id="e1")
+    d.app.settings.update({"jev": {"enabled": False}, "analysis": {"web_research": False}})
+    await a_live_plan(d.app, checkpoints=[point])
+    d.app.settings.update({"jev": {"enabled": True}})
+    told.clear()
+    d.register()
+    since_an_hour(d)
+    reader("yes")
+    d._reload(utcnow().timestamp())
+    (row,) = d._rows.values()
+    article = {"title": "NVIDIA announces a disclosure", "symbols": ["NVDA"], "source": "moomoo"}
+    await d._screen_one(article | {"published_at": iso(utcnow())}, [row])
+    await settle()
+    assert row["advisory_id"] and len(d.store.observations(row)) == 1 and not told
+
+
+async def test_headlines_need_their_own_words_when_the_reader_cannot_answer(active, told):
+    d = active
+    d.store.add_watch("EXM", "Example Inc", None)
+    d.app.settings.update({"events": {"paid": False}})
+    add(d, methods=["news", "quick", "search"], what="EXM antitrust ruling", query="EXM antitrust")
+    since_an_hour(d)
+    d._reload(utcnow().timestamp())
+    (row,) = d._rows.values()
+    for n, title in enumerate(
+        ["EXM antitrust case decided", "EXM shares slip 1.4%", "EXM (EXM) Stock Down 3% - Should You Sell?"]
+    ):
+        await d._headline(headline(title, str(n)), [row])
+    assert [o["title"] for o in d.store.observations(row)] == ["EXM antitrust case decided"]
+    assert d.summary()["filtered"] == 2 and not told
+
+
+async def test_a_topic_the_reader_added_is_told_of_once_when_confirmed(active, reader, told):
+    d = active
+    add(d, symbol="", what="CPI release", methods=["news", "quick", "search"], query="US CPI BLS")
+    since_an_hour(d)
+    reader("yes")
+    d._reload(utcnow().timestamp())
+    (row,) = d._rows.values()
+    for n in range(3):
+        await d._headline(headline(f"US CPI rises, report {n}", str(n)), [row])
+    await settle()
+    assert told == [("", "US CPI rises, report 0")] and len(d.store.observations(row)) == 3
+
+
+async def test_an_original_is_told_once_for_the_stock_and_once_for_the_document(active, told):
+    d = active
+    for symbol in ("EXM", "ABC"):
+        d.store.add_watch(symbol, symbol + " Inc", None)
+        add(d, symbol=symbol, what="BIS export controls", methods=["agency"])
+        add(d, symbol=symbol, what="BIS licence rule", methods=["agency"])
+    d._reload(utcnow().timestamp())
+
+    def report(*keys):
+        docs = [
+            event_monitor.Document("BIS", "BIS", k, k, "https://www.bis.gov/press-release/" + k, "")
+            for k in keys
+        ]
+        for row in d.store.monitors():
+            d._report(row, "agency", docs, 120)
+
+    report()
+    report("new-rule")
+    await settle()
+    assert len(told) == 1
+    report("new-rule", "second-rule")
+    await settle()
+    assert [body for _, body in told] == ["new-rule", "second-rule"]
+    assert {symbol for symbol, _ in told} == {"EXM", "ABC"}
+
+
+async def test_a_limit_is_named_on_the_monitor_and_told_nobody(active, monkeypatch, told):
+    d = active
+    d.app.settings.update({"events": {"native_search": True}})
+    d.store.add_watch("EXM", "Example Inc", None)
+    saved = add(d, methods=["news", "deep"])
+    meter = d._meter(d.store.monitors()[0])
+    for _ in range(12):
+        meter.reserve("burst", "event_search", 0, max_calls=12)
+
+    async def used_up(*args, **kwargs):
+        meter.reserve("burst", "event_search", 0, max_calls=12)
+
+    monkeypatch.setattr(event_monitor.Meter, "subscription", used_up)
+    d._reload(utcnow().timestamp())
+    (row,) = d._rows.values()
+    monkeypatch.setattr(d, "methods", lambda spec: defaultdict(lambda: True))
+    await d._poll(("deep", d._scope("deep", row["spec"])), [row], 600, True)
+    (item,) = d.summary()["items"]
+    assert item["health"]["deep"]["status"] == "limited" and "12" in item["health"]["deep"]["detail"]
+    assert not item["observations"] and not told and saved["id"] == item["id"]
+    # The limit is over with its day, before the source is asked again.
+    tomorrow = utcnow() + timedelta(days=1)
+    monkeypatch.setattr(event_monitor, "market_day", lambda moment=None: market_day(moment or tomorrow))
+    assert "deep" not in d.show(d.store.monitor(row["id"]))["health"]
+
+
+async def test_a_refused_charge_says_which_limit_it_met(active):
+    d = active
+    d.store.add_watch("EXM", "Example Inc", None)
+    add(d)
+    d.store.execute("UPDATE event_monitors SET spec=json_set(spec,'$.recipe.daily_cents',100)")
+    meter = d._meter(d.store.monitors()[0])
+    key = meter.reserve("burst", "brave", policy.USD // 100, receipt="same")
+    assert key == "same"
+    with pytest.raises(Repeated):
+        meter.reserve("burst", "brave", policy.USD // 100, receipt="same")
+    for category, amount, words in [
+        ("burst", 6 * policy.USD, "5.00"),
+        ("burst", 2 * policy.USD, "1.00"),
+        ("screen", 4 * policy.USD // 5, "0.50"),
+    ]:
+        with pytest.raises(Unavailable) as refused:
+            meter.reserve(category, "brave", amount)
+        assert words in str(refused.value) and not isinstance(refused.value, Repeated), refused.value
+
+
 async def test_price_spike_uses_benchmark_and_cooldown_and_schedules_four_lookups(active, monkeypatch):
     d = active
     d.store.add_watch("EXM", "Example Inc", None)
@@ -217,6 +556,11 @@ async def test_price_spike_uses_benchmark_and_cooldown_and_schedules_four_lookup
         calls.append(instant)
         return []
 
+    async def quotes(symbols):
+        return {s: {"bid": 107.9, "ask": 108.1, "quote_at": iso(instant)} for s in symbols if s == "EXM"}
+
+    monkeypatch.setattr(d.app.research.market, "quotes", quotes)
+
     monkeypatch.setattr(d.app.rss, "event_search", search)
 
     async def tick():
@@ -230,12 +574,18 @@ async def test_price_spike_uses_benchmark_and_cooldown_and_schedules_four_lookup
     def move(exm, spy):
         d.prices({"EXM": (exm, iso(instant)), "SPY": (spy, iso(instant))})
 
-    move(100, 100)
-    instant += timedelta(seconds=60)
+    for _ in range(3):
+        move(100, 100)
+        instant += timedelta(seconds=20)
     move(103, 103)
+    await settle()
     assert not d._burst
+    for _ in range(3):
+        instant += timedelta(seconds=20)
+        move(103, 103)
     instant += timedelta(seconds=60)
     move(108, 103)
+    await settle()
     burst = instant
     assert first["id"] in d._burst
     for delta in (0, 1, 29, 30, 89, 90, 179, 180, 181, 240):
@@ -292,20 +642,22 @@ def test_plan_hints_can_select_a_recipe_without_becoming_trade_evidence():
             policy.clean_query(private)
 
 
-async def test_triggered_subscription_only_accepts_verified_links_and_holds_daily_limit(active, monkeypatch):
-    import json
-
+@pytest.fixture
+def native_search(active, monkeypatch):
     d = active
     d.app.settings.update({"events": {"native_search": True, "daily_cents": 0, "paid": False}})
     add(d, methods=["news", "deep"])
-    model = "gpt-6.3-astra"
-    seen = []
+    ledger = []
+    billing = {"openai", "anthropic"}
 
     async def providers():
-        return {"openai"}
+        return billing
 
     async def models():
-        return [{"id": model, "provider": "openai", "metered": False}]
+        return [
+            {"id": "gpt-6.3-astra", "provider": "openai", "metered": False},
+            {"id": "anthropic/claude-opus-5-6", "provider": "anthropic", "metered": False},
+        ]
 
     async def base():
         return "http://127.0.0.1:50000"
@@ -313,7 +665,19 @@ async def test_triggered_subscription_only_accepts_verified_links_and_holds_dail
     channel = SimpleNamespace(subscription_providers=providers, models=models, ensure=base)
     monkeypatch.setattr(d.app.llm, "opencodex", channel, raising=False)
     monkeypatch.setattr(d.app.llm, "told", lambda task: task, raising=False)
-    monkeypatch.setattr(d.app.llm, "ledger", lambda row: None, raising=False)
+    monkeypatch.setattr(d.app.llm, "ledger", ledger.append, raising=False)
+    return d._meter(d.store.monitors()[0]), ledger, billing
+
+
+async def test_triggered_subscription_only_accepts_verified_links_and_holds_daily_limit(
+    native_search, monkeypatch
+):
+    import json
+
+    meter, _, billing = native_search
+    billing.remove("anthropic")
+    model = "gpt-6.3-astra"
+    seen = []
     public = "https://www.example.test/public"
 
     async def send(client, url, **kw):
@@ -346,7 +710,6 @@ async def test_triggered_subscription_only_accepts_verified_links_and_holds_dail
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "post", send)
-    meter = d._meter(d.store.monitors()[0])
 
     async def ask():
         return await meter.subscription(
@@ -358,7 +721,100 @@ async def test_triggered_subscription_only_accepts_verified_links_and_holds_dail
         assert result.urls == [public]
     with pytest.raises(Unavailable):
         await ask()
-    assert len(seen) == d.summary()["subscription_calls"] == 12 and d.summary()["remaining"] == 0
+    summary = meter.app.discovery.summary()
+    assert len(seen) == summary["subscription_calls"] == 12 and summary["remaining"] == 0
+
+
+@pytest.mark.parametrize("failure", ["busy", "timeout", "connection"])
+async def test_public_search_switches_once_with_separate_effort_and_two_reservations(
+    native_search, monkeypatch, failure
+):
+    meter, ledger, _ = native_search
+    meter.app.settings.update({"llm": {"fallback_efforts": {"event_search": "medium"}}})
+
+    async def send(client, url, **kw):
+        req = kw["json"]
+        if not ledger:
+            assert req["model"] == "gpt-6.3-astra" and req["reasoning"]["effort"] == "low"
+            if failure == "timeout":
+                raise httpx.ReadTimeout("timeout")
+            if failure == "connection":
+                raise httpx.ConnectError("connection")
+            return httpx.Response(429)
+        assert len(ledger) == 1 and "tool_choice" not in req
+        assert req["model"] == "anthropic/claude-opus-5-6" and req["reasoning"]["effort"] == "medium"
+        return httpx.Response(
+            200,
+            json={
+                "model": req["model"],
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "web_search_call",
+                        "status": "completed",
+                        "action": {"sources": [{"url": "https://example.test/1"}]},
+                    },
+                    {
+                        "type": "message",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": '{"urls":["https://example.test/1","https://example.test/2"]}',
+                            }
+                        ],
+                    },
+                ],
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", send)
+    answer, receipt = await meter.subscription(
+        event_monitor.Leads, task="event_search", user="EXM earnings", research=True
+    )
+    assert answer.urls == ["https://example.test/1"] and receipt.model == "anthropic/claude-opus-5-6"
+    assert (
+        ledger[1]["fallback"]
+        == {
+            "busy": "primary_busy",
+            "timeout": "primary_timeout",
+            "connection": "primary_failed",
+        }[failure]
+    )
+    assert ledger[0]["conversation"] != ledger[1]["conversation"]
+    assert meter.app.discovery.summary()["subscription_calls"] == len(ledger) == 2
+
+
+@pytest.mark.parametrize(
+    "case", ["disabled", "revoked", "billing", "prompt", "refusal", "invalid", "limit", "signed"]
+)
+async def test_no_second_request_on_invalid_search_or_signed_judgment(native_search, monkeypatch, case):
+    meter, ledger, billing = native_search
+    search = case != "signed"
+    task = "event_search" if search else "event_judge"
+    if not search:
+        meter.app.settings.update({"llm": {"fallbacks": {task: "anthropic/claude-opus-5-6"}}})
+    if case == "limit":
+        for _ in range(11):
+            meter.reserve("burst", task, 0, max_calls=12)
+
+    async def send(client, url, **kw):
+        assert not ledger and kw["json"]["model"] == "gpt-6.3-astra"
+        if case == "disabled":
+            meter.app.settings.update({"llm": {"fallbacks": {task: ""}}})
+        if case == "revoked":
+            meter.app.settings.update({"events": {"native_search": False}})
+        if case == "billing":
+            billing.clear()
+        if case == "prompt":
+            monkeypatch.setattr(meter.app.llm, "told", lambda _: "changed")
+        if case == "invalid":
+            return httpx.Response(200, json={"status": "completed", "model": "gpt-6.3-astra", "output": []})
+        return httpx.Response(400 if case == "refusal" else 503)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", send)
+    with pytest.raises(Unavailable):
+        await meter.subscription(event_monitor.Leads, task=task, user="EXM earnings", research=search)
+    assert len(ledger) == 1
 
 
 @pytest.mark.parametrize("free_first", [False, True])

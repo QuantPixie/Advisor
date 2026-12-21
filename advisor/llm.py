@@ -249,6 +249,27 @@ TASKS: dict[str, Task] = {
         True,
     ),
 }
+# A separate opt-in is needed for steps that can settle a plan event or judge an
+# order condition. Intraday and calibration select their own models independently.
+AUTO_BACKUP = "@auto"  # outside the model id alphabet, so this can never be sent as a model
+AUTO_BACKUP_TASKS = frozenset(
+    {
+        "comparison",
+        "triage",
+        "analysis",
+        "review",
+        "research",
+        "reading",
+        "event_search",
+        "compaction",
+        "discussion",
+        "draft_check",
+        "brief",
+        "allocation",
+        "assistant",
+    }
+)
+
 # What each task is told before it sees any material; a prompt may serve several tasks.
 PROMPT_OF = {task: name for name, prompt in SYSTEM.items() for task in prompt.tasks}
 BASIS_OBSERVERS = 4  # ``plan_basis`` observations in flight at once; one more is counted, not asked
@@ -300,7 +321,7 @@ REUSED_RESEARCH_NOTE = (
     "其中没有涉及的新说法，请在 caveats 里说明没能核实。"
     "这一步不能再联网检索，research 字段据此填写。\n"
 )
-CLAUDE_DEFAULT_MODEL = "claude-opus-5-5"
+CLAUDE_DEFAULT_MODEL = "claude-opus-5-6"
 # Models whose safety classifiers may decline a request and that support a server-side retry.
 REFUSAL_FALLBACK_PREFIXES = ("claude-fable-5", "claude-opus-5", "claude-sonnet-5-5")
 
@@ -888,11 +909,13 @@ class OpencodexBackend:
         harness: str = "codex",
         codex_home: Path | None = None,
         fallbacks: dict[str, str] | None = None,
+        fallback_efforts: dict[str, str] | None = None,
     ) -> None:
         self._instance = instance
         self._heads: dict[str, str] = {}
         self._choices = choices
         self.fallbacks = fallbacks or {}
+        self.fallback_efforts = fallback_efforts or {}
         self._profile = profile
         self.harness = harness if harness in HARNESSES else "codex"
         self._codex_home = codex_home or profile.parent / "codex"
@@ -947,9 +970,9 @@ class OpencodexBackend:
 
     async def recommend(self, task: str) -> tuple[str, str]:
         """What the task gets when Settings leaves the choice to us."""
-        covered, heads = await self._on_offer()
+        covered, _ = await self._on_offer()
         model, _ = _automatic(covered, task)
-        return chained(model, heads), model_options.supported_effort(model, self.harness, TASKS[task].effort)
+        return model, model_options.supported_effort(model, self.harness, recommended_effort(task, model))
 
     async def resolve(self, task: str, *, planning: bool = False) -> tuple[str, str, str]:
         """Resolve the request once, preserving the reason for any automatic fallback."""
@@ -966,9 +989,11 @@ class OpencodexBackend:
                     await self._on_offer()
             actual = self.head(model)
         else:
-            covered, heads = await self._on_offer()
+            covered, _ = await self._on_offer()
             actual, reason = _automatic(covered, task)
-            model, fallback = chained(actual, heads), fallback or reason
+            model, fallback = actual, fallback or reason
+        if not chosen.get("effort") or fallback == "unavailable":
+            effort = recommended_effort(task, actual)
         # Only the measured plan writer uses a lighter default. Respect an explicit effort
         # across the entire draft, and resolve repairs to the same writer as the first pass.
         if (
@@ -988,19 +1013,32 @@ class OpencodexBackend:
 
     async def standby(self, job: Job) -> Job | None:
         """Resolve against the current catalogue. A changed combo cannot silently lose isolation."""
-        backup = self.fallbacks.get(job.task)
-        if not backup or job.pinned:
+        chosen = self.fallbacks.get(job.task)
+        if not chosen or job.pinned:
             return None
         try:
             rows = await self._instance.models()
         except OpencodexError:
             return None
-        if self.fallbacks.get(job.task) != backup or fallback_problem(job.model, backup, rows):
+        if self.fallbacks.get(job.task) != chosen:
+            return None
+        backup = backup_model(job.task, job.model, chosen, rows)
+        if not backup or fallback_problem(job.model, backup, rows):
             return None
         _, heads = on_offer(rows)
         self._heads = heads
-        effort = model_options.supported_effort(_head(backup, heads), self.harness, job.effort)
+        effort = self.backup_effort(job.task, backup, job.effort)
         return job._replace(model=backup, effort=effort, pinned=True, fail_fast=True)
+
+    def backup_effort(self, task: str, backup: str, primary_effort: str) -> str:
+        """Explicit backups without their own override retain the original per-step behaviour."""
+        default = (
+            recommended_effort(task, self.head(backup))
+            if self.fallbacks.get(task) == AUTO_BACKUP
+            else primary_effort
+        )
+        requested = self.fallback_efforts.get(task) or default
+        return model_options.supported_effort(self.head(backup), self.harness, requested)
 
     async def _attempt(self, job: Job, ask: Callable[[Job], Awaitable[Reply]]) -> Reply:
         """One logical step, with at most one serial switch. Never restart a completed research step."""
@@ -1851,38 +1889,48 @@ _ASTRA = r"gpt-[\d.]+-astra$"
 _SOL = r"gpt-[\d.]+-sol$"
 _TERRA = r"gpt-[\d.]+-terra$"
 _OPUS = r"claude-opus"
+_OPUS_56 = r"^claude-opus-5-6$"
 _FABLE = r"claude-fable"
 _SONNET = r"claude-sonnet"
 _SMALL = (_SOL, r"gpt-[\d.]+-luna$", r"claude-haiku", _TERRA, r"flash", r"mini")
 _BALANCED = (_SOL, _SONNET, _TERRA, _OPUS, _ASTRA)
 _STRONG = (_OPUS, _FABLE, _ASTRA, _SOL, _SONNET)
+_OPUS_FIRST = (_OPUS_56, _ASTRA_63, *_BALANCED)
+_ASTRA_FIRST = (_ASTRA_63, _OPUS_56, *_BALANCED)
 PREFERENCES: dict[str, tuple[str, ...]] = {
-    "comparison": _BALANCED,
-    "triage": _SMALL,
-    "analysis": (_ASTRA_63, *_STRONG),
-    "review": (_ASTRA_63, *_BALANCED),
-    "research": _BALANCED,  # many quick turns of deciding what to look up next
-    "reading": _BALANCED,  # a misread filing misleads the judgment, so not the very cheapest
-    "compaction": (_TERRA, _SOL, _SONNET, _OPUS, _ASTRA),
-    "discussion": _BALANCED,  # a conversation: quick enough to wait for, sound enough to argue with
-    "checkpoint": _BALANCED,
-    "checkpoint_fast": _BALANCED,
-    "checkpoint_source": _BALANCED,
-    "event_search": (_SOL, _TERRA, _ASTRA),
-    "event_corroboration": (_ASTRA, _SOL, _TERRA),
-    "event_review": _STRONG,
-    "event_criteria": _STRONG,
-    "event_judge": _BALANCED,  # its yes or no may send a signed order: not the very cheapest
-    "draft_check": (_OPUS, _SOL, _SONNET, _TERRA, _ASTRA),
-    "gate": _BALANCED,  # what it waves through is never analysed: not a job for the very cheapest
-    "allocation": _BALANCED,
-    "brief": _SMALL,  # the reader is waiting, and it only words what the plan and the rules say
-    "assistant": (_FABLE, _OPUS, _ASTRA, _SOL, _SONNET),
+    "comparison": _ASTRA_FIRST,
+    "triage": (_ASTRA_63, _OPUS_56, *_SMALL),
+    "analysis": (_ASTRA_63, _OPUS_56, *_STRONG),
+    "review": _ASTRA_FIRST,
+    "research": _ASTRA_FIRST,
+    "reading": _OPUS_FIRST,
+    "compaction": (_ASTRA_63, _OPUS_56, _TERRA, _SOL, _SONNET, _OPUS, _ASTRA),
+    "discussion": _OPUS_FIRST,
+    "checkpoint": _ASTRA_FIRST,
+    "checkpoint_fast": _ASTRA_FIRST,
+    "checkpoint_source": _ASTRA_FIRST,
+    "event_search": (_ASTRA_63, _OPUS_56, _SOL, _TERRA, _ASTRA, _OPUS, _SONNET),
+    "event_corroboration": (_ASTRA_63, _ASTRA, _SOL, _TERRA),
+    "event_review": (_ASTRA_63, *_STRONG),
+    "event_criteria": (_ASTRA_63, *_STRONG),
+    "event_judge": _ASTRA_FIRST,  # its yes or no may send a signed order: not the very cheapest
+    "draft_check": (_OPUS_56, _ASTRA_63, _OPUS, _SOL, _SONNET, _TERRA, _ASTRA),
+    "gate": _ASTRA_FIRST,
+    "allocation": _ASTRA_FIRST,
+    "brief": (_OPUS_56, _ASTRA_63, *_SMALL),  # the reader is waiting for the summary
+    "assistant": (_OPUS_56, _ASTRA_63, _FABLE, _OPUS, _ASTRA, _SOL, _SONNET),
 }
 
 
 # The families whose opinion is worth its price on a hard call: the flagship of each provider.
-ADVISOR_FAMILIES = (_FABLE, _ASTRA)
+ADVISOR_FAMILIES = ((_OPUS_56, _FABLE, _OPUS), (_ASTRA_63, _ASTRA))
+
+
+def recommended_effort(task: str, model: str) -> str:
+    """Use the effort evaluated for this task and model, including an automatic standby."""
+    if task == "reading" and model_options.family(model) == "claude-opus-5-6":
+        return "medium"
+    return TASKS[task].effort
 
 
 def consult_when(chosen: Any, task: str = "analysis") -> str:
@@ -1900,6 +1948,13 @@ def _direct(models: list[str]) -> list[str]:
     """What automatic choices are made from: priority-tier rows cost more for the same answer, and
     models relayed through another product's agent (Cursor) fumble the structured answer, so neither
     is picked unless nothing else is on offer."""
+    models = [
+        name
+        for name in models
+        if not name.startswith("combo/")
+        and name.removesuffix("--fast") != "jev-auto"
+        and not name.partition("/")[0].endswith("-apikey")
+    ]
     plain = [name for name in models if not name.endswith("--fast")]
     return [name for name in plain if not name.startswith("cursor/")] or plain or models
 
@@ -1923,41 +1978,88 @@ def _automatic(models: list[str], task: str) -> tuple[str, str]:
 
 def allocate(models: list[str]) -> dict[str, str]:
     """A model for every task out of what the proxy offers, by PREFERENCES."""
+    models = _direct(models)
     return {task: _automatic(models, task)[0] for task in PREFERENCES} if models else {}
 
 
 def strongest(models: list[str]) -> list[str]:
-    """The advisors on offer: the newest model of each family in ``ADVISOR_FAMILIES``."""
+    """At most one automatic advisor per vendor, preferring the evaluated releases."""
     direct = _direct(models)
-    return [model for pattern in ADVISOR_FAMILIES if (model := _newest(direct, pattern))]
+    panel = []
+    for patterns in ADVISOR_FAMILIES:
+        for pattern in patterns:
+            if model := _newest(direct, pattern):
+                panel.append(model)
+                break
+    return panel
 
 
 def on_offer(rows: list[dict[str, Any]]) -> tuple[list[str], dict[str, str]]:
-    """What a choice made for the reader is made from, and what each chain of models begins with.
-
-    A model that may be charged for by use is never chosen for the reader while one their subscriptions
-    cover is on offer, and a combo is never chosen for its name. A combo that is tried in order is a
-    chain: the model it begins with, and what the reader arranged in opencodex for the day that runs out.
-    """
-    # Some installations publish only the combo in /v1/models, with a separate
-    # --fast alias. Use the actual subscription head in that case, never the alias.
-    routed = {row["id"] for row in rows if row.get("route")}
-    models = [row for row in rows if not row.get("route") and row["id"].removesuffix("--fast") not in routed]
+    """Choose direct subscriptions. Keep chain heads for explicit choices and capability checks."""
+    routed = {row["id"].removesuffix("--fast") for row in rows if "route" in row}
     chains = [row for row in rows if row.get("strategy") == "failover" and row.get("route")]
     heads = {row["id"]: row["route"][0]["id"] for row in chains}
-    covered = [row["id"] for row in models if not row.get("metered")]
-    listed = {row["id"] for row in models}
-    for row in chains:
-        first = row["route"][0]
-        if first.get("metered") is False and first["id"] not in listed:
-            covered.append(first["id"])
-            listed.add(first["id"])
-    return covered or [row["id"] for row in models], heads
+    direct = []
+    subscribed = []
+    for row in rows:
+        name = row["id"]
+        base = name.removesuffix("--fast")
+        if (
+            base in routed
+            or "route" in row
+            or base.startswith("combo/")
+            or base == "jev-auto"
+            or row.get("metered")
+            or name.partition("/")[0].endswith("-apikey")
+            or (row.get("provider") or "").endswith("-apikey")
+            or not name
+            or choice_problem(name)
+        ):
+            continue
+        direct.append(name)
+        if direct_subscription(row):
+            subscribed.append(name)
+    # Older proxies and local-only installations may have no billing metadata.
+    return subscribed or direct, heads
 
 
-def chained(model: str, heads: dict[str, str]) -> str:
-    """The reader's own chain that begins with ``model``, used in its place; without one, the model."""
-    return next((chain for chain, head in heads.items() if head == model), model)
+def direct_subscription(row: dict[str, Any]) -> str:
+    """Return a verified direct provider, never an alias, relay, or unknown billing channel."""
+    vendor = row.get("provider")
+    family = {"openai": "gpt-", "anthropic": "claude-"}.get(vendor)
+    if not family or row.get("subscription") is not True or row.get("metered") is not False or "route" in row:
+        return ""
+    name = row["id"].removeprefix(vendor + "/")
+    return vendor if name.startswith(family) and "/" not in name and not choice_problem(name) else ""
+
+
+def standard_subscription(row: dict[str, Any]) -> str:
+    return "" if row["id"].endswith("--fast") else direct_subscription(row)
+
+
+def backup_candidates(task: str, rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Only direct, standard-tier subscriptions, confirmed in this catalogue snapshot."""
+    if task not in AUTO_BACKUP_TASKS:
+        return {}
+    candidates = {}
+    for vendor in ("openai", "anthropic"):
+        names = [row["id"] for row in rows if standard_subscription(row) == vendor]
+        if names:
+            candidates[vendor] = _automatic(names, task)[0]
+    return candidates
+
+
+def backup_model(task: str, primary: str, chosen: str, rows: list[dict[str, Any]]) -> str:
+    if chosen != AUTO_BACKUP:
+        return chosen
+    if not any(row["id"] in (primary, primary.removesuffix("--fast")) for row in rows):
+        return ""
+    providers = model_options.providers(primary, rows)
+    if not providers:
+        return ""
+    return next(
+        (name for vendor, name in backup_candidates(task, rows).items() if vendor not in providers), ""
+    )
 
 
 def fallback_problem(primary: str, backup: str, rows: list[dict[str, Any]]) -> str | None:
@@ -2109,6 +2211,7 @@ class LLM:
                 config["opencodex"].get("harness", "codex"),
                 self._codex_home,
                 config.get("fallbacks"),
+                config.get("fallback_efforts"),
             )
         ]
         self._proven: set[str] = set()
@@ -2264,16 +2367,26 @@ class LLM:
             | {
                 "efforts": list(model_options.efforts(_head(row["id"], heads), self.harness)),
                 "providers": sorted(model_options.providers(row["id"], models)),
+                "standard_subscription": bool(standard_subscription(row)),
             }
             for row in models
         ]
         return proxy
 
-    def backup_problem(self, task: str, model: str, backup: str) -> str | None:
+    def backup_for(self, task: str, model: str, chosen: str) -> tuple[str, str]:
+        """Resolve both sides for settings validation without starting the proxy."""
         rows = self.opencodex.last_catalogue
         if not model:
-            covered, heads = on_offer(rows)
-            model = chained(_automatic(covered, task)[0], heads)
+            model = _automatic(on_offer(rows)[0], task)[0]
+        return model, backup_model(task, model, chosen, rows)
+
+    def backup_problem(self, task: str, model: str, backup: str) -> str | None:
+        model, backup = self.backup_for(task, model, backup)
+        rows = self.opencodex.last_catalogue
+        if task == "event_search":
+            rows = [row for row in rows if standard_subscription(row)]
+            if model not in {row["id"] for row in rows} or backup not in {row["id"] for row in rows}:
+                return wording.say("没有可确认的订阅直连，已阻止按量后备。")
         return fallback_problem(model, backup, rows)
 
     async def plan(self) -> list[dict[str, Any]]:
@@ -2297,7 +2410,9 @@ class LLM:
                 except LLMError as error:
                     problem = str(error)
             actual = active.head(model) if isinstance(active, OpencodexBackend) else model
-            backup = active.fallbacks.get(name, "") if isinstance(active, OpencodexBackend) else ""
+            chosen = active.fallbacks.get(name, "") if isinstance(active, OpencodexBackend) else ""
+            catalogue = self.opencodex.last_catalogue
+            backup = backup_model(name, model, chosen, catalogue)
             rows.append(
                 {
                     "task": name,
@@ -2312,8 +2427,10 @@ class LLM:
                     "efforts": list(model_options.efforts(actual, self.harness)),
                     "fallback": fallback,
                     "backup_model": backup,
+                    "backup_automatic": name in AUTO_BACKUP_TASKS,
+                    "backup_candidates": backup_candidates(name, catalogue),
                     "backup_problem": self.backup_problem(name, model, backup) if backup else "",
-                    "backup_effort": model_options.supported_effort(active.head(backup), self.harness, effort)
+                    "backup_effort": active.backup_effort(name, backup, effort)
                     if backup and isinstance(active, OpencodexBackend)
                     else "",
                     "verbosity": model_options.verbosity(name, actual, self.harness),

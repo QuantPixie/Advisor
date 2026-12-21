@@ -2,7 +2,7 @@
 
 Languages: [English](models.md) | [中文](zh/models.md)　·　[Back to the README](../README.md)
 
-[Event Sniper](event-sniper.md) adds fast screening (`event_match`) and subscription research (`event_search`) for the researcher. Screening can add a lead at 80% probability and 75% confidence. It cannot suppress a report or decide a plan. With the extra media switch and a signed grant, the trader checks two independent reports (`event_corroboration`) before both readings of each original. New channels require a verified direct subscription for standard-model tasks.
+[Event Sniper](event-sniper.md) adds fast screening (`event_match`) and subscription research (`event_search`) for the researcher. At 80% probability and 75% confidence or higher, a “yes” adds a lead and a “no” filters the headline for that event. Screening leaves newsroom coverage and plan decisions unchanged. With the extra media switch and a signed grant, the trader checks two independent reports (`event_corroboration`) before both readings of each original. New channels require a verified direct subscription for standard-model tasks.
 
 The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. GPT-6.3 Astra Fast uses the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for Astra. News calibration and intraday backtests keep separate records.
 
@@ -221,8 +221,8 @@ AI review has its own preview and confirmation. Check the two OpenCodex routes a
 before sending evidence. Astra and Claude Opus each receive only the title and evidence in a fresh
 session. Neither sees labels or the other's answer. Each gets one request per case without tools, web
 search or a retry by the dashboard. Both require the relevant built-in prompts and role permissions.
-The dashboard prefers direct subscriptions. A named combo may switch from subscription to pay-per-use
-for the same model. Check each billing option in the preview.
+Both reviewers require a verified direct subscription at the standard tier. Review stops if
+either route becomes unavailable. A combo cannot substitute for a missing subscription.
 
 **Models → Usage & performance → Usage and cost** records replay and AI review separately. The AI estimate uses about three
 UTF-8 bytes per input token, a budget of 1,024 output tokens per request and uncached API prices.
@@ -252,23 +252,26 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Task | What it does | Chosen automatically when left empty |
 | --- | --- | --- |
 | Historical news review | Review the evidence independently after confirmation on the calibration page | Astra and Claude Opus, medium, outside normal task routing |
-| News triage | Is each story relevant, and how much does it matter | Sol, medium |
+| News triage | Is each story relevant, and how much does it matter | Astra 6.3, medium |
 | Full analysis | The judgment on material news, unexplained moves, a first look, a manual request | Astra 6.3, high with a medium plan on Codex |
 | Scheduled review | A periodic look when nothing has happened | Astra 6.3, high with a medium plan on Codex |
-| Draft check | Check whether the proposed steps match the conditions and are feasible | Opus, medium |
-| Web research | Find original sources, check claims and write a sourced memo | Sol, medium |
-| Web reading | Read a page for the researcher and quote the evidence | Sol, low |
-| Peer comparison | Find listed peers, industry and theme ETFs | Sol, medium |
-| Background tidying | Merge and trim the background notes | Terra, low |
-| Discussion | Explain a passage you marked, answer a question, weigh your view | Sol, medium |
-| Fast checkpoint | Read fresh evidence for an unsigned event on a separate queue | Sol, low |
-| Find the main earnings call transcript | Look for original sources on the issuer's website on a separate background queue. No verdict | Sol, low |
-| Checkpoint | Assess an event with advance confirmation or investigate an unresolved first reading | Sol, medium |
-| News against the plan | Decide whether a story settles an event or calls for fresh analysis | Sol, medium |
-| Brief | Summarize the plan and the latest news when you act | Sol, medium |
-| Global assistant | Look up evidence and answer questions across the dashboard | Fable, high |
-| Build disclosure checklist and independent disclosure review | Generate and rehearse the checklist before confirmation. Review the disclosure against the confirmed outcome criteria | Opus, high |
-| Initial disclosure assessment | If a standard model is selected, check the disclosure and cite its wording verbatim | Sol, low |
+| Draft check | Check whether the proposed steps match the conditions and are feasible | Opus 5.6, medium |
+| Web research | Find original sources, check claims and write a sourced memo | Astra 6.3, medium |
+| Web reading | Read a page for the researcher and quote the evidence | Opus 5.6, medium. Astra 6.3 uses low |
+| Peer comparison | Find listed peers, industry and theme ETFs | Astra 6.3, medium |
+| Background tidying | Merge and trim the background notes | Astra 6.3, low |
+| Discussion | Explain a passage you marked, answer a question, weigh your view | Opus 5.6, medium |
+| Event search | Find public sources for a monitored event when subscription research is enabled | Astra 6.3, low |
+| Independent reporting | Check whether two reports independently establish the same event | Astra 6.3, high, bound to the authorization |
+| Fast checkpoint | Read fresh evidence for an unsigned event on a separate queue | Astra 6.3, low |
+| Find the main earnings call transcript | Look for original sources on the issuer's website on a separate background queue. No verdict | Astra 6.3, low |
+| Checkpoint | Assess an event with advance confirmation or investigate an unresolved first reading | Astra 6.3, medium |
+| News against the plan | Decide whether a story settles an event or calls for fresh analysis | Astra 6.3, medium |
+| Brief | Summarize the plan and the latest news when you act | Opus 5.6, medium |
+| Allocation | Compare candidates within position and risk limits | Astra 6.3, medium |
+| Global assistant | Look up evidence and answer questions across the dashboard | Opus 5.6, high |
+| Build disclosure checklist and independent disclosure review | Generate and rehearse the checklist before confirmation. Review the disclosure against the confirmed outcome criteria | Astra 6.3, high |
+| Initial disclosure assessment | If a standard model is selected, check the disclosure and cite its wording verbatim | Astra 6.3, low |
 
 The table lists preferred families when available. With automatic effort, Codex asks
 `gpt-6.3-astra` for high effort on the judgment and outlook and medium on the plan and its
@@ -339,7 +342,7 @@ reads at most twelve pages, and the tokens each costs are counted in that adviso
 
 **Advisors.** On opencodex, full analysis, scheduled review and the global assistant may ask stronger
 models for their view before concluding (by default the flagship of each provider on offer, e.g.
-`anthropic/claude-fable-5-2` and `gpt-6.2-astra`). How readily is set by "When to consult", which has
+`anthropic/claude-opus-5-6` and `gpt-6.3-astra`). How readily is set by "When to consult", which has
 three levels:
 - **On hard cases only**: when the principal question is itself hard to judge (conflicting evidence, two
   defensible conclusions, a costly mistake). In practice this level hardly ever asks: a model seldom
@@ -383,8 +386,10 @@ answered, and no wording gets around them. The other way round, the source marks
 plan on the stock page are written to conventions the analyst's prompt sets out, so removing those
 makes them worse or makes them disappear; an editor says so when something else leans on its prompt.
 
-**Automatic and manual routing.** Automatic selection prefers subscription routes while any are on offer,
-then ordinary direct routes over Fast or Cursor routes. It matches the task's preferred model family,
+**Automatic and manual routing.** Automatic selection prefers direct OpenAI and Anthropic
+subscriptions, standard tier first. Automatic advisors prefer Opus 5.6 and Astra 6.3, excluding
+the current writer. Older proxies and local installations can still use direct models. A combo or
+a route identified as metered requires a manual choice. The dashboard matches the task's preferred family,
 ignoring the provider prefix and the `--fast` suffix for that match. The actual request keeps its
 chosen route and tier. If no preferred family matches, it uses the first eligible model and shows
 the reason. A manual choice uses the name you enter, including a combo or a model outside the list.
@@ -401,11 +406,28 @@ recorded tokens.
 
 ### Fallback models
 
-In **Models → Tasks & prompts**, choose a fallback for each standard task that needs one. Leave it
-off to use just the primary. The primary can stay automatic. Each model can be a combo with its own
-billing rules. Both calls may incur fees. The dashboard checks every leg when you save and before
-switching. If it cannot verify that the providers are separate, it skips the switch. Both routes
-still need a working OpenCodex instance and harness.
+In **Models → Tasks & prompts**, choose automatic fallback, a particular model, or off for each
+standard task. **An automatic retry sends that step's material to another provider.** This can include
+account and holding details, the current plan or a question you asked. Only a verified standard-tier
+OpenAI or Anthropic subscription qualifies as an automatic fallback. Without one from a separate
+provider, that step has no automatic retry.
+
+Automatic fallback is on by default for triage, peer comparison, analysis, scheduled review, web
+research, page reading, public event search, background tidying, discussion, draft checks, briefs,
+allocation and the assistant. News checks against a plan, all three checkpoint tasks, disclosure
+checklists and judgments, and checks of independent reporting start without a fallback.
+Signed evidence bundles keep the exact models confirmed at rehearsal. Intraday and historical
+calibration use separate routes.
+
+**When upgrading**, existing named choices stay in place. Earlier versions stored no distinction
+between an unset fallback and one switched off. Both inherit these defaults. Choose off and save to
+keep a task on one route. A manually chosen combo can have its own metered legs. The dashboard checks
+every leg for separate providers when saving a pair and before switching. Both routes depend on the
+same OpenCodex instance and harness.
+
+Set **fallback effort** separately. Leaving the effort automatic uses the task recommendation for
+an automatic fallback and the primary step's effort for a named fallback. The dashboard applies the
+receiving model's supported levels. A correction stays with the writer that produced the draft.
 
 If the primary times out, is overloaded or fails to run, the fallback tries that step once. Completed
 research is reused. Cancellation, a policy refusal and a rejected judgment do not trigger a switch.
@@ -420,9 +442,8 @@ If both calls fail, the stories stay pending. Retries wait 30, 60, then 120 seco
 seconds each. A revised article wakes triage immediately, even when a poll adds no new headlines.
 An unchanged copy leaves the queue alone.
 
-**Subscription first, the API when it runs out.** This is opencodex's to do; the dashboard only reads
-what is set up there. In opencodex, give a model a combo that is tried in order: the subscription line
-first, then the same model on the API line. For example:
+**Manual combos and metered billing.** Only set this up if you want an API charge when a subscription
+runs out. The dashboard reads the combo you configure in OpenCodex.
 
 ```bash
 echo '[{"provider":"anthropic","model":"claude-opus-5-5"},
@@ -433,9 +454,7 @@ echo '[{"provider":"anthropic","model":"claude-opus-5-5"},
 
 `--quota-only-fallback` moves on only when the subscription's quota is really spent (a passing fault
 costs nothing on the API), `--preserve-fallback-model` changes the line and never the model, and
-`--allow-metered-targets` is your explicit consent to the line that is paid for by use. If OpenCodex
-lists a model only through an ordered failover combo, automatic selection also considers the combo's
-first model when covered by a subscription. When this model is chosen, requests use its combo.
+`--allow-metered-targets` is your explicit consent to the line that is paid for by use.
 To choose a combo by hand, type its name (`combo/claude-opus-5-5`). Under each model, the task table on the
 Models page says which lines its calls go through in order and which of them is paid for by use, and it
 says so too when a model chosen by hand has no fallback although a combo of yours begins with it.
