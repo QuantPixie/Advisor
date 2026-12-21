@@ -126,7 +126,10 @@
    overall deadline from first publication. Recheck originals, independence and agreement
    before handoff. Group by account and fact, sign each stock, and stop the sequence on an
    uncertain or failed submission. Never infer one stock's authority from another. Reconcile
-   pending handoffs by original receipt alone. No replay after restart. This does not widen
+   pending handoffs by original receipt alone. Recover an interrupted legacy claim only if its
+   original account, order and filing match, its step is untouched and no other order for the
+   plan is armed. Withdrawing a verdict reserves that event for the reader in this plan.
+   No replay after restart. This does not widen
    existing SEC or RTPR signatures. See [Event Sniper](../docs/event-sniper.md).
 
    Current reports (`sec_event`) are distinct from periodic 10-Q/10-K reports (`sec_filing`).

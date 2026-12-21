@@ -640,7 +640,10 @@ class Bundles:
             if row["status"] != "decided" or not outcome:
                 self.store.end_event_handoff(number)
                 continue
-            leg = next((o for o in row["orders"] if o["branch"] == outcome), None)
+            legs = [o for o in row["orders"] if o["branch"] == outcome]
+            if len(legs) > 1:
+                continue
+            leg = legs[0] if legs else None
             sent = False
             if leg:
                 if leg["status"] in {"firing", "unknown", "awaiting_approval"}:
@@ -648,8 +651,13 @@ class Bundles:
                 order = self.store.order(leg["client_order_id"]) if leg.get("client_order_id") else None
                 if order is None:
                     reason = wording.say("提交前核实中断，未发送订单，事件仍待你确认。")
-                    self.store.invalidate_unsubmitted(number, reason)
+                    if leg["status"] not in ("failed", "void") or not self.store.invalidate_unsubmitted(
+                        number, reason
+                    ):
+                        continue
                     self.store.end_event_handoff(number)
+                    if leg.get("notice") == leg["status"]:
+                        continue  # Startup committed the urgent notice with the unsubmitted claim.
                     await self.app.raise_alert(
                         level="urgent",
                         symbol=symbol,
@@ -662,8 +670,17 @@ class Bundles:
                     continue
                 if (
                     not self.store.matches_handoff(row, leg, order)
-                    or order["status"] not in ("submitted", "dismissed", "rejected")
-                    or (order["status"] == "submitted" and not order["broker_order_id"])
+                    or (
+                        order["status"] == "submitted"
+                        and (
+                            not order["broker_order_id"]
+                            or leg["status"] not in ("fired", "filled", "unfilled", "replaced")
+                        )
+                    )
+                    or (
+                        order["status"] != "submitted"
+                        and (order["status"] not in ("dismissed", "rejected") or leg["status"] != "failed")
+                    )
                 ):
                     continue
                 sent = order["status"] == "submitted" and leg["status"] in ("fired", "filled", "replaced")
@@ -684,6 +701,9 @@ class Bundles:
             if not current:
                 continue
             with self.store.transaction():
+                if row["recovered"] and not self.store.may_restore_event(row):
+                    self.store.end_event_handoff(number)
+                    continue
                 lines = self.app.planner.source_verdict(
                     symbol,
                     aid,

@@ -393,6 +393,8 @@ try {
   await page.getByRole("button", { name: "撤回这个结果" }).click();
   await page.locator("#plan .pg-outcome.taken").waitFor({ state: "detached" });
   await page.locator("#plan .pg-outcome").first().click();
+  assert.equal(await page.getByRole("button", { name: "起草事件狙击订单" }).count(), 0);
+  assert.equal(await page.locator(".event-watch form").count(), 0);
   await page.getByRole("button", { name: "结果就是这个" }).click();
   await card(page).getByText("这次核对没有需要你继续确认的订单。").waitFor();
   assert.equal(await card(page).locator(".long-item.open").count(), 0);

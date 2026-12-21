@@ -1131,7 +1131,7 @@ export function ReviewInfo({ event }) {
 }
 
 /** The server binds a cross-stock event to the named issuer, never to the affected stock's filing. */
-export const announceable = (event) => Boolean(event.awaited && !event.by_indicator && !event.advisory && !event.verdict?.answer &&
+export const announceable = (event) => Boolean(event.awaited && !event.by_indicator && !event.advisory && !event.verdict?.answer && !event.verdict?.held &&
   event.outcomes.length >= 2 && event.outcomes.length <= 3 &&
   event.outcomes.every((row) => ["a", "b", "c"].includes(row.key) && row.label?.trim() && (row.evidence || row.then)?.trim()) &&
   !["due", "done", "skipped"].includes(event.status));
@@ -1200,7 +1200,8 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
       ${event.awaited && !outcome.happened && html`<div class="small muted">选定结果会更新计划，并使该事件尚未提交的预授权失效。需要下单时，再由你确认。</div>`}
     </div>`;
   }
-  const judged = !event.due ? t("日期待定，相关消息到达后系统会对照计划。")
+  const judged = event.verdict?.held ? t("你已撤回结果。请在本计划中手动确认这件事。")
+    : !event.due ? t("日期待定，相关消息到达后系统会对照计划。")
     : event.advisory && !event.by_indicator ? t("趋势条件缺少明确阈值或唯一结果，暂缓操作。模型不会代猜，也不会触发预授权。")
     : event.advisory ? t("到点由指标直接判断。这是趋势类指标（相对均线、大盘、行业或同行）：只把结论和计划里的做法告诉你，不触发预授权，订单由你到时确认。")
     : event.by_indicator ? t("到点由指标直接判断。")
@@ -1218,7 +1219,7 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
     }} />
     <ul class="plan-outcome">${event.outcomes.map((row) => html`<li key=${row.ref}><b>${row.label}</b>${row.probability == null ? ""
       : priceAfter(row) ? t`（${row.probability}%，股价预计 ${priceAfter(row)}）` : t`（${row.probability}%）`}：<${Cited} text=${row.then || t("按原计划继续")} /></li>`)}</ul>
-    ${verdict && !event.followup && !event.evidence_review && html`<div class="small" style="color: var(--ink-2)"><b>结论：${concluded?.label || t("系统判断不了")}</b>（${verdict.by}）${verdict.reasoning || ""}</div>`}
+    ${verdict && !verdict.held && !event.followup && !event.evidence_review && html`<div class="small" style="color: var(--ink-2)"><b>结论：${concluded?.label || t("系统判断不了")}</b>（${verdict.by}）${verdict.reasoning || ""}</div>`}
     ${state !== "closed" && state !== "resolved" && !event.evidence_review && !event.followup && html`<div class="small muted">${judged}</div>`}
     ${state === "resolved" && html`<div class="small muted">结论不对的话，点图上实际出现的那个结果改过来。</div>`}
     ${draftOnAnnouncement && html`<div>${draftOnAnnouncement}</div>`}

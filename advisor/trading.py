@@ -4822,6 +4822,14 @@ class Desk:
         if not self._settings["trading"].get("standing_on_source"):
             raise TradingRefused([wording.say("请在设置中开启“允许事件狙击”。")], status=403)
 
+    def _require_waiting_event(self, advisory_id: int, event_id: str) -> None:
+        """A withdrawn result returns to the reader, even if a previous preview is still open."""
+        state = self._store.plan_states(advisory_id).get(event_id, {})
+        if (state.get("verdict") or {}).get("held"):
+            raise TradingRefused([wording.say("你已撤回结果。请在本计划中手动确认这件事。")], status=409)
+        if state.get("status", "waiting") != "waiting":
+            raise TradingRefused([wording.say("这件事已经有了结果或已处理，不能再为它预授权。")], status=409)
+
     def _wire_for(self, spec: dict) -> Rtpr | None:
         """The live push connection a watch that needs one reads, or a refusal; None for a watch
         that needs none. A headline alone is behind a switch of its own, the reader's as the others
@@ -4990,8 +4998,7 @@ class Desk:
         if latest is None or latest["id"] != advisory_id or awaited is None:
             raise TradingRefused([wording.say("这件事不在现在的计划里，请刷新后重新授权。")], status=409)
         self._never_on_a_reading(advisory_id, event_id)
-        if self._store.plan_states(advisory_id).get(event_id, {}).get("status") in ("due", "done", "skipped"):
-            raise TradingRefused([wording.say("这件事已经有了结果或已处理，不能再为它预授权。")], status=409)
+        self._require_waiting_event(advisory_id, event_id)
         written = {row["key"]: row for row in awaited["outcomes"]}
         shown = {
             row.get("key"): row
@@ -5368,11 +5375,10 @@ class Desk:
         armed = [row for row in self._store.standing(symbol) if row["status"] == "armed"]
         old = held["replaces"]
         displaced = {r["id"] for r in old}
-        dealt = self._store.plan_states(record["advisory_id"]).get(record["event_id"], {}).get("status")
+        self._require_waiting_event(record["advisory_id"], record["event_id"])
         if (
             latest is None
             or latest["id"] != record["advisory_id"]
-            or dealt in ("due", "done", "skipped")
             or sum(row["id"] not in displaced for row in armed) + len(orders) > MAX_STANDING
         ):
             raise TradingRefused(
@@ -5609,6 +5615,7 @@ class Desk:
         symbol = row["symbol"]
         try:
             self._require_source()
+            self._require_waiting_event(row["advisory_id"], row["event_id"])
         except TradingRefused as off:
             return self._stand_down(row, str(off))
         provider, account = self._research.broker, self._research.account or {}
@@ -5794,11 +5801,10 @@ class Desk:
         current, claimed = self._store.event_watch(row["id"]), self._store.standing_order(order["id"])
         latest = self._store.latest_advisory(symbol)
         review = (current or {}).get("review")
-        dealt = self._store.plan_states(row["advisory_id"]).get(row["event_id"], {}).get("status")
+        self._require_waiting_event(row["advisory_id"], row["event_id"])
         if (
             current is None
             or self._store.watch(symbol) is None
-            or dealt in ("done", "skipped")
             or claimed is None
             or (claimed["status"], claimed["client_order_id"]) != ("firing", client_order_id)
             or current["status"] != "decided"

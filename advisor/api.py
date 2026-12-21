@@ -1237,6 +1237,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         )
         if plan.get("advisory_id") != advisory_id or event is None:
             raise HTTPException(409, wording.say("这件事不在现在的计划里，或已经有了结果：请刷新后再试"))
+        if (event.get("verdict") or {}).get("held"):
+            raise HTTPException(409, wording.say("你已撤回结果。请在本计划中手动确认这件事。"))
         if not cross and checkpoints.issuer(event, symbol) != symbol:
             raise HTTPException(409, wording.say("此事件取证于另一家公司，不能用本股的公告签署委托。"))
         return event

@@ -513,6 +513,9 @@ For **all** advance touch stops, the desk checks the trade and best bid again be
 
 ## Event Sniper
 
+If you withdraw a result, that event stays under your manual control for this plan. Old previews
+can no longer be signed. A late receipt still updates the order record, while your decision stays in place.
+
 Start with [monitoring and estimated costs](event-sniper.md) for alerts alone. A monitor conveys no authority to trade. A new evidence source needs a separate signature even when the same event already has a monitor.
 
 Under **Stock → Plan**, select **Draft Event Sniper orders** on a pending event. The dashboard drafts the announcement type, deadlines, trading session and orders for each outcome. You can edit the draft. Steps that wait for a price still follow the plan. A limit already set in the plan carries over. For an immediate market buy, the draft uses the upper end of the outcome's forecast range as the maximum buy price. For an immediate market sale, it uses a reference quote as the minimum sell price. If the announcement type, report dates or limit cannot be established, the dashboard shows what is missing and keeps the draft available for review.

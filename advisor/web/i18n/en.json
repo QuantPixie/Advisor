@@ -1635,6 +1635,7 @@
   "这条路已经走不到了。": "This path can no longer be reached.",
   "结果就是这个": "This is the outcome",
   "撤回这个结果": "Withdraw this outcome",
+  "你已撤回结果。请在本计划中手动确认这件事。": "You withdrew this outcome. Confirm it manually in this plan.",
   "如果“{0}”（{1}）的结果是": "If the outcome of “{0}” ({1}) is",
   "到点由指标直接判断。": "When the time comes, an indicator judges it directly.",
   "到点由指标直接判断。这是趋势类指标（相对均线、大盘、行业或同行）：只把结论和计划里的做法告诉你，不触发预授权，订单由你到时确认。": "Its indicator answers when the time comes. This is a trend indicator (against an average, the market, the sector or the peers): it tells you the outcome and what the plan says to do, sends no order confirmed in advance, and leaves the order for you to confirm then.",

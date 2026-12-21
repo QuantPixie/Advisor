@@ -551,7 +551,7 @@ CREATE TABLE IF NOT EXISTS event_costs (
 );
 CREATE INDEX IF NOT EXISTS idx_event_costs ON event_costs(day,monitor_id);
 CREATE TABLE IF NOT EXISTS event_handoffs (
-    watch_id INTEGER PRIMARY KEY, claimed_at TEXT NOT NULL
+    watch_id INTEGER PRIMARY KEY, claimed_at TEXT NOT NULL, recovered INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS event_attempts (
     watch_id INTEGER NOT NULL, document TEXT NOT NULL, started_at TEXT NOT NULL,
@@ -820,6 +820,7 @@ ADDED_COLUMNS = (
     # and what another reader made of the same text beside it, kept to compare and never acted on.
     ("event_watches", "judge", "TEXT NOT NULL DEFAULT 'jev'"),
     ("event_watches", "shadow", "TEXT"),
+    ("event_handoffs", "recovered", "INTEGER NOT NULL DEFAULT 0"),
     # Which decision model a watch read by one was signed for (``provider/model``); blank: Jev, the
     # only one there was. And which one gave each recorded answer, so a week's tally is per model.
     ("event_watches", "decision_model", "TEXT NOT NULL DEFAULT ''"),
@@ -989,7 +990,6 @@ class Store:
         self._on_activity = on_activity
         self.alert_targets: Callable[[dict[str, Any]], tuple[str | None, dict[str, str]]] | None = None
         self.on_triage_reopened: Callable[[], None] | None = None
-
         self.on_standing_alert: Callable[[dict], None] | None = None
         self._plan_stamps: dict[str, int] = {}  # symbol -> how often what its plan reads as was written
         self._standing_written = 0  # how often an order confirmed in advance was put on file or taken off
@@ -5324,15 +5324,25 @@ class Store:
         expired = wording.say("到期未触发")
         missed = wording.say("已超过事件判断时间，预授权作废。")
         with self.transaction():
-            count = self.execute(
-                "UPDATE standing_orders SET status=CASE WHEN expires_at<=?1 THEN 'expired' ELSE 'void' END, "
-                "detail=CASE WHEN expires_at<=?1 THEN ?2 ELSE ?3 END, settled_at=COALESCE(settled_at,?1), "
-                "notice=CASE WHEN expires_at<=?1 THEN 'expired' ELSE 'void' END "
-                "WHERE symbol=?8 AND advisory_id=?4 AND step_id=?5 AND watch_id IS NULL "
-                "AND client_order_id IS NULL "
-                "AND notice IS NULL AND ((status='armed' AND ?6) "
-                "OR (status IN ('armed','expired') AND expires_at BETWEEN ?7 AND ?1))",
-                (now, expired, missed, aid, step, late, iso(due), symbol),
+            count = self._conn.execute(
+                "UPDATE standing_orders SET "
+                "status=CASE WHEN expires_at<=:now THEN 'expired' ELSE 'void' END, "
+                "detail=CASE WHEN expires_at<=:now THEN :expired ELSE :missed END, "
+                "settled_at=COALESCE(settled_at,:now), "
+                "notice=CASE WHEN expires_at<=:now THEN 'expired' ELSE 'void' END "
+                "WHERE symbol=:symbol AND advisory_id=:aid AND step_id=:step AND watch_id IS NULL "
+                "AND client_order_id IS NULL AND notice IS NULL AND ((status='armed' AND :late) "
+                "OR (status IN ('armed','expired') AND expires_at BETWEEN :due AND :now))",
+                dict(
+                    now=now,
+                    expired=expired,
+                    missed=missed,
+                    aid=aid,
+                    step=step,
+                    late=late,
+                    due=iso(due),
+                    symbol=symbol,
+                ),
             ).rowcount
             if not count:
                 return False
@@ -5674,6 +5684,15 @@ class Store:
                         (status, detail, when, row["id"], row["status"], key),
                     )
                     self._standing_written += 1
+                if (
+                    row["watch_id"]
+                    and order
+                    and (
+                        row["notice"] in ("claimed", "recorded")
+                        or (row["notice"] is None and row["status"] == "firing")
+                    )
+                ):
+                    self._recover_handoff(row, order)
                 if status == "unknown" and row["notice"] == "lookup_found":
                     continue
                 if alert := self._standing_update(row["id"], summary):
@@ -6242,12 +6261,34 @@ class Store:
         return _decode(row) if row is not None else {}
 
     def pending_event_handoffs(self) -> list[dict]:
-        """Only claims made since this journal was introduced. Do not reinterpret historical orders."""
+        """Signed claims still awaiting a receipt or the matching plan update."""
         return self._with_orders(
             self.query(
-                "SELECT w.* FROM event_handoffs h JOIN event_watches w "
+                "SELECT w.*,h.recovered FROM event_handoffs h JOIN event_watches w "
                 "ON w.id=h.watch_id ORDER BY h.claimed_at,w.id"
             )
+        )
+
+    def _recover_handoff(self, leg: dict, order: dict) -> None:
+        """Only an interrupted, unreported attempt predating the journal can need this."""
+        watch = self.one("SELECT * FROM event_watches WHERE id=?", (leg["watch_id"],))
+        if (
+            watch
+            and watch["status"] == "decided"
+            and watch["decided_at"]
+            and self.matches_handoff(watch, leg, order)
+            and self.may_restore_event(watch)
+        ):
+            self.execute(
+                "INSERT OR IGNORE INTO event_handoffs(watch_id,claimed_at,recovered) VALUES(?,?,1)",
+                (watch["id"], watch["decided_at"]),
+            )
+
+    def may_restore_event(self, watch: dict) -> bool:
+        """No reader action to overwrite, or other authorization to activate indirectly."""
+        return watch["event_id"] not in self.plan_states(watch["advisory_id"]) and not self.scalar(
+            "SELECT 1 FROM standing_orders WHERE advisory_id=? AND status='armed' LIMIT 1",
+            (watch["advisory_id"],),
         )
 
     def matches_handoff(self, watch: dict, leg: dict, order: dict) -> bool:
@@ -6270,7 +6311,8 @@ class Store:
         with self._durable_watch():
             cursor = self.execute(
                 "UPDATE event_watches SET status='void',detail=?,decided=NULL,decided_at=NULL "
-                "WHERE id=? AND source='event_bundle' AND status='decided' AND NOT EXISTS ("
+                "WHERE id=? AND status='decided' AND id IN (SELECT watch_id FROM event_handoffs) "
+                "AND NOT EXISTS ("
                 "SELECT 1 FROM standing_orders s JOIN orders o ON o.client_order_id=s.client_order_id "
                 "WHERE s.watch_id=event_watches.id)",
                 (reason[:500], watch_id),

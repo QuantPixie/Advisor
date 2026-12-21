@@ -1,4 +1,5 @@
 {
+  "你已撤回结果。请在本计划中手动确认这件事。": "You withdrew this outcome. Confirm it manually in this plan.",
   "{symbol}｜{stance}": "{symbol} | {stance}",
   "{symbol}｜{stance}｜{change}": "{symbol} | {stance} | {change}",
   "数据库版本不兼容，请用创建该库的版本或更高版本。": "Incompatible database version. Use the release that created this database or a newer one.",
