@@ -66,7 +66,8 @@ model or existing dashboard is needed. A failed or timed-out scenario fails the 
 [Dependency checks](.github/workflows/dependencies.yml) run on PRs that change a lockfile,
 `pyproject.toml` or the workflow itself, and on manual request.
 They query public advisory services. Known vulnerabilities or incomplete checks for the locked
-Python packages on Linux fail the audit. Review the npm and RustSec reports for warnings.
+Python packages on Linux fail the audit. npm and RustSec report findings as warnings.
+An incomplete report, including an unreadable advisory database, fails the check.
 
 CI listens for new commits on a PR and for PRs being opened, reopened or marked ready for review.
 Resolve any merge conflicts first. If no run appears for a branch in this repository, a maintainer

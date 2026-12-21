@@ -47,7 +47,24 @@ jobs:
           node-version: "24"
       - name: Report npm advisories without installing packages
         working-directory: ${{ matrix.directory }}
-        run: npm audit --package-lock-only --ignore-scripts || echo "::warning::npm audit found issues or could not complete. Check the report above."
+        run: |
+          report="$RUNNER_TEMP/npm-audit.json"
+          result=0
+          npm audit --package-lock-only --ignore-scripts --json > "$report" || result=$?
+          jq -es 'length == 1 and (.[0] | .error == null and
+            (.metadata.vulnerabilities.total | type == "number" and . >= 0) and
+            (.vulnerabilities | type == "object") and
+            (.metadata.vulnerabilities.total == (.vulnerabilities | length)))' "$report" >/dev/null || {
+            echo "::error::npm did not produce a complete advisory report."
+            exit 1
+          }
+          jq '.metadata, (.vulnerabilities[] | {name, severity, range, fixAvailable})' "$report"
+          if [ "$result" -gt 1 ]; then exit "$result"; fi
+          if jq -e '.metadata.vulnerabilities.total > 0' "$report" >/dev/null; then
+            echo "::warning::Review the npm advisories listed above."
+          else
+            exit "$result"
+          fi
 
   cargo:
     name: RustSec report
@@ -57,7 +74,28 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: cargo install cargo-audit --locked --version 0.21.2
+      - run: cargo install cargo-audit --locked --version 0.23.0
       - name: Report RustSec advisories without building the desktop app
         working-directory: desktop
-        run: cargo audit || echo "::warning::cargo audit found issues or could not complete. Check the report above."
+        run: |
+          report="$RUNNER_TEMP/rustsec.json"
+          result=0
+          cargo audit --json > "$report" || result=$?
+          jq -es 'length == 1 and (.[0] |
+            (.database["advisory-count"] | type == "number" and . > 0) and
+            (.lockfile["dependency-count"] | type == "number" and . > 0) and
+            (.warnings | type == "object") and
+            (.vulnerabilities.list | type == "array") and
+            (.vulnerabilities.count == (.vulnerabilities.list | length)))' "$report" >/dev/null || {
+            echo "::error::RustSec did not produce a complete advisory report."
+            exit 1
+          }
+          jq '{database, lockfile, count: .vulnerabilities.count},
+            ((.vulnerabilities.list[], .warnings[][]) |
+              {id: .advisory.id, name: .package.name, version: .package.version, title: .advisory.title})' "$report"
+          if [ "$result" -gt 1 ]; then exit "$result"; fi
+          if jq -e '.vulnerabilities.count > 0 or (.warnings | length) > 0' "$report" >/dev/null; then
+            echo "::warning::Review the RustSec advisories listed above."
+          else
+            exit "$result"
+          fi

@@ -56,7 +56,7 @@ uv run --offline --no-sync python tests/browser/run.py
 
 PR 改动锁文件、`pyproject.toml` 或[依赖检查工作流](.github/workflows/dependencies.yml)时，CI 会查询公开的漏洞通报。
 也可以手动运行。Linux 上锁定的 Python 依赖有已知漏洞或检查不完整时，审计失败。
-npm 和 RustSec 的报告会列出警告，请逐项核对。
+npm 和 RustSec 将发现的问题列为警告，请逐项核对。未能生成完整报告时，检查会失败，例如公告库无法解析时。
 
 CI 监听创建 PR、推送新提交、重新打开 PR 和将草稿转为待审这四类事件。
 如有合并冲突，请先解决。如果本仓库的分支没有出现运行记录，维护者可以将
