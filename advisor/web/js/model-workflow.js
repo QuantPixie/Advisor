@@ -89,7 +89,7 @@ export function ModelWorkflow({ decisions, roles = [] }) {
       </div>
       ${uses.intraday && html`<div class="flow-execution">
         <${DecisionRoute} uses=${uses} names=${["intraday"]} />
-        <div class="small muted">可在日内交易台编排规则、决策模型和 Astra。使用模型的策略仍须逐笔确认。</div>
+        <div class="small muted">可在日内交易台编排规则、决策模型和标准模型。使用模型的策略仍须逐笔确认。</div>
         <a class="btn small" href="#/intraday">日内交易台</a>
       </div>`}
     </div>

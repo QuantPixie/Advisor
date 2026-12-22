@@ -128,7 +128,7 @@ function Proposal({ made, onDecided }) {
       <span>${v.fund_one_share ? t`模拟目标 ${`$${v.ticket_usd}`}` :
         t`模拟上限 ${`$${v.ticket_usd}`}`} · ${t`最多 ${Math.max(...v.signals.map((s) => s.hold || v.hold))} 分钟`}</span>
       ${v.fund_one_share && html`<span>预算允许时至少按一股试算。</span>`}
-      <span>${t`本轮调用上限 · 决策模型 ${v.steps.some((s) => s.agent === "decision") ? v.decisions : 0} 次，Astra ${v.steps.some((s) => s.agent === "astra") ? v.astras : 0} 次`}</span>
+      <span>${t`本轮调用上限 · 决策模型 ${v.steps.some((s) => s.agent === "decision") ? v.decisions : 0} 次，标准模型 ${v.steps.some((s) => s.agent === "astra") ? v.astras : 0} 次`}</span>
       </div>`)}
       <span>实盘资金在应用时单独设置。</span>
       ${(open || made.run_id) && html`<a onClick=${() => window.dispatchEvent(new Event("qp:assistant-close"))}

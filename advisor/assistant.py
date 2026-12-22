@@ -51,7 +51,7 @@ from .analytics.intraday import Study, reported, study_from
 from .connections import news_poll_defaults, news_switch_defaults
 from .discussion import digest, found_on_the_web
 from .event_policy import TOPICS, MonitorRequest, Recipe
-from .llm import LLMError
+from .llm import LLMError, assigned
 from .narration import Note, Progress, narrated
 from .notify import LEVELS
 from .prompts import SYSTEM, revised
@@ -1441,7 +1441,8 @@ class Assistant:
             "robinhood_signed_in": status["robinhood"]["connected"],
             "model_channel": status["llm"]["backend"],
             "who_does_what": [
-                {key: row[key] for key in ("label", "model", "effort")} for row in await self._llm.plan()
+                {"label": row["label"], "model": assigned(row), "effort": row["effort"]}
+                for row in await self._llm.plan()
             ],
             "web_research": settings["analysis"]["web_research"],
             # Where each setting is (on_the_page) is said in the reader's language: the model names it so.
@@ -1689,6 +1690,7 @@ class Assistant:
             "不满足 when 只跳过步骤，若要必查，使用 always。"
             "用规则自由分流，可给不同窗口安排不同的任务和判断依据。"
             "delay 要包括数据、人和模型等候。hold 5–60 分钟。"
+            "agent=astra 指标准模型，型号由读者在模型页选，对读者只说标准模型。"
             "decisions、astras、weighted_tokens 限整次回测、实盘每天重计。"
             "capital、ticket_usd、daily_loss、max_shares 是模拟资金参数。新回测沿用默认充足资金。"
             "fund_one_share=true 时单笔金额是目标，放不下一股时仅在模拟本金与日亏损上限内按一股试算。"
@@ -1701,7 +1703,7 @@ class Assistant:
             "step 任务有 filter、plan、challenge、confirm、review。规则只能 filter，复核只能否决。"
             "start、end 用已收盘的 ISO 日期，最多五年。lookback 不超过 minute。未给的参数可省略。"
             "复核 confirm 最多一个且仅可用 decision。日内账户权限不可设置。"
-            "用量按回测总次数封顶。Astra 预留三倍，先用规则缩小样本。",
+            "用量按回测总次数封顶。标准模型预留三倍，先用规则缩小样本。",
             "signal": {
                 k: spec.get("enum", spec.get("default"))
                 for k, spec in Signal.model_json_schema()["properties"].items()

@@ -210,6 +210,8 @@ class FakeLLM:
 
     async def close(self) -> None: ...
 
+    def record(self, task: str, **used: Any) -> None: ...
+
     def status(self) -> dict[str, Any]:
         return {"backend": "fake", "calls": len(self.calls), "last_error": "", "verified": True}
 

@@ -19,7 +19,8 @@ from advisor.analytics import intraday as rules
 from advisor.analytics import intraday_fills
 from advisor.api import create_app
 from advisor.assistant import Door, Unanswerable
-from advisor.intraday_agents import ASTRA, Agents, BudgetReached, IntradayError, initial_meter
+from advisor.intraday_agents import Agents, BudgetReached, IntradayError, initial_meter
+from advisor.llm import INTRADAY_MODEL
 from advisor.sources import SourceError
 from advisor.sources.alpaca import Alpaca
 from advisor.util import iso
@@ -609,10 +610,10 @@ async def test_agent_pipeline_halts_on_weak_evidence_charges_once_and_enforces_l
     async def reply(state, policy):
         calls.append("astra")
         assert state["prior"][0]["action"] == "take"
-        return dict(action="quick", model=ASTRA, tokens=100, reason="test", next="test")
+        return dict(action="quick", model=INTRADAY_MODEL, tokens=100, reason="test", next="test")
 
     async def policy(s):
-        return dict(version=rules.VERSION, decision=model, astra=ASTRA, prompt="a", route="b")
+        return dict(version=rules.VERSION, decision=model, astra=INTRADAY_MODEL, prompt="a", route="b")
 
     engine.jev = SimpleNamespace(model_id=model, intraday=ask)
     engine.llm.told = lambda task: "prompt"

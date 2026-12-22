@@ -3,6 +3,7 @@
 The calibration controller owns the confirmation, case selection and call count.
 Neither review runs a live task. Both see only the title and evidence shown to a
 blind reader, in separate conversations with no tools or model-selected routing.
+Which two models read it is the reader's choice, from two makers (``llm.reviewers``).
 """
 
 from __future__ import annotations
@@ -12,20 +13,20 @@ import json
 import logging
 import re
 import time
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid4
 
 import httpx
 
-from . import consult, metering, pricing
-from .llm import LLM, TASKS, standard_subscription
+from . import consult, metering, model_options, pricing, wording
+from .llm import LLM, direct_effort, direct_failure, direct_subscription, reviewers, reviewers_problem
 from .opencodex import PROXY_TOKEN, OpencodexError
 from .settings import Settings
 from .store import Store
 
 log = logging.getLogger("advisor")
 TASK = "calibration_judge"
-MAX_OUTPUT = 1024
+MAX_OUTPUT = 1024  # for the verdict itself, at an effort that reasons little (``model_options.output_room``)
 SECONDS = 90
 RULES = {
     "same_story": (
@@ -53,32 +54,38 @@ SCHEMA = {
 }
 
 
-def _panel(rows: list[dict]) -> dict[str, list[str]]:
-    """Blind reviews need two confirmed subscriptions, even if a same-model combo exists."""
-    panel = {}
-    for vendor, pattern in (("openai", r"gpt-6(?:\.\d+)?-astra"), ("anthropic", r"claude-opus-\d+(?:-\d+)?")):
-        options = [
-            row["id"]
-            for row in rows
-            if standard_subscription(row) == vendor and re.fullmatch(pattern, row["id"].rsplit("/", 1)[-1])
-        ]
-        if not options:
-            return {}
-        name = max(options, key=lambda n: (list(map(int, re.findall(r"\d+", n))), n))
-        panel[name] = [name]
-    return panel
+# What the test on the Models page asks about. Nothing in it is a real company or a real report.
+SAMPLE = {
+    "title": "Demo Corp raises full-year revenue guidance",
+    "detail": "New report\nDemo Corp raises full-year revenue guidance to $4.2B from $4.0B.\n"
+    "Earlier report\nDemo Corp says it will publish results on Thursday.",
+}
 
 
-def _request(model: str, prompt: str, title: str, detail: str) -> dict:
-    evidence = json.dumps({"title": title, "detail": detail}, ensure_ascii=False)
-    body = consult._request(model, prompt, evidence, TASKS[TASK].effort)
-    body.setdefault("text", {})["format"] = {
-        "type": "json_schema",
-        "name": TASK,
-        "strict": True,
-        "schema": SCHEMA,
-    }
-    return body | {"max_output_tokens": MAX_OUTPUT, "tools": []}
+class Selection(NamedTuple):
+    """Everything a review is bound to. No panel: nothing may be asked."""
+
+    base: str = ""
+    panel: tuple[str, ...] = ()
+    effort: str = ""
+    prompt: str = ""
+    stamp: str = ""
+    metered: bool = False
+
+    @property
+    def room(self) -> int:
+        return model_options.output_room(MAX_OUTPUT, self.effort)
+
+    def request(self, model: str, title: str, detail: str) -> dict:
+        evidence = json.dumps({"title": title, "detail": detail}, ensure_ascii=False)
+        body = consult._request(model, self.prompt, evidence, self.effort)
+        body.setdefault("text", {})["format"] = {
+            "type": "json_schema",
+            "name": TASK,
+            "strict": True,
+            "schema": SCHEMA,
+        }
+        return body | {"max_output_tokens": self.room, "tools": []}
 
 
 def _unique(pairs: list[tuple]) -> dict:
@@ -88,9 +95,8 @@ def _unique(pairs: list[tuple]) -> dict:
     return result
 
 
-def _verdict(body: dict, model: str, route: list[str]) -> dict:
-    # A subscription can be returned as either the qualified or the unqualified name.
-    if body.get("model") not in (model, model.rsplit("/", 1)[-1], *route):
+def _verdict(body: dict, model: str) -> dict:
+    if body.get("model") not in model_options.answers_to(model):
         return {"error": "model"}
     if body.get("status") != "completed" or body.get("error"):
         return {"error": "invalid"}
@@ -120,61 +126,96 @@ class Judges:
     def __init__(self, llm: LLM, settings: Settings, store: Store):
         self.llm, self.settings, self.store = llm, settings, store
 
-    async def _selection(self, use: str) -> tuple[str, dict, str, str]:
+    async def _selection(self, use: str) -> Selection:
         if use not in RULES:
-            return "", {}, "", ""
-        config = self.settings["llm"]["opencodex"]
+            return Selection()
+        config = self.settings["llm"]
         proxy = getattr(self.llm, "opencodex", None)
         if proxy is None:
-            return "", {}, "", ""
+            return Selection()
         try:
             # models() caches the catalogue for up to a minute. Recheck identity before sending.
-            panel = _panel(await proxy.models())
-            base = await proxy.ensure() if panel else ""
+            rows = await proxy.models()
+            panel = reviewers(config, rows)
+            if not all(panel) or reviewers_problem(*panel):
+                return Selection()
+            base = await proxy.ensure()
         except (OpencodexError, httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
-            return "", {}, "", ""
+            return Selection()
         if (
-            config is not self.settings["llm"]["opencodex"]
+            config is not self.settings["llm"]
             or not isinstance(base, str)
             or not re.fullmatch(r"http://127\.0\.0\.1:\d+", base)
         ):
-            return "", {}, "", ""
+            return Selection()
+        effort = direct_effort(TASK, panel, config)
         prompt = self.llm.told(TASK) + "\n\n" + RULES[use]
-        stamp = metering.fingerprint([use, config, base, panel, prompt, TASKS[TASK].effort])
-        return base, panel, prompt, stamp
+        routes = {model: [model] for model in panel}
+        return Selection(
+            base,
+            tuple(panel),
+            effort,
+            prompt,
+            metering.fingerprint([use, config["opencodex"], base, routes, prompt, effort]),
+            any(row["id"] in panel and not direct_subscription(row) for row in rows),
+        )
 
     async def preview(self, use: str, cases: list[dict]) -> dict:
         """Estimate uncached API equivalents for every possible call, including its output budget."""
-        _, panel, prompt, stamp = await self._selection(use)
+        chosen = await self._selection(use)
         tokens, cost = 0, 0.0
-        for model in panel:
+        for model in chosen.panel:
             for case in cases:
-                body = _request(model, prompt, case["title"], case["detail"])
+                body = chosen.request(model, case["title"], case["detail"])
                 estimate = (len(json.dumps(body, ensure_ascii=False).encode()) + 2) // 3
-                tokens += estimate + MAX_OUTPUT
-                price = pricing.cost(model, estimate, MAX_OUTPUT, 0, 0)
+                tokens += estimate + chosen.room
+                price = pricing.cost(model, estimate, chosen.room, 0, 0)
                 cost = cost + price if cost is not None and price is not None else None
         return {
-            "models": list(panel),
-            "routes": list(panel.values()),
-            "metered": any(len(route) > 1 for route in panel.values()),
-            "stamp": stamp,
-            "calls": len(panel) * len(cases),
+            "models": list(chosen.panel),
+            "routes": [[model] for model in chosen.panel],
+            "metered": chosen.metered,
+            "stamp": chosen.stamp,
+            "calls": len(chosen.panel) * len(cases),
             "tokens": tokens,
-            "usd": cost if panel else None,
-            "max_output_tokens": MAX_OUTPUT,
+            "usd": cost if chosen.panel else None,
+            "max_output_tokens": chosen.room,
+        }
+
+    async def probe(self) -> dict[str, Any]:
+        """One made-up case to both reviewers, each in its own conversation, down the path a review takes."""
+        chosen = await self._selection("same_story")
+        if not chosen.panel:
+            return {"ok": False, "detail": direct_failure("", "changed", SECONDS)}
+        started = time.monotonic()
+
+        async def one(model: str) -> tuple[str, str, float]:
+            vote = await self.ask(model, "same_story", **SAMPLE, stamp=chosen.stamp)
+            return model, vote["error"], time.monotonic() - started
+
+        votes = await asyncio.gather(*(one(model) for model in chosen.panel))
+        failed = [direct_failure(model, error, SECONDS) for model, error, _ in votes if error]
+        answered = wording.joined(
+            wording.say("{model} {seconds} 秒", model=model, seconds=f"{seconds:.1f}")
+            for model, _, seconds in votes
+        )
+        return {
+            "ok": not failed,
+            "model": wording.joined(chosen.panel),
+            "seconds": round(max(seconds for *_, seconds in votes), 1),
+            "detail": " ".join(failed) or wording.say("可用：{answered}。", answered=answered),
         }
 
     async def ask(self, model: str, use: str, title: str, detail: str, *, stamp: str) -> dict:
         result = {"model": model, "allow": None, "reason": "", "tokens": 0, "error": "unavailable"}
         # Resolving the local panel can yield to a settings update. Recheck at dispatch.
         frozen = {k: self.settings[k] for k in ("jev", "team", "analysis", "tuning", "llm", "prompts")}
-        base, panel, prompt, current = await self._selection(use)
-        if not panel:
+        chosen = await self._selection(use)
+        if not chosen.panel:
             return result
-        if current != stamp or model not in panel:
+        if chosen.stamp != stamp or model not in chosen.panel:
             return result | {"error": "changed"}
-        request = _request(model, prompt, title, detail)
+        request = chosen.request(model, title, detail)
         conversation = str(uuid4())
         headers = {"Authorization": f"Bearer {PROXY_TOKEN}", "session_id": conversation}
         receipt: dict[str, Any] = {
@@ -182,12 +223,12 @@ class Judges:
             "model": model,
             "backend": "opencodex",
             "conversation": conversation,
-            "effort": TASKS[TASK].effort,
+            "effort": chosen.effort,
             "verbosity": request["text"].get("verbosity", ""),
             "state": "failed",
             "search": False,
             "attachments": False,
-            "prompt_hash": metering.fingerprint(prompt),
+            "prompt_hash": metering.fingerprint(chosen.prompt),
             "tools_hash": metering.fingerprint([]),
             "schema_hash": metering.fingerprint(SCHEMA),
         }
@@ -200,7 +241,7 @@ class Judges:
                 if any(self.settings[k] is not value for k, value in frozen.items()):
                     receipt["error"] = result["error"] = "changed"
                     return result
-                response = await client.post(base + "/v1/responses", headers=headers, json=request)
+                response = await client.post(chosen.base + "/v1/responses", headers=headers, json=request)
             result["error"] = "http" if response.status_code != 200 else "invalid"
             body = json.loads(response.content, object_pairs_hook=_unique)
             if isinstance(body, dict):
@@ -208,7 +249,7 @@ class Judges:
                 receipt["served_model"] = metering.identifier(body.get("model"))
                 result["tokens"] = receipt["tokens"] or 0
                 if response.status_code == 200:
-                    result.update(_verdict(body, model, panel[model]))
+                    result.update(_verdict(body, model))
                     if not result["error"]:
                         receipt["state"] = "ok"
         except asyncio.CancelledError:
@@ -221,9 +262,18 @@ class Judges:
         except (ValueError, KeyError, TypeError, RecursionError):
             pass  # Keep the failure code and any reported usage. Never log the body or retry.
         finally:
-            receipt.update(seconds=round(time.monotonic() - started, 3), error=result["error"])
+            error = result["error"]
+            receipt.update(seconds=round(time.monotonic() - started, 3), error=error)
             try:
                 (self.llm.ledger or self.store.add_model_call)(receipt)
-            except Exception as error:
-                log.warning("Could not record a calibration review: %s", type(error).__name__)
+            except Exception as failure:
+                log.warning("Could not record a calibration review: %s", type(failure).__name__)
+            if error not in ("cancelled", "changed"):
+                self.llm.record(
+                    TASK,
+                    model=model,
+                    seconds=receipt["seconds"],
+                    tokens=result["tokens"],
+                    error=direct_failure(model, error, SECONDS) if error else "",
+                )
         return result

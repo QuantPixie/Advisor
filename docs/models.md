@@ -6,7 +6,7 @@ Languages: [English](models.md) | [中文](zh/models.md)　·　[Back to the REA
 
 [Event Sniper](event-sniper.md) adds fast screening (`event_match`) and web checks (`event_search`) for the researcher. At 80% probability and 75% confidence or higher, a “yes” adds a lead and a “no” filters the headline for that event. Screening leaves newsroom coverage and plan decisions unchanged. News against the plan (`gate`) then decides whether a finding confirmed for a plan event affects the plan. With the extra media switch and a signed grant, the trader checks two independent reports (`event_corroboration`) before both readings of each original. New channels require a verified direct subscription for standard-model tasks.
 
-The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. GPT-6.3 Astra Fast uses the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for Astra. News calibration and intraday backtests keep separate records.
+The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. You choose its standard model under **Tasks & prompts**. Left empty, that is GPT-6.3 Astra Fast on the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for the standard model. News calibration and intraday backtests keep separate records.
 
 **Models** opens on **Connection**. Check OpenCodex here before running a test. Choose **Tasks & prompts** to edit assignments or prompts, **Decision model** for optional decision settings, or **Usage & performance** for costs and timings. Prompts load when you open **Tasks & prompts** or **All**. Switching sections keeps unsaved edits in place.
 
@@ -219,12 +219,17 @@ or the last review time. Research reuse adds the memo time, verified findings an
 items and prior analyst claims. Free text may contain personal information. The dashboard keeps the
 report, evidence and judgments locally. It sends no account, position or order fields.
 
-AI review has its own preview and confirmation. Check the two OpenCodex routes and potential charges
-before sending evidence. Astra and Claude Opus each receive only the title and evidence in a fresh
+AI review has its own preview and confirmation. Check the two models and potential charges
+before sending evidence. Each reviewer receives only the title and evidence in a fresh
 session. Neither sees labels or the other's answer. Each gets one request per case without tools, web
 search or a retry by the dashboard. Both require the relevant built-in prompts and role permissions.
-Both reviewers require a verified direct subscription at the standard tier. Review stops if
-either route becomes unavailable. A combo cannot substitute for a missing subscription.
+
+Choose both reviewers in the **Independent blind review of historical replay** row under
+**Models → Tasks & prompts**. They must come from different makers, and one effort level serves both.
+An empty seat takes the newest Astra or Claude Opus on a verified direct subscription at the standard
+tier. If you give one seat to a maker the other would have used, the empty seat takes the other family.
+A model you pick yourself may run on a metered line, and the preview says so. Review stops if either
+model becomes unavailable.
 
 **Models → Usage & performance → Usage and cost** records replay and AI review separately. The AI estimate uses about three
 UTF-8 bytes per input token, a budget of 1,024 output tokens per request and uncached API prices.
@@ -248,12 +253,13 @@ the `claude` CLI, which runs under a profile of its own (`claude-code/` in the d
 reads your personal Claude Code login, settings, plugins or hooks.
 
 Open **Models → Tasks & prompts** to choose and test models, set reasoning effort and analysis
-concurrency, or switch web research on or off. Confirm the two historical reviewers on the calibration page. If OpenCodex is unavailable, the dashboard
+concurrency, or switch web research on or off. If OpenCodex is unavailable, the dashboard
 shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_KEY`, no longer control routing.
 
 | Task | What it does | Chosen automatically when left empty |
 | --- | --- | --- |
-| Historical news review | Review the evidence independently after confirmation on the calibration page | Astra and Claude Opus, medium, outside normal task routing |
+| Independent blind review of historical replay | Two models each review the evidence after you confirm on the calibration page | Astra 6.3 and Opus 5.6, medium |
+| Intraday plans and reviews | Choose within a plan's limits, advise against it, or review a closed trade | Astra 6.3 Fast, low |
 | News triage | Is each story relevant, and how much does it matter | Astra 6.3, medium |
 | Full analysis | The judgment on material news, unexplained moves, a first look, a manual request | Astra 6.3, high with a medium plan on Codex |
 | Scheduled review | A periodic look when nothing has happened | Astra 6.3, high with a medium plan on Codex |
@@ -274,6 +280,13 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Global assistant | Look up evidence and answer questions across the dashboard | Opus 5.6, high |
 | Build disclosure checklist and independent disclosure review | Generate and rehearse the checklist before confirmation. Review the disclosure against the confirmed outcome criteria | Astra 6.3, high |
 | Initial disclosure assessment | If a standard model is selected, check the disclosure and cite its wording verbatim | Astra 6.3, low |
+
+**Two tasks take a single model.** The intraday desk and the blind review send one request to the model you
+chose, with no tools and no fallback. They refuse a combo, because it can answer from a different model
+the next time. **Test** sends each of them a made-up case in the form the real task uses. The desk waits at most 15 seconds per
+step, so choose a fast model and a low effort there. A strategy is tied to the model it was tested with.
+After you change the intraday model or its effort, backtest the strategies that use a standard model
+again before watching them.
 
 The table lists preferred families when available. With automatic effort, Codex asks
 `gpt-6.3-astra` for high effort on the judgment and outlook and medium on the plan and its

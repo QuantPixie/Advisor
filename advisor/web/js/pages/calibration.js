@@ -419,7 +419,7 @@ function AIReviewPreview({ preview, mode, busy, canStart, onStart }) {
       <ul class="cal-list small">${preview.routes.map((route, index) => route.length > 0 && html`<li key=${index}>
         ${t`${preview.models?.[index] || "—"} 依次尝试 ${route.join(" → ")}`}</li>`)}</ul>
     </details>`}
-    ${preview.metered && html`<p class="cal-notice small">组合路线可能转到按量计费接口。费用按无缓存的 API 等价价格估算。</p>`}
+    ${preview.metered && html`<p class="cal-notice small">所选评审中有非订阅线路，可能按用量计费。费用按无缓存的 API 等价价格估算。</p>`}
     ${preview.note && html`<p class="small">${preview.note}</p>`}
     ${preview.reason && html`<p class="small">${preview.reason}</p>`}
     ${expired ? html`<p class="small down" role="status">预览已过期，请重新预览。</p>` : preview.can_start && html`

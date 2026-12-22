@@ -4,12 +4,34 @@ import re
 from typing import Any
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MAKERS = (
+    ("openai", r"(chat)?gpt|codex|o\d"),
+    ("anthropic", r"claude"),
+    ("google", r"gemini|gemma"),
+    ("xai", r"grok"),
+)
 SHORT_ANSWERS = {"triage", "gate", "reading", "brief", "advisor", "discussion"}
 
 
 def family(model: str) -> str:
     """Normalize only for matching. Providers and the ledger need the actual route and tier."""
     return model.rsplit("/", 1)[-1].casefold().removesuffix("--fast").removesuffix("[1m]")
+
+
+def maker(model: str) -> str:
+    """Whose model it is, by its own name. The relay that serves it does not make it a second opinion."""
+    name = family(model)
+    for owner, pattern in MAKERS:
+        if re.match(pattern, name):
+            return owner
+    return re.match(r"[a-z]*", name)[0]
+
+
+def answers_to(model: str) -> set[str]:
+    """The names its answer may carry. The provider can be left out, and the speed suffix asks for a
+    tier: it names no other model."""
+    names = {model, model.removesuffix("--fast")}
+    return names | {name.rsplit("/", 1)[-1] for name in names}
 
 
 def providers(model: str, rows: list[dict[str, Any]]) -> set[str]:
@@ -57,6 +79,11 @@ def supported_effort(model: str, harness: str, requested: str) -> str:
     if requested == "xhigh":
         return "high"
     return "low" if requested == "none" else "medium"
+
+
+def output_room(answer: int, effort: str) -> int:
+    """Reasoning is written into the same allowance as the answer, and a harder effort writes more."""
+    return answer * {"high": 2, "xhigh": 4, "max": 4}.get(effort, 1)
 
 
 def verbosity(task: str, model: str, harness: str) -> str:

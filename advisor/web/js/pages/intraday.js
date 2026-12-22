@@ -24,7 +24,7 @@ const compose = (spec, list) => {
 const conditionName = (when) => typeof when === "object" ?
   [when.match === "any" ? t("满足任一") : t("全部满足"), ...when.conditions.map((c) =>
     `${metrics[c.metric]} ${c.op === "gte" ? "≥" : "≤"} ${c.value}`)].join(" · ") : conditions[when];
-const roles = { rule: t("规则"), decision: t("决策模型"), astra: "6.3 Astra Fast" };
+const roles = { rule: t("规则"), decision: t("决策模型"), astra: t("标准模型") };
 const jobs = { filter: t("粗筛"), plan: t("制定计划"), challenge: t("检查反例"), confirm: t("授权后复核"), review: t("平仓复盘") };
 const conditions = { always: t("每次"), price: t("无新闻"), news: t("有新闻"), up: t("观察窗上涨"), down: t("观察窗下跌"),
   strong: t("波动至少 1%"), weak: t("波动低于 1%") };
@@ -65,7 +65,7 @@ const issues = {
   capital_limit: t("模拟本金不足一股。"), loss_limit: t("当日剩余亏损预算不足一股。"),
   funding_busy: t("有已授权或待核实的日内计划，处理完后才能调整资金或切换策略。"),
   funding_changed: t("盯盘状态或实盘资金已更改。请刷新后重新核对。"),
-  decision_off: t("请在模型页启用日内决策模型，并检查交易员权限。"), astra_off: t("本机没有可用的 6.3 Astra Fast 订阅路线。"),
+  decision_off: t("请在模型页启用日内决策模型，并检查交易员权限。"), astra_off: t("日内标准模型当前不可用，请到模型页检查所选型号。"),
   changed: t("行情、模型、提示词或授权有变化，请重新核对。"), source: t("读取行情失败，请检查 Alpaca SIP 权限和连接。"),
   budget: t("已达调用或用量上限。"), inference: t("有模型调用失败，结果只供诊断。"),
   preview: t("回测参数已过期，请重新启动。"), running: t("已有任务运行中。"), incomplete: t("只有完整回测才能应用。"),
@@ -380,7 +380,7 @@ function Launch({ spec, underway, error }) {
     <${Facts} items=${[[t("持有上限（分）"), Math.max(...s.signals.map((v) => v.hold || s.hold))],
       [t("日内亏损预算"), `$${num(s.daily_loss, 0)}`]]} />`}
     <div class="day-launch">
-      <div class="stack tight"><b>${decision || astra ? t`最多 ${decision} 次决策 · ${astra} 次 Astra` : t("不调用模型")}</b>
+      <div class="stack tight"><b>${decision || astra ? t`最多 ${decision} 次决策模型 · ${astra} 次标准模型` : t("不调用模型")}</b>
         ${!spec.parallel && html`<span class="small muted">${simulation(s)} · ${t`等待 ${s.delay} 分钟`}</span>
         ${s.news_minutes > 0 && html`<${NewsScope} s=${s} />`}
         ${s.fund_one_share ? html`<span class="small muted">预算允许时至少按一股试算。</span>` :
@@ -466,10 +466,11 @@ function Builder({ spec, data, change, start, replace, detailed, toggle, index, 
     ${s.steps.some((x) => x.agent !== "rule") && html`<${Card} title="用量上限" icon="layers"
       sub="每套策略单独限制回测用量。盯盘时按交易日累计，命中缓存不重复收费。">
       <div class="day-grid">
-        ${f("decisions", t("决策调用次数"), { min: 0, max: 50000 })}${f("astras", t("Astra 调用次数"), { min: 0, max: 500 })}
+        ${f("decisions", t("决策模型调用次数"), { min: 0, max: 50000 })}${f("astras", t("标准模型调用次数"), { min: 0, max: 500 })}
         ${f("weighted_tokens", t("加权用量预算"), { min: 0 })}
       </div>
-      <p class="small muted">Astra 按三倍预留。加权用量是保守估计，实际计费以服务商为准。触及任一上限即停止，不用廉价模型代替。</p>
+      <p class="small muted">标准模型按三倍预留。加权用量是保守估计，实际计费以服务商为准。触及任一上限即停止，不用廉价模型代替。</p>
+      ${s.steps.some((x) => x.agent === "astra") && html`<a class="small" target="_blank" rel="noopener" href="#/models?group=tasks">到模型页选择标准模型。更换后须重新回测。</a>`}
     <//>`}
     ${json && html`<${JsonEdit} spec=${spec} onEdit=${replace} close=${() => setJson(false)} />`}
   </form>`;
@@ -720,10 +721,10 @@ function Report({ id, onEdit, onFunding, active, retry, underway, refresh, track
           <button type="button" class="btn" onClick=${() => download(spec)}>下载策略模板</button>
         </div>
         ${run.state === "complete" && !spec.parallel && s.steps.some((v) => v.agent !== "rule") && html`<p class="small">
-          ${t`应用后每天最多 ${counts(s)[0]} 次决策、${counts(s)[1]} 次 Astra，共用 ${num(s.weighted_tokens, 0)} 加权预算。`}</p>`}
+          ${t`应用后每天最多 ${counts(s)[0]} 次决策模型、${counts(s)[1]} 次标准模型，共用 ${num(s.weighted_tokens, 0)} 加权预算。`}</p>`}
         ${run.state === "complete" && html`<p class="small muted">实盘资金可单独调整，无需重新回测。普通盯盘逐笔确认，纯规则可另行授权自动交易。回测不保证未来收益。</p>`}
         ${!running && run.state !== "complete" && html`<p class="small muted">重新回测会生成新报告，保留原记录和当前盯盘策略。</p>
-          ${calls(spec).some(Boolean) && html`<div class="small">${t`最多 ${calls(spec)[0]} 次决策 · ${calls(spec)[1]} 次 Astra`}</div>`}`}
+          ${calls(spec).some(Boolean) && html`<div class="small">${t`最多 ${calls(spec)[0]} 次决策模型 · ${calls(spec)[1]} 次标准模型`}</div>`}`}
       </div>
     <//>
     <${Comparison} study=${run} />
@@ -744,7 +745,7 @@ function Report({ id, onEdit, onFunding, active, retry, underway, refresh, track
       </div>
     <//>`}
     <${Card} title="数据与用量" fold="intraday-audit" icon="layers"
-      summary=${[t`候选 ${n.signals || 0} 次 · 决策 ${usage.decision} 次 · Astra ${usage.astra} 次`,
+      summary=${[t`候选 ${n.signals || 0} 次 · 决策模型 ${usage.decision} 次 · 标准模型 ${usage.astra} 次`,
         usage.hits ? t`复用 ${usage.hits} 次` : ""].filter(Boolean).join(" · ")}>
       <${Facts} items=${[
         [t("候选"), n.signals || 0], [t("未通过筛选"), (n.abstain || 0) + (n.veto || 0)], [t("未成交"), (n.miss || 0) + (n.no_ask || 0) + (n.thin || 0)],
@@ -752,7 +753,7 @@ function Report({ id, onEdit, onFunding, active, retry, underway, refresh, track
         [t("退出未能计价"), (n.gap || 0) + (n.exit_thin || 0)], [t("无有效卖价"), n.no_ask || 0], [t("延迟取得买价"), n.late_bid || 0], [t("缓存命中"), usage.hits],
         [t("超出目标按一股试算"), n.funded_share || 0],
         ...Object.entries(run.diagnostics?.sizes || {}).filter(([, count]) => count).map(([why, count]) => [explain(why), count]),
-        [t("决策模型"), usage.decision], ["Astra", usage.astra], [t("回执用量"), num(usage.tokens, 0)],
+        [t("决策模型"), usage.decision], [t("标准模型"), usage.astra], [t("回执用量"), num(usage.tokens, 0)],
         [t("加权预留"), num(usage.weighted, 0)], [t("调用失败"), usage.errors], [t("用量未回报"), usage.unknown_tokens],
       ]} />
       <p class="small muted">${[...new Set(list.flatMap((v) => v.symbols))].join(" · ")}<br />${[policy.version, policy.decision, policy.astra].filter(Boolean).join(" · ")}</p>
@@ -1049,7 +1050,7 @@ function Watch({ data, now, onFunding }) {
           <${Facts} items=${[[t("实盘单笔上限"), dollars(funds.ticket_usd)],
             [t("每笔股数上限"), funds.max_shares || t("不限")], [t("实盘预留"), dollars(funds.reserve_usd)],
             [t("日内亏损预算"), dollars(funds.daily_loss)],
-            [t("今日决策调用"), `${meter.decision || 0} / ${s.decisions}`], [t("今日 Astra 调用"), `${meter.astra || 0} / ${s.astras}`]]} />
+            [t("今日决策模型调用"), `${meter.decision || 0} / ${s.decisions}`], [t("今日标准模型调用"), `${meter.astra || 0} / ${s.astras}`]]} />
           ${s.signals.map((r, i) => html`<div key=${i} class="day-path small"><b>${clock(r.minute)}${r.until ? ` – ${clock(r.until)}` : ""} ET</b>
             <span>${r.direction === "up" ? "↑" : r.direction === "down" ? "↓" : "↕"} ${r.threshold_bp} bp</span><span>${ranks[r.rank]}</span>
             <span>${t`最多 ${r.hold || s.hold} 分钟`}</span></div>`)}
@@ -1093,7 +1094,7 @@ function Ledger({ data, refresh, offset, setOffset, now }) {
           <p><a class="small" href=${`#/intraday?run=${row.run_id}`}>查看对应回测</a></p>
           ${c.problem && html`<p class="small">${c.problem}</p>`}
           ${state === "closed" && !c.review?.length && html`<button class="btn small" disabled=${!!waiting} onClick=${() => review(row)}>
-            ${waiting === row.id ? t("复盘中") : t("请 Astra 复盘并建议下一步（1 次）")}</button>`}
+            ${waiting === row.id ? t("复盘中") : t("请标准模型复盘并建议下一步（1 次）")}</button>`}
         </details>`;
       })}
       <${Pages} offset=${offset} set=${setOffset} size=${50} last=${data.live.length < 50} />

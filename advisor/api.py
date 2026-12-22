@@ -66,7 +66,7 @@ from .event_watch import (
 )
 from .intraday_agents import IntradayError
 from .jev import KEY_FIELDS, USES
-from .llm import AUTO_BACKUP, AUTO_BACKUP_TASKS, TASKS, LLMError
+from .llm import AUTO_BACKUP, AUTO_BACKUP_TASKS, DIRECT_TASKS, TASKS, LLMError
 from .notify import LEVELS, Message, describe_channels, dispatch
 from .opencodex import HARNESSES, MODES
 from .planner import AVAILABILITY, CHECKPOINT_MODES, JUDGES, WEEKDAY_LABELS, settings_problem
@@ -2157,12 +2157,23 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             if effort and (effort != prior_effort or changed):
                 _, target = engine.llm.backup_for(task, primary, backup)
                 choices.append({"model": target, "effort": effort})
-        if isinstance(tasks, dict):
-            for task, overrides in tasks.items():
-                if isinstance(overrides, dict):
-                    saved = current_llm["tasks"].get(task, {})
-                    if (updated := saved | overrides) != saved:
-                        choices.append(updated)
+        second = models.get("second_reviewer", current_llm["second_reviewer"])
+        if not isinstance(second, str):
+            raise HTTPException(400, wording.say("请为第二位评审选择一个模型。"))
+        reviewer_changed = second.strip() != current_llm["second_reviewer"]
+        for task in TASKS:
+            overrides = tasks.get(task) if isinstance(tasks, dict) else None
+            saved = current_llm["tasks"][task]
+            updated = saved | overrides if isinstance(overrides, dict) else saved
+            if updated == saved and not (reviewer_changed and task == "calibration_judge"):
+                continue
+            if task not in DIRECT_TASKS:
+                choices.append(updated)
+            elif problem := engine.llm.direct_choice_problem(task, updated, second):
+                raise HTTPException(
+                    400,
+                    wording.say("{task}：{problem}", task=wording.say(TASKS[task].label), problem=problem),
+                )
         counsel = models.get("advisors") if isinstance(models.get("advisors"), dict) else {}
         if "models" in counsel:  # stored tidy: a list of names, no blanks, no repeats
             named = counsel["models"] if isinstance(counsel["models"], list) else []
@@ -2718,10 +2729,12 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def test_llm(body: ModelTest | None = None) -> dict[str, Any]:
         """One small question to the model a task uses; the page shows who answered and how fast."""
         task = body.task if body and body.task in TASKS else "triage"
-        if task == "intraday":
-            raise HTTPException(400, wording.say("请在日内交易台确认回测预算。"))
-        if task == "calibration_judge":
-            raise HTTPException(400, wording.say("请在回放报告中预览并确认两位评审。"))
+        if task in DIRECT_TASKS:
+            row = await engine.llm.direct_row(task)
+            if row["problem"]:
+                return {"ok": False, "detail": row["problem"], **engine.llm.status()}
+            asker = engine.intraday.agents if task == "intraday" else engine.calibration.judges
+            return engine.llm.status() | await asker.probe()
         try:
             with engine.following(f"probe:{task}"):
                 receipt = await engine.llm.probe(task)

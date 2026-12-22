@@ -226,6 +226,34 @@ function BackupModel({ row, form, catalog, primary, saved }) {
   </div>`;
 }
 
+const DIRECT_PAGE = { intraday: ["#/intraday", t("日内交易台")], calibration_judge: [CALIBRATION_URL, t("新闻回放与校准")] };
+
+/** Who answers a task that is asked directly, were this draft saved: one model, or the two reviewers of a blind
+ * review. A seat left blank keeps clear of the maker in the other one, the way the server fills it. */
+function directSeats(row, draft, catalog) {
+  const maker = (name) => name && catalog.find((model) => model.id === name)?.maker;
+  const chosen = [draft.tasks[row.task].model, ...(row.second ? [draft.second_reviewer || ""] : [])];
+  const usual = [row.suggested.model, row.second?.suggested];
+  return chosen.map((name, seat) => {
+    const other = maker(chosen[1 - seat]);
+    const blank = other && other === maker(usual[seat]) ? usual[1 - seat] : usual[seat];
+    return { name, blank, model: name || blank, clash: Boolean(name && other && other === maker(name)) };
+  });
+}
+
+/** The other reader of a blind review. The first one is the task's own model, and one effort serves both. */
+function SecondReviewer({ row, seat, form, hint }) {
+  return html`<div class="task-backup">
+    <label><span class="small">第二位评审</span>
+      <input class="input" list="opencodex-single-models" spellcheck=${false} autocomplete="off" aria-label="第二位评审的模型"
+        value=${seat.name} placeholder=${seat.blank ? t`自动：${seat.blank}` : t("自动")} onInput=${form.set("second_reviewer")} />
+    </label>
+    ${row.second.model && html`<div class="small muted task-assignment">${t`当前分配：${row.second.model}`}</div>`}
+    ${hint && html`<div class="small muted">${hint}</div>`}
+    ${seat.clash && html`<div class="small down">两位评审须用不同厂商的模型，请换掉其中一位。</div>`}
+  </div>`;
+}
+
 function TaskTable({ form, saved, plan, catalog, results, testing, probing, saving, onTest, told, decisions }) {
   const choose = (row, key) => (event) => {
     const { task } = row;
@@ -252,12 +280,20 @@ function TaskTable({ form, saved, plan, catalog, results, testing, probing, savi
   };
   const assignment = (row) => {
     const draft = form.draft.tasks[row.task];
+    if (row.direct) {
+      const seats = directSeats(row, form.draft, catalog);
+      const [first] = seats;
+      const levels = seats.map(({ model }) => modelEfforts(catalog, model) ?? DEFAULT_EFFORTS);
+      return { draft, seats, primary: first.model, blank: first.blank,
+        hint: routing(catalog.find((model) => model.id === first.model)),
+        allowed: Object.keys(TASK_EFFORT_LABEL).filter((value) => levels.every((level) => level.includes(value))) };
+    }
     const sameModel = draft.model === saved.tasks[row.task]?.model;
     const primary = sameModel ? row.model || row.suggested.model : draft.model || row.suggested.model;
     const hint = route(primary);
     const allowed = sameModel ? row.efforts ?? DEFAULT_EFFORTS
       : modelEfforts(catalog, draft.model || row.suggested.model) ?? DEFAULT_EFFORTS;
-    return { hint, allowed, draft, primary };
+    return { hint, allowed, draft, primary, blank: row.suggested.model };
   };
   return html`<div class="table-wrap task-table tasks"><table class="data" role="table">
     <thead role="rowgroup"><tr role="row">
@@ -265,26 +301,25 @@ function TaskTable({ form, saved, plan, catalog, results, testing, probing, savi
       <th role="columnheader">提示词</th><th role="columnheader">启动以来</th><th role="columnheader">测试</th>
     </tr></thead>
     <tbody role="rowgroup">${plan.map((row) => {
-      if (["calibration_judge","intraday"].includes(row.task)) return html`<tr key=${row.task} role="row">
-        <td role="cell" class="task-name"><b>${row.label}</b><div class="small muted">${row.purpose}</div></td>
-        <td role="cell" class="task-model" data-label=${t("主模型")}>${row.model}</td>
-        <td role="cell" data-label="推理强度">${TASK_EFFORT_LABEL[row.effort]}</td>
-        <td role="cell" data-label="提示词">${told(row.prompt)}</td>
-        <td role="cell" data-label="启动以来">—</td>
-        <td role="cell" class="task-test">${row.task === "intraday" ? html`<a href="#/intraday">日内交易台</a>` : html`<a href=${CALIBRATION_URL}>新闻回放与校准</a>`}</td>
-      </tr>`;
-      const { hint, allowed, draft, primary } = assignment(row);
+      const { hint, allowed, draft, primary, blank, seats } = assignment(row);
+      const before = saved.tasks[row.task];
+      const retest = row.task === "intraday" && (draft.model !== before.model || draft.effort !== before.effort);
+      const input = html`<input class="input" list=${row.direct ? "opencodex-single-models" : "opencodex-models"} spellcheck=${false} autocomplete="off"
+        aria-label=${t`${row.label}的模型`} value=${draft.model} placeholder=${blank ? t`自动：${blank}` : t("自动")}
+        onInput=${choose(row, "model")} />`;
       return html`<tr key=${row.task} role="row">
       <td role="cell" class="task-name"><div style="font-weight:600">${row.label}${row.research && html` <${Chip} icon="search" title="这类任务支持联网查证">联网<//>`}${decisionChip(row.task)}</div>
         <div class="small muted">${row.purpose}</div></td>
-      <td role="cell" class="task-model" data-label=${t("主模型")}><input class="input" list="opencodex-models" spellcheck=${false} autocomplete="off" aria-label=${t`${row.label}的模型`}
-        value=${draft.model} placeholder=${row.suggested.model ? t`自动：${row.suggested.model}` : t("自动")}
-        onInput=${choose(row, "model")} />
+      <td role="cell" class="task-model" data-label=${t("主模型")}>
+        ${row.second ? html`<label class="task-seat"><span class="small">第一位评审</span>${input}</label>` : input}
         ${row.model && html`<div class="small muted task-assignment">${t`当前分配：${row.model}`}</div>`}
         ${row.fallback && html`<div class="small down">${t`回退原因：${FALLBACK_REASON[row.fallback] || row.fallback}`}</div>`}
         ${hint && html`<div class="small muted">${hint}</div>`}
         ${row.problem && html`<div class="small down">${row.problem}</div>`}
-        ${row.task !== "event_corroboration" && form.draft.fallbacks && html`<${BackupModel} saved=${saved} row=${row} form=${form} catalog=${catalog} primary=${primary} />`}</td>
+        ${retest && html`<div class="small muted">保存后，使用标准模型的日内策略须重新回测，才能继续盯盘。</div>`}
+        ${row.second && html`<${SecondReviewer} row=${row} seat=${seats[1]} form=${form}
+          hint=${routing(catalog.find((model) => model.id === seats[1].model))} />`}
+        ${!row.direct && row.task !== "event_corroboration" && form.draft.fallbacks && html`<${BackupModel} saved=${saved} row=${row} form=${form} catalog=${catalog} primary=${primary} />`}</td>
       <td role="cell" data-label="主模型推理强度"><div class="stack tight">
         ${row.has_effort ? html`<select class="select" aria-label=${t`${row.label}的推理强度`}
           value=${draft.effort} onChange=${choose(row, "effort")}>
@@ -301,10 +336,13 @@ function TaskTable({ form, saved, plan, catalog, results, testing, probing, savi
       <td role="cell" class="task-test"><button class="btn small" disabled=${saving || Boolean(testing)} onClick=${() => onTest(row.task)}>
         ${testing === row.task && html`<span class="spinner"></span>`}测试</button>
         ${testing === row.task ? html`<${WorkLive} compact told=${probing} label=${t("测试中")} />`
-          : html`<div><${Outcome} result=${results[row.task]} /></div>`}</td>
+          : html`<div><${Outcome} result=${results[row.task]} /></div>`}
+        ${row.direct && html`<div class="small"><a href=${DIRECT_PAGE[row.task][0]}>${DIRECT_PAGE[row.task][1]}</a></div>`}</td>
     </tr>`;
     })}</tbody>
   </table>
+  <datalist id="opencodex-single-models">${catalog.filter((model) => !model.route).map((model) =>
+    html`<option value=${model.id}>${routing(model) || model.provider}</option>`)}</datalist>
   <datalist id="opencodex-models">${catalog.map((model) => html`<option value=${model.id}>${routing(model) || model.provider}</option>`)}</datalist></div>`;
 }
 
@@ -312,7 +350,7 @@ function TaskSettings({ settings, models, prompts, onPrompt, onChanged }) {
   const { channel, plan, opencodex, advisors } = models;
   const values = () => ({
     tasks: settings.llm.tasks, fallbacks: settings.llm.fallbacks, fallback_efforts: settings.llm.fallback_efforts,
-    advisors: settings.llm.advisors, concurrency: settings.llm.concurrency,
+    second_reviewer: settings.llm.second_reviewer, advisors: settings.llm.advisors, concurrency: settings.llm.concurrency,
     web_research: settings.analysis.web_research,
   });
   const [draft, setDraft] = useState(values);
@@ -336,7 +374,7 @@ function TaskSettings({ settings, models, prompts, onPrompt, onChanged }) {
       onChanged();
       if (task) {
         const outcome = await api.post("/settings/test-llm", { task });
-        const text = outcome.ok ? t`可用：${outcome.model}，${outcome.seconds} 秒` : outcome.detail;
+        const text = outcome.detail || t`可用：${outcome.model}，${outcome.seconds} 秒`;
         setResults((current) => ({ ...current, [task]: { ok: outcome.ok, text } }));
         onChanged();
       }
