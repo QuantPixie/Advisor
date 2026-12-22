@@ -127,6 +127,7 @@ CONSULTED_DAYS = 30  # how far back the Models page counts the analyses that ask
 # more in case the last request was still being written down (``Engine._price_served``).
 SERVED_LOOKS = (5.0, 60.0)
 JEV_DAYS = 7
+TITLE_CHANGE = 44  # how much of what a new plan changed goes in the title of its alert, in characters
 DECISION_BENCHMARK = json.loads(
     (Path(__file__).parent / "decision_benchmark.json").read_text(encoding="utf-8")
 )
@@ -3268,6 +3269,8 @@ class Engine:
         analysis = cite.plain_all(analysis)  # a push message is plain text: no markers
         plan = analysis.get("plan") or {}
         moved = plan.get("moved") or []
+        first = moved[0] if moved else ""
+        cut = len(first) > TITLE_CHANGE  # the title has its beginning then, and the text below all of it
         stance = wording.say(STANCES[advisory["stance"]])
         if changed_from := analysis.get("stance_changed_from"):
             stance += wording.say("｜由“{stance}”调整", stance=wording.say(STANCES[changed_from]))
@@ -3275,7 +3278,10 @@ class Engine:
             stance = wording.say("维持“{stance}”", stance=stance)
         title = (
             wording.say(
-                "{symbol}｜{stance}｜{change}", symbol=advisory["symbol"], stance=stance, change=moved[0]
+                "{symbol}｜{stance}｜{change}",
+                symbol=advisory["symbol"],
+                stance=stance,
+                change=first[: TITLE_CHANGE - 1].rstrip("、, ") + "…" if cut else first,
             )
             if moved
             else wording.say("{symbol}｜{stance}", symbol=advisory["symbol"], stance=stance)
@@ -3294,7 +3300,7 @@ class Engine:
                 grade=holdability["grade"],
                 swing=f"{analysis['short_term']['range_pct']:.0f}",
             ),
-            *moved[1:],
+            *moved[0 if cut else 1 :],
             *(
                 [wording.say("计划：{summary}", summary=analysis["plan"]["summary"])]
                 if (analysis.get("plan") or {}).get("summary")

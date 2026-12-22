@@ -93,3 +93,10 @@ async def test_routine_alerts_require_unchanged_advice_and_one_story(engine, mon
     result = await review()
     assert "Stop 11 → 10" in result["title"]
     assert "2031-01-02 12:00" in result["body"].splitlines()[0]
+    # A change named by its events may be long: the title has its beginning, the text below all of it.
+    first, second = "关键事件更换：" + "甲" * 30 + " → " + "乙" * 30, "关键事件改期：丙"
+    a["plan"] = {"moved": [first, second]}
+    result = await review()
+    title = result["title"].rsplit("｜", 1)[1]
+    assert title.endswith("…") and first.startswith(title[:-1]) and len(title) <= 44
+    assert [line for line in result["body"].splitlines() if line.startswith("关键事件")] == [first, second]

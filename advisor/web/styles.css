@@ -790,8 +790,9 @@ textarea.input { height: auto; padding: 8px 11px; resize: vertical; }
 .chip.outline { border: 1px solid var(--border); background: var(--bg-card-soft); color: var(--ink-muted); }
 .chip svg { flex: none; }
 /* English runs longer than the Chinese a chip was sized for: past the width there is, it wraps between words.
-   (Chinese would break between any two characters, so there a chip keeps to one line.) */
-:lang(en) .chip { max-width: 100%; height: auto; min-height: 22px; padding-top: 2px; padding-bottom: 2px; line-height: 1.5; white-space: normal; }
+   (Chinese would break between any two characters, so there a chip keeps to one line, unless what it says
+   is a sentence of its own: ``wraps``.) */
+:lang(en) .chip, .chip.wraps { max-width: 100%; height: auto; min-height: 22px; padding-top: 2px; padding-bottom: 2px; line-height: 1.5; white-space: normal; }
 .symbol { font-weight: 700; letter-spacing: 0.02em; }
 .stance {
   display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--r-pill);

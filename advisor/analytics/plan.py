@@ -2230,20 +2230,62 @@ def changes(previous: dict[str, Any] | None, current: dict[str, Any]) -> list[st
             moved.append(wording.say("止损位：{was} → {now}", **lines))
         else:
             moved.append(wording.say("止盈价位：{was} → {now}", **lines))
-    before = [(row["at"], row["what"]) for row in previous.get("checkpoints") or []]
-    after = [(row["at"], row["what"]) for row in current["checkpoints"]]
-    if before != after:
-        moved.append(wording.say("关键事件：{was} 个 → {now} 个", was=len(before), now=len(after)))
+    return [*moved, *_events_moved(previous, current), *_responses_moved(previous, current)]
 
-    def hanging(plan: dict[str, Any]) -> list[tuple[Any, ...]]:
-        """The steps a plan hangs on outcomes: what each is, at what price, after which outcome."""
-        later = plan.get("later") or {}
-        return sorted(
-            (kind, row.get("price") or 0.0, row.get("sell_pct") or row.get("weight_pct") or 0, *row["after"])
-            for kind in ("entries", "stops", "targets", "sells")
-            for row in later.get(kind, ())
-        )
 
-    if (was := hanging(previous)) != (now := hanging(current)):
-        moved.append(wording.say("以结果为条件的步骤：{was} 个 → {now} 个", was=len(was), now=len(now)))
-    return moved
+def _events_moved(previous: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    """Which events a new version waits for, which it no longer does, and which have another date.
+
+    An event is known by its own words. Its id only counts its place in one version, so events that
+    merely stand in another order have not changed.
+    """
+    gone = [(row["what"], row["at"]) for row in previous.get("checkpoints") or []]
+    new = []
+    for row in current.get("checkpoints") or []:
+        event = (row["what"], row["at"])
+        if event in gone:
+            gone.remove(event)
+        else:
+            new.append(event)
+    lines, dates = [], []
+    for what, now in list(new):
+        if event := next((event for event in gone if event[0] == what), None):
+            gone.remove(event)
+            new.remove((what, now))
+            days = [at and at[5:] for at in (event[1], now)]
+            if days[0] == days[1]:  # only the year was put right
+                days = [event[1], now]
+            was, now = (day or wording.say("日期待定") for day in days)
+            dates.append(wording.say("{what}（{was} → {now}）", what=what, was=was, now=now))
+    added, dropped = ([what for what, _ in events] for events in (new, gone))
+    if len(added) == len(dropped) == 1:
+        lines.append(wording.say("关键事件更换：{was} → {now}", was=dropped[0], now=added[0]))
+    else:
+        if added:
+            lines.append(wording.say("关键事件新增：{events}", events=wording.joined(added)))
+        if dropped:
+            lines.append(wording.say("关键事件移除：{events}", events=wording.joined(dropped)))
+    if dates:
+        lines.append(wording.say("关键事件改期：{events}", events=wording.joined(dates)))
+    return lines
+
+
+def _responses_moved(previous: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    """The events both versions wait for whose outcomes now call for something else."""
+
+    def calls(plan: dict[str, Any]) -> dict[str, list[tuple[Any, ...]]]:
+        named = {row["id"]: row["what"] for row in plan.get("checkpoints") or []}
+        found: dict[str, list[tuple[Any, ...]]] = {what: [] for what in named.values()}
+        for kind in ("entries", "stops", "targets", "sells"):
+            for row in (plan.get("later") or {}).get(kind, ()):
+                size = row.get("sell_pct") or row.get("weight_pct") or 0
+                for ref in row["after"]:
+                    event, _, outcome = ref.partition(".")
+                    if event in named:
+                        found[named[event]].append((outcome, kind, row.get("price") or 0.0, size))
+        return {what: sorted(steps) for what, steps in found.items()}
+
+    was, now = calls(previous), calls(current)
+    if changed := [what for what in now if what in was and was[what] != now[what]]:
+        return [wording.say("事件应对调整：{events}", events=wording.joined(changed))]
+    return []

@@ -137,8 +137,8 @@ export function Grade({ grade, large }) {
   return html`<span class=${`grade sev-${GRADE_SEVERITY[grade]} ${large ? "large" : ""}`}>${grade}</span>`;
 }
 
-export function Chip({ icon, children, outline, title }) {
-  return html`<span class=${`chip ${outline ? "outline" : ""}`} title=${title}>
+export function Chip({ icon, children, outline, title, wraps }) {
+  return html`<span class=${`chip ${outline ? "outline" : ""} ${wraps ? "wraps" : ""}`} title=${title}>
     ${icon && html`<${Icon} name=${icon} size=${12} />`}${children}
   </span>`;
 }

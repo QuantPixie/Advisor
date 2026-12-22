@@ -1050,6 +1050,7 @@ class Planner:
             repeat = market_checks.observation(checkpoint, symbol) if researching else None
             status, proposal = decisions.get(checkpoint["id"], (_reader_status(checkpoint, state), None))
             issuer = (review or {}).get("issuer") or timing_rules.issuer(checkpoint, symbol)
+            sourced = self.source_watched(advisory["id"], checkpoint["id"])
             events.append(
                 {key: checkpoint[key] for key in ("id", "at", "when", "what", "question", "after")}
                 | {
@@ -1087,7 +1088,13 @@ class Planner:
                         else None
                     ),
                     "evidence_review": bool(researching or review),
-                    "source_watched": self.source_watched(advisory["id"], checkpoint["id"]),
+                    "source_watched": sourced,
+                    # A price nobody but the reader will see come: no date to judge it on, and nothing
+                    # here that reads the condition or is allowed to.
+                    "unwatched": checkpoint["id"] in awaited
+                    and status == "waiting"
+                    and not (due or researching or review or sourced)
+                    and market_checks.on_price(checkpoint, symbol),
                     # The primary document the analyst expects to settle it, where it named one.
                     "source": checkpoint.get("source"),
                     # Decided by an indicator of the slower kind: it tells the reader, and sends nothing.
@@ -1099,6 +1106,7 @@ class Planner:
                 }
             )
         cards = self._overlays(advisory, today | live, position, quote, states)
+        versions = self._versions(symbol)
         return {
             **today,
             "advisory_id": advisory["id"],
@@ -1159,7 +1167,12 @@ class Planner:
                     if row["step_id"].startswith(plan_rules.OPTION_STEP)
                 ]
             },
-            "versions": self._versions(symbol),
+            "versions": versions,
+            # What this edition changed, in the words the list of editions has for it.
+            "moved": next(
+                (row["moved"] for row in versions if row["advisory_id"] == advisory["id"]),
+                today.get("moved") or [],
+            ),
             # What this plan did to the orders confirmed in advance for the one before: kept, or void and why.
             "inherited": advisory["context"].get("standing") or {},
         }
@@ -1313,11 +1326,22 @@ class Planner:
         return {"asked": asked, "noted": noted, "arrange": arrange}
 
     def _versions(self, symbol: str, limit: int = 6) -> list[dict[str, Any]]:
-        """Earlier editions of the plan, newest first: when each was written and what it changed."""
-        rows = []
-        for advisory in self._store.advisories(symbol=symbol, limit=limit):
+        """Earlier editions of the plan, newest first: when each was written and what it changed.
+
+        What moved is worked out from the two editions as they are read, so that it is said in today's
+        words and language. Where the two are not comparable (across a split, from another market
+        source, or with nothing before it) the words on file stand.
+        """
+        rows, read = [], self._store.advisories(symbol=symbol, limit=limit + 1)
+        for advisory, before in zip(read[:limit], [*read[1:], None], strict=False):
             plan = advisory["analysis"].get("plan")
             if plan and "stop" in plan:
+                previous = before["analysis"].get("plan") or {} if before else {}
+                told = (
+                    "stop" in previous
+                    and not (advisory["split_at"] or before["split_at"])
+                    and advisory["context"].get("data_mode") == before["context"].get("data_mode")
+                )
                 trigger = advisory["context"].get("trigger_label")
                 rows.append(
                     {
@@ -1326,7 +1350,7 @@ class Planner:
                         "trigger": trigger and wording.say(trigger),  # kept in Chinese, said as shown
                         "summary": cite.plain(plan["summary"]),  # its marks belonged to that advisory
                         "change": cite.plain(plan["change"]),
-                        "moved": plan.get("moved") or [],
+                        "moved": plan_rules.changes(previous, plan) if told else plan.get("moved") or [],
                     }
                 )
         return rows

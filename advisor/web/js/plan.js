@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "./lib.js";
 import { kept as leftForLater, openLongCard } from "./long-actions.js";
 import { Overlays } from "./overlays.js";
 import { AfterEvent, overBudget } from "./risk.js";
-import { atOnce, choiceOf, EVENT_STATE, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes } from "./plangraph.js";
+import { atOnce, choiceOf, eventStands, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Account, Confirm, Notes, Prepared, PreparedStanding, SIDE, StandingConfirm, StandingRow, TYPE, useAuthorise, useSubmit } from "./ticket.js";
 import { Chip, Icon, Modal, toast, useLive } from "./ui.js";
 import { OptionOrder, prepareTogether, Slip, TogetherConfirm, topicAsks, topicBrief, topicOf, topics, unarranged, WaysWindow } from "./ways.js";
@@ -1131,7 +1131,7 @@ export function ReviewInfo({ event }) {
 }
 
 /** The server binds a cross-stock event to the named issuer, never to the affected stock's filing. */
-export const announceable = (event) => Boolean(event.awaited && !event.by_indicator && !event.advisory && !event.verdict?.answer && !event.verdict?.held &&
+export const announceable = (event) => Boolean(event.awaited && !event.unwatched && !event.by_indicator && !event.advisory && !event.verdict?.answer && !event.verdict?.held &&
   event.outcomes.length >= 2 && event.outcomes.length <= 3 &&
   event.outcomes.every((row) => ["a", "b", "c"].includes(row.key) && row.label?.trim() && (row.evidence || row.then)?.trim()) &&
   !["due", "done", "skipped"].includes(event.status));
@@ -1201,6 +1201,7 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
     </div>`;
   }
   const judged = event.verdict?.held ? t("你已撤回结果。请在本计划中手动确认这件事。")
+    : event.unwatched ? UNWATCHED
     : !event.due ? t("日期待定，相关消息到达后系统会对照计划。")
     : event.advisory && !event.by_indicator ? t("趋势条件缺少明确阈值或唯一结果，暂缓操作。模型不会代猜，也不会触发预授权。")
     : event.advisory ? t("到点由指标直接判断。这是趋势类指标（相对均线、大盘、行业或同行）：只把结论和计划里的做法告诉你，不触发预授权，订单由你到时确认。")
@@ -1208,7 +1209,7 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
     : event.route === "manual" ? t("当前设置保留由你决定的方式，操作前请先查看计划建议。")
     : t("系统到点判断结果并列出建议。你可以在“计划与节点”调整处理方式。");
   return html`<div class="plan-detail">
-    <div class="row between wrap"><b style="font-size: 15px">${event.what}</b><span class=${`plan-status ${state === "due" ? "due" : ""}`}>${EVENT_STATE[state]}</span></div>
+    <div class="row between wrap"><b style="font-size: 15px">${event.what}</b><span class=${`plan-status ${state === "due" ? "due" : event.unwatched ? "loose" : ""}`}>${eventStands(event)}</span></div>
     <div class="small muted">${eventWhen(event)}${event.due && event.when && !(event.evidence_review && olderCheck(event.when)) ? ` · ${event.when}` : ""}</div>
     ${event.evidence_review && olderCheck(event.when) && html`<details class="ticket-basis"><summary>原计划的核对条件</summary><div>${event.when}</div></details>`}
     <div style="line-height: 1.6"><${Cited} text=${event.question} /></div>
@@ -1457,7 +1458,7 @@ export function PlanCard({ symbol, analysis, plan: written, trading, working, un
         <span>第 ${plan.versions.length} 版 · ${ago(plan.written_at)}更新</span>
         ${plan.change && plan.change !== analysis?.change_from_previous && plan.change !== "首版计划" && html`<span><b>这一版改了：</b><${Cited} text=${plan.change} /></span>`}
       </div>
-      ${(plan.moved?.length > 0 || kept.length > 0) && html`<div class="row wrap" style="gap: 6px">${(plan.moved || []).map((line) => html`<${Chip} key=${line} icon="refresh">${line}<//>`)}
+      ${(plan.moved?.length > 0 || kept.length > 0) && html`<div class="row wrap" style="gap: 6px">${(plan.moved || []).map((line) => html`<${Chip} key=${line} icon="refresh" wraps>${line}<//>`)}
         ${kept.length > 0 && html`<${Chip} icon="check" title=${kept.map((row) => `${row.condition} → ${row.summary}`).join("\n")}>这版计划沿用了 ${kept.length} 条预授权<//>`}</div>`}
       ${voided.length > 0 && html`<div class="note" role="status"><${Icon} name="alert" /><div class="stack tight">
         <div>${html`<b>这一版让 ${voided.length} 条预授权作废了</b>`}：它们对应的步骤被改了或撤了，不会再自动提交。还需要的话，点对应的价位线或结果，按新计划重新预授权。</div>

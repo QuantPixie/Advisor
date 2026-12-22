@@ -523,7 +523,7 @@ def test_a_plan_says_where_to_buy_how_much_and_where_to_get_out():
     assert plan_rules.changes(bare, plan) == [
         "买入价位：128、136.5、145 → 128、136、145",
         "止盈价位：无 → 160、175",
-        "关键事件：0 个 → 2 个",
+        "关键事件新增：财报发布前、议息会议",
     ]
 
 
@@ -1219,12 +1219,45 @@ def test_a_plan_written_before_events_had_named_outcomes_still_reads_as_one():
     }
     assert plan_rules.outline(weighed)["options"]["why"] == "听证前买保护"
     assert "options" not in plan_rules.outline(old)
-    assert (
-        plan_rules.changes(
-            plan_rules.normalise(PROPOSED, stance="accumulate", action=ZONE, price=150.0, now=NOON), staged()
-        )[-1]
-        == "以结果为条件的步骤：0 个 → 5 个"
-    )
+    first = plan_rules.normalise(PROPOSED, stance="accumulate", action=ZONE, price=150.0, now=NOON)
+    assert plan_rules.changes(first, staged())[-2:] == [
+        "关键事件新增：参院听证、答复期限",
+        "关键事件移除：财报发布前、议息会议",
+    ]
+
+
+def test_a_new_plan_says_which_events_it_changed_and_nothing_where_none_did():
+    def awaiting(*events, **later):
+        """A plan by its events alone, numbered by their place as a plan numbers them."""
+        rows = [{"id": f"c{n}", "at": at, "what": what} for n, (what, at) in enumerate(events, 1)]
+        return {"entries": [], "stop": None, "targets": [], "checkpoints": rows, "later": later}
+
+    hearing, ruling, report = ("参院听证", "2026-12-03 15:30"), ("法院裁决", None), ("季度财报", "2027-01-28")
+    before = awaiting(hearing, ruling)
+    # The same events counted in another order are the same events, however many there are.
+    assert plan_rules.changes(before, awaiting(ruling, hearing)) == []
+    assert plan_rules.changes(before, awaiting(hearing, report)) == ["关键事件更换：法院裁决 → 季度财报"]
+    assert plan_rules.changes(before, awaiting(hearing, ruling, report)) == ["关键事件新增：季度财报"]
+    assert plan_rules.changes(before, awaiting()) == ["关键事件移除：参院听证、法院裁决"]
+    # A date is part of the news, and one that becomes known is said as such.
+    assert plan_rules.changes(before, awaiting(("参院听证", "2026-12-09"), ("法院裁决", "2027-01-15"))) == [
+        "关键事件改期：参院听证（12-03 15:30 → 12-09）、法院裁决（日期待定 → 01-15）"
+    ]
+    assert plan_rules.changes(awaiting(report), awaiting(("季度财报", "2026-01-28"))) == [
+        "关键事件改期：季度财报（2027-01-28 → 2026-01-28）"
+    ]
+    # Two events of one name are told apart by their dates.
+    twice = awaiting(report, ("季度财报", "2027-04-29"))
+    assert plan_rules.changes(twice, awaiting(report)) == ["关键事件移除：季度财报"]
+
+    # What an outcome calls for is compared under the event it belongs to, whatever number that has now.
+    sale = {"id": "r1", "price": None, "sell_pct": 50}
+    held = awaiting(hearing, ruling, sells=[sale | {"after": ["c1.c"]}])
+    assert plan_rules.changes(held, awaiting(ruling, hearing, sells=[sale | {"after": ["c2.c"]}])) == []
+    assert plan_rules.changes(held, awaiting(ruling, hearing, sells=[sale | {"after": ["c1.c"]}])) == [
+        "事件应对调整：法院裁决、参院听证"
+    ]
+    assert plan_rules.changes(held, before) == ["事件应对调整：参院听证"]
 
 
 def test_a_plan_issued_again_inherits_what_was_done_and_what_had_happened():

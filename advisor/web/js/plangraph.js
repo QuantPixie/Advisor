@@ -33,6 +33,8 @@ export function eventState(event) {
 }
 
 export const EVENT_STATE = { resolved: t("已有结果"), due: t("待决定"), awaited: t("跟踪中"), later: t("还没轮到"), closed: t("不会发生了") };
+/** Where an event stands, as a node says it: one that nothing here follows is not being followed. */
+export const eventStands = (event) => (event.unwatched ? t("系统不核对") : EVENT_STATE[eventState(event)]);
 
 const nyClock = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "America/New_York", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -41,6 +43,9 @@ export function reviewTime(iso) {
   const { month, day, hour, minute } = Object.fromEntries(nyClock.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
   return `${month}-${day} ${hour}:${minute} ET`;
 }
+
+/** What to know of an event only the reader can see come: a price with no date that nothing here checks. */
+export const UNWATCHED = t("系统无法自动核对这个价格条件，到价时也不会提醒你。请自己盯住价格，有结果后在这里选定。");
 
 /** When an event's outcome will be known, as a node says it. */
 export function eventWhen(event) {
@@ -52,6 +57,7 @@ export function eventWhen(event) {
       return t`下次检查 ${reviewTime(event.review.next_check)}`;
     if (!event.due) return event.recurring || t("跟踪披露时间");
   }
+  if (event.unwatched) return event.when ? t`请自己盯价 · ${event.when}` : t("请自己盯价");
   if (!event.due) return event.when ? t`日期待定 · ${event.when}` : t("日期待定", "label");
   const state = eventState(event);
   return `${event.evidence_review ? reviewTime(event.due) : dateTime(event.due)}${state === "awaited" || state === "later" ? ` · ${until(event.due)}` : ""}`;
@@ -254,7 +260,7 @@ export function PlanGraph({ plan, now, resting, loose, picked, onPick, detail = 
           onClick=${() => onPick(event.id)}>
           <span class="pg-kicker"><span class="when">${eventWhen(event)}</span></span>
           <b>事件：${event.what}</b>
-          <span class=${`pg-state ${state}`}>${EVENT_STATE[state]}${folded ? t` · ${event.outcomes.length} 种结果，点开看` : ""}</span>
+          <span class=${`pg-state ${event.unwatched ? "loose" : state}`}>${eventStands(event)}${folded ? t` · ${event.outcomes.length} 种结果，点开看` : ""}</span>
         </button></div>
       ${opened(event.id)}
       ${!folded && !event.by_indicator && event.outcomes.length > 1 && html`<div class="pg-order">${t("按顺序核对各项证据。前面的条件尚无定论时，暂不采用后面的结果。")}</div>`}

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from advisor import checkpoint_reviews, planner, position_reviews
+from advisor import checkpoint_reviews, planner, position_reviews, wording
 from advisor.analytics import checkpoints, market_checks, plan
 from advisor.analytics.disclosures import Bundle
 from advisor.checkpoint_reviews import Reading
@@ -2036,6 +2036,63 @@ def test_timed_entry_zone_checks_both_edges_and_disabling_outcomes():
     assert rule.valid(table, {}, {})
     assert not rule.valid(table, {"c2": {"verdict": {"answer": "a"}}}, {})
     assert not rule.valid(table, {}, {"c2": {"status": "reading"}})
+
+
+def test_a_price_no_rule_can_read_is_the_readers_to_watch(app):
+    """No date, and words that name no exact test: the card must not leave the reader waiting for a check."""
+    vague = price_question(
+        what="第二档买入区间",
+        when="逐日核价，直到成交或计划更新",
+        question="股价是否回到51美元附近并在当日守住？",
+        outcomes=[
+            {"key": "a", "label": "守住", "evidence": "跌到51美元附近后回升。", "then": "买入第二档"},
+            {"key": "b", "label": "跌穿", "evidence": "跌破51美元且没有收回。", "then": "取消第二档"},
+        ],
+    )
+    # Waits for a disclosure: a figure in dollars does not make it a price.
+    results = event(at=None, when="业绩公布后", question="毛利率是否高于45%，每股收益是否超过2.10美元？")
+
+    def shown(point):
+        save(app, point)
+        (row,) = app.planner.view("TEST", None)["graph"]["events"]
+        assert (row["status"], row["due"]) == ("waiting", None)
+        return row["unwatched"], row["evidence_review"]
+
+    assert [shown(point) for point in (vague, price_question(), results)] == [
+        (True, False),
+        (False, True),
+        (False, True),
+    ]
+    # The reader keeps every judgement to themselves: a price the rules can read is theirs to watch too.
+    app.settings.update({"plan": {"checkpoint_mode": "remind"}})
+    assert [shown(point)[0] for point in (vague, price_question(), results)] == [True, True, False]
+
+
+def test_an_edition_says_what_it_changed_in_todays_words(app):
+    """What moved is read off the two editions, so words that have since been improved do not linger."""
+    on_file = "关键事件：1 个 → 1 个"
+
+    def edition(what):
+        aid = save(app, event(what=what))
+        app.store.execute(
+            "UPDATE advisories SET analysis = json_set(analysis, '$.plan.moved', json_array(?)) WHERE id = ?",
+            (on_file, aid),
+        )
+        view = app.planner.view("TEST", None)
+        assert view["moved"] == view["versions"][0]["moved"]
+        return view["moved"]
+
+    assert edition("季度财报") == [on_file]  # nothing before it to compare with
+    assert edition("季度财报") == []
+    assert edition("监管裁决") == ["关键事件更换：季度财报 → 监管裁决"]
+    wording.use("en")
+    assert app.planner.view("TEST", None)["moved"] == ["Key event replaced: 季度财报 → 监管裁决"]
+    wording.use("zh")
+    # A plan written from another source, or before a split, was no measure for the one after it.
+    other = save(app, event(), context={"data_mode": "other"})
+    assert edition("监管裁决") == [on_file]
+    app.store.execute("UPDATE advisories SET split_at = ? WHERE id = ?", (iso(PRIOR), other + 1))
+    assert edition("季度财报") == [on_file]
 
 
 DAILY = "每个正常交易日美东15:30核价，"

@@ -70,6 +70,13 @@ _PLAIN = (
 )
 
 
+# A price as a plan names one. The word before it tells it from any other sum, such as earnings a share.
+_LEVEL = re.compile(
+    r"(?:收盘|成交价|股价|报价|现价|价格|跌|涨|突破|触及|回落|回升|反弹|站上|守住|失守)"
+    r"[^，。；、？\d]{0,12}[$＄]?\d{1,6}(?:\.\d{1,4})?(?:美元|美金)"
+)
+
+
 @dataclass(frozen=True)
 class AfterResults:
     """A relative clock starts on the actual release day, never the estimated date."""
@@ -458,6 +465,21 @@ def observation(point: dict, symbol: str) -> Rule | None:
         if middle and tuple(map(float, middle.groups())) == (lower, upper):
             return Rule("≥", upper, "minute", clock, band=lower)
     return None
+
+
+def on_price(point: dict, symbol: str) -> bool:
+    """Whether a question turns on a price or an indicator, be it in words the rules here read or not.
+
+    An event on another subject may mention a price in passing. It counts where the event is named
+    for one, or where nothing else in its words says what it is about.
+    """
+    if point.get("check") or point.get("slower"):
+        return True
+    if rule := observation(point, symbol):
+        return rule.basis not in ("fill", "deadline")
+    named = re.sub(r"\s+", "", point.get("what") or "")
+    asked = re.sub(r"\s+", "", checkpoints.subject(point))
+    return bool(_LEVEL.search(named) or (checkpoints.kind(point) in ("", "close") and _LEVEL.search(asked)))
 
 
 def recurring(point: dict, symbol: str) -> Rule | None:
