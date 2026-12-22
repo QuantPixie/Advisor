@@ -1,6 +1,7 @@
 """Public discovery, scheduling and marginal costs. No external credentials or connected providers."""
 
 import asyncio
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from types import SimpleNamespace
@@ -91,11 +92,15 @@ def active(engine, monkeypatch, told):  # noqa: F811
         }
     )
 
-    async def alert(**kw):
-        assert kw["level"] == "plan"
-        told.append((kw["symbol"], kw["body"]))
+    alert = engine.discovery._alert
 
-    monkeypatch.setattr(engine, "raise_alert", alert)
+    def heard(symbol, title, body, *plan):
+        alert(symbol, title, body, *plan)
+        (last,) = engine.store.alerts(limit=1)
+        assert (last["level"], last["title"]) == ("plan", title)
+        told.append((symbol, last["body"]))
+
+    monkeypatch.setattr(engine.discovery, "_alert", heard)
     return engine.discovery
 
 
@@ -472,6 +477,35 @@ async def test_a_topic_the_reader_added_is_told_of_once_when_confirmed(active, r
         await d._report("search", [row], [headline(f"US CPI rises, report {n}", str(n))], 900)
     await settle()
     assert told == [("", "US CPI rises, report 0" + LATER)] and len(d.store.observations(row)) == 3
+
+
+@pytest.mark.parametrize("found", ["a topic", "a halt"])
+async def test_an_alert_is_on_file_with_the_finding_that_called_for_it(active, reader, monkeypatch, found):
+    """It is said once, so what is lost between the two is never said."""
+    d = active
+    add(d, methods=["news", "quick", "search", "halt"])
+    since_an_hour(d)
+    reader("yes")
+    d.app.research.working = [{"symbol": "EXM"}]
+    d._reload(utcnow().timestamp())
+    (row,) = d._rows.values()
+    at = iso(utcnow() - timedelta(seconds=30))
+    halt = event_monitor.Document("halt", "EXM", f"EXM:{at}:T1", "EXM trading halt · T1", "", at)
+    method, doc = ("halt", halt) if found == "a halt" else ("search", headline("EXM earnings beat estimates"))
+    add_alert = d.store.add_alert
+
+    def full(record):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    # The service stops before any task it has just begun gets its turn.
+    monkeypatch.setattr(d.app, "_spawn", lambda work: work.close())
+    monkeypatch.setattr(d.store, "add_alert", full)
+    with pytest.raises(sqlite3.OperationalError):
+        await d._report(method, [row], [doc], 900)
+    assert not d.store.observations(row) and not d.store.alerts()
+    monkeypatch.setattr(d.store, "add_alert", add_alert)
+    await d._report(method, [row], [doc], 900)
+    assert len(d.store.observations(row)) == len(d.store.alerts()) == 1
 
 
 def release_page(url, title, body="", published=""):

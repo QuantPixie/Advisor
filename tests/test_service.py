@@ -1280,6 +1280,11 @@ async def test_bad_triage_numbers_pause_by_version_survive_restart_and_can_be_re
         by_id = {g["id"]: g for g in store.triage_gaps()}
         assert by_id[missed]["retry_at"] and not by_id[sibling]["retry_at"]
         assert by_id[missed]["version_id"] != versions[missed]
+    # Revised by an earlier release, which knows nothing of the list, it is asked about like any new text.
+    stale = "UPDATE triage_gaps SET version_id=?, retry_at=NULL WHERE news_id=?"
+    store.execute(stale, (versions[missed], missed))
+    with closing(Store(engine.config.data_dir / "advisor.sqlite3")) as upgraded:
+        assert [row["id"] for row in upgraded.pending_triage(50)] == [missed]
 
 
 async def test_an_empty_triage_reply_costs_at_most_one_extra_wave_per_round(engine, monkeypatch):

@@ -715,16 +715,19 @@ class Discovery:
         self.wake()
 
     def _alert(self, symbol, title, body, advisory_id=0):
-        self.app._spawn(
-            self.app.raise_alert(
-                level="plan",
-                symbol=symbol,
-                advisory_id=advisory_id or None,
-                muted=bool((self.store.watch(symbol) or {}).get("muted")),
-                title=title,
-                body=body,
-            )
-        )
+        """On file when this returns, with the finding that called for it where the caller has both in one
+        transaction. Only the push is left to a task: a stop of the service can delay it, not lose it."""
+        alert = {
+            "level": "plan",
+            "symbol": symbol,
+            "advisory_id": advisory_id or None,
+            "muted": bool((self.store.watch(symbol) or {}).get("muted")),
+            "title": title,
+            "body": body,
+        }
+        record = alert | {"created_at": iso(utcnow()), "symbol": symbol or None}
+        alert["alert_id"] = self.store.add_alert(record)
+        self.app._spawn(self.app._deliver_alert(**alert))
 
     def _tell(self, row, title):
         """What the reader asked to hear of has come out. Said once for the topic, and once for a report
@@ -732,12 +735,12 @@ class Discovery:
         now = utcnow().timestamp()
         if self._notified.get(title, 0) > now:
             return
-        self._notified[title] = now + rules.COOLDOWN
         self._alert(
             row["symbol"],
             wording.say("事件狙击｜{what}", what=row["spec"]["what"]),
             title + "\n" + wording.say("后续报道记在事件狙击页，不再逐条提醒。"),
         )
+        self._notified[title] = now + rules.COOLDOWN
 
     def _file(self, a, source, key, symbols):
         """Hand a finding to the newsroom: the number it has there, and what has to be passed on. It is an
@@ -769,22 +772,24 @@ class Discovery:
         for row, state, result, follow in found:
             if result == "checking" and not news_id:
                 result = ""
-            if not self._observe(
-                row,
-                source,
-                key,
-                title,
-                url=safe_link(a.get("url")),
-                published="" if a.get("undated") else a["published_at"],
-                state=state,
-                news_id=news_id,
-                result=result,
-                follow=follow,
-            ):
+            with self.store.transaction():
+                fresh = self._observe(
+                    row,
+                    source,
+                    key,
+                    title,
+                    url=safe_link(a.get("url")),
+                    published="" if a.get("undated") else a["published_at"],
+                    state=state,
+                    news_id=news_id,
+                    result=result,
+                    follow=follow,
+                )
+                if fresh and result == "told":
+                    self._tell(row, title)
+            if not fresh:
                 continue
-            if result == "told":
-                self._tell(row, title)
-            elif result == "sent":
+            if result == "sent":
                 self._send(row)
             elif result == "checking":
                 checking.append(row["symbol"])
@@ -1078,33 +1083,34 @@ class Discovery:
         # One halt can be listed again under another reason once the news is out.
         first = not self.store.seen_event(symbol, "halt", f"{symbol}:{d.published}:")
         found, asked = [], []
-        for row in rows:
-            look = first and self._can_ask(row)
-            result = "looking" if look else ""
-            if self._observe(row, "halt", d.key, title, url=d.url, published=d.published, result=result):
-                found.append(row)
-                if look:
-                    asked.append(row)
+        with self.store.transaction():
+            for row in rows:
+                look = first and self._can_ask(row)
+                result = "looking" if look else ""
+                if self._observe(row, "halt", d.key, title, url=d.url, published=d.published, result=result):
+                    found.append(row)
+                    if look:
+                        asked.append(row)
+            if (
+                first
+                and found
+                and (
+                    any(order["symbol"] == symbol for order in self.app.research.working or ())
+                    or self.store.armed_orders(symbol)
+                )
+            ):
+                self._alert(
+                    symbol,
+                    wording.say("{symbol}｜暂停交易，你有未完成的委托或预授权订单", symbol=symbol),
+                    title
+                    + "\n"
+                    + wording.say("停牌期间不会成交，复牌价可能跳空。需要改价或撤单的话，请在复牌前处理。"),
+                    next((row["advisory_id"] for row in found if row["advisory_id"]), 0),
+                )
         if asked:
             happened = f"was halted, reason code {code},"
             at = parse_iso(d.published).timestamp()
             self.app._spawn(self._look(symbol, "halt", d.key, happened, at, asked))
-        if (
-            first
-            and found
-            and (
-                any(order["symbol"] == symbol for order in self.app.research.working or ())
-                or self.store.armed_orders(symbol)
-            )
-        ):
-            self._alert(
-                symbol,
-                wording.say("{symbol}｜暂停交易，你有未完成的委托或预授权订单", symbol=symbol),
-                title
-                + "\n"
-                + wording.say("停牌期间不会成交，复牌价可能跳空。需要改价或撤单的话，请在复牌前处理。"),
-                next((row["advisory_id"] for row in found if row["advisory_id"]), 0),
-            )
 
     async def _look(self, symbol, source, key, happened, at, rows, jump=None):
         """Ask the web once what stands behind a move or a halt. The pages it names are read again

@@ -1053,6 +1053,11 @@ class Store:
             "WHERE split_at IS NOT NULL"
         )
         self._backfill_versions()
+        # A release from before the review list may have revised an article on it. The revision is new.
+        self._conn.execute(
+            "DELETE FROM triage_gaps WHERE version_id != "
+            "(SELECT max(v.id) FROM news_versions v WHERE v.news_id = triage_gaps.news_id)"
+        )
         if version < SCHEMA_VERSION:
             self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         if path != ":memory:":
