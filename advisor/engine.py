@@ -498,6 +498,7 @@ class Engine:
         self._triage_due = 0.0
         self.store.on_triage_reopened = self._wake_triage
         self.newsroom.on_triage_round = self._triage_round
+        self.newsroom.on_tagged = self._tagged
         self._robinhood_binding = self.store.load_settings().get("robinhood_broker") or {}
         self._oauth_bindings = {
             name: self.store.load_settings().get(f"{name}_broker_binding") or {}
@@ -1228,10 +1229,12 @@ class Engine:
             news_ids = (
                 self.material_news(symbol, limit=None) if trigger == "manual" else self.material_news(symbol)
             )
-        if trigger == "news" and news_ids and (asked := self._asking.get(symbol)):
-            news_ids = [news_id for news_id in news_ids if news_id not in asked["news_ids"]]
-            if not news_ids:
-                return
+        if trigger == "news" and news_ids:
+            self.store.await_answers(symbol, news_ids)  # so that a restart does not lose the question
+            if asked := self._asking.get(symbol):
+                news_ids = [news_id for news_id in news_ids if news_id not in asked["news_ids"]]
+                if not news_ids:
+                    return
         running = self._running.get(symbol)
         if (
             trigger == "news"
@@ -1496,7 +1499,7 @@ class Engine:
             skipped = wording.say("{symbol}：已达到每日深度分析上限，本次跳过", symbol=symbol)
             self.store.log("analysis", skipped, "warning")
             if job["trigger"] == "news":
-                unread = [row["id"] for row in rows if row["status"] != "analyzed"]
+                unread = [row["id"] for row in rows if not self.store.read_for(symbol, row["id"])]
                 spent = wording.say("今天的深度分析次数已用完。")
                 self.plan_checks.settled(symbol, unread, "", spent, over=("checking", "rethink"))
             return False
@@ -1521,6 +1524,8 @@ class Engine:
             articles = [row for row in articles if row not in revised]
             if not articles:
                 return job["uncapped"]
+        # What other requests brought into the job is asked about as well.
+        self.store.await_answers(symbol, [row["id"] for row in articles])
         leads = {row["cluster_id"]: self.store.story_lead(row["cluster_id"]) for row in articles}
         omitted, continues = await SameStory(self.store, self.settings, self.jev).check(
             symbol, list(leads.values())
@@ -1529,7 +1534,9 @@ class Engine:
             job["continues"] = continues
         if omitted:
             dropped = {
-                row["id"] for row in articles if row["cluster_id"] in omitted and self.store.as_read(row)
+                row["id"]: omitted[row["cluster_id"]]
+                for row in articles
+                if row["cluster_id"] in omitted and self.store.as_read(row)
             }
             job["news_ids"] = [news_id for news_id in job["news_ids"] if news_id not in dropped]
             articles = [row for row in articles if row["id"] not in dropped]
@@ -1542,7 +1549,8 @@ class Engine:
                 ),
             )
             self.hub.publish("news", {"count": len(dropped)})
-            self.plan_checks.settled(symbol, list(dropped), "none", wording.say("是已处理消息的复述。"))
+            for news_id, reason in dropped.items():
+                self.plan_checks.settled(symbol, [news_id], "none", reason)
             if not articles:
                 self._checked(symbol, len(dropped), wording.say("都是已处理消息的复述"))
                 return False
@@ -2174,18 +2182,24 @@ class Engine:
         )
 
     def newsworthy(self, row: dict[str, Any]) -> list[str]:
-        """The watched stocks a judged article of a feed is analysed for."""
-        if row["status"] != "triaged" or not self.earns_analysis(row):
+        """The watched stocks a judged article of a feed is analysed for. A story already analysed for a
+        stock, or already weighed against its plan, is not news to it a second time. What it came to for one
+        stock says nothing of the others."""
+        if row["status"] not in ("triaged", "weighed", "analyzed") or not self.earns_analysis(row):
             return []
-        # A story already analysed, or already weighed against the plan, is not news a second time.
-        # Jev retellings are per stock even when one of the reports is already marked as weighed.
-        restated = self.store.restated_story_symbols(row["cluster_id"])
-        if any(
-            member["status"] == "analyzed" or (member["status"] == "weighed" and not restated)
-            for member in self.store.cluster(row["cluster_id"])
-        ):
-            return []
-        return [symbol for symbol in row["symbols"] if symbol not in restated and self.store.watch(symbol)]
+        story = row["cluster_id"] or row["id"]
+        known = self.store.answered_for(story) | self.store.restated_story_symbols(story)
+        return [symbol for symbol in row["symbols"] if symbol not in known and self.store.watch(symbol)]
+
+    def _tagged(self, article: dict[str, Any], symbols: list[str]) -> None:
+        """An article on file turns out to be about these stocks as well: it is news to them alone. The first
+        analysis of a stock that was just added reads what there is by itself."""
+        added = [symbol for symbol in symbols if symbol not in self._onboarding]
+        if not added:
+            return
+        if self.planner.reviews:
+            self.reviews.arrived([article | {"symbols": added}])
+        self._consider(self.store.news_of(article["uid"]) | {"symbols": added})
 
     def _wake_triage(self) -> None:
         self._triage_due = 0.0
@@ -2331,28 +2345,9 @@ class Engine:
             return interval
         self._news_poll_started[name] = started
 
-        arrivals: dict[str, dict[str, Any]] = {}
-
         def receive(page: list[dict[str, Any]]) -> list[dict[str, Any]]:
             stored = self.newsroom.ingest_watched(page)
             self._news_arrived(stored)
-            # A shared story may already have passed triage before the next stock answers.
-            # Consider only its new tags, without publishing another arrival.
-            for item in page:
-                prior = arrivals.get(item["uid"])
-                if not prior or set(item["symbols"]).issubset(prior["symbols"]):
-                    continue
-                latest = self.store.news(prior["id"])
-                if not latest:
-                    continue
-                added = [s for s in latest["symbols"] if s not in prior["symbols"]]
-                if not added:
-                    continue
-                if self.planner.reviews:
-                    self.reviews.arrived([item | {"symbols": added}])
-                self._consider(latest | {"symbols": added})
-                arrivals[item["uid"]] = latest
-            arrivals.update((row["uid"], row) for row in stored)
             return stored
 
         if feed is not None:
@@ -3805,6 +3800,7 @@ class Engine:
                 for fact in self.store.news_facts(symbol, [news_id], revisions=True)
             ],
             "coverage": [credibility.flags_said(member) for member in told if member["id"] != news_id],
+            "answers": self.store.answers([news_id]).get(news_id, []),
             "advisories": [self.advisory_card(advisory) for advisory in related],
             "signals": _said(signals, "level"),
             "signals_at": measured,

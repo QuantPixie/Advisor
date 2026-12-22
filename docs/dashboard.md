@@ -173,15 +173,17 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     analysed again and the plan rewritten. The key dates of an advisory written before this show as
     events with two outcomes, yes and no.
   - **News is weighed against the plan first**: once a stock has a plan, a material story no longer sets
-    off a full analysis by itself. A quick model first weighs it against the plan in force. A retold story,
-    an opinion, or something the plan already allows for goes no further: the news list says why it was
-    not analysed again, and the stock's page says under the analysis when the plan was last looked at,
-    how many new stories changed nothing, and why. A story that says how an awaited event turned out moves the plan on one step and
-    you are told, and the stock is then analysed again as usual (an outcome read off the news never sends
-    an order confirmed in advance: that order is voided, and you are told so). Something the plan did not
-    foresee is analysed again as before, and so is anything the quick look fails on. It can be switched
-    off under Analysis rules. When a new analysis issues a plan that keeps earlier steps and events, what
-    you had done or skipped and what had already happened carry over.
+    off a full analysis by itself. A quick model first weighs it against the plan in force. A retold
+    story, an opinion, or something the plan already allows for goes no further: the news list says why it
+    was not analysed again, and the stock's page says under the analysis when the plan was last looked at,
+    how many new stories changed nothing, and why. A story about several of your stocks is weighed against
+    the plan of each, and the list gives the reason for each. A story that says how an awaited event
+    turned out moves the plan on one step and you are told, and the stock is then analysed again as usual
+    (an outcome read off the news never sends an order confirmed in advance: that order is voided, and you
+    are told so). Something the plan did not foresee is analysed again as before, and so is anything the
+    quick look fails on. It can be switched off under Analysis rules. When a new analysis issues a plan
+    that keeps earlier steps and events, what you had done or skipped and what had already happened carry
+    over.
   - **A failed analysis is not dropped**: when an analysis does not come about (the model timed out, the
     model account's sign-in lapsed), what it was to answer is still owed: the job stays in the queue and
     is tried again on a clock of its own - after 5 minutes, then 15, 30 and 60 as it goes on failing. A
@@ -191,8 +193,8 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     the first success. Two failures in a row earn one alert (quiet hours are respected; an alert held
     back is sent at the next failure), and while the channel is at fault the overview shows "analysis
     interrupted" with the reason. Once you have dealt with the cause, asking for a fresh analysis of
-    any stock tries again at once. An analysis is owed for a day, and not across a restart of the
-    service.
+    any stock tries again at once. An analysis is owed for a day. Restarting the service drops it,
+    unless news called for it: that is asked for again, and so are stories still waiting to be weighed.
   - **The queue can be seen**: the overview's "Analysis queue" lists every analysis under way or
     waiting: who asked for it and when, and where it stands - the step it is on while it runs; how many
     are ahead of it while it queues; when it starts, for news that is waiting for the rest of the

@@ -222,6 +222,8 @@ class Newsroom:
         self._jev_before: tuple[str, int] | None = None
         self._deferred: dict[int, _Deferred] = {}
         self.on_triage_round: Callable[[TriageRound], None] | None = None
+        # An article that is on file already is about these stocks as well.
+        self.on_tagged: Callable[[dict[str, Any], list[str]], None] | None = None
         self._triage_lock = asyncio.Lock()  # the news loop and an onboarding symbol share one queue
         self.source_errors: dict[str, str] = {}
 
@@ -431,7 +433,7 @@ class Newsroom:
         known = self._store.known_news_symbols(list(grouped))
         triage_floor = iso(utcnow() - timedelta(hours=self._settings["tuning"]["triage_hours"]))
         candidates: dict[str, list[dict[str, Any]]] = {}
-        stored = []
+        stored, tagged = [], []
 
         def first_title(row: dict) -> None:
             floor = iso(
@@ -447,6 +449,7 @@ class Newsroom:
                 additional = [symbol for symbol in article["symbols"] if symbol not in known[uid]]
                 if additional:
                     self._store.link_news_symbols(uid, additional)
+                    tagged.append((article, additional))
                     for symbol in additional:
                         candidates.pop(symbol, None)
                 if opened := self._store.refresh_news(article, first_title=first_title):
@@ -485,6 +488,9 @@ class Newsroom:
         for article in revisions:
             if opened := self._store.refresh_news(article, first_title=first_title):
                 stored.append(opened)
+        if self.on_tagged:
+            for article, additional in tagged:
+                self.on_tagged(article, additional)
         return stored
 
     def _classify(self, article: dict[str, Any], candidates: list[dict[str, Any]], triage_floor: str) -> None:

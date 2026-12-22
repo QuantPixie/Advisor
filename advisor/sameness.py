@@ -210,9 +210,10 @@ class SameStory:
 
     async def check(
         self, symbol: str, leads: Sequence[dict[str, Any]]
-    ) -> tuple[set[int], list[dict[str, str]]]:
-        """Return the clusters to omit and context for follow-ups; a deadline leaves the job alone."""
-        omitted: set[int] = set()
+    ) -> tuple[dict[int, str], list[dict[str, str]]]:
+        """Return the clusters to omit, each with the reason, and context for follow-ups; a deadline leaves
+        the job alone."""
+        omitted: dict[int, str] = {}
         continues: list[dict[str, str]] = []
         judged: list[Judged] = []
         active: Judged | None = None
@@ -247,7 +248,8 @@ class SameStory:
                         continue
                     cluster_id = article["cluster_id"]
                     if mode == "on" and symbol in self._store.restated_story_symbols(cluster_id):
-                        omitted.add(cluster_id)  # the article arrived while another job was deciding
+                        # The article arrived while another job was deciding.
+                        omitted[cluster_id] = wording.say("是已处理消息的复述。")
                         continue
                     active = Judged(article, "unavailable")
                     judged.append(await self._judge(article, candidates, remember_match))
@@ -264,7 +266,7 @@ class SameStory:
             if not unchanged:
                 for result in judged:
                     self._record(symbol, result, note="context_changed")
-                return set(), []
+                return {}, []
             outcomes = []
             with self._store.transaction():
                 for result in judged:
@@ -294,10 +296,15 @@ class SameStory:
                 self._record(symbol, result, note="check_failed")
             if active is not None:
                 self._record(symbol, active, note="check_failed")
-        return set(), []
+        return {}, []
 
     def _apply(
-        self, symbol: str, result: Judged, apply: bool, omitted: set[int], continues: list[dict[str, str]]
+        self,
+        symbol: str,
+        result: Judged,
+        apply: bool,
+        omitted: dict[int, str],
+        continues: list[dict[str, str]],
     ) -> str | None:
         article, earlier = result.article, result.earlier
         if earlier is None or result.relation not in ("restatement", "development"):
@@ -328,9 +335,8 @@ class SameStory:
             return None
         if not apply:
             return "shadow"
-        self._store.weigh_restatements(
-            cluster_id,
-            wording.say("与已经处理过的《{title}》是同一件事，没有新的事实。", title=earlier["title"][:60]),
+        omitted[cluster_id] = wording.say(
+            "与已经处理过的《{title}》是同一件事，没有新的事实。", title=earlier["title"][:60]
         )
-        omitted.add(cluster_id)
+        self._store.weigh_restatements(cluster_id, omitted[cluster_id])
         return "applied"

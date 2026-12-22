@@ -1738,8 +1738,11 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             offset=offset,
             since=iso(utcnow() - timedelta(days=days)) if days else "",
         )
+        # One about several stocks says what it came to for each of them.
+        shared = [] if symbol else [row["id"] for row in rows if len(row["symbols"]) > 1]
+        answers = store.answers(shared) if shared else {}
         return {
-            "items": [flags_said(row) for row in rows],
+            "items": [flags_said(row) | {"answers": answers.get(row["id"], [])} for row in rows],
             "has_more": len(rows) == limit,
             "sources": store.news_sources() if offset == 0 else None,
             **({"triage_gaps": gaps} if not offset and (gaps := store.triage_gaps()) else {}),

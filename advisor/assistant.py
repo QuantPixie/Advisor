@@ -99,6 +99,13 @@ NEWS_STATUS = {
     "archived": "历史存档，未评级",
     "noise": "被规则当作噪音过滤",
 }
+CAME_TO = {  # what a story on several stocks came to for one of them (``store.STATES``)
+    "skipped": "没有拿它对照计划",
+    "waiting": "等着对照计划",
+    "left": "对照过计划：不影响做法",
+    "called": "要重新研判，研判还没写出来",
+    "read": "已有研判读过它",
+}
 ROBINHOOD = "rh_"  # prefix of the tools passed on from Robinhood, once the reader has signed in there
 
 
@@ -1256,7 +1263,8 @@ class Assistant:
 
     @tool(
         "读一条新闻",
-        "新闻库里的一条新闻，读得比列表细：正文摘录、中文解读、重要度和方向、处理状态；同一件事还有哪些媒体"
+        "新闻库里的一条新闻，读得比列表细：正文摘录、中文解读、重要度和方向、处理状态（涉及几只股票的，"
+        "for_each_stock 逐只写明处理到哪一步、为什么）；同一件事还有哪些媒体"
         "在报；它可信到什么程度（规则量出的信号：几家在报、有没有 SEC 文件印证、消息前股价有没有先动、可疑和"
         "可靠之处；触发过研判的，是研判当时量的，measured_at 是那个时刻）；以及它触发的研判：研判对这条消息的"
         "判断，和为它上网查证到的事实与出处。研判里引用的出处可能只是联网查到的网页，新闻库里并没有那家"
@@ -1270,12 +1278,17 @@ class Assistant:
             raise Unanswerable("新闻库里没有这个 id 的新闻：id 取自 news 的结果")
         signals = told["signals"]
         judged = [self._store.advisory(card["id"]) for card in told["advisories"]]
+        each = [
+            {"symbol": of["symbol"], "status": CAME_TO[of["state"]], "why": of["note"] or None}
+            for of in told["answers"]
+            if len(told["symbols"]) > 1
+        ]
         return {key: told[key] for key in (*NEWS_SHOWN, "url")} | {
             "source_grade": TIER_LABELS.get(told["tier"]),
             "facts": told.get("facts", []),
             "status": NEWS_STATUS.get(told["status"], told["status"]),
             "flags": told["flags"] or None,
-            "left_alone_because": told.get("plan_note") or None,
+            **({"for_each_stock": each} if each else {"left_alone_because": told["plan_note"] or None}),
             "summary": told["summary_zh"] or told["summary"],
             "text": (told["content"] or told["summary"])[:STORY_CHARS] or None,
             "also_told_by": [

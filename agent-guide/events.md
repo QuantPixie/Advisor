@@ -8,6 +8,12 @@
    news never sends an order confirmed in advance (that order is voided and the reader told). An
    event that one of the slower indicators answers is not news's to settle at all (invariant 21).
 
+   What a story came to is kept for each stock it is about (`page_answers`, `Store.answers`), from when
+   its question is asked for. The answer for one stock closes the story for no other, and a stock it is
+   linked to later has a question of its own (`Engine._tagged`). `news.status` and `plan_note` only say
+   that some stock has been through the article. Go by the answers for what became of it (`read_for`,
+   `answered_for`, and `search_news` where it lists the news of one stock).
+
    Deliver finished provider pages promptly. Optional short batching starts with the first
    ordinary arrival and cannot postpone priority sources, revisions or a ready backlog.
    Preserve differing parties, dates and filing identities in clustering. A missing model
@@ -146,9 +152,10 @@
    up, hurries nor answers what a feed brings. The next analysis of the stock that begins or asks for
    news reads it along (`_read_along`), and gives it back if it is lost (`_return_news`). News that comes
    in while an analysis of the findings alone is under way keeps its usual wait and then has a question
-   of its own (`_ask_ahead`). Whether such an analysis is still to be written is on file, so a restart
-   asks for it again: with the finding (`event_observations.owed`) or, for a page about none of the
-   plan's events, with its answer for each stock (`page_answers`).
+   of its own (`_ask_ahead`). Whether an analysis that news called for is still to be written is on
+   file, so a restart asks for it again (`PlanChecks.resume`): with the finding
+   (`event_observations.owed`) or, for what a feed brought and for a page about none of the plan's
+   events, with its answer for each stock. A question that was still waiting is asked again as well.
 
    An answer is about the plan and the words it was asked about. `Planner.weigh` asks again where a new
    plan has been written meanwhile, and leaves out what a feed has revised (`Store.as_read`). A revised
