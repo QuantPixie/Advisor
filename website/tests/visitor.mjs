@@ -83,7 +83,13 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.match(await indicator.innerText(), home === "/" ? /Read only/ : /只读演示/);
   assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL","NVDA","TSLA"]);
   assert.ok(await at(".portfolio-card").isVisible());
-  if (local) await at(".score-table tbody td").first().waitFor();
+  if (local) {
+    // The scorecard is read once it is within reach, which on a phone takes a scroll.
+    await page.evaluate(() => document.querySelector(".score-marker")?.scrollIntoView());
+    await at(".score-table tbody td").first().waitFor();
+    await fit();
+    await page.evaluate(() => scrollTo(0, 0));
+  }
   assert.notEqual(await at("#status").getAttribute("data-state"), "offline");
   assert.equal(await at(".ask input").getAttribute("readonly"), "");
   assert.equal(await at(".add-symbol input").getAttribute("readonly"), "");
@@ -212,7 +218,10 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.equal(await tabs.count(),4);
   await at(".chart-card canvas").first().waitFor();
   assert.ok((await at(".hero-price").innerText()).match(/\d/));
-  if (local) assert.match(await at(".verdict").first().innerText(), /171\.75/);
+  if (local) {
+    await at(".verdict .ticket-basis > summary").first().click();
+    assert.match(await at(".verdict").first().innerText(), /171\.75/);
+  }
   assert.equal(await at(".pos-inline").count(),0);
   const intervals = at(".tv-bar").first().locator(":scope > button");
   await intervals.first().click();
@@ -298,6 +307,21 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     }
     await at(".main-band h1").first().waitFor();
     await fit();
+    if (path==="settings") {
+      // A fact the public copy does not have is left out of a line, never shown as a gap in it.
+      const lines = at(".settings-page :is(.chip,.card-summary)");
+      const complete = async () => {
+        for (const text of await lines.allTextContents())
+          assert.doesNotMatch(text, /undefined|[·:]\s*$|·\s+·/, label+" settings");
+      };
+      await lines.filter({hasText:/\d+\.\d+\.\d+/}).first().waitFor({state:"attached"});
+      await complete();
+      await at(".settings-page .view-switch button").nth(1).click();
+      await at(".settings-page .card.folded").first().waitFor({state:"detached"});
+      await complete();
+      await fit();
+      await at(".settings-page .view-switch button").first().click();
+    }
   }
   if (await at(".mobile-menu-btn").isVisible()) await at(".mobile-menu-btn").click();
   await at(".sidebar .public-home").click();

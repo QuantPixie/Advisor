@@ -259,7 +259,8 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
     : status.data_mode === "simulated" ? ["info", t("当前：模拟行情（演示模式）")]
     : status.errors.quotes ? ["alert", t`当前：${status.market.label}（连接失败）`]
     : status.routes?.quotes_pending ? ["info", t`行情：${status.market.label}`]
-    : ["check", t`当前：${status.market.label} · 股票 ${status.market.feeds.stocks}`];
+    : ["check", status.market.feeds.stocks
+      ? t`当前：${status.market.label} · 股票 ${status.market.feeds.stocks}` : t`当前：${status.market.label}`];
   // What the refresh interval decides depends on how prices arrive right now, and so does how soon a line of a plan is judged.
   const pace = !status ? "" : status.stream?.state === "live"
     ? t("实时推送已接通，盘中越线后数秒内判断。此间隔用于补读报价，推送中断时按此频率判断。")
@@ -1031,8 +1032,11 @@ function Status({ status, settings, build }) {
   const account = !status.account ? t("账户：未接入")
     : status.account.paper ? t`账户：${status.account.broker} 模拟盘` : t`账户：${status.account.broker} 实盘`;
   const feed = status.routes?.quotes_pending ? t("主报价权限待核实") : status.market?.feeds.stocks;
+  // The public read-only copy has no page build or database of its own, and may not name its feed.
+  const versions = build && meta.schema_version
+    ? t`后端 ${meta.version} · 界面 ${build} · 数据库结构 ${meta.schema_version}` : `QuantPixie ${meta.version}`;
   const summary = [
-    t`后端 ${meta.version} · 界面 ${build} · 数据库结构 ${meta.schema_version}`,
+    versions,
     status.market ? t`行情：${status.market.label}` : t("行情：未配置"),
     account,
     errors.length && t`${errors.length} 处报错`,
@@ -1041,10 +1045,10 @@ function Status({ status, settings, build }) {
   return html`<${Card} flush title="系统状态" icon="info" fold="settings.status" summary=${summary}
     actions=${html`<a class="btn small" href="#/activity">运行日志</a>`}>
     <div style="padding: 0 20px 16px" class="stack">
-      <div class="small muted">${t`后端 ${meta.version} · 界面 ${build} · 数据库结构 ${meta.schema_version}`}</div>
+      <div class="small muted">${versions}</div>
       <div class="row wrap">
-        <${Chip} icon="chart">${status.market
-          ? t`主报价：${status.market.label} · ${feed}` : t("行情：未配置")}<//>
+        <${Chip} icon="chart">${!status.market ? t("行情：未配置")
+          : feed ? t`主报价：${status.market.label} · ${feed}` : t`行情：${status.market.label}`}<//>
         <${Chip} icon="wallet">${account}<//>
         ${status.running.map((symbol) => html`<${Chip} icon="spark">正在分析 ${symbol}<//>`)}
         ${status.queue.map((job) => html`<${Chip} icon="clock">排队：${job.symbol}（${job.trigger}）<//>`)}
