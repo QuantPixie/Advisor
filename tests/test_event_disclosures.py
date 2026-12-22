@@ -325,7 +325,7 @@ async def test_dual_watch_from_draft_to_one_verified_order(engine, monkeypatch, 
     await watcher.close()
 
 
-async def test_feed_failure_blocks_combined_rehearsal_and_warns_once_per_outage():
+async def test_feed_failure_blocks_combined_rehearsal_and_warns_once_an_outage_lasts(monkeypatch):
     wire = Wire()
     wire.live = "offline"
     source = SecEventSource(wire)
@@ -344,13 +344,62 @@ async def test_feed_failure_blocks_combined_rehearsal_and_warns_once_per_outage(
         "expires_at": iso(utcnow() + timedelta(days=1)),
     }
     watcher = event_watch.EventWatcher(wire, None, None, armed=lambda: [arm], on_result=None, on_outage=warn)
-    for status in ["offline", "offline", "", "offline"]:
+    start = clock = utcnow()
+    monkeypatch.setattr(event_watch, "utcnow", lambda: clock)
+    for minutes, status, told in [
+        (0, "offline", 0),
+        (9, "offline", 0),
+        (10, "offline", 1),
+        (30, "offline", 1),
+        (31, "", 1),  # it answers: the next failure starts a new outage
+        (32, "offline", 1),
+        (41, "offline", 1),
+        (42, "offline", 2),
+    ]:
+        clock = start + timedelta(minutes=minutes)
         wire.live = status
         watcher.sources["sec_event"]._until = 0
         await watcher._poll(("sec_event", "1045810:8-K+SEC-LR"), [arm])
         await asyncio.gather(*watcher._reading)
-    assert warnings == [1, 1]
+        assert warnings == [1] * told, minutes
     await watcher.close()
+
+
+def test_an_outage_around_the_minute_an_event_is_due_is_said_sooner(monkeypatch):
+    start = clock = utcnow()
+    monkeypatch.setattr(event_watch, "utcnow", lambda: clock)
+    outages, group = event_watch.Outages(), ("sec_event", "x")
+    due = {"id": 1, "spec": {"target": iso(start + timedelta(minutes=12))}}
+    later = {"id": 2, "spec": {"target": iso(start + timedelta(days=2))}}
+    said = []
+    for minutes in (0, 1, 2, 5, 10, 11):
+        clock = start + timedelta(minutes=minutes)
+        said.append([arm["id"] for arm in outages.failed(group, [due, later])])
+    assert said == [[], [], [1], [], [2], []]
+    outages.keep([])  # no watch asks for the source any more
+    assert not outages.failed(group, [due])
+
+
+async def test_a_signed_filing_is_due_when_the_plan_it_was_signed_for_says(engine, monkeypatch):  # noqa: F811
+    at = (utcnow() + timedelta(minutes=90)).astimezone(MARKET_TZ).replace(second=0, microsecond=0)
+    event = asking(f"{at:%Y-%m-%d %H:%M}", "监管执法", "是否有 SEC 起诉？", "卖出", "不下单", id="e1")
+    _, _, _, advisory = await a_live_plan(engine, checkpoints=[event])
+    monkeypatch.setattr("advisor.api.Engine", lambda config: engine)
+    create_app(engine.config)
+    clock = at - timedelta(minutes=5)
+    monkeypatch.setattr(event_watch, "utcnow", lambda: clock)
+    signed = {
+        "id": 1,
+        "symbol": "NVDA",
+        "advisory_id": advisory["id"],
+        "event_id": "c1",
+        "spec": {"form": "8-K"},
+    }
+    former = signed | {"id": 2, "advisory_id": advisory["id"] - 1}
+    failed, group = engine.event_watcher._outages.failed, ("sec_event", "x")
+    assert not failed(group, [signed, former])
+    clock += timedelta(minutes=2)
+    assert failed(group, [signed, former]) == [signed]
 
 
 # --- a pushed press-release headline, alone ---------------------------------------------------
@@ -537,8 +586,15 @@ async def test_a_headline_alone_sends_the_signed_order_once_and_only_by_the_sign
             await poll()
             assert not readers.tasks and not broker.sent
             assert engine.store.event_watch(watch_id)["status"] == "armed"
-            told = [a for a in engine.store.alerts(limit=5) if "公告监测异常" in a["title"]]
-            assert len(told) == 1  # once an outage, at once
+
+            def told():
+                return [a for a in engine.store.alerts(limit=5) if "公告监测异常" in a["title"]]
+
+            assert not told()  # most are over in seconds
+            monkeypatch.setattr(event_watch.Outages, "LASTING", timedelta(0))
+            await poll()
+            await poll()
+            assert len(told()) == 1  # one that lasts is said once
             await watcher.close()
             return
         if case == "disagree":

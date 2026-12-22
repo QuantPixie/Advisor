@@ -1,7 +1,6 @@
 """Public discovery, scheduling and marginal costs. No external credentials or connected providers."""
 
 import asyncio
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from types import SimpleNamespace
@@ -13,9 +12,10 @@ from test_service import a_live_plan, asking, config, engine  # noqa: F401
 from advisor import event_monitor
 from advisor import event_policy as policy
 from advisor.api import create_app
-from advisor.event_meter import Repeated, Unavailable
+from advisor.event_meter import Allowance, Repeated, Unavailable
 from advisor.event_sources import halts
 from advisor.jev import Asked, Choice
+from advisor.pagereader import Page
 from advisor.sources import SourceError
 from advisor.store import Store
 from advisor.util import MARKET_TZ, iso, market_day, utcnow
@@ -70,6 +70,9 @@ def test_public_query_avoids_trade_information_and_unmetered_costs_are_not_brave
     assert paid["daily_usd"] == 0.282 and paid["burst_usd"] == 0.02
 
 
+LATER = "\n后续报道记在事件狙击页，不再逐条提醒。"
+
+
 @pytest.fixture
 def told():
     """Every alert the reader was sent."""
@@ -78,7 +81,7 @@ def told():
 
 @pytest.fixture
 def active(engine, monkeypatch, told):  # noqa: F811
-    monkeypatch.setattr(engine, "config", SimpleNamespace(demo=False))
+    monkeypatch.setattr(engine, "config", SimpleNamespace(demo=False, public_url="http://advisor.test"))
     engine.settings.update(
         {
             "events": {"enabled": True, "paid": True},
@@ -89,7 +92,7 @@ def active(engine, monkeypatch, told):  # noqa: F811
     )
 
     async def alert(**kw):
-        assert kw["level"] == "notice"
+        assert kw["level"] == "plan"
         told.append((kw["symbol"], kw["body"]))
 
     monkeypatch.setattr(engine, "raise_alert", alert)
@@ -377,8 +380,8 @@ def reader(active, monkeypatch):
     return answer
 
 
-def headline(title, key="1"):
-    at = iso(utcnow() - timedelta(minutes=1))
+def headline(title, key="1", minutes=1):
+    at = iso(utcnow() - timedelta(minutes=minutes))
     return event_monitor.Document("rss", "Google News", key, title, "https://news.example.test/" + key, at)
 
 
@@ -387,21 +390,21 @@ def since_an_hour(discovery):
 
 
 @pytest.mark.parametrize(
-    ("title", "verdict", "sure", "lead", "looked"),
+    ("title", "verdict", "sure", "lead"),
     [
-        ("EXM earnings beat estimates as orders jump", "yes", True, True, True),
-        ("EXM earnings preview: what to expect", "no", True, False, False),
-        ("EXM opens a plant in Ohio", "yes", True, True, True),
-        ("EXM opens a plant in Ohio", "no", False, False, False),
-        ("EXM earnings call moved, people say", "no", False, True, False),
+        ("EXM earnings beat estimates as orders jump", "yes", True, True),
+        ("EXM earnings preview: what to expect", "no", True, False),
+        ("EXM opens a plant in Ohio", "yes", True, True),
+        ("EXM opens a plant in Ohio", "no", False, False),
+        ("EXM earnings call moved, people say", "no", False, True),
     ],
 )
 async def test_search_headlines_are_read_once_and_the_unrelated_only_counted(
-    active, monkeypatch, reader, told, title, verdict, sure, lead, looked
+    active, monkeypatch, reader, told, title, verdict, sure, lead
 ):
     d = active
     d.store.add_watch("EXM", "Example Inc", None)
-    saved = add(d, methods=["news", "quick", "search"])
+    add(d, methods=["news", "quick", "search"])
     since_an_hour(d)
     asked = reader(verdict, sure)
 
@@ -416,11 +419,10 @@ async def test_search_headlines_are_read_once_and_the_unrelated_only_counted(
         await d._poll(("search", d._scope("search", row["spec"])), [row], 900, False)
     assert asked == [title]
     assert len(d.store.observations(row)) == int(lead)
-    assert (saved["id"] in d._investigate) == looked
     summary = d.summary()
     assert summary["filtered"] == int(not lead) and summary["calls"] == 1
     await settle()
-    assert told == ([("EXM", title)] if verdict == "yes" else [])  # the reader added this one
+    assert told == ([("EXM", title + LATER)] if verdict == "yes" else [])  # the reader added this one
 
 
 async def test_a_headline_on_a_plan_event_is_kept_without_an_alert(active, reader, told):
@@ -449,10 +451,12 @@ async def test_headlines_need_their_own_words_when_the_reader_cannot_answer(acti
     since_an_hour(d)
     d._reload(utcnow().timestamp())
     (row,) = d._rows.values()
-    for n, title in enumerate(
-        ["EXM antitrust case decided", "EXM shares slip 1.4%", "EXM (EXM) Stock Down 3% - Should You Sell?"]
-    ):
-        await d._headline(headline(title, str(n)), [row])
+    titles = [
+        "EXM antitrust case decided",
+        "EXM shares slip 1.4%",
+        "EXM (EXM) Stock Down 3% - Should You Sell?",
+    ]
+    await d._report("search", [row], [headline(title, str(n)) for n, title in enumerate(titles)], 900)
     assert [o["title"] for o in d.store.observations(row)] == ["EXM antitrust case decided"]
     assert d.summary()["filtered"] == 2 and not told
 
@@ -465,12 +469,21 @@ async def test_a_topic_the_reader_added_is_told_of_once_when_confirmed(active, r
     d._reload(utcnow().timestamp())
     (row,) = d._rows.values()
     for n in range(3):
-        await d._headline(headline(f"US CPI rises, report {n}", str(n)), [row])
+        await d._report("search", [row], [headline(f"US CPI rises, report {n}", str(n))], 900)
     await settle()
-    assert told == [("", "US CPI rises, report 0")] and len(d.store.observations(row)) == 3
+    assert told == [("", "US CPI rises, report 0" + LATER)] and len(d.store.observations(row)) == 3
 
 
-async def test_an_original_is_told_once_for_the_stock_and_once_for_the_document(active, told):
+def release_page(url, title, body="", published=""):
+    """A public page as the page reader hands it over."""
+    stamp = f'<meta property="article:published_time" content="{published}">' if published else ""
+    text = (
+        f"<html><head><title>{title}</title>{stamp}</head><body><h1>{title}</h1><p>{body}</p></body></html>"
+    )
+    return Page(url, text, False)
+
+
+async def test_an_original_that_answers_several_topics_is_told_once(active, monkeypatch, told):
     d = active
     for symbol in ("EXM", "ABC"):
         d.store.add_watch(symbol, symbol + " Inc", None)
@@ -478,47 +491,53 @@ async def test_an_original_is_told_once_for_the_stock_and_once_for_the_document(
         add(d, symbol=symbol, what="BIS licence rule", methods=["agency"])
     d._reload(utcnow().timestamp())
 
-    def report(*keys):
+    async def page(url):
+        return release_page(url, "Commerce Tightens Controls: " + url.rsplit("/", 1)[-1], "Effective today.")
+
+    monkeypatch.setattr(d.sources, "_page", page)
+
+    async def report(*keys):
         docs = [
             event_monitor.Document("BIS", "BIS", k, k, "https://www.bis.gov/press-release/" + k, "")
             for k in keys
         ]
-        for row in d.store.monitors():
-            d._report(row, "agency", docs, 120)
+        await d._report("agency", d.store.monitors(), docs, 120)
+        await settle()
 
-    report()
-    report("new-rule")
-    await settle()
-    assert len(told) == 1
-    report("new-rule", "second-rule")
-    await settle()
-    assert [body for _, body in told] == ["new-rule", "second-rule"]
-    assert {symbol for symbol, _ in told} == {"EXM", "ABC"}
+    await report()
+    assert not told  # what the list held before is the start of the watch
+    await report("new-rule")
+    ((_, body),) = told
+    assert body == "Commerce Tightens Controls: new-rule" + LATER  # as the release itself is headed
+    await report("new-rule", "second-rule")
+    assert len(told) == 1 and all(len(d.store.observations(r)) == 2 for r in d.store.monitors())
 
 
-async def test_a_limit_is_named_on_the_monitor_and_told_nobody(active, monkeypatch, told):
-    d = active
+async def test_a_limit_is_named_with_the_move_that_met_it_and_told_nobody(tape, monkeypatch, told):
+    d = tape.d
+    monkeypatch.setattr(event_monitor, "market_day", lambda moment=None: market_day(moment or tape.now))
     d.app.settings.update({"events": {"native_search": True}})
     d.store.add_watch("EXM", "Example Inc", None)
-    saved = add(d, methods=["news", "deep"])
-    meter = d._meter(d.store.monitors()[0])
+    add(d, methods=["move", "deep"])
+    (row,) = d.store.monitors()
     for _ in range(12):
-        meter.reserve("burst", "event_search", 0, max_calls=12)
+        d._meter(row).reserve("burst", "event_search", 0, max_calls=12)
 
-    async def used_up(*args, **kwargs):
+    async def used_up(meter, *args, **kwargs):
         meter.reserve("burst", "event_search", 0, max_calls=12)
 
     monkeypatch.setattr(event_monitor.Meter, "subscription", used_up)
-    d._reload(utcnow().timestamp())
-    (row,) = d._rows.values()
-    monkeypatch.setattr(d, "methods", lambda spec: defaultdict(lambda: True))
-    await d._poll(("deep", d._scope("deep", row["spec"])), [row], 600, True)
+    d._reload(tape.now.timestamp())
+    tape.book = {"EXM": (91.9, 92.1)}
+    await tape.quiet(EXM=100)
+    await tape.trade(1, EXM=92)
+    await settle()
     (item,) = d.summary()["items"]
     assert item["health"]["deep"]["status"] == "limited" and "12" in item["health"]["deep"]["detail"]
-    assert not item["observations"] and not told and saved["id"] == item["id"]
+    (lead,) = d.store.findings("")
+    assert lead["source"] == "move" and lead["result"] == "" and "12" in lead["note"] and not told
     # The limit is over with its day, before the source is asked again.
-    tomorrow = utcnow() + timedelta(days=1)
-    monkeypatch.setattr(event_monitor, "market_day", lambda moment=None: market_day(moment or tomorrow))
+    tape.now += timedelta(days=1)
     assert "deep" not in d.show(d.store.monitor(row["id"]))["health"]
 
 
@@ -646,7 +665,9 @@ def test_plan_hints_can_select_a_recipe_without_becoming_trade_evidence():
 def native_search(active, monkeypatch):
     d = active
     d.app.settings.update({"events": {"native_search": True, "daily_cents": 0, "paid": False}})
-    add(d, methods=["news", "deep"])
+    d.store.add_watch("EXM", "Example Inc", None)
+    add(d, methods=["move", "deep"])
+    monkeypatch.setattr(d, "_allowance", lambda row: Allowance())
     ledger = []
     billing = {"openai", "anthropic"}
 
@@ -904,16 +925,21 @@ async def test_discovery_shares_sec_directory_but_does_not_cache_signed_reads(ac
     assert calls == ["directory", "pages", "directory"]
 
 
-async def test_initial_public_directory_is_silent_only_new_items_raise_leads(active):
+async def test_initial_public_directory_is_silent_only_new_items_raise_leads(active, monkeypatch):
     d = active
     m = add(d, methods=["agency"], what="BIS export controls")
+
+    async def unreadable(url):
+        raise SourceError("bis", "unavailable", 503)
+
+    monkeypatch.setattr(d.sources, "_page", unreadable)
 
     def doc(key):
         return event_monitor.Document("BIS", "BIS", key, key, "https://www.bis.gov/press-release/" + key, "")
 
     for keys, n in [("abc", 0), ("cba", 0), ("ab", 0), ("dac", 2)]:
         row = d.store.monitor(m["id"])
-        d._report(row, "agency", [doc(k) for k in keys], 120)
+        await d._report("agency", [row], [doc(k) for k in keys], 120)
         assert len(d.store.observations(row)) == n
     assert not d.store.event_watches()
-    await asyncio.sleep(0)
+    await settle()

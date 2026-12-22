@@ -30,7 +30,7 @@ from .settings import Settings
 from .sources import SourceError
 from .sources.rss import Rss
 from .sources.sec import PUBLISHER, Sec, untranslated
-from .store import Store
+from .store import MONITORED, Store
 from .util import iso, parse_iso, utcnow
 
 if TYPE_CHECKING:
@@ -406,6 +406,8 @@ class Newsroom:
                         candidates.pop(symbol, None)
                 if opened := self._store.refresh_news(article, first_title=first_title):
                     stored.append(opened)
+                elif self._store.news_of(uid)["status"] == "new":
+                    candidates.clear()  # revised, it leaves a story that other stocks may share
                 continue
             symbol = article["symbols"][0]
             article["tier"], _ = publisher_tier(article["source"], article["publisher"])
@@ -415,8 +417,9 @@ class Newsroom:
                     - timedelta(hours=self._settings["tuning"]["cluster_hours"])
                 )
                 candidates[symbol] = self._store.cluster_candidates(symbol, floor)
+            found = article["source"] in MONITORED  # a story of its own, whatever the feeds have brought
             if article["source"] != "sec":
-                self._classify(article, candidates[symbol], triage_floor)
+                self._classify(article, [] if found else candidates[symbol], triage_floor)
             news_id = self._store.add_news(article)
             if news_id is None:
                 continue
@@ -429,7 +432,7 @@ class Newsroom:
                 "published_at": article["published_at"],
             }
             for symbol in article["symbols"]:
-                if symbol in candidates:
+                if symbol in candidates and not found:
                     candidates[symbol].append(candidate)
             article.update(id=news_id, cluster_id=cluster_id)
             article.setdefault("status", "new")
@@ -523,7 +526,9 @@ class Newsroom:
         # Represent each story by its most credible, most detailed telling.
         leads = [
             min(members, key=lambda row: (row["tier"], -len(row["summary"]))) for members in stories.values()
-        ][:size]
+        ]
+        # What the feeds brought comes first.
+        leads = sorted(leads, key=lambda lead: lead["source"] in MONITORED)[:size]
         names = {row["symbol"]: row["name"] for row in self._store.watchlist()}
         leads, rows = await self._screen_round(leads, names, mode) if mode != "off" else (leads, [])
         screened = bool(rows)
@@ -549,18 +554,21 @@ class Newsroom:
                 on_judged(result)
             return result
 
-        # Pack the survivors first; only then send up to TRIAGE_PARALLEL ordinary batches at once.
-        wave = self._settings["tuning"]["triage_batch"] * self._settings["tuning"]["triage_lanes"]
-        for start in range(0, len(leads), wave):
+        # Pack the survivors first; only then send up to TRIAGE_PARALLEL ordinary batches at once. What only
+        # a monitor came upon is read apart, so that nothing of it gets into the summary of other news.
+        batch_size, lanes = self._settings["tuning"]["triage_batch"], self._settings["tuning"]["triage_lanes"]
+        batches = [
+            part[i : i + batch_size]
+            for monitored in (False, True)
+            if (part := [lead for lead in leads if (lead["source"] in MONITORED) is monitored])
+            for i in range(0, len(part), batch_size)
+        ]
+        for start in range(0, len(batches), lanes):
             if not self._llm.ready:
                 break
-            batch_size = self._settings["tuning"]["triage_batch"]
             # Finish each batch independently. On cancellation join every child before unlocking.
             async with asyncio.TaskGroup() as group:
-                judged = [
-                    group.create_task(judge(leads[i : i + batch_size]))
-                    for i in range(start, min(start + wave, len(leads)), batch_size)
-                ]
+                judged = [group.create_task(judge(batch)) for batch in batches[start : start + lanes]]
             rows.extend(row for batch in judged for row in batch.result())
         if screened:
             rows.sort(key=lambda row: (row["published_at"], row["id"]), reverse=True)
@@ -704,7 +712,9 @@ class Newsroom:
                 **(
                     {
                         "observations": fact_history.material(
-                            self._store.news_facts(row["symbols"][0], [row["id"]])[:6]
+                            self._store.news_facts(
+                                row["symbols"][0], [row["id"]], monitored=row["source"] in MONITORED
+                            )[:6]
                         )
                     }
                     if fact_history.protected(row)

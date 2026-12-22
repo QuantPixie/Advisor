@@ -34,7 +34,16 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-from . import community, intraday_archive, intraday_portfolio, preferences, toolserver, tuning, wording
+from . import (
+    community,
+    event_view,
+    intraday_archive,
+    intraday_portfolio,
+    preferences,
+    toolserver,
+    tuning,
+    wording,
+)
 from .analyst import expiry_rules
 from .analytics import cite
 from .analytics.credibility import TIER_LABELS
@@ -523,7 +532,7 @@ class Assistant:
             outcome = (
                 wording.say("已保存演示监测，不会联网。")
                 if engine.config.demo
-                else wording.say("已启用事件监测，只会提醒，不会下单。")
+                else wording.say("已启用事件监测。确认事件发生或计划需要你处理时才提醒，不会下单。")
             )
         elif made["kind"] == "prompt":
             if self._llm.wording(made["name"]) != made["before"]:
@@ -1994,14 +2003,18 @@ class Assistant:
 
     @tool(
         "查看事件监测",
-        "查看事件狙击的监测方式、来源状态、预计费用、实耗和预留，按美东日结。"
+        "查看事件狙击的监测方式、近七天的发现、来源状态、预计费用、实耗和预留，按美东日结。"
+        "发现的 state：none 不改变计划、outcome 计划已进入下一步、rethink 重新研判、sent 已送交原文核对、"
+        "空值只作记录。decisions 是等读者决定的事。"
         "可按股票筛选。未列出的计划节点可以从计划工具读取；监测不授权委托。",
         symbol=SYMBOL,
     )
     async def event_monitors(self, door: Door, symbol: str = "") -> dict:
-        summary = self._engine.discovery.summary(symbol.strip().upper())
-        rows = summary.pop("items")
+        summary = event_view.view(self._engine, symbol.strip().upper())
+        rows, found = summary.pop("items"), summary.pop("findings")
+        kept = ("symbol", "what", "title", "source", "published_at", "at", "state", "note")
         return summary | {
+            "findings": [{key: item[key] for key in kept} for item in found[:12]],
             "total": len(rows),
             "available_methods": list(TOPICS),
             "items": [
@@ -2028,7 +2041,7 @@ class Assistant:
         "只创建带预算的提议，读者应用后才生效，绝不改变订单或总预算。"
         "news 已接新闻、quick 快模筛选（须同时选 news）、sec 文件、exhibit 附件、ir 公司官网、"
         "agency 官方宏观或 BIS、court 已支持的法院案号、page 指定公开页变化、halt 停牌、move 量价异动、"
-        "search 定期检索和异动加查、deep 订阅联网查证。"
+        "search 定期检索和异动加查、deep 在股票自身异动或停牌时用订阅联网查证一次（须同时选 move 或 halt）。"
         "优先用免费来源，搜索建议 1800 秒，公布窗口自动加快。股票可留空。"
         "关联已有计划同时填股票、advisory_id 和 event_id，独立关注只填 what。"
         "网页和检索词仅含公开事件、机构和案号，不得含账户、仓位、交易细节、访问令牌。",
@@ -2113,7 +2126,7 @@ class Assistant:
             "limit_usd": preview["limit"],
             "enabled": preview["enabled"],
             "demo": preview["demo"],
-            "message": "已拟好，需读者应用，只提醒。"
+            "message": "已拟好，需读者应用。确认事件发生或计划需要读者处理时才提醒，不会下单。"
             if proposed
             else "尚未拟定，请先开启事件监测和可用来源。",
         }

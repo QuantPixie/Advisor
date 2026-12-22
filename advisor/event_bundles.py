@@ -22,7 +22,7 @@ from . import roles, wording
 from .event_meter import DecisionReader, Meter, StandardReader, Unavailable, model_binding
 from .event_policy import BUNDLE, EXHIBIT, IR, MACRO, PAIR, REPORT
 from .event_sources import GROUPS, REJECT, Document, candidates, media_documents, publication_allowed
-from .event_watch import EventWatcher, clock_at, day, eligible, material, passages, quotable
+from .event_watch import EventWatcher, Outages, clock_at, day, eligible, material, passages, quotable
 from .pagereader import Unreadable
 from .sources import SourceError
 from .sources.publications import IR_FEEDS
@@ -236,6 +236,7 @@ class Bundles:
         self._busy = set()
         self._next = {}
         self._issues = set()
+        self._outages = Outages()
         self._proof = {}
         self._started = utcnow()
         self._serial = asyncio.Lock()
@@ -564,6 +565,7 @@ class Bundles:
         return (arm["account_id"], arm["paper"], spec["fact"])
 
     async def _poll(self, key, group):
+        answered = False
         try:
             arms = [a for a in group if self._valid(a)]
             if not arms:
@@ -575,6 +577,8 @@ class Bundles:
                     await self._stop(arm, wording.say("同一事件有未决回执或取证依据不一致。后续订单已停止。"))
                 return
             docs = await self.sources.evidence(arms[0]["spec"], utcnow())
+            answered = True
+            self._outages.over(key)
             detected = utcnow()
             # No replay of an event missed during downtime. Each arm has its own signed window.
             docs = [d for d in docs if (at := clock_at(d.published)) and at > self._started]
@@ -596,10 +600,14 @@ class Bundles:
         except Exception as error:
             self._next[key] = monotonic() + 30
             self.store.log_error("event_source", type(error).__name__)
-            if key not in self._issues:
+            if answered:
+                # What it published could not be read through and is not read again: said at once.
+                late = [] if key in self._issues else group
                 self._issues.add(key)
-                for arm in group:
-                    await self.outage(arm)
+            else:
+                late = self._outages.failed(key, group)
+            for arm in late:
+                await self.outage(arm)
         finally:
             self._busy.discard(key)
 
@@ -717,6 +725,7 @@ class Bundles:
         self._recovered = True
         self._next = {k: v for k, v in self._next.items() if k in groups}
         self._issues.intersection_update(groups)
+        self._outages.keep(groups)
         for key, arms in groups.items():
             if key not in self._busy and monotonic() >= self._next.get(key, 0):
                 self._next[key] = monotonic() + POLL.get(arms[0]["spec"]["form"], 10)

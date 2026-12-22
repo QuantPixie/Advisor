@@ -41,6 +41,15 @@ class Jump:
     def change(self, level: float) -> float:
         return 100 * (level / self.base - 1)
 
+    def sides(self, sides: tuple[float, float]) -> list[float]:
+        """How far each side of the quotes has gone the way of the jump."""
+        return [self.change(side) if self.price > self.base else -self.change(side) for side in sides]
+
+    def borne_out(self, quote: dict[str, Any] | None, now: float, gate: float) -> bool:
+        """Whether both sides of a quote made since then lie beyond the threshold."""
+        sides = book(quote, self.at, now)
+        return bool(sides) and min(self.sides(sides)) >= gate
+
 
 def book(quote: dict[str, Any] | None, since: float, now: float) -> tuple[float, float] | None:
     """The lower and the higher side of a quote made around ``since``, None where there is none."""
@@ -164,8 +173,7 @@ class Tape:
         if jump is None:
             return None
         if sides := book(quote, jump.at, now):
-            rose = jump.price > jump.base
-            moves = [jump.change(side) if rose else -jump.change(side) for side in sides]
+            moves = jump.sides(sides)
             if min(moves) >= gate:
                 return self.jumps.pop(symbol), sum(sides) / 2
             if max(moves) < gate:

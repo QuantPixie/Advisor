@@ -16,6 +16,7 @@ from advisor.checkpoint_reviews import Reading
 from advisor.config import Config
 from advisor.engine import Engine
 from advisor.llm import TASKS
+from advisor.sources import SourceError
 from advisor.store import Store
 from advisor.util import MARKET_TZ, iso
 
@@ -446,6 +447,50 @@ async def test_late_evidence_retries_only_with_changed_material_and_never_sends(
     ]
     assert app.store.event_reviews(aid)["c1"]["status"] == "complete"
     assert app.store.plan_states(aid)["c1"]["verdict"]["answer"] == "a"
+
+
+@pytest.mark.parametrize("ending", ["readings", "time", "late", "failing", "answered"])
+async def test_a_review_without_an_answer_is_told_once_and_only_when_nobody_looks_any_more(
+    app, monkeypatch, ending
+):
+    aid = save(app, event())
+    app.reviews.register(DUE)
+    app.llm.structured.return_value = reading("unclear")
+    told, clock = app.planner._tell, DUE
+
+    async def look(now, text=QUOTE):
+        nonlocal clock
+        clock = now
+        app.reviews.reader.gather.return_value = bundle(text)
+        (row,) = app.store.next_reviews(now)
+        assert app.store.claim_review(row, now)
+        await app.reviews._run({**row, "lease": iso(now + timedelta(minutes=5))}, (aid, "c1"))
+        await asyncio.gather(*list(app._tasks))
+
+    monkeypatch.setattr(checkpoint_reviews, "utcnow", lambda: clock)
+    await look(DUE)
+    told.assert_not_called()  # it is looked for again: nothing for the reader to do
+    if ending == "readings":
+        for n in range(1, checkpoint_reviews.MAX_READINGS):
+            told.assert_not_called()
+            await look(DUE + timedelta(hours=n), f"{n} {QUOTE}")
+    elif ending == "failing":
+        app.reviews.reader.gather.side_effect = SourceError("example", "no answer")
+        for n in range(1, 9):
+            told.assert_not_called()
+            await look(DUE + timedelta(hours=2 * n))
+        assert app.store.event_reviews(aid)["c1"]["status"] == "failed"
+    else:
+        if ending == "answered":
+            verdict = {"answer": "b", "by": "你", "reasoning": ""}
+            app.store.mark_step(aid, "TEST", "c1", status="done", verdict=verdict)
+        await look(DUE + timedelta(hours=73 if ending == "late" else 72))
+    assert not app.store.next_reviews(DUE + timedelta(days=30))
+    assert told.await_count == int(ending != "answered")
+    if told.await_count:
+        said = told.await_args.kwargs
+        assert "证据不足" in said["title"] and any("自动查证已结束" in line for line in said["lines"])
+        assert said["plan_step"] == "c1" and not said["prompt"]
 
 
 @pytest.mark.parametrize(

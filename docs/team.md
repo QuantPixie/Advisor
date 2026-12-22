@@ -2,7 +2,9 @@
 
 Languages: [English](team.md) | [中文](zh/team.md)　·　[Back to the README](../README.md)
 
-For [Event Sniper](event-sniper.md), the planner proposes sources, the researcher screens leads and verifies links, and the assistant can draft a monitor for you to apply. Only a separate signature lets the trader evaluate evidence for a specific order.
+For [Event Sniper](event-sniper.md), the planner proposes sources, the researcher screens leads and runs web checks, and confirmed findings are checked against the plan. The assistant can draft a monitor for you to apply. Only a separate signature lets the trader evaluate evidence for a specific order.
+
+The Team page shows each role's event figures for today. The research specialist has event monitors, findings, today's web checks and source problems. The plan specialist has event conclusions and plans moved to their next step. The trader has signed disclosure authorizations, and you have what needs your decision.
 
 The dashboard is organised as a small investment team. Each role owns one part of the work, reads
 what that part needs, and has a fixed say over orders. The roles describe how the service already

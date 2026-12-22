@@ -41,6 +41,7 @@ from advisor.config import Config
 from advisor.connections import PROVIDERS
 from advisor.discussion import KINDS
 from advisor.engine import JEV_LABELS, JEV_USES, OUTAGE_HINTS, Engine
+from advisor.event_monitor import HALTED
 from advisor.event_watch import HEADLINE_RULES, SOURCE_JUDGES
 from advisor.llm import TASKS
 from advisor.notify import CHANNELS, LEVELS
@@ -258,6 +259,7 @@ def test_what_the_service_says_in_fixed_words_has_its_english(spoken):
         *NOTABLE.values(),  # a change in the business that has lasted, as it is named
         *KINDS.values(),  # what the reader does in a discussion
         *(task.label for task in TASKS.values()),  # what a model is at, as work says on the way
+        *HALTED.values(),  # why trading in a stock stopped, as a finding says it
         *(name for cut in PARTS.values() for name, _ in cut),  # the parts an answer is written in
         *(stream.name for stream in (TradeStream, NewsStream, OrderStream)),
         STANDING_REPLACED,

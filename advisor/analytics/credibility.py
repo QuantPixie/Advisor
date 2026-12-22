@@ -24,6 +24,7 @@ NEWSROOMS = (
     "associated press",
     "ap news",
     "barron",
+    "barrons.com",
     "new york times",
     "economist",
     "nikkei",
@@ -58,6 +59,7 @@ FINANCIAL_MEDIA = (
     "insider monkey",
     "fiscal.ai",
     "quiver",
+    "quiverquant.com",
     "gurufocus",
     "simply wall",
     "trefis",
@@ -74,6 +76,7 @@ WIRES = (
     "accesswire",
     "access newswire",
     "newsfile",
+    "newsfilecorp.com",
 )
 
 NOISE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -119,16 +122,42 @@ REHASH_FLAG = "旧闻重述"  # set by triage when a story only retells old news
 JEV_UNRELATED = "Jev：没有关于所列公司的新事实"
 
 
+def _registered(address: str) -> str:
+    """The domain an address stands under. Whatever name its owner puts in front of that says nothing."""
+    parts = address.split(".")
+    national = len(parts) > 2 and len(parts[-1]) == 2 and parts[-2] in ("co", "com", "net", "org", "gov")
+    return ".".join(parts[-3 if national else -2 :])
+
+
+def _address(name: str) -> bool:
+    """Any name in one piece with a dot in it is taken for a web address."""
+    return "." in name and not re.search(r"\s", name)
+
+
+def _one_of(name: str, outlets: tuple[str, ...]) -> bool:
+    """Whether a publisher is one of these. Anybody can register an address with a known name in it, so
+    an address has to be the outlet's own: the one listed, or its name and nothing else."""
+    name = name.strip().rstrip(".")
+    if not _address(name):
+        return any(outlet in name for outlet in outlets)
+    domain = _registered(name)
+    return any(
+        domain == (outlet if _address(outlet) else re.sub(r"\W", "", outlet) + ".com") for outlet in outlets
+    )
+
+
 def publisher_tier(source: str, publisher: str) -> tuple[int, bool]:
     """(credibility tier 1-4, whether the company itself is the author)."""
     name = publisher.lower()
     if source == "sec":
         return 1, True
-    if source == "rtpr" or any(wire in name for wire in WIRES):
+    if source == "agency":  # a public authority's own release, found by the event monitors
+        return 1, False
+    if source in ("rtpr", "ir") or _one_of(name, WIRES):
         return 3, True
-    if any(room in name for room in NEWSROOMS):
+    if _one_of(name, NEWSROOMS):
         return 2, False
-    if any(outlet in name for outlet in FINANCIAL_MEDIA):
+    if _one_of(name, FINANCIAL_MEDIA):
         return 3, False
     return 4, False
 
@@ -196,7 +225,7 @@ def manipulation_signals(
     publishers = {article["publisher"].lower() for article in articles if article["publisher"]}
     origins = fact_history.source_count(articles)
     first_party = [publisher_tier(article["source"], article["publisher"])[1] for article in articles]
-    filing_backed = has_filing_nearby or 1 in tiers
+    filing_backed = has_filing_nearby or any(a["tier"] == 1 and a["source"] != "agency" for a in articles)
     if articles:
         best_tier = min(tiers)
         if 2 in tiers:

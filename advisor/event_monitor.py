@@ -1,4 +1,10 @@
-"""Budgeted discovery for plan events and temporary interests, never an order authority."""
+"""Budgeted discovery for plan events and temporary interests, never an order authority.
+
+What is found goes three ways from here. An event of a plan has its finding filed with the newsroom
+and held against the plan (``event_checks.py``), or handed to the reader of original documents where
+that one follows the event (``checkpoint_reviews.py``). A topic of the reader's own is said to them
+once. The rest stays on the events page: a finding nobody has to act on calls nobody.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,7 @@ import logging
 import math
 import re
 from collections import defaultdict, deque
+from dataclasses import replace
 from datetime import datetime, time, timedelta
 from statistics import median
 from urllib.parse import urlsplit
@@ -20,22 +27,55 @@ from . import event_policy as rules
 from . import roles, wording
 from .analytics import checkpoints
 from .analytics.credibility import noise_reason
-from .event_meter import Leads, Meter, Repeated, Unavailable
+from .event_meter import (
+    SEARCH_HELD,
+    SEARCH_LIMIT,
+    SEARCH_PER_STOCK,
+    Allowance,
+    Leads,
+    Meter,
+    Repeated,
+    Unavailable,
+)
 from .event_moves import MINUTE, Tape, book
-from .event_sources import Document, Sources, safe_link
+from .event_sources import PASSAGE, Document, Sources, reading, safe_link, site
 from .event_watch import clock_at
 from .jev import Choice, choice
 from .metering import fingerprint
 from .pagereader import Unreadable
 from .research import BENCHMARK
 from .sources import SourceError, publications
+from .sources.rss import short_company_name
 from .util import MARKET_OPEN, MARKET_TZ, finite, is_market_open, iso, market_day, parse_iso, utcnow
 
 log = logging.getLogger("advisor")
 
 FOLLOW = {"sec", "exhibit", "ir", "agency", "halt", "court", "page", "search"}
-# What the company, the agency, the court or the exchange put out itself, and the page the reader chose.
-ORIGINAL = {"sec", "exhibit", "ir", "agency", "halt", "court", "page"}
+# Followed for one event alone: a company's own releases, an authority's list, a page the reader chose.
+LISTED = {"ir", "agency", "page"}
+# Lists without a time on every entry. The first look at one is what later looks are held against.
+DIRECTORIES = {"agency", "court", "page"}
+# The newsroom's name for whoever a finding comes from (``store.MONITORED``).
+DESK = {"ir": "ir", "agency": "agency", "court": "agency"}
+ISSUED = {
+    "CPI": "BLS",
+    "NFP": "BLS",
+    "PCE": "BEA",
+    "FOMC": "Federal Reserve",
+    "MINUTES": "Federal Reserve",
+    "BIS": "BIS",
+    "court": "U.S. District Court",
+}
+HALTED = {
+    "T1": "等待公司发布消息",
+    "T2": "公司消息已发布",
+    "T5": "价格波动过大",
+    "T12": "交易所要求公司说明情况",
+    "H10": "SEC 暂停交易",
+    "LUDP": "价格波动过大",
+    "LUDS": "价格波动过大",
+}
+QUEUE = 600  # seconds a web check may wait for others to finish. After that the moment has passed.
 SKIP = {
     "stock",
     "price",
@@ -147,7 +187,6 @@ class Discovery:
         self._busy = set()
         self._next = {}
         self._burst = {}
-        self._investigate = {}
         self._quiet = {}
         self._notified = {}
         self._tape = Tape()
@@ -165,6 +204,8 @@ class Discovery:
         self._latest = {}
         self._known = {}
         self._health_at = {}
+        self._since = {}
+        self._collected = 0
         self._hot = set()
         self._failures = defaultdict(int)
         self._google = asyncio.Semaphore(1)
@@ -183,7 +224,6 @@ class Discovery:
         self._queue.clear()
         self._next.clear()
         self._burst.clear()
-        self._investigate.clear()
         self._tape.clear()
         self._rested.clear()
         self._by_symbol.clear()
@@ -191,6 +231,7 @@ class Discovery:
         self._known.clear()
         self._hot.clear()
         self._health_at.clear()
+        self._since.clear()
         self._failures.clear()
         self._scan_after = 0
         self.wake()
@@ -230,7 +271,8 @@ class Discovery:
             ),
             "brave": bool(web and paid and self.config["brave_api_key"]),
         }
-        triggers = any(available[k] for k in spec["recipe"]["methods"] if k not in ("deep", "quick"))
+        # Asked only what stands behind a move or a halt of the stock itself.
+        triggers = any(available[k] for k in spec["recipe"]["methods"] if k in ("move", "halt"))
         available["deep"] = bool(triggers and web and self.app.llm.ready and self.config["native_search"])
         return available
 
@@ -375,7 +417,6 @@ class Discovery:
         self._scan_after = 0
         self._burst.pop(ident, None)
         self._quiet.pop(ident, None)
-        self._investigate.pop(ident, None)
         self.app.hub.publish("event_monitor", {})
         self.wake()
 
@@ -553,6 +594,25 @@ class Discovery:
         self._known[row["id"]] = receipt
         return True
 
+    def protected(self, rows):
+        """Those of ``rows`` a disclosure watch is signed for, or that are due today."""
+        signed, today = self.store.monitored_authorizations(), market_day()
+        return [
+            r
+            for r in rows
+            if (r["advisory_id"], r["event_id"]) in signed
+            or ((target := r["spec"]["target"]) and market_day(parse_iso(target)) == today)
+        ]
+
+    def kept(self):
+        """How many of the day's web checks are left to those, while there are any that would use one."""
+        return SEARCH_HELD if any(map(self._can_ask, self.protected(self._rows.values()))) else 0
+
+    def _allowance(self, row):
+        if self.protected([row]):
+            return Allowance()
+        return Allowance(SEARCH_LIMIT - self.kept(), row["symbol"], SEARCH_PER_STOCK)
+
     def _meter(self, row):
         config = self.config
         return Meter(
@@ -560,6 +620,7 @@ class Discovery:
             row["id"],
             row["spec"]["recipe"]["daily_cents"],
             lambda: self.config is config and self._valid(row),
+            lambda: self._allowance(row),
         )
 
     def _health(self, row, source, state, *, after=0, detail="", signature=""):
@@ -570,6 +631,14 @@ class Discovery:
             if previous == state and until > now:
                 return
         self._health_at[key] = (state, now + timedelta(seconds=30))
+        since = ""
+        if state == "error":
+            since = self._since.get(key)
+            if since is None:  # the first word of it here: it may have failed before a restart as well
+                before = json.loads(row["health"]).get(source) or {}
+                since = before.get("since") if before.get("status") == "error" else ""
+            since = since or iso(now)
+        self._since[key] = since
         self.store.monitor_health(
             row,
             source,
@@ -578,57 +647,154 @@ class Discovery:
                 "status": state,
                 "detail": detail,
                 "next": iso(now + timedelta(seconds=after)) if after else None,
+                "since": since or None,
                 "signature": signature,
             },
         )
 
-    def _observe(self, row, source, key, title, *, url="", published="", state="lead", follow=True):
-        """Put a finding on file and look further where it deserves that. It calls nobody: a finding
-        that leaves the reader nothing to decide stays on the page."""
+    def _route(self, row):
+        """Where a finding that is certainly about this event goes: said to the reader who asked for it,
+        handed to whoever reads the event's originals, or held against the plan. An event with a signed
+        watch or an order on it is left to those."""
+        if not row["advisory_id"]:
+            return "" if self.store.told_of(row) else "told"
+        planner, event = self.app.planner, row["event_id"]
+        current = planner._current(row["symbol"])
+        if not current or current[0]["id"] != row["advisory_id"]:
+            return ""
+        advisory, table = current
+        point = next((p for p in table["checkpoints"] if p["id"] == event), None)
+        if (
+            point is None
+            or planner.source_watched(advisory["id"], event)
+            or self.store.review_has_order(advisory["id"], event)
+        ):
+            return ""
+        state = self.store.plan_states(advisory["id"]).get(event) or {}
+        return "sent" if planner.reviews and planner.reviews.owns(advisory, point, state) else "checking"
+
+    def _observe(
+        self,
+        row,
+        source,
+        key,
+        title,
+        *,
+        url="",
+        published="",
+        state="lead",
+        news_id=None,
+        result="",
+        follow=True,
+    ):
+        """Put a finding on file, and look around for more where it deserves that. It calls nobody."""
         if not self._valid(row) or not self.store.observe_event(
-            row, source, key, title, state, published_at=published or None, url=url
+            row,
+            source,
+            key,
+            title,
+            state,
+            published_at=published or None,
+            url=url,
+            news_id=news_id,
+            result=result,
         ):
             return False
         self.app.hub.publish("event_monitor", {"symbol": row["symbol"]})
-        now = utcnow().timestamp()
-        if not follow:
-            return True
-        if source not in ("search", "deep"):
-            self._accelerate(row, now)
-        elif source == "search" and self._quiet.get(row["id"], 0) <= now:
-            # A newly indexed article may wake the native reader. Do not poll the search itself again.
-            self._quiet[row["id"]] = now + rules.COOLDOWN
-            self._investigate[row["id"]] = now + rules.BURST[-1]
-            self.wake()
+        # A newly indexed article is no reason to repeat the search that found it.
+        if follow and source not in ("search", "deep"):
+            self._accelerate(row)
         return True
 
-    def _tell(self, row, title):
-        """An original has come out: say so once for the stock and once for the document, however many
-        events, stocks or sources it reaches."""
+    def _accelerate(self, row):
         now = utcnow().timestamp()
-        muted = bool((self.store.watch(row["symbol"]) or {}).get("muted"))
-        about = {row["symbol"] or row["id"], title}
-        if any(self._notified.get(key, 0) > now for key in about):
-            return
-        self._notified |= dict.fromkeys(about, now + rules.COOLDOWN)
-        self.app._spawn(
-            self.app.raise_alert(
-                level="notice",
-                symbol=row["symbol"],
-                advisory_id=row["advisory_id"] or None,
-                muted=muted,
-                title=wording.say("事件狙击｜{what}", what=row["spec"]["what"]),
-                body=title,
-            )
-        )
-
-    def _accelerate(self, row, now):
         if self._quiet.get(row["id"], 0) > now:
             return
         self._quiet[row["id"]] = now + rules.COOLDOWN
         self._burst[row["id"]] = deque(now + t for t in rules.BURST)
-        self._investigate[row["id"]] = now + rules.BURST[-1]
         self.wake()
+
+    def _alert(self, symbol, title, body, advisory_id=0):
+        self.app._spawn(
+            self.app.raise_alert(
+                level="plan",
+                symbol=symbol,
+                advisory_id=advisory_id or None,
+                muted=bool((self.store.watch(symbol) or {}).get("muted")),
+                title=title,
+                body=body,
+            )
+        )
+
+    def _tell(self, row, title):
+        """What the reader asked to hear of has come out. Said once for the topic, and once for a report
+        that answers several."""
+        now = utcnow().timestamp()
+        if self._notified.get(title, 0) > now:
+            return
+        self._notified[title] = now + rules.COOLDOWN
+        self._alert(
+            row["symbol"],
+            wording.say("事件狙击｜{what}", what=row["spec"]["what"]),
+            title + "\n" + wording.say("后续报道记在事件狙击页，不再逐条提醒。"),
+        )
+
+    def _file(self, a, source, key, symbols):
+        """Hand a finding to the newsroom: the number it has there, and what has to be passed on. It is an
+        article of its own (``store.MONITORED``), whatever the feeds have brought: they may revise theirs."""
+        desk = DESK.get(source, "web")
+        uid = f"{desk}:{key}"
+        if known := self.store.news_of(uid):
+            # Never sent in again: that would count as a revision of what is on file.
+            linked = self.store.known_news_symbols([uid])[uid]
+            if missing := [s for s in symbols if s not in linked]:
+                self.store.link_news_symbols(uid, missing)
+            return known["id"], []
+        article = {k: a.get(k) or "" for k in ("publisher", "title", "summary", "url", "published_at")}
+        stored = self.app.newsroom.ingest_watched(
+            [article | {"uid": uid, "source": desk, "content": "", "symbols": symbols}]
+        )
+        return next((r["id"] for r in stored if r["uid"] == uid), None), stored
+
+    def _bring(self, a, source, key, found):
+        """Put a document on file for every event it was read for, and pass it on for those it is sure
+        to concern. ``found``: (monitor, lead or filtered, where it goes, whether to look for more)."""
+        news_id, stored, title = a.get("id"), [], a["title"]
+        if a.get("undated") and source in ("page", "search", "deep"):
+            title = wording.say("网页提到相关内容，发布时间未核实｜{title}", title=title[:140])
+        symbols = list(dict.fromkeys(row["symbol"] for row, _, result, _ in found if result == "checking"))
+        if symbols and not news_id:
+            news_id, stored = self._file(a, source, key, symbols)
+        checking = []
+        for row, state, result, follow in found:
+            if result == "checking" and not news_id:
+                result = ""
+            if not self._observe(
+                row,
+                source,
+                key,
+                title,
+                url=safe_link(a.get("url")),
+                published="" if a.get("undated") else a["published_at"],
+                state=state,
+                news_id=news_id,
+                result=result,
+                follow=follow,
+            ):
+                continue
+            if result == "told":
+                self._tell(row, title)
+            elif result == "sent":
+                self._send(row)
+            elif result == "checking":
+                checking.append(row["symbol"])
+        if stored:
+            self.app._news_arrived(stored)
+        for symbol in dict.fromkeys(checking):
+            self.app.plan_checks.confirmed(news_id, symbol)
+
+    def _send(self, row):
+        self.app.planner.reviews.nudge(row["spec"]["issuer"], court=row["spec"]["kind"] == "court")
 
     def arrived(self, articles):
         if not self.active:
@@ -666,7 +832,7 @@ class Discovery:
             state = {
                 "title": a["title"][:400],
                 "publisher": (a.get("publisher") or "")[:120],
-                "published_at": a["published_at"],
+                "published_at": "unknown" if a.get("undated") else a["published_at"],
                 "summary": (a.get("summary") or "")[:500],
             }
             try:
@@ -691,19 +857,23 @@ class Discovery:
         return verdicts
 
     async def _screen_one(self, a, rows, source="news", key=""):
-        """Sort one headline for the events it may concern. What the fast reader is sure is unrelated
-        is only counted. Where it is unsure or cannot answer, the event's own words in the title have
-        to. The news itself goes through the newsroom either way."""
+        """Sort one document for the events it may concern. What the fast reader is sure is unrelated is
+        only counted. Where it is unsure or cannot answer, the event's own words in the title make it a
+        lead. It goes further than the page only where the reader said yes, or could not be asked about
+        a source that is followed for this event alone."""
+        listed, undated = source in LISTED, a.get("undated", False)
+        # A feed may bring what a search of the monitors came upon before it. That is no second finding.
+        same = (a["title"], a["published_at"]) if source == "news" else ("", "")
         async with self._screen:
             key = key or fingerprint([a.get("id"), a["title"]])
             targets = [
                 r
                 for r in rows
                 if self._valid(r)
-                and (a.get("published_at") or "") > r["changed_at"]
+                and (undated or (a.get("published_at") or "") > r["changed_at"])
                 and source in r["spec"]["recipe"]["methods"]
-                and relevant(r["spec"], a)
-                and not self.store.observed(r, source, key)
+                and (listed or relevant(r["spec"], a))
+                and not self.store.observed(r, source, key, a.get("id"), *same)
             ]
             if not targets:
                 return
@@ -712,10 +882,11 @@ class Discovery:
                 for r in targets
                 if "quick" in r["spec"]["recipe"]["methods"] and self.methods(r["spec"])["quick"]
             ]
-            if noise_reason(a["title"]):
+            if not listed and noise_reason(a["title"]):
                 verdicts = {r["id"]: "no" for r in targets}
             else:
                 verdicts = await self._judge(a, possible)
+            found = []
             for row in targets:
                 spec = row["spec"]
                 words = (
@@ -724,28 +895,26 @@ class Discovery:
                     - terms_in(spec["name"])
                 )
                 direct = bool(words & terms_in(a["title"])) and (
-                    source == "search"
+                    source != "news"
                     or not spec["issuer"]
                     or spec["issuer"] in (a.get("symbols") or ())
                     or spec["kind"] in rules.MACRO
                     or spec["kind"] == "bis"
                 )
                 verdict = verdicts.get(row["id"])
-                lead = verdict == "yes" or (direct and verdict != "no")
-                new = self._observe(
-                    row,
-                    source,
-                    key,
-                    a["title"],
-                    url=safe_link(a.get("url")),
-                    published=a["published_at"],
-                    state="lead" if lead else "filtered",
-                    follow=lead and verdict != "unclear",
+                lead = verdict == "yes" or (verdict != "no" and (direct or listed))
+                # An undated page may be an old one. Where a search came upon it, it goes no further. Of one
+                # the reader chose it is known that it changed, which is still no reason to move a plan.
+                sure = (verdict == "yes" or (verdict is None and direct and listed)) and (
+                    listed or not undated
                 )
-                if new and verdict == "yes" and not row["advisory_id"]:
-                    self._tell(row, a["title"])  # the reader asked to be told of this one themselves
+                where = self._route(row) if sure else ""
+                if where == "checking" and undated and source == "page":
+                    where = ""
+                found.append((row, "lead" if lead else "filtered", where, lead and verdict != "unclear"))
                 if source == "news":
                     self._health(row, "news", "ok")
+            self._bring(a, source, key, found)
 
     def _limited(self, rows, method, message):
         """A source has reached a limit. The monitor's own status says so; it is no finding."""
@@ -841,7 +1010,8 @@ class Discovery:
 
     def _moved(self, symbol, jump, level, *, benchmark=None):
         """A move the market has borne out. One it shares with the whole market is put on file and
-        left at that: what moved the market is looked into where the market itself is followed."""
+        left at that: what moved the market is looked into where the market itself is followed. The
+        web is asked about the stock's own, once for each."""
         now = utcnow().timestamp()
         self._rested[symbol] = now + MINUTE
         move, usual = jump.change(level), None
@@ -857,6 +1027,8 @@ class Discovery:
                 usual = median(peers) if len(peers) >= 4 else None
         excess = move - (usual or 0)
         span = {"m": max(1, round(jump.seconds / 60)), "p": f"{move:+.2f}"}
+        key = str(jump.at // rules.COOLDOWN)
+        first, asked = not self.store.seen_event(symbol, "move", key), []
         for row in self._by_symbol[symbol]:
             gate = self._gate(row, jump.window, jump.seconds)
             if abs(move) < gate:
@@ -876,22 +1048,142 @@ class Discovery:
                 )
             else:
                 title = wording.say("{m} 分钟涨跌 {p}%，与同期市场变化相近。", **span)
-            self._observe(
-                row,
-                "move",
-                str(jump.at // rules.COOLDOWN),
-                title,
-                published=iso(datetime.fromtimestamp(jump.at, MARKET_TZ)),
-                follow=own,
+            look = first and own and self._can_ask(row)
+            if (
+                self._observe(
+                    row,
+                    "move",
+                    key,
+                    title,
+                    published=iso(datetime.fromtimestamp(jump.at, MARKET_TZ)),
+                    result="looking" if look else "",
+                    follow=own,
+                )
+                and look
+            ):
+                asked.append(row)
+        if asked:
+            happened = f"moved {span['p']}% within {span['m']} minutes"
+            self.app._spawn(self._look(symbol, "move", key, happened, jump.at, asked, jump))
+
+    def _can_ask(self, row):
+        return "deep" in row["spec"]["recipe"]["methods"] and self.methods(row["spec"])["deep"]
+
+    def _halted(self, d, rows):
+        """Trading in the stock has stopped. Where an order of the reader's is out they hear of it at
+        once: it cannot fill now, and trading may resume at another price."""
+        symbol, code = d.origin, d.title.rpartition(" · ")[2]
+        reason = wording.say(HALTED[code]) if code in HALTED else wording.say("原因代码 {code}", code=code)
+        title = wording.say("{symbol} 暂停交易：{reason}。", symbol=symbol, reason=reason)
+        # One halt can be listed again under another reason once the news is out.
+        first = not self.store.seen_event(symbol, "halt", f"{symbol}:{d.published}:")
+        found, asked = [], []
+        for row in rows:
+            look = first and self._can_ask(row)
+            result = "looking" if look else ""
+            if self._observe(row, "halt", d.key, title, url=d.url, published=d.published, result=result):
+                found.append(row)
+                if look:
+                    asked.append(row)
+        if asked:
+            happened = f"was halted, reason code {code},"
+            at = parse_iso(d.published).timestamp()
+            self.app._spawn(self._look(symbol, "halt", d.key, happened, at, asked))
+        if (
+            first
+            and found
+            and (
+                any(order["symbol"] == symbol for order in self.app.research.working or ())
+                or self.store.armed_orders(symbol)
+            )
+        ):
+            self._alert(
+                symbol,
+                wording.say("{symbol}｜暂停交易，你有未完成的委托或预授权订单", symbol=symbol),
+                title
+                + "\n"
+                + wording.say("停牌期间不会成交，复牌价可能跳空。需要改价或撤单的话，请在复牌前处理。"),
+                next((row["advisory_id"] for row in found if row["advisory_id"]), 0),
             )
 
+    async def _look(self, symbol, source, key, happened, at, rows, jump=None):
+        """Ask the web once what stands behind a move or a halt. The pages it names are read again
+        here, and what they say goes the way of any other finding. The finding that called for this
+        says how it ended, however it did."""
+        first = self.protected(rows)
+        rows = [*first, *(r for r in rows if r not in first)]
+        note = wording.say("联网查证没有完成。")
+        try:
+            if jump and jump.untold and not await self._quoted(symbol, jump, rows):
+                note = wording.say("没有报价能证实这次涨跌，未联网查证。")
+                return
+            try:
+                async with asyncio.timeout(QUEUE):
+                    await self._deep.acquire()
+            except TimeoutError:
+                note = wording.say("前面的联网查证还没结束，这次没有再查。")
+                return
+            try:
+                leads, _ = await self._meter(rows[0]).subscription(
+                    Leads, task="event_search", user=self._question(symbol, happened, at, rows), research=True
+                )
+            finally:
+                self._deep.release()
+            docs = await self._inspect(leads.urls, rows, utcnow(), symbol=symbol, allow_undated=True)
+            for d in docs:
+                await self._found(symbol, d, rows)
+            for row in rows:
+                self._health(row, "deep", "ok")
+            note = (
+                wording.say("联网查到 {n} 篇相关网页。", n=len(docs))
+                if docs
+                else wording.say("联网查证没有找到能解释的公开报道。")
+            )
+        except Unavailable as error:
+            note = str(error)
+            self._limited(rows, "deep", note)
+        except FAILURES as error:
+            for row in rows:
+                self._health(row, "deep", "error", detail=type(error).__name__)
+        finally:
+            self.store.settle_move(symbol, source, key, note)
+            self.app.hub.publish("event_monitor", {"symbol": symbol})
+
+    async def _quoted(self, symbol, jump, rows):
+        """Whether the quotes have gone along with a move that only trades have spoken for so far."""
+        gate = min(self._gate(row, jump.window, jump.seconds) for row in rows)
+        quotes = {}
+        with contextlib.suppress(*FAILURES):
+            async with asyncio.timeout(5):
+                quotes = await self.app.research.market.quotes([symbol])
+        return jump.borne_out(quotes.get(symbol), utcnow().timestamp(), gate)
+
+    def _question(self, symbol, happened, at, rows):
+        """Public words only: the stock, what its market did, and the search terms of its events."""
+        name = (self.store.watch(symbol) or {}).get("name") or symbol
+        when = datetime.fromtimestamp(at, MARKET_TZ).strftime("%H:%M on %Y-%m-%d")
+        terms = dict.fromkeys(row["spec"]["recipe"]["query"] for row in rows)
+        return (
+            f"{name} ({symbol}) {happened} at {when}, New York time. Find what was first published shortly "
+            "before or since that explains it: the company itself, regulators, courts, then newsrooms with "
+            "their own reporting. Events already followed: " + "; ".join([*terms][:4]) + "."
+        )
+
+    async def _found(self, symbol, d, rows):
+        article, stored = self._article(d, [symbol]), []
+        if d.published:
+            article["id"], stored = self._file(article, "deep", d.key, [symbol])
+        await self._screen_one(article, rows, "deep", d.key)
+        if stored:
+            self.app._news_arrived(stored)
+        elif news_id := article.get("id"):
+            self.app.plan_checks.brought_again(news_id, symbol)
+
     def _scope(self, method, spec):
-        if method in {"deep", "search"}:
-            query = spec["recipe"]["query"].casefold()
+        if method == "search":
             # A zero-budget request may use RSS, never pay for another monitor's Brave query.
-            if method == "search":
-                return ("brave" if self.methods(spec)["brave"] else "rss", query)
-            return query
+            route = "brave" if self.methods(spec)["brave"] else "rss"
+            return (route, spec["recipe"]["query"].casefold())
         if method == "halt":
             return "market"
         if method == "agency":
@@ -902,50 +1194,67 @@ class Discovery:
             return spec.get("case")
         return spec["issuer"]
 
-    async def _inspect(self, links, spec, now, *, allow_undated=False):
-        """Refetch promoted pages independently. Never retain a SERP, snippet, or model assertion."""
-        from .event_sources import STAMP
+    def _named(self, symbols):
+        """Finds any of these companies in a text. A ticker can be an ordinary word, so it counts in
+        capitals alone."""
+        names = []
+        for symbol in filter(None, dict.fromkeys(symbols)):
+            names.append(re.escape(symbol))
+            if name := short_company_name((self.store.watch(symbol) or {}).get("name") or ""):
+                names.append(f"(?i:{re.escape(name)})")
+        return re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(names)})(?![A-Za-z0-9])")
 
+    async def _inspect(self, links, rows, now, *, symbol="", allow_undated=False):
+        """Refetch promoted pages independently. Never retain a SERP, snippet, or model assertion."""
+        specs, named = [row["spec"] for row in rows], None
+        if symbol:
+            # It will be filed under this stock, so it has to name the company or that of an event. Words
+            # in common are enough only for a figure or a rule, which is no company's.
+            named = self._named([symbol, *(spec["issuer"] for spec in specs)])
+            specs = [s for s in specs if not s["issuer"] or s["kind"] in rules.MACRO or s["kind"] == "bis"]
         docs = []
         for url in list(dict.fromkeys(safe_link(v) for v in links if safe_link(v)))[:3]:
             if urlsplit(url).hostname in {"www.sec.gov", "data.sec.gov", "sec.gov"}:
                 continue
             try:
                 raw = await self.sources._page(url)
-                times = {iso(at) for value in STAMP.findall(raw.text) if (at := clock_at(value))}
-                if len(times) > 1 or (not times and not allow_undated):
-                    continue
-                published = times.pop() if times else ""
-                if published and not 0 <= (now - parse_iso(published)).total_seconds() <= 86400:
-                    continue
-                page = publications.public_text(raw)
-                if page.url != url or not relevant(spec, {"title": page.text[:1500]}):
-                    continue
-                title = (
-                    page.text[:200]
-                    if published
-                    else wording.say("网页提到相关内容，发布时间未核实｜{text}", text=page.text[:140])
-                )
-                docs.append(Document("page", urlsplit(url).hostname, fingerprint(url), title, url, published))
+                page = reading(raw)
             except FAILURES:
                 continue
+            opening = f"{page.title} {page.text[:1500]}"
+            if (
+                raw.url != url
+                or page.ambiguous
+                or not (page.published or allow_undated)
+                or (page.published and not 0 <= (now - parse_iso(page.published)).total_seconds() <= 86400)
+                or not (
+                    (named and named.search(opening))
+                    or any(relevant(spec, {"title": opening}) for spec in specs)
+                )
+            ):
+                continue
+            docs.append(
+                Document(
+                    "page",
+                    urlsplit(url).hostname,
+                    fingerprint(url),
+                    page.title,
+                    url,
+                    page.published,
+                    publisher=site(url),
+                    summary=page.summary,
+                )
+            )
         return docs
 
-    async def _search(self, method, rows, burst, now):
+    async def _search(self, rows, burst, now):
         row = rows[0]
         spec = row["spec"]
         query = spec["recipe"]["query"]
-        meter = self._meter(row)
-        if method == "deep":
-            if self._deep.locked():
-                raise Unavailable(wording.say("订阅查证正在处理其他事件，继续监听其他来源。"))
-            async with self._deep:
-                found, _ = await meter.subscription(Leads, task="event_search", user=query, research=True)
-                return await self._inspect(found.urls, spec, utcnow(), allow_undated=True)
         if self.methods(spec)["brave"]:
             key = fingerprint(["brave", query.casefold(), int(now.timestamp() // 10)])
-            links = await meter.brave(query, "burst" if burst else "poll", key)
-            return await self._inspect(links, spec, utcnow(), allow_undated=burst)
+            links = await self._meter(row).brave(query, "burst" if burst else "poll", key)
+            return await self._inspect(links, rows, utcnow(), allow_undated=burst)
         async with self._google:
             if not self._valid(row) or not self.methods(spec)["search"]:
                 return []
@@ -954,64 +1263,136 @@ class Discovery:
                 Document(
                     "rss",
                     "Google News",
-                    fingerprint([r["title"], r["published_at"]]),
+                    fingerprint([r.get("key") or r["title"], r["published_at"]]),
                     r["title"],
                     safe_link(r.get("url")),
                     r["published_at"],
+                    publisher=r.get("publisher", ""),
                 )
                 for r in news
             ]
 
-    def _report(self, row, method, docs, delay):
-        changed = row["changed_at"]
-        spec = row["spec"]
-        # Undated lists have a baseline, then changes. An initial read never declares a new event.
-        before = (json.loads(row["health"]).get(method) or {}).get("signature", "")
-        undated = [d.key for d in docs if not d.published]
-        directory = method in {"agency", "court", "page"}
-        signature = sorted(set(undated))[:100] if directory else ""
-        # An empty directory is still a baseline. Reordering or losing old rows is not a new entry.
-        previous = set(before) if isinstance(before, list) else None
-        for d in docs:
-            if method == "halt" and d.origin != spec["symbol"]:
-                continue
-            if d.published:
-                at = clock_at(d.published)
-                if not at or not parse_iso(changed) < at <= utcnow():
-                    continue
-            elif directory and (previous is None or d.key in previous):
-                continue
-            if (
-                self._observe(row, method, d.key, d.title, url=d.url, published=d.published)
-                and method in ORIGINAL
-            ):
-                self._tell(row, d.title)
-        self._health(row, method, "ok", after=delay, signature=signature)
+    def _article(self, d, symbols=()):
+        """A document as the newsroom and the fast reader take it."""
+        return {
+            "title": d.title,
+            "publisher": d.publisher
+            or ISSUED.get(d.source)
+            or (self.store.watch(d.origin) or {}).get("name")
+            or d.origin,
+            "summary": d.summary or " ".join(d.text.split())[:PASSAGE],
+            "url": d.url,
+            "published_at": d.published or iso(utcnow()),
+            "undated": not d.published,
+            "symbols": list(symbols),
+        }
 
-    async def _headline(self, d, rows):
-        article = {"title": d.title, "published_at": d.published, "url": d.url, "symbols": []}
-        if 0 <= (utcnow() - parse_iso(d.published)).total_seconds() <= 86400:
-            await self._screen_one(article, rows, "search", d.key)
+    async def _read(self, method, d):
+        """A list names a release and says no more. Its page gives the newsroom something to judge."""
+        with contextlib.suppress(*FAILURES):
+            async with asyncio.timeout(12):
+                page = reading(await self.sources._page(d.url))
+            if method == "ir":
+                return replace(d, summary=page.summary)
+            return replace(d, title=page.title or d.title, published=page.published, summary=page.summary)
+        return d
+
+    def _filing(self, d, method, rows):
+        """A filing of the company, or a document attached to one. The newsroom collects the filing
+        under its own number and is asked to look for it now."""
+        uid = "sec:" + d.key[:20]
+        known, checking = self.store.news_of(uid), []
+        for row in rows:
+            # The number of a filing does not say what it is about: no word to the reader on that alone.
+            result = self._route(row) if row["advisory_id"] else ""
+            news_id = known["id"] if known else None
+            if not self._observe(
+                row, method, d.key, d.title, url=d.url, published=d.published, news_id=news_id, result=result
+            ):
+                continue
+            if result == "sent":
+                self._send(row)
+            elif result == "checking":
+                checking.append(row["symbol"])
+        for symbol in dict.fromkeys(checking):
+            if known:
+                self.app.plan_checks.confirmed(known["id"], symbol)
+            else:
+                self.app.plan_checks.expected(uid, symbol)
+        now = utcnow().timestamp()
+        if checking and not known and now - self._collected >= MINUTE:
+            self._collected = now
+            self.app._news_poll_started.pop("sec_filings", None)
+            self.app._wakes["sec_filings"].set()
+
+    async def _sort(self, method, d, rows):
+        """One new entry of a source, and the monitors it is new to."""
+        if method == "halt":
+            self._halted(d, rows)
+        elif method == "sec":
+            self._filing(d, method, rows)
+        elif method == "exhibit":
+            self._filing(d, method, [r for r in rows if r["advisory_id"]])
+            if own := [r for r in rows if not r["advisory_id"]]:
+                await self._screen_one(self._article(d, [d.origin]), own, method, d.key)
+        elif method == "court" or d.source in rules.MACRO.values():
+            # Listed under the number of the case, or by the agency that computes the figure.
+            found = [(row, "lead", self._route(row), True) for row in rows]
+            self._bring(self._article(d), method, d.key, found)
+        else:
+            if method in ("ir", "agency"):
+                d = await self._read(method, d)
+            symbols = [d.origin] if method == "ir" else []
+            await self._screen_one(self._article(d, symbols), rows, method, d.key)
+
+    async def _report(self, method, rows, docs, delay):
+        """Sort out what is new to each monitor of a source, then keep where the next look starts."""
+        now, listed = utcnow(), method in DIRECTORIES
+        # Undated lists have a baseline, then changes. An initial read never declares a new event.
+        signature = sorted({d.key for d in docs if not d.published})[:100] if listed else ""
+        fresh = {}
+        for row in rows:
+            # An empty directory is still a baseline. Reordering or losing old rows is not a new entry.
+            before = (json.loads(row["health"]).get(method) or {}).get("signature", "")
+            previous = set(before) if isinstance(before, list) else None
+            for d in docs:
+                if method == "halt" and d.origin != row["spec"]["symbol"]:
+                    continue
+                if d.published:
+                    at = clock_at(d.published)
+                    if (
+                        not at
+                        or not parse_iso(row["changed_at"]) < at <= now
+                        or (method == "search" and now - at > timedelta(days=1))
+                    ):
+                        continue
+                elif listed and (previous is None or d.key in previous):
+                    continue
+                fresh.setdefault(d.key, (d, []))[1].append(row)
+        done = await asyncio.gather(
+            *(self._sort(method, d, new_to) for d, new_to in fresh.values()), return_exceptions=True
+        )
+        for error in done:
+            if isinstance(error, BaseException):
+                raise error  # the baseline stays, so the next look takes the same entries up again
+        for row in rows:
+            self._health(row, method, "ok", after=delay, signature=signature)
 
     async def _poll(self, key, rows, delay, burst):
         method, _ = key
         try:
-            lane = self._searching if method in {"search", "deep"} else self._scanning
-            async with lane:
+            async with self._searching if method == "search" else self._scanning:
                 rows = [row for row in rows if self._valid(row) and self.methods(row["spec"])[method]]
                 if not rows:
                     return
                 now = utcnow()
-                if method in ("search", "deep"):
-                    docs = await self._search(method, rows, burst, now)
-                else:
-                    docs = await self.sources.notices(method, rows[0]["spec"], now)
-                self._failures.pop(key, None)
-                headlines = [d for d in docs if d.source == "rss"]
-                for row in rows:
-                    if self._valid(row):
-                        self._report(row, method, [d for d in docs if d.source != "rss"], delay)
-                await asyncio.gather(*(self._headline(d, rows) for d in headlines))
+                docs = await (
+                    self._search(rows, burst, now)
+                    if method == "search"
+                    else self.sources.notices(method, rows[0]["spec"], now)
+                )
+            await self._report(method, [row for row in rows if self._valid(row)], docs, delay)
+            self._failures.pop(key, None)
         except Repeated:
             pass  # the request that went out first brings the answer
         except Unavailable as error:
@@ -1059,14 +1440,15 @@ class Discovery:
                 self._by_symbol[r["symbol"]].append(r)
         self._scan_after = now + 5
         self._burst = {k: v for k, v in self._burst.items() if k in self._rows and v}
-        self._investigate = {k: v for k, v in self._investigate.items() if k in self._rows and v > now}
         self._quiet = {k: v for k, v in self._quiet.items() if v > now}
         self._notified = {k: v for k, v in self._notified.items() if v > now}
         self._health_at = {k: v for k, v in self._health_at.items() if v[1].timestamp() > now}
+        self._since = {k: v for k, v in self._since.items() if k[0] in self._rows}
         self._known = {k: v for k, v in self._known.items() if k in self._rows}
         self._next = {k: v for k, v in self._next.items() if v > now - 600}
         self._rested = {k: v for k, v in self._rested.items() if v > now}
         self._tape.keep({BENCHMARK, *self._by_symbol})
+        self.app.plan_checks.overdue()
 
     async def cycle(self):
         if not self.active:
@@ -1086,12 +1468,11 @@ class Discovery:
             recipe = spec["recipe"]
             pending = self._burst.get(row["id"])
             burst = bool(pending and pending[0] <= ts)
-            investigate = self._investigate.get(row["id"], 0) > ts
             if burst:
                 pending.popleft()
             fast = rules.pace(spec, now)
             for method in recipe["methods"]:
-                if not enabled[method] or (method not in FOLLOW and not (investigate and method == "deep")):
+                if not enabled[method] or method not in FOLLOW:
                     continue
                 key = (method, self._scope(method, spec))
                 delay = (
@@ -1099,7 +1480,7 @@ class Discovery:
                 )
                 if fast:
                     hot.add(key)
-                expedite = (burst and method == "search") or method == "deep"
+                expedite = burst and method == "search"
                 # A newly added or edited short interval must not inherit a slower poll's deadline.
                 if key in self._next and self._next[key] > ts + delay and not self._failures.get(key):
                     self._next[key] = ts + delay
@@ -1118,11 +1499,6 @@ class Discovery:
             ):
                 self._next[key] = ts
                 continue
-            if key[0] == "deep":
-                if any(b[0] == "deep" for b in self._busy):
-                    continue
-                for r, _, _ in batch:
-                    self._investigate.pop(r["id"], None)
             # The request is charged to a monitor asking for this burst or for the shortest interval.
             batch.sort(key=lambda item: (not item[2], item[1], -item[0]["spec"]["recipe"]["daily_cents"]))
             delay = min(r[1] for r in batch)
