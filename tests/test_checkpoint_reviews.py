@@ -2068,6 +2068,21 @@ DAILY = "每个正常交易日美东15:30核价，"
             "look": "首次在美东15:30看到TEST价格低于或等于55美元时，价格",
             "inside": "高于或等于51美元且低于或等于55美元",
         },
+        {
+            "what": "TEST第一档加仓区间到达",
+            "question": "报价是否落在51至55美元之间？",
+            "when": "从下一交易日起，每天美东15:30复核报价，直到e2.a触发，无论第二档是否成交。",
+            "look": "美东15:30首次看到TEST不超过55美元时，现价",
+            "inside": "达到或高于51美元且达到或低于55美元",
+        },
+        {
+            "what": "第一档",
+            "question": "首次触及55美元时，报价是否已跌破51美元？",
+            "when": "从下一交易日起，每个交易日美东15:30检查一次，55美元或以下才判定，"
+            "高于55美元则不判定，继续等待，e2.a触发前有效。",
+        },
+        {"when": "从下一交易日起，每个交易日美东15:30核价，未到价不判定，在e2.a未触发前有效。"},
+        {"when": "从下一交易日起，每个交易日美东15:30核价，e2.a触发则失效。"},
     ],
 )
 def test_a_timed_entry_zone_is_the_same_in_other_words(words):
@@ -2089,6 +2104,8 @@ def test_a_timed_entry_zone_is_the_same_in_other_words(words):
         "未触发暂停买入（e2.a）或止盈（e3.b）",
         "未触发e2.a、也未触发e3.b",
         "e2.a或e3.b任一触发后停止核价",
+        "未触发e2.a、e3.b中任一项",
+        "除非e2.a或e3.b已触发，否则继续",
     ],
 )
 def test_a_timed_entry_zone_ends_with_every_outcome_its_plan_names(said):
@@ -2108,6 +2125,12 @@ def test_a_timed_entry_zone_starts_when_its_plan_says():
     clock = "首次在美东9:45看到TEST报价不高于55美元时，报价"
     early = entry_zone(when="每个交易日美东9:45核价，且未触发e2.a时。", look=clock)
     assert market_checks.recurring(early, "TEST").clock == "09:45"
+
+
+def test_a_timed_entry_zone_may_name_its_company():
+    point = entry_zone(look="首次在美东15:30看到英伟达报价不高于55美元时，报价")
+    assert market_checks.recurring(point, "NVDA") == market_checks.recurring(entry_zone(), "TEST")
+    assert not market_checks.recurring(point, "TEST")
 
 
 @pytest.mark.parametrize(
@@ -2135,11 +2158,42 @@ def test_a_timed_entry_zone_starts_when_its_plan_says():
                 "首次报价不高于54美元才判定",
                 "仅在高于55美元时核价",
                 "仅在低于51美元时判定",
+                "不高于55美元时继续等待",
+                "首次核价未到价则放弃这一档",
+                "第一档买入后才核价",
+                "仅当日有效",
+                "仅在人工判断有效时",
+                "仅在当日首次到价时",
+                "e3.a触发则核价",
+                "未触发止盈或长期全退（e3.a）时",
+            )
+        ),
+        *(
+            {"when": f"{DAILY}{more}。"}
+            for more in (
+                "直到e2.a触发才核价",
+                "直到e2.a触发，才判定",
+                "除非e2.a已触发才判定",
+                "除非e2.a已触发，继续等待",
+                "除非e2.a已触发，否则不判定",
+                "直到e2.a触发，则核价",
+                "e2.a触发前继续等待",
+                "e2.a未确认前继续等待",
+                "e2.a触发后停止等待",
+                "未触发e2.a则放弃",
             )
         ),
         *(
             {"when": f"{start}，{DAILY}且未触发e2.a时。"}
-            for start in ("从2031年2月3日起", "从下周一起", "从第二个正常交易日起", "本交易日不核价")
+            for start in (
+                "从2031年2月3日起",
+                "从下周一起",
+                "从第二个正常交易日起",
+                "从首次进入区间的次日起",
+                "从到价的下一交易日起",
+                "从到价当日起",
+                "本交易日不核价",
+            )
         ),
         {"when": f"{DAILY}并非未触发e2.a时。"},
         {"when": "美东15:30核价一次，且未触发e2.a时。"},
@@ -2149,10 +2203,13 @@ def test_a_timed_entry_zone_starts_when_its_plan_says():
         {"when": f"{DAILY}高于55美元继续等待。"},
         {"when": f"{DAILY}仅在第一档仍有效时。", "guard": ""},
         {"when": f"{DAILY}且没有触发暂停买入时。", "guard": ""},
-        {
-            "when": "每个正常交易日美东16:30核价，且未触发e2.a时。",
-            "look": "首次在美东16:30看到TEST报价不高于55美元时，报价",
-        },
+        *(
+            {
+                "when": f"每个正常交易日美东{clock}核价，且未触发e2.a时。",
+                "look": f"首次在美东{clock}看到TEST报价不高于55美元时，报价",
+            }
+            for clock in ("9:15", "16:30")
+        ),
         {"question": "报价是否在买入区间？"},
         {"question": "首次进入55美元以下时，报价是否仍在区间？"},
         {"below": "低于或等于51美元。"},
@@ -2177,6 +2234,9 @@ def test_a_timed_entry_zone_starts_when_its_plan_says():
         {"guard": "第一档仍有效，已触发暂停买入；"},
         {"guard": "第一档仍有效，未触发暂停买入，且财报已公布；"},
         {"guard": "第一档仍有效，未触发暂停买入或e3；"},
+        {"guard": "第一档仍有效，未触发e3；"},
+        {"guard": "第一档仍有效，未触发暂停买入、首次止盈或长期全退；"},
+        {"guard": "第一档仍有效，未触发暂停买入并处于200日均线上方；"},
         {"guard": "第二档仍有效，未触发暂停买入；"},
         {"guard": "财报已经公布；"},
         {"guard": ["第一档仍有效，未触发暂停买入；", "第一档仍有效，未触发长期全退；"]},
