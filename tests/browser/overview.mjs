@@ -28,6 +28,10 @@ try {
     return url.pathname === path && url.searchParams.get("q") === term;
   });
   const article = (title) => ({ items: [{ id: 1, symbols: [], tier: 1, title, published_at: "2026-01-01T00:00Z" }] });
+  const cameTo = (symbol, state, note = "") => ({ symbol, state, note });
+  const shared = { ...article("Shared").items[0], symbols: ["AB", "CD", "EF", "GH"], status: "analyzed", answers: [
+    cameTo("AB", "left", "只是预告。"), cameTo("CD", "left", "只是预告。"), cameTo("EF", "read"), cameTo("GH", "waiting"),
+  ] };
   page.on("pageerror", e => errors.push(e.message));
   let failed = false, paused = true;
   await page.route("**/*", async route => {
@@ -59,6 +63,7 @@ try {
           failed = true;
           return route.fulfill({ status: 503, json: { detail: "Try later" } });
         }
+        if (q === "shared") return route.fulfill({ json: { items: [shared] } });
         const triage_gaps = paused ? [{ id: 12, version_id: 15, symbols: ["ZXQQ"],
           title: "Quillwave shareholders approve a new board resolution", reason: "duplicate", retry_at: null }] : [];
         return route.fulfill({ json: { ...article(q || "Initial"), triage_gaps } });
@@ -100,6 +105,10 @@ try {
 
   const input = page.locator(".news-tools input").first();
   await race(input, "/api/news", page.getByText("AB", { exact: true }), article("stale"));
+  await input.fill("shared");  // each reason once, with the stocks it holds for
+  await page.getByText("没有为 AB、CD 重新研判：只是预告。", { exact: true }).waitFor();
+  assert.ok(await page.getByText("已为 EF 研判", { exact: true }).isVisible());
+  assert.equal(await page.getByText("已研判", { exact: true }).count(), 0);
   await input.fill("retry");
   await page.getByRole("alert").getByText("Try later").waitFor();
   await page.getByRole("alert").getByRole("button").click();

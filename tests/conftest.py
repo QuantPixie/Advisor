@@ -93,6 +93,19 @@ def article(uid: str, title: str, **overrides: Any) -> dict[str, Any]:
     }
 
 
+def answered(store: Store, news_id: int, *symbols: str) -> dict[str, Any]:
+    """The article on file, which each of its stocks, or only those named, has been through: an analysis read
+    it, or it left the plan alone for the reason on file, by the status it was given."""
+    row = store.news(news_id)
+    for symbol in symbols or row["symbols"]:
+        if row["status"] == "analyzed":
+            store.findings_read(symbol, [news_id])
+        elif row["status"] == "weighed":
+            store.await_answers(symbol, [news_id])
+            store.settle_finding(symbol, [news_id], "none", row["plan_note"])
+    return row
+
+
 def analysis(**overrides: Any) -> Analysis:
     """A plausible model answer; tests override the fields they care about."""
     fields: dict[str, Any] = {

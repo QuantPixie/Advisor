@@ -7,7 +7,7 @@ import json
 from datetime import timedelta
 
 import pytest
-from conftest import article
+from conftest import answered, article
 from test_service import a_plan_for
 from test_service import engine as engine
 
@@ -59,7 +59,10 @@ def news(engine, uid, title, **fields):
             | fields
         ),
     )
-    return engine.store.news(engine.store.add_news(item))
+    news_id = engine.store.add_news(item)
+    if "plan_note" in fields:
+        engine.store.weigh_news([news_id], fields["plan_note"])
+    return answered(engine.store, news_id)
 
 
 def job(*reports, trigger="news"):
@@ -111,6 +114,7 @@ async def test_a_result_is_a_development_and_prior_handling_goes_to_the_gate(eng
     await a_plan_for(engine)
     preview = news(engine, "preview", "Nvidia chief scheduled to testify")
     engine.store.weigh_news([preview["id"]], "尚未举行")
+    answered(engine.store, preview["id"])
     news(engine, "preview-translation", "国会下周举行听证会", cluster_id=preview["cluster_id"])
     result = news(engine, "result", "Hearing reveals new export license terms")
     jev = fake(engine, reply("match", "1"), reply("relation", "development"))
@@ -208,6 +212,21 @@ async def test_candidates_exclude_outside_72_hours_and_weighed_under_an_old_plan
     assert [item["title"] for item in candidates] == [current["title"], eligible["title"]]
 
 
+async def test_a_report_is_compared_only_with_what_this_stock_has_been_through(engine):
+    await a_plan_for(engine)
+    both, reason = ["NVDA", "AMD"], "与它的计划无关。"
+    theirs = news(engine, "theirs", "AMD chief testifies", symbols=both)
+    engine.store.weigh_news([theirs["id"]], reason)
+    answered(engine.store, theirs["id"], "AMD")
+    ours = news(engine, "ours", "Chip hearing opens", symbols=both, status="weighed", plan_note=reason)
+    jev = fake(engine, reply("match", "1"), reply("relation", "development"))
+    pending = job(news(engine, "fresh", "Legislators press Nvidia on exports"))
+    assert await engine._called_for("NVDA", pending)
+    assert [r["title"] for r in jev.requests[0][1]["earlier_reports"].values()] == [ours["title"]]
+    (before,) = pending["continues"]
+    assert (before["earlier_handled"], before["earlier_note"]) == ("weighed", reason)
+
+
 async def test_only_90_candidates_are_sent_in_parallel_batches_and_highest_match_wins(engine, monkeypatch):
     await a_plan_for(engine)
     now = utcnow()
@@ -278,6 +297,8 @@ async def test_a_shared_article_is_weighed_only_after_all_watched_stocks_call_it
     )
     assert not await engine._called_for("NVDA", job(first))
     assert engine.store.news(first["id"])["status"] == "triaged"
+    (said,) = engine.store.answers([first["id"]])[first["id"]]
+    assert (said["symbol"], said["state"]) == ("NVDA", "left") and earlier["title"] in said["note"]
     engine._consider(engine.store.news(first["id"]))
     assert set(engine._queue) == {"AMD"}
     assert await engine._called_for("AMD", engine._queue.pop("AMD")) is not also_retells
@@ -323,6 +344,17 @@ async def test_only_the_restated_stories_are_removed_from_a_mixed_job(engine):
     material = json.loads(engine.llm.prompts[-1].split("\n", 1)[1])
     assert [row["title"] for row in material["news"]] == [fresh["title"]]
     assert engine.store.news(repeated["id"])["status"] == "weighed"
+
+
+async def test_what_another_question_found_to_be_a_retelling_is_left_out_with_a_reason(engine):
+    await a_plan_for(engine)
+    earlier = news(engine, "earlier", "Home market approval announced", status="analyzed")
+    repeated = news(engine, "repeat", "Regulator approves merger")
+    engine.store.save_story_link(repeated["id"], "NVDA", earlier["id"], "restatement", True)
+    jev = fake(engine)
+    assert not await engine._called_for("NVDA", job(repeated)) and not jev.requests
+    said = {"symbol": "NVDA", "state": "left", "note": "是已处理消息的复述。"}
+    assert engine.store.answers([repeated["id"]]) == {repeated["id"]: [said]}
 
 
 async def test_the_job_timeout_discards_retellings_even_if_one_story_already_finished(engine, monkeypatch):

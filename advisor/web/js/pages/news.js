@@ -28,17 +28,32 @@ export function SentimentMark({ value }) {
   return html`<span class="flat">${t("中性", "direction")}</span>`;
 }
 
+/** What a story came to for each of its stocks, in words, one line to a reason. */
+function outcomes(item) {
+  const alone = new Map(), read = [];
+  for (const { symbol, state, note } of item.answers || []) {
+    if (state === "read") read.push(symbol);
+    else if (state === "left" && note) alone.set(note, [...(alone.get(note) || []), symbol]);
+  }
+  return [
+    ...(read.length ? [t`已为 ${read.join(t("、"))} 研判`] : []),
+    ...[...alone].map(([note, symbols]) => t`没有为 ${symbols.join(t("、"))} 重新研判：${note}`),
+  ];
+}
+
 /** One article in a list. Importance reads as a meter; sentiment as an arrow plus a word. */
 export function NewsRow({ item, onOpen, showSymbols = true }) {
   const meta = useMeta();
   const unrated = item.importance == null;
+  const said = outcomes(item);
   return html`<button type="button" class=${`feed-item ${item.status === "noise" || item.status === "archived" ? "dim" : ""}`}
     onClick=${() => onOpen(item)}>
     <div class="row top">
       <div class="grow stack tight">
         <div class="headline clamp-2">${item.summary_zh || headline(item)}</div>
         ${item.summary_zh && html`<div class="muted small clip">${item.title}</div>`}
-        ${item.plan_note && html`<div class="muted small">没有为它重新研判：${item.plan_note}</div>`}
+        ${said.map((line) => html`<div class="muted small">${line}</div>`)}
+        ${!said.length && item.plan_note && html`<div class="muted small">没有为它重新研判：${item.plan_note}</div>`}
         <div class="meta">
           ${showSymbols && item.symbols.map((symbol) => html`<span class="symbol" style="color: var(--ink-2)">${symbol}</span>`)}
           ${item.source === "rtpr" && html`<${Chip} outline>RTPR<//>`}
@@ -47,7 +62,7 @@ export function NewsRow({ item, onOpen, showSymbols = true }) {
           ${item.event_type && html`<span class="sep"></span><span>${meta.event_types[item.event_type] || item.event_type}</span>`}
           ${item.coverage > 0 && html`<span class="sep"></span><span>另有 ${item.coverage} 篇同题报道</span>`}
           ${(item.flags || []).map((flag) => html`<${Chip} icon="alert">${flag}<//>`)}
-          ${STATUS_NOTE[item.status] && html`<${Chip} outline>${STATUS_NOTE[item.status]}<//>`}
+          ${!said.length && STATUS_NOTE[item.status] && html`<${Chip} outline>${STATUS_NOTE[item.status]}<//>`}
         </div>
       </div>
       ${!unrated && html`<div class="stack tight" style="align-items:flex-end; flex:none">
@@ -125,6 +140,7 @@ export function NewsDrawer({ id, onClose }) {
   const { data: advisory } = useAsync(() => (judged ? api.get(`/advisories/${judged}`) : Promise.resolve(null)), [judged, api.readOnly && item]);
   const follow = (_, source) => source.url && window.open(source.url, "_blank", "noopener");
   const cited = { sources: advisory?.context.sources || {}, open: follow };
+  const said = item ? outcomes(item) : [];
   return html`<${Drawer} title="新闻详情" onClose=${onClose}>
     ${!item ? html`<div class="row muted"><span class="spinner"></span>加载中</div>` : html`
       <div class="stack tight">
@@ -139,8 +155,9 @@ export function NewsDrawer({ id, onClose }) {
       ${item.importance != null && html`<div class="grid pairs">
         <${Meter} label="重要度" value=${item.importance} />
         <div class="meter"><div class="meter-head"><span>方向</span><b><${SentimentMark} value=${item.sentiment} /></b></div>
-          <div class="small muted">${meta.event_types[item.event_type] || t("未分类")}${STATUS_NOTE[item.status] ? ` · ${STATUS_NOTE[item.status]}` : ""}</div></div>
+          <div class="small muted">${meta.event_types[item.event_type] || t("未分类")}${!said.length && STATUS_NOTE[item.status] ? ` · ${STATUS_NOTE[item.status]}` : ""}</div></div>
       </div>`}
+      ${said.length > 0 && html`<div class="muted small">${said.map((line) => html`<div>${line}</div>`)}</div>`}
       ${item.summary_zh && html`<div class="advice"><div class="label small"><${Icon} name="spark" size=${13} />一句话解读</div>${item.summary_zh}</div>`}
       ${(item.flags || []).length > 0 && html`<div class="note"><${Icon} name="alert" />
         <div>${item.flags.join(t("、"))}：这类内容的结论请打折看待。</div></div>`}

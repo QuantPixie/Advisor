@@ -127,9 +127,16 @@ class PlanChecks:
                     self.expected("sec:" + found["doc_key"][:20], symbol)
             elif found["owed"] and row and self._followed(symbol, row, result):
                 self._call(symbol, [row["id"]], found["note"], uncapped=found["owed"] > 1)
+        self.store.ask_again(iso(now - fresh))  # an analysis nobody may need any more can end an order
         for page in self.store.pages_owed(iso(now - fresh)):
-            if self.app.discovery.active:
+            if page["source"] not in MONITORED or self.app.discovery.active:
                 self._call(page["symbol"], [page["news_id"]], page["note"], uncapped=page["owed"] > 1)
+        for asked in self.store.unasked():  # what the feeds brought
+            symbol, news_id = asked["symbol"], asked["news_id"]
+            if symbol in self.app.newsworthy(self.store.news(news_id)):
+                self.app.request_analysis(symbol, trigger="news", news_ids=[news_id])
+            else:
+                self.store.forgo_question(symbol, news_id)
         for row in self.store.unread_pages(iso(now - fresh)):
             self.take(row, self._unclaimed(row))
 
@@ -167,20 +174,8 @@ class PlanChecks:
         return [
             symbol
             for symbol in row["symbols"]
-            if symbol in linked
-            and self.store.watch(symbol)
-            and self._read(symbol, row) is None
-            and not self.store.handed_on(symbol, row["id"])
+            if symbol in linked and self.store.watch(symbol) and not self.store.handed_on(symbol, row["id"])
         ]
-
-    def _read(self, symbol: str, row: dict[str, Any]) -> str | None:
-        """What became of an article that has been read for this stock. One on several stocks, of which some
-        may be gone by now, says that it was read, and not for which of them."""
-        if row["symbols"] != [symbol]:
-            return None
-        if row["status"] == "weighed":
-            return row["plan_note"]
-        return wording.say("之前的研判已经处理过这条消息。") if row["status"] == "analyzed" else None
 
     def pledged(self, symbol: str) -> bool:
         """Whether an order or a signed watch hangs on an event of the plan in force."""
@@ -250,14 +245,17 @@ class PlanChecks:
             self._busy.discard(symbol)
 
     def _before(self, symbol: str, row: dict[str, Any]) -> str | None:
-        """Why this article leaves the plan alone, where one that says as much was answered already. What
-        that one came to stays with it: this one may have been found for another event."""
+        """Why this article leaves the plan alone, where it or one that says as much was answered already.
+        What that one came to stays with it: this one may have been found for another event."""
+        if self.store.read_for(symbol, row["id"]):
+            return wording.say("之前的研判已经处理过这条消息。")
         since = parse_iso(row["published_at"]) - timedelta(hours=self.app.settings["tuning"]["cluster_hours"])
         told = self.store.told_before(symbol, row, iso(since))
         told = [row, *(other for other in told if says_no_more(row, other))]
-        if known := self.store.finding_result(symbol, [other["id"] for other in told]):
-            return known["note"] if known["result"] == "none" else wording.say("是已处理消息的复述。")
-        return next((note for other in told if (note := self._read(symbol, other)) is not None), None)
+        known = self.store.finding_result(symbol, [other["id"] for other in told])
+        if known is None:
+            return None
+        return known["note"] if known["result"] == "none" else wording.say("是已处理消息的复述。")
 
     async def _check(self, symbol: str, uids: list[str]) -> None:
         """One question for what was found for the same events, since an answer settles one of them."""
@@ -322,8 +320,7 @@ class PlanChecks:
     def _weighed(self, news_ids: list[int], reason: str) -> None:
         """The plan stands, and the news list says why. What a feed brought is marked by its own question
         alone."""
-        rows = self.store.news_by_ids(news_ids)
-        own = [r["id"] for r in rows if r["source"] in MONITORED and r["status"] != "analyzed"]
+        own = [row["id"] for row in self.store.news_by_ids(news_ids) if row["source"] in MONITORED]
         if own:
             self.store.weigh_news(own, reason)
             self.app.hub.publish("news", {"count": len(own)})

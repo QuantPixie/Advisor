@@ -545,13 +545,16 @@ CREATE TABLE IF NOT EXISTS event_observations (
     UNIQUE(monitor_id, revision, source, doc_key)
 );
 CREATE INDEX IF NOT EXISTS idx_observation_at ON event_observations(at);
--- What a page the monitors brought in came to for the plan of a stock, where it is about none of its events.
--- What was found for an event keeps the same with the finding.
+-- What an article came to for the plan of one stock (``CAME_TO``): each stock it is about has an answer of
+-- its own. ``owed`` is set until the analysis it called for is written. What a feed brought has a row from
+-- when its question is asked for, or from the analysis that read it. A page the monitors brought in has one
+-- where it is about none of the stock's events: what was found for an event keeps the same with the finding.
 CREATE TABLE IF NOT EXISTS page_answers (
     symbol TEXT NOT NULL, news_id INTEGER NOT NULL REFERENCES news (id) ON DELETE CASCADE,
     result TEXT NOT NULL, note TEXT NOT NULL, settled_at TEXT NOT NULL, owed INTEGER NOT NULL,
     PRIMARY KEY (symbol, news_id)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_page_answers_news ON page_answers (news_id);
 CREATE TABLE IF NOT EXISTS event_costs (
     receipt TEXT PRIMARY KEY, day TEXT NOT NULL, monitor_id TEXT NOT NULL, category TEXT NOT NULL,
     source TEXT NOT NULL, at TEXT NOT NULL, reserved INTEGER NOT NULL,
@@ -866,6 +869,13 @@ def comparison_due(watch: dict[str, Any], field: str, since: str) -> bool:
 # telling of the story comes to as much. That the reader was told, or that the event's own reader has
 # it, is none of these and stands for good.
 CAME_TO = ("", "checking", "none", "rethink", "outcome")
+# An answer that says an analysis on file has read the article.
+READ = "(owed = 0 AND result IN ('rethink','outcome'))"
+UNREAD = f"(? != 'rethink' OR NOT {READ})"  # what calls for another analysis is no news to one of those
+# How far a story came for a stock, as the reader is told (``Store.answers``): its question was skipped, or
+# is waited for. It left the plan alone, it called for an analysis that is still to be written, or it was
+# read by one that is.
+STATES = ("skipped", "waiting", "left", "called", "read")
 # What the event monitors file for the newsroom goes under these names, and no news feed has one of them.
 # Each such article is a story of its own. What a feed brings is judged as if it were not there, also where
 # that is the same report, and no feed ever revises it: its uid begins with the name.
@@ -875,6 +885,11 @@ MONITORED = ("web", "ir", "agency")
 OF_ARTICLES = (
     "(news_id IN (SELECT value FROM json_each(?)) OR (source IN ('sec','exhibit') "
     "AND 'sec:'||substr(doc_key,1,20) IN (SELECT value FROM json_each(?))))"
+)
+# An article (``news n``) that no monitor of a stock (``news_symbols s``) found for one of its events.
+FOUND_FOR_NO_EVENT = (
+    "NOT EXISTS (SELECT 1 FROM event_observations o JOIN event_monitors m ON m.id = o.monitor_id "
+    "WHERE o.news_id = n.id AND o.state = 'lead' AND m.symbol = s.symbol)"
 )
 
 
@@ -1058,6 +1073,7 @@ class Store:
             "DELETE FROM triage_gaps WHERE version_id != "
             "(SELECT max(v.id) FROM news_versions v WHERE v.news_id = triage_gaps.news_id)"
         )
+        self._backfill_answers()
         if version < SCHEMA_VERSION:
             self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         if path != ":memory:":
@@ -2095,6 +2111,21 @@ class Store:
                     self._record_version(article, article["fetched_at"], legacy=True)
             after = batch[-1]["id"]
 
+    def _backfill_answers(self) -> None:
+        """An earlier release kept what an article came to with the article, for all its stocks alike, so for
+        all of them it stays closed. Whose analysis read it is known from the analyses. The reason it was
+        left alone goes with a stock only where the article is about no other."""
+        self.execute(
+            "INSERT INTO page_answers (symbol, news_id, result, note, settled_at, owed) "
+            "SELECT s.symbol, n.id, CASE WHEN n.status='analyzed' AND EXISTS (SELECT 1 FROM advisories a, "
+            "json_each(a.news_ids) j WHERE a.symbol=s.symbol AND j.value=n.id) "
+            "THEN 'rethink' ELSE 'none' END, "
+            "CASE WHEN n.status='weighed' AND json_array_length(n.symbols)=1 THEN n.plan_note ELSE '' END, "
+            "n.fetched_at, 0 FROM news n JOIN news_symbols s ON s.news_id=n.id "
+            f"WHERE n.status IN ('weighed','analyzed') AND n.source NOT IN {MONITORED} "
+            "AND NOT EXISTS (SELECT 1 FROM page_answers WHERE news_id=n.id)"
+        )
+
     def _record_version(self, article: dict, received: str, *, legacy=False, previous=None) -> None:
         if previous is not None:
             self.execute("DELETE FROM triage_gaps WHERE news_id=?", (article["id"],))
@@ -2235,6 +2266,7 @@ class Store:
                 (received, current["id"]),
             )
             self.execute("DELETE FROM story_links WHERE news_id=?", (current["id"],))
+            self.execute("DELETE FROM page_answers WHERE news_id=?", (current["id"],))
             # Existing articles stay out of the new-arrivals list. Signal the triage loop
             # separately so a revision need not wait for the next headline or idle poll.
             if self.on_triage_reopened:
@@ -2636,12 +2668,13 @@ class Store:
 
     def weigh_news(self, news_ids: list[int], note: str) -> None:
         """Mark stories as weighed against the plan and found not to bear on it, with the reason why. One the
-        newsroom has yet to judge, or to judge anew, is left to it."""
+        newsroom has yet to judge, or to judge anew, is left to it, and one that an analysis read stays that:
+        what an article came to for each of its stocks is kept with its answers (``answers``)."""
         if news_ids:
             marks = ",".join("?" * len(news_ids))
             self.execute(
                 "UPDATE news SET status = 'weighed', plan_note = ? "
-                f"WHERE id IN ({marks}) AND status != 'new'",
+                f"WHERE id IN ({marks}) AND status NOT IN ('new', 'analyzed')",
                 (note[:300], *news_ids),
             )
 
@@ -2698,21 +2731,58 @@ class Store:
         """One representative per recently handled root story for this stock, of those the feeds brought."""
         return self.query(
             "WITH handled AS ("
-            " SELECT n.id, n.cluster_id, n.title, n.publisher, n.published_at, n.status, n.plan_note,"
+            " SELECT n.id, n.cluster_id, n.title, n.publisher, n.published_at,"
+            " CASE a.result WHEN 'none' THEN 'weighed' ELSE 'analyzed' END AS status,"
+            " CASE a.result WHEN 'none' THEN a.note ELSE '' END AS plan_note,"
             " n.summary_zh, substr(n.summary, 1, 300) AS summary,"
             " ROW_NUMBER() OVER (PARTITION BY n.cluster_id ORDER BY n.tier,"
             " length(n.content) DESC, length(n.summary) DESC, n.published_at, n.id) AS story_rank"
-            " FROM news_symbols s JOIN news n ON n.id = s.news_id"
-            f" WHERE s.symbol = ? AND n.published_at BETWEEN ? AND ? AND n.source NOT IN {MONITORED}"
-            " AND (n.status = 'analyzed' OR (n.status = 'weighed' AND n.published_at >= ?))"
+            " FROM page_answers a JOIN news n ON n.id = a.news_id"
+            f" WHERE a.symbol = ? AND n.published_at BETWEEN ? AND ? AND n.source NOT IN {MONITORED}"
+            f" AND ({READ} OR (a.result = 'none' AND n.published_at >= ?))"
             " AND NOT EXISTS (SELECT 1 FROM news member JOIN story_links l ON l.news_id = member.id"
-            " WHERE member.cluster_id = n.cluster_id AND l.symbol = s.symbol"
+            " WHERE member.cluster_id = n.cluster_id AND l.symbol = a.symbol"
             " AND l.relation = 'restatement' AND l.applied = 1)"
             ") SELECT id, cluster_id, title, publisher, published_at, status, plan_note, "
             "summary_zh, summary FROM handled WHERE story_rank = 1"
             " ORDER BY published_at DESC, id DESC LIMIT ?",
             (symbol, since, until, plan_at, limit),
         )
+
+    def answered_for(self, cluster_id: int) -> set[str]:
+        """The stocks this story is closed for: it left their plan alone, or an analysis on file read it."""
+        rows = self.query(
+            "SELECT DISTINCT a.symbol FROM news n JOIN page_answers a ON a.news_id = n.id"
+            f" WHERE COALESCE(n.cluster_id, n.id) = ? AND (a.result = 'none' OR {READ})",
+            (cluster_id,),
+        )
+        return {row["symbol"] for row in rows}
+
+    def answers(self, news_ids: list[int], symbol: str = "") -> dict[int, list[dict[str, str]]]:
+        """What the story of each of these articles came to for each stock the article is about, or for the
+        one that is named (``STATES``), with the reason where there is one. Of several answers, as where it
+        was found for two events, the one that goes furthest."""
+        rows = self.query(
+            "WITH told AS MATERIALIZED (SELECT n.id AS news_id, m.id AS member FROM news n JOIN news m "
+            "ON m.id = n.id OR m.cluster_id = n.cluster_id WHERE n.id IN (SELECT value FROM json_each(?))), "
+            "said AS (SELECT news_id, symbol, result, note, owed, settled_at FROM page_answers "
+            "WHERE news_id IN (SELECT member FROM told) UNION ALL "
+            "SELECT o.news_id, m.symbol, o.result, o.note, o.owed, o.settled_at FROM event_observations o "
+            "JOIN event_monitors m ON m.id = o.monitor_id "
+            "WHERE o.state = 'lead' AND o.news_id IN (SELECT member FROM told)) "
+            "SELECT told.news_id, s.symbol, said.note, "
+            f"CASE WHEN {READ} THEN 4 WHEN result IN ('rethink','outcome') THEN 3 "
+            "WHEN result = 'none' THEN 2 WHEN result = 'checking' THEN 1 ELSE 0 END AS state "
+            "FROM told JOIN said ON said.news_id = told.member "
+            "JOIN news_symbols s ON s.news_id = told.news_id AND s.symbol = said.symbol "
+            "WHERE ? IN ('', s.symbol) ORDER BY state, said.settled_at",
+            (json.dumps(news_ids), symbol),
+        )
+        found: dict[int, dict[str, dict[str, str]]] = {}
+        for row in rows:  # the last of them stays
+            answer = {"symbol": row["symbol"], "state": STATES[row["state"]], "note": row["note"]}
+            found.setdefault(row["news_id"], {})[row["symbol"]] = answer
+        return {news_id: [said[name] for name in sorted(said)] for news_id, said in found.items()}
 
     def restated_story_symbols(self, cluster_id: int) -> set[str]:
         return {
@@ -2845,14 +2915,16 @@ class Store:
         self, *, collapse: bool = False, limit: int = 50, offset: int = 0, **asked: Any
     ) -> list[dict[str, Any]]:
         """Filtered news (``_news_matching`` says by what), newest first. ``collapse`` keeps the
-        most credible telling of each story and reports how many others covered it in ``coverage``."""
+        most credible telling of each story and reports how many others covered it in ``coverage``.
+        Of one stock's news, ``status`` and ``plan_note`` say what became of it for that stock."""
         matching, params = self._news_matching(**asked)
         order = "ORDER BY n.published_at DESC, n.id DESC"
         if not collapse:
-            return self.query(
+            rows = self.query(
                 f"SELECT {NEWS_LIST_COLUMNS} {matching} {order} LIMIT ? OFFSET ?",
                 (*params, limit, offset),
             )
+            return self._as_for(asked.get("symbol", ""), rows)
 
         # Preserve tie order from the time index (dated queries) and insertion order otherwise.
         dated = (asked.get("since") or asked.get("until")) and not asked.get("symbol")
@@ -2882,11 +2954,27 @@ class Store:
         with self._lock:
             remaining = islice(leads(), max(0, offset), None)
             page = dict(islice(remaining, limit if limit >= 0 else None))
-            return self.query(
+            rows = self.query(
                 f"SELECT {NEWS_LIST_COLUMNS}, p.value AS coverage, 1 AS story_rank "
                 f"FROM json_each(?) p JOIN news n ON n.id = p.key {order}",
                 (json.dumps(page),),
             )
+        return self._as_for(asked.get("symbol", ""), rows)
+
+    def _as_for(self, symbol: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Articles as one of their stocks has them. One that is about no other says so itself."""
+        shared = [row for row in rows if len(row["symbols"]) > 1 and row["status"] in ("weighed", "analyzed")]
+        if symbol and shared:
+            answers = self.answers([row["id"] for row in shared], symbol)
+            for row in shared:
+                (answer,) = answers.get(row["id"]) or [{"state": "", "note": ""}]
+                if answer["state"] == "left":
+                    if answer["note"]:  # otherwise nothing more is known (``_backfill_answers``)
+                        row["status"], row["plan_note"] = "weighed", answer["note"]
+                else:
+                    row["status"] = "analyzed" if answer["state"] == "read" else "triaged"
+                    row["plan_note"] = ""
+        return rows
 
     def news_tally(self, *, limit: int = 40, **asked: Any) -> dict[str, Any]:
         """The articles a filter asks for (``_news_matching``), counted: all of them, and by
@@ -5869,6 +5957,20 @@ class Store:
             == 1
         )
 
+    def reword_monitor(self, row: dict, query: str, feed_query: str) -> None:
+        """Give an automatic monitor a better query, and keep the words that feeds are held against. What
+        it has found is on file under its revision and read from ``changed_at`` on, so both stay as they
+        are."""
+        spec = row["spec"]
+        before = spec["recipe"]["query"]
+        if (before, spec.get("feed_query") or before) == (query, feed_query):
+            return
+        self.execute(
+            "UPDATE event_monitors SET spec=json_set(spec,'$.recipe.query',?,'$.feed_query',?) "
+            "WHERE id=? AND revision=? AND automatic=1 AND status='active'",
+            (query, feed_query, row["id"], row["revision"]),
+        )
+
     def monitor_status(self, ident: str, revision: int, status: str) -> bool:
         if status not in {"active", "paused", "ended"}:
             raise ValueError(status)
@@ -5934,15 +6036,26 @@ class Store:
         )
 
     def observed(
-        self, row: dict, source: str, key: str, news_id: int | None = None, title: str = "", at: str = ""
+        self,
+        row: dict,
+        source: str,
+        key: str,
+        news_id: int | None = None,
+        title: str = "",
+        at: str = "",
+        more: bool = False,
     ) -> bool:
         """Whether this finding is on file, or the news it was filed as when a search came upon it, or
-        one with this very headline and time."""
+        one with this very headline and time. One that nothing came of does not count if a search had it,
+        which does not know what company it is about, or if a feed had the headline alone and there is
+        ``more`` to read now."""
         return bool(
             self.one(
-                "SELECT 1 AS found FROM event_observations WHERE monitor_id=? AND revision=? "
-                "AND ((source=? AND doc_key=?) OR news_id=? OR (title=? AND published_at=?))",
-                (row["id"], row["revision"], source, key, news_id, title[:500], at),
+                "SELECT 1 AS found FROM event_observations o WHERE monitor_id=? AND revision=? "
+                "AND ((source=? AND doc_key=?) OR news_id=? "
+                "OR (title=? AND published_at=? AND (result!='' OR (source NOT IN ('search','deep') "
+                "AND NOT (? AND EXISTS (SELECT 1 FROM news WHERE id=o.news_id AND summary=''))))))",
+                (row["id"], row["revision"], source, key, news_id, title[:500], at, more),
             )
         )
 
@@ -5985,6 +6098,17 @@ class Store:
         )
         return [row["symbol"] for row in rows]
 
+    def read_for(self, symbol: str, news_id: int) -> bool:
+        """Whether an analysis of this stock that is on file has read this article."""
+        return bool(
+            self.one(
+                f"SELECT 1 AS found FROM event_observations WHERE {READ} AND state='lead' AND {OF_ARTICLES} "
+                "AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?) UNION ALL "
+                f"SELECT 1 FROM page_answers WHERE {READ} AND symbol=? AND news_id=? LIMIT 1",
+                (*self._filed([news_id]), symbol, symbol, news_id),
+            )
+        )
+
     def handed_on(self, symbol: str, news_id: int) -> bool:
         """Whether this article was found for an event of this stock, whatever that came to since, or has an
         answer of its own for it."""
@@ -6008,11 +6132,55 @@ class Store:
         )
 
     def pages_owed(self, since: str) -> list[dict[str, Any]]:
-        """The pages that called for an analysis, by stock, where it is still to be written."""
+        """The articles that called for an analysis, by stock, where it is still to be written."""
         return self.query(
-            "SELECT a.* FROM page_answers a JOIN news n ON n.id=a.news_id "
+            "SELECT a.*, n.source FROM page_answers a JOIN news n ON n.id=a.news_id "
             "WHERE a.owed>0 AND n.published_at>=? ORDER BY a.settled_at",
             (since,),
+        )
+
+    def ask_again(self, since: str) -> None:
+        """At start-up: where a feed's article called for an analysis that was never written, and something
+        came after that answer, the question is open again. A newer plan is not the one it was about. A
+        later telling that left the plan alone has the last word, except on how an event turned out."""
+        self.execute(
+            "UPDATE page_answers AS a SET result='checking', note='', owed=0 WHERE owed>0 AND EXISTS "
+            f"(SELECT 1 FROM news n WHERE n.id=a.news_id AND n.source NOT IN {MONITORED} "
+            "AND n.published_at>=? AND (EXISTS "
+            "(SELECT 1 FROM advisories p WHERE p.symbol=a.symbol AND p.created_at>a.settled_at) "
+            "OR (a.owed=1 AND EXISTS (SELECT 1 FROM news m JOIN page_answers b ON b.news_id=m.id "
+            "WHERE m.cluster_id=n.cluster_id AND b.symbol=a.symbol AND b.result='none' "
+            "AND b.settled_at>=a.settled_at))))",
+            (since,),
+        )
+
+    def await_answers(self, symbol: str, news_ids: list[int]) -> None:
+        """What a feed brought is to be held against this stock's plan. An answer it has already stays."""
+        self.execute(
+            "UPDATE page_answers SET result='checking', note='' WHERE result='' AND symbol=? "
+            "AND news_id IN (SELECT value FROM json_each(?))",
+            (symbol, json.dumps(news_ids)),
+        )
+        self._answer(symbol, news_ids, ("checking", "", iso(utcnow()), 0), f"n.source NOT IN {MONITORED}")
+
+    def unasked(self) -> list[dict[str, Any]]:
+        """The articles, by stock, that still wait to be held against the plan."""
+        return self.query("SELECT symbol, news_id FROM page_answers WHERE result='checking'")
+
+    def forgo_question(self, symbol: str, news_id: int) -> None:
+        """This article has no bearing on the stock any more, so nobody is going to ask about it."""
+        self.execute(
+            "DELETE FROM page_answers WHERE symbol=? AND news_id=? AND result='checking'", (symbol, news_id)
+        )
+
+    def _answer(self, symbol: str, news_ids: list[int], answer: tuple, which: str) -> None:
+        """Put an answer on file for those of these articles on this stock that have none, where ``which``
+        holds of the article."""
+        self.execute(
+            "INSERT OR IGNORE INTO page_answers (symbol, news_id, result, note, settled_at, owed) "
+            "SELECT s.symbol, n.id, ?, ?, ?, ? FROM news_symbols s JOIN news n ON n.id=s.news_id "
+            f"WHERE s.symbol=? AND n.id IN (SELECT value FROM json_each(?)) AND {which}",
+            (*answer, symbol, json.dumps(news_ids)),
         )
 
     def told_of(self, row: dict) -> bool:
@@ -6039,7 +6207,9 @@ class Store:
         """What these articles meant for one stock's plan, kept with every finding filed as one of them.
         ``over``: the results this one may replace, where those are not simply the lesser ones.
         ``event``: only what was found for the event of this name. ``uncapped``: the analysis it calls for
-        is written whatever the day's ceiling, as it always is once the plan has moved on."""
+        is written whatever the day's ceiling, as it always is once the plan has moved on. One that has been
+        read already is owed none again because of what else was in the question."""
+        given_up = not result and not over
         if not over:
             rank = CAME_TO.index(result) if result in CAME_TO else 0
             over = CAME_TO[: max(rank, CAME_TO.index("checking")) + 1]
@@ -6048,31 +6218,26 @@ class Store:
         with self.transaction():
             kept = self.execute(
                 "UPDATE event_observations SET result=?, note=?, settled_at=?, owed=? WHERE state='lead' "
-                f"AND result IN (SELECT value FROM json_each(?)) AND {OF_ARTICLES} "
+                f"AND result IN (SELECT value FROM json_each(?)) AND {UNREAD} AND {OF_ARTICLES} "
                 "AND ? IN ('', what) AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?)",
-                (*answer, json.dumps(over), *self._filed(news_ids), event, symbol),
+                (*answer, json.dumps(over), result, *self._filed(news_ids), event, symbol),
             ).rowcount
-            self._settle_pages(symbol, news_ids, answer, over)
+            if not given_up:  # by the monitors, while what a feed brought still has its own question
+                self._settle_pages(symbol, news_ids, answer, over)
         return kept
 
     def _settle_pages(self, symbol: str, news_ids: list[int], answer: tuple, over: tuple[str, ...]) -> None:
-        """The same for the pages among them that were found for no event of this stock. One nobody has
-        given an answer on has none here."""
-        ids = json.dumps(news_ids)
+        """The same with the article itself: where a feed brought it and its question was asked for, and where
+        it is a page that was found for no event of this stock. One nobody has given an answer on has none
+        here."""
         self.execute(
             "UPDATE page_answers SET result=?, note=?, settled_at=?, owed=? WHERE symbol=? "
-            "AND news_id IN (SELECT value FROM json_each(?)) AND result IN (SELECT value FROM json_each(?))",
-            (*answer, symbol, ids, json.dumps(over)),
+            "AND news_id IN (SELECT value FROM json_each(?)) AND result IN (SELECT value FROM json_each(?)) "
+            f"AND {UNREAD}",
+            (*answer, symbol, json.dumps(news_ids), json.dumps(over), answer[0]),
         )
         if answer[0]:
-            self.execute(
-                "INSERT OR IGNORE INTO page_answers (symbol, news_id, result, note, settled_at, owed) "
-                f"SELECT ?, id, ?, ?, ?, ? FROM news WHERE source IN {MONITORED} "
-                "AND id IN (SELECT value FROM json_each(?)) AND id NOT IN (SELECT news_id "
-                "FROM event_observations WHERE state='lead' AND news_id IS NOT NULL "
-                "AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?))",
-                (symbol, *answer, ids, symbol),
-            )
+            self._answer(symbol, news_ids, answer, f"n.source IN {MONITORED} AND {FOUND_FOR_NO_EVENT}")
 
     def findings_read(self, symbol: str, news_ids: list[int]) -> None:
         """An analysis of this stock that read these articles, and so their stories, has been written."""
@@ -6093,8 +6258,10 @@ class Store:
                 "AND news_id IN (SELECT value FROM json_each(?))",
                 (symbol, json.dumps(ids)),
             )
-            # A page it read before anybody had asked about it has been answered with that.
-            self._settle_pages(symbol, ids, ("rethink", "", iso(utcnow()), 0), ())
+            # Whatever else was said of them, or nobody had asked about yet, has been answered with that.
+            read = ("rethink", "", iso(utcnow()), 0)
+            self._settle_pages(symbol, ids, read, ("", "checking", "none"))
+            self._answer(symbol, ids, read, f"n.source NOT IN {MONITORED}")
 
     def _filed(self, news_ids: list[int]) -> tuple[str, str]:
         """These articles, by id and by the name each is collected under."""
@@ -6125,8 +6292,9 @@ class Store:
         )
 
     def finding_result(self, symbol: str, news_ids: list[int]) -> dict | None:
-        """What any of these articles already meant for this stock's plan."""
-        answered = "result IN ('none','outcome','rethink')"
+        """What any of these articles already meant for this stock's plan. One that is only known to have
+        left some plan alone, for no reason on file (``_backfill_answers``), says nothing of this one."""
+        answered = "(result IN ('outcome','rethink') OR (result='none' AND note!=''))"
         return self.one(
             f"SELECT result, note, settled_at FROM event_observations WHERE {answered} "
             f"AND {OF_ARTICLES} AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=? "

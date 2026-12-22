@@ -106,6 +106,8 @@ async def test_a_finding_is_filed_and_answered_by_the_light_check_alone(active, 
     assert d.app.last_check("NVDA")["reason"] == NOTHING["reason"]
     page = d.store.news(page["id"])
     assert (page["status"], page["plan_note"]) == ("weighed", NOTHING["reason"])
+    said = {"symbol": "NVDA", "state": "left", "note": NOTHING["reason"]}
+    assert d.store.answers([page["id"]]) == {page["id"]: [said]}
     assert not told and not broker.sent and not d.store.alerts()
 
 
@@ -182,7 +184,7 @@ async def test_an_analysis_asked_for_otherwise_answers_for_no_finding(active, re
     assert job["news_ids"] == [d.store.findings("")[0]["news_id"]] and await d.app._called_for("NVDA", job)
     assert result(d)[0] == "checking"
     d.app._return_news("NVDA", job, saved=True)
-    assert result(d)[0] == "checking"
+    assert result(d)[0] == "checking" and not d.store.read_for("NVDA", job["news_ids"][0])
 
 
 async def test_a_page_and_a_report_that_come_in_together_are_two_stories(active):  # noqa: F811
@@ -234,6 +236,28 @@ async def test_a_finding_that_upsets_the_plan_has_it_analysed_without_asking_twi
     d.app.settings.update({"analysis": {"daily_deep_limit": 1}})
     assert not await d.app._called_for("NVDA", job)
     assert result(d) == ("", "今天的深度分析次数已用完。")
+
+
+async def test_a_finding_that_was_read_leaves_another_event_alone(active, reader, monkeypatch):  # noqa: F811
+    d = active
+    unremarkable(d)
+    delivery = asking(None, "新品交付", "交付了吗？", "继续", "减仓", id="e2")
+    _, _, rows = await a_followed_plan(d, licence(), delivery)
+    rows.sort(key=lambda row: row["event_id"])
+    reader("yes")
+    monkeypatch.setattr(event_checks, "SPACING", 0)
+    d.app.llm.bearing = AGAIN
+    both = headline("Nvidia export licence covers fewer chips，新品交付未定")
+    await d._report("search", rows[:1], [both], 900)
+    await judged(d)
+    page = d.store.findings("")[0]["news_id"]
+    d.app.plan_checks.written("NVDA", [page])
+    assert d.store.read_for("NVDA", page) and not d.store.read_for("AMD", page)
+    await d._report("search", rows[1:], [both], 900)
+    await judged(d)
+    kept = {found["event_id"]: (found["result"], found["note"]) for found in d.store.findings("")}
+    assert kept["c1"][0] == "rethink" and kept["c2"] == ("none", "之前的研判已经处理过这条消息。")
+    assert d.app.llm.calls.count("gate") == 1
 
 
 async def test_a_story_told_again_is_not_asked_about_again_and_findings_share_a_question(
@@ -845,7 +869,7 @@ async def test_a_report_revised_while_its_story_is_compared_is_no_retelling(acti
                 unremarkable(d)
             brings(d, "gnews:2", GRANTED)
             await judged(d)
-            return {leads[0]["cluster_id"]}, []
+            return {leads[0]["cluster_id"]: "没有新的事实。"}, []
 
     at = iso(utcnow() - timedelta(minutes=3))
     for uid in ("gnews:1", "gnews:2"):
@@ -1348,8 +1372,8 @@ async def test_a_page_another_stock_has_read_is_still_asked_about(active, reader
     assert questions(d) == [[page.title]] and list(d.app._follow_ups) == ["NVDA"]
 
 
-@pytest.mark.parametrize("own", ["is to come", "is answered", "is lost in a restart"])
-async def test_a_finding_of_a_report_another_stock_has_read_ends_no_order(active, reader, own):  # noqa: F811
+@pytest.mark.parametrize("own", ["is to come", "is answered", "waits through a restart"])
+async def test_what_a_report_came_to_for_one_stock_settles_nothing_for_another(active, reader, own):  # noqa: F811
     d = active
     _, advice, rows = await confirmed_in_advance(d, on="tranche")
     d.store.add_watch("AMD", "AMD Inc", None)
@@ -1361,17 +1385,21 @@ async def test_a_finding_of_a_report_another_stock_has_read_ends_no_order(active
     for symbol in ("AMD", "NVDA") if own == "is answered" else ("AMD",):
         assert not await d.app._called_for(symbol, d.app._queue.pop(symbol))
     d.app.llm.bearing = APPROVED
-    if own == "is lost in a restart":
-        d.app.plan_checks._busy.add("NVDA")
     await d._screen_one(d.store.news(kept["id"]), rows[:1])
-    if own == "is lost in a restart":
+    if own == "waits through a restart":
+        d.app._queue.clear()
         restarted(d)
     await judged(d)
-    # The status of the report no longer says whether this stock has had its own question as news.
-    assert list(d.app._follow_ups) == ["NVDA"] and d.store.standing("NVDA")[0]["status"] == "armed"
-    if own == "is to come":  # and that one ends the order, as it does without any monitor
-        assert await d.app._called_for("NVDA", d.app._queue.pop("NVDA"))
-        assert d.store.standing("NVDA")[0]["status"] == "void"
+    asked, order = questions(d), d.store.standing("NVDA")
+    assert len(asked) == (2 if own == "is answered" else 1) and order[0]["status"] == "armed"
+    assert not d.app._follow_ups
+    if own == "is answered":  # the monitors found what its own question has dealt with
+        assert result(d, "news") == ("none", NOTHING["reason"]) and not d.app._queue
+        return
+    # Its own question is still waited for. That one ends the order, as it does without any monitor.
+    assert list(d.app._queue) == ["NVDA"] and result(d, "news") == ("checking", "")
+    assert await d.app._called_for("NVDA", d.app._queue.pop("NVDA"))
+    assert d.store.standing("NVDA")[0]["status"] == "void" and result(d, "news")[0] == "outcome"
     assert not d.app._queue
 
 

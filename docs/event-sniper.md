@@ -14,6 +14,12 @@ Recent findings go back seven days. Reports of the same story are merged, and ea
 
 When enabled, fast screening checks candidate headlines from news feeds and Google News searches against each event separately. Clearly unrelated or repeated headlines count as **filtered out**. Open the count to see today's. Daily cleanup removes records older than three days. If the model is unsure or unavailable, only titles with event-specific terms can become leads. The newsroom continues to process reports as usual.
 
+A search also returns pages that are not reports. Home pages, quote pages, calendars and definitions of a term are filtered out without asking the model, and you can see them under **filtered out**. Every other result with a word of the event or the company's name goes to the model.
+
+If the model is unsure about a search result or unavailable, the result becomes a lead only when its title has a term from the event. A common word such as “earnings” or “results” counts only when the article also names the company. A headline that only reports a price move does not become a lead this way. Neither does an article about an economic release published before its scheduled time.
+
+Automatic monitors search in English because most coverage is in English. The planner supplies the query. If it does not, the system combines the company's everyday name with a few words about the event. Such a query contains no number from your plan other than a fiscal quarter or a court case number. Queries of existing automatic monitors are updated in place. A monitor you created or edited keeps your query. A search reads the first 12 results and, for a company event, up to 12 more whose titles name the company. Events that only wait for a price are not monitored for news.
+
 ## What happens to a finding
 
 Only a finding confirmed to concern the event goes further. Fast screening can confirm it with a clear “yes”. If screening is unavailable, a title with event-specific terms also counts when it comes from a source followed for that event (a company site, an agency bulletin or a page you chose). Uncertain findings and pages without a verifiable publication time stay on the Event Sniper page.

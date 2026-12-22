@@ -8,6 +8,12 @@
    news never sends an order confirmed in advance (that order is voided and the reader told). An
    event that one of the slower indicators answers is not news's to settle at all (invariant 21).
 
+   What a story came to is kept for each stock it is about (`page_answers`, `Store.answers`), from when
+   its question is asked for. The answer for one stock closes the story for no other, and a stock it is
+   linked to later has a question of its own (`Engine._tagged`). `news.status` and `plan_note` only say
+   that some stock has been through the article. Go by the answers for what became of it (`read_for`,
+   `answered_for`, and `search_news` where it lists the news of one stock).
+
    Deliver finished provider pages promptly. Optional short batching starts with the first
    ordinary arrival and cannot postpone priority sources, revisions or a ready backlog.
    Preserve differing parties, dates and filing identities in clustering. A missing model
@@ -119,6 +125,34 @@
    Keep market-wide moves out of individual stock research. Filter headlines per event only,
    leaving newsroom processing intact.
 
+   `event_search.py` words a query where the plan writer gave none that can be used. Text of the plan
+   that says anything of its reader (`event_policy.personal`) is only translated by the tables there: none
+   of its own words may enter a query. No number of any text may either, but a fiscal quarter and a
+   docket, since a share count, a cost and an account look like any other number. A plan writer's query is
+   held to the same rule. One the reader typed goes by `clean_query` alone. A monitor's search words and
+   the words that feeds, filings, agencies, courts and company sites are held against are kept apart
+   (`spec["feed_query"]`, `event_policy.feed_query`), since the English a search needs would match ordinary
+   news. The latter never leave the machine and keep the rules they always had.
+
+   For `search` and `deep`, any word of either or the company's name is enough to ask the fast reader.
+   Only a page that is certainly there every day (`event_search.standing`: front pages, quote pages,
+   calendars, definitions, each known by its whole title) is kept as `filtered` unasked. Never add a rule
+   there that a report's headline can meet. Where the reader is unsure or cannot be asked,
+   `Discovery._borne_out` goes by the title: it has a word of the event or of its query, and where that is
+   only a `GENERIC` one the article names the company, if only by a part of its registered name. A headline
+   that is a remark on the price from end to end (`price_remark`) and an article from before a figure was
+   due (`early`) are no leads. Do not guess from the wording of a headline that it is a preview or an
+   opinion: rules for that lost real reports. A search has headlines only. Where nothing came of one, the
+   same article is asked about once more when a feed brings it (`Store.observed`), and so is one that a
+   feed had as a bare headline when another has more of it to read. Otherwise what several feeds bring is
+   asked about once.
+
+   `Store.reword_monitor` changes the query of an automatic monitor in place. Never raise `revision` or
+   move `changed_at` for that: findings are told apart by the revision, and old articles would come back
+   as new. A monitor the reader made or changed is left alone. An event with no word but those of prices
+   (`price_alone`) has no monitor, and one it had ends for good. So a word in doubt keeps it, in the
+   evidence as well, and so does a query of the plan writer's.
+
    Only a confirmed finding goes further: a clear fast-screen yes or, with the screen unavailable, an
    event term in the title from a source followed for that event. Uncertain findings and pages without
    a verified publication time stay on the page. For a plan event, `event_checks.py` (`PlanChecks`)
@@ -146,9 +180,12 @@
    up, hurries nor answers what a feed brings. The next analysis of the stock that begins or asks for
    news reads it along (`_read_along`), and gives it back if it is lost (`_return_news`). News that comes
    in while an analysis of the findings alone is under way keeps its usual wait and then has a question
-   of its own (`_ask_ahead`). Whether such an analysis is still to be written is on file, so a restart
-   asks for it again: with the finding (`event_observations.owed`) or, for a page about none of the
-   plan's events, with its answer for each stock (`page_answers`).
+   of its own (`_ask_ahead`). Whether an analysis that news called for is still to be written is on
+   file, so a restart asks for it again (`PlanChecks.resume`): with the finding
+   (`event_observations.owed`) or, for what a feed brought and for a page about none of the plan's
+   events, with its answer for each stock. A question that was still waiting is asked again as well.
+   Where a newer plan or a later telling came after the answer about a feed's article, that article has
+   its question again before any analysis (`Store.ask_again`), since a new plan can end an order on file.
 
    An answer is about the plan and the words it was asked about. `Planner.weigh` asks again where a new
    plan has been written meanwhile, and leaves out what a feed has revised (`Store.as_read`). A revised

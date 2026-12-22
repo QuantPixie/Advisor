@@ -2417,6 +2417,8 @@
   "利空 {0}": "Negative {0}",
   "利空": "Negative",
   "中性 «direction»": "Neutral",
+  "已为 {0} 研判": "Analysed for {0}",
+  "没有为 {0} 重新研判：{1}": "Not analysed again for {0}: {1}",
   "没有为它重新研判：{0}": "Not analysed again: {0}",
   "另有 {0} 篇同题报道": "{0} more {0|article|articles} on the same story",
   "重要度": "Importance",
