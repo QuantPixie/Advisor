@@ -2,12 +2,14 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 import pytest
 import test_service as service
 
 from advisor.engine import Engine
 from advisor.trading import Desk, TradingRefused
+from advisor.util import iso, parse_iso
 
 engine = service.engine
 session_open = service.session_open
@@ -143,6 +145,37 @@ async def test_terminal_result_survives_a_second_crash_inside_plan_and_alert_tra
             assert fresh.store.plan_states(aid)["t1"]["status"] == ((manual or "done") if crash else expected)
             assert len(fresh.store.alerts()) == before + int(not crash)
             assert len(broker.sent) == 1
+
+
+@pytest.mark.parametrize("since", ["restart", "new plan", "own mark"])
+async def test_an_order_an_earlier_release_sent_gives_its_step_back(engine, session_open, since):
+    """That release noted neither the order on the step nor a stage on the order. It marked the
+    step as the order went, so a mark the reader made well after that is theirs and stays."""
+    broker, _, aid = await target_order(engine)
+    await engine.planner.watch(["NVDA"])
+    [sold] = broker.sent
+    store = engine.store
+    store.execute("UPDATE plan_steps SET done_by=NULL")
+    store.execute("UPDATE standing_orders SET notice=NULL")
+    if since == "new plan":
+        service.priced(engine, store.advisory(aid)["price"])
+        aid = (await engine.analyst.analyse(store.watch("NVDA"), trigger="manual", news_ids=[]))["id"]
+    if since == "own mark":
+        went = parse_iso(store.standing("NVDA")[0]["settled_at"]) - timedelta(minutes=5)
+        store.execute("UPDATE standing_orders SET settled_at=?", (iso(went),))
+        engine.planner.settle("NVDA", "t1", "done")
+    assert store.plan_states(aid)["t1"]["status"] == "done"
+    broker.known[sold["client_order_id"]] |= {"status": "expired", "filled": 0, "shares": 20}
+    async with reopened(engine.config, broker) as (fresh, _):
+        await fresh.research.refresh_portfolio()
+        await fresh.planner.follow()
+        await fresh.planner.follow()
+        assert fresh.store.standing("NVDA")[0]["status"] == "unfilled"
+        step = fresh.store.plan_states(aid)["t1"]["status"]
+        assert step == ("done" if since == "own mark" else "waiting")
+        [alert] = [row for row in fresh.store.alerts() if "到期作废" in row["title"]]
+        assert ("恢复为等待" in alert["body"]) is (since != "own mark")
+        assert len(broker.sent) == 1
 
 
 async def test_approval_is_polled_by_original_account_then_followed_by_approval_reference(engine):

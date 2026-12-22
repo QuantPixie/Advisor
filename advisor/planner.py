@@ -141,6 +141,7 @@ POSITION_MAX_PCT = (10, 100)  # the share of the account one stock may be, where
 LATE_GRACE = timedelta(hours=6)  # after this, record the missed decision and report any lost orders
 EXPIRY_NOTICE_DAYS = 3  # an option the account holds is mentioned once, this close to its expiry
 ASLEEP_REMEMBERED = timedelta(days=10)  # a stop that fires this soon after puts held it back says so
+SENT_AND_MARKED = timedelta(minutes=2)  # a step an earlier release marked this soon after its order went
 # An option order confirmed in advance is reported this long after the bell, when the options' quotes
 # have settled, and while nobody takes it - the session is not on by the broker's clock - again this often.
 OPENING_MINUTES = 5
@@ -4229,7 +4230,15 @@ class Planner:
 
         def by_that_order(step: dict[str, Any]) -> bool:
             state = states.get(step["id"]) or {}
-            return state.get("status") == "done" and state.get("done_by") == sent["client_order_id"]
+            if state.get("status") != "done":
+                return False
+            if state.get("done_by") or sent["notice"]:
+                return state.get("done_by") == sent["client_order_id"]
+            # An earlier release sent this one and noted neither. It marked the step as the order went.
+            done_at, went = state.get("settled_at"), sent["pending_end"]["sent_at"]
+            return bool(done_at and went) and (
+                timedelta(0) <= parse_iso(done_at) - parse_iso(went) <= SENT_AND_MARKED
+            )
 
         own = advisory["id"] == sent["advisory_id"]
         if sent["branch"] != "due":

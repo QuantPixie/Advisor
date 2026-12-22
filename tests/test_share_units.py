@@ -295,6 +295,42 @@ async def test_a_normal_resize_near_the_plan_prices_preserves_stop_protection(en
     assert float(broker.sent[-1]["qty"]) == (34 if resize == "target" else 48)
 
 
+@pytest.mark.parametrize("price, shares", [(1.25, 32), (1.5, 80 / 3), (2, 20), (0.8, 50)])
+@pytest.mark.parametrize("split", [False, True])
+async def test_a_plan_of_an_earlier_release_is_compared_by_its_total_cost(
+    engine, session_open, price, shares, split
+):
+    """Such a plan names no account and leaves no saved comparison. A target sold or a dip bought
+    since it was written keeps the market value about the same, and its orders stay in service."""
+    broker, desk, watch, old = await svc.a_live_plan(engine)
+    engine.settings.update({"trading": {"standing": True}})
+    await svc.confirmed_for(engine, desk, watch, (await engine.stock("NVDA"))["plan"]["stop"])
+    store = engine.store
+    store.execute(
+        "UPDATE advisories SET context=json_remove(context,'$.share_scope','$.share_epoch','$.price_day')"
+    )
+    store.execute("DELETE FROM cache WHERE key LIKE 'share-units:%'")
+    held, positions = broker.shares["NVDA"], broker.positions
+    broker.last_trade = round(old["price"] * price, 2)
+    broker.shares["NVDA"] = shares
+
+    async def since():
+        each = held / shares if split else 1  # a trade leaves the cost of a share, a split its total
+        return [
+            row | {"cost_basis": row["cost_basis"] * each, "price": broker.last_trade}
+            for row in await positions()
+        ]
+
+    broker.positions = since
+    async with reopened(engine.config, broker) as (fresh, _):
+        for _ in range(2):
+            await fresh.research.refresh_portfolio()
+            await fresh.research.refresh_quotes(["NVDA"])
+        assert bool(fresh.store.split_hold("NVDA")) is split
+        assert fresh.store.standing("NVDA")[0]["status"] == ("void" if split else "armed")
+        assert not broker.sent
+
+
 async def test_missing_book_cannot_rearm_a_claim_after_the_desk_finds_a_split(engine, session_open):
     broker, desk, watch, old = await svc.a_live_plan(engine)
     engine.settings.update({"trading": {"standing": True}})

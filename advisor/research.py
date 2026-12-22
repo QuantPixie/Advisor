@@ -489,15 +489,18 @@ class Research:
             if not basis or basis["id"] != fact["id"] or basis["epoch"] != epoch:
                 # For a pre-upgrade plan only use its old position with a matching
                 # confirmation in this account. Never compare two different accounts.
-                use_plan = fact["scope"] == scope and fact["epoch"] == epoch
+                use_plan, planned = fact["scope"] == scope and fact["epoch"] == epoch, fact["price"]
                 if not fact["scope"] and not epoch:
                     use_plan = self._store.has_standing_for(fact["id"], account["id"], account["paper"])
+                    # Since then a target reached or a dip bought may have moved the count and the price
+                    # in opposite ways, as a split does. Only the total cost can tell them apart.
+                    planned = None
                 basis = {
                     "id": fact["id"],
                     "epoch": epoch,
                     "shares": (fact["shares"] if use_plan else None) or held["shares"],
                     "cost_basis": fact["cost_basis"] if use_plan else held.get("cost_basis"),
-                    "price": fact["price"] if use_plan and fact["shares"] else held.get("price"),
+                    "price": planned if use_plan and fact["shares"] else held.get("price"),
                     "price_day": fact["price_day"] if use_plan else None,
                 }
                 self._store.cache_put(key, basis)
