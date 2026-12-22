@@ -12,7 +12,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from .. import wording
-from ..util import MARKET_TZ, finite, is_market_open, market_day, parse_iso
+from ..util import EARLY_CLOSE, MARKET_TZ, closes_early, finite, is_market_open, market_day, parse_iso
 from . import checkpoints
 
 _PRICE = re.compile(
@@ -36,6 +36,17 @@ _EXTRA = re.compile(
     r"成交后|减仓完成|确认启用|回落|站稳|持续\d|未触发(?!则)|未确认|仅当|必须同时|前提|换手|净申购|"
     r"净申赎|报告期|财报|业绩|公告|指引|高点以来|昨日|上一交易日|(?:\d|[一二三])分钟"
 )
+
+# How plans word a day of trading, an outcome of another event and the two prices of a zone.
+_DAY = r"(?:美股|美国)?(?:正常|常规)?交易日"
+_REF = r"[ce]\d+\.[abc]"
+_REFS = rf"{_REF}(?:[、或和及]+{_REF})*"
+_NOT = r"(?:未|没有)(?:触发|出现|发生|成立|确认)"
+_ABSENT = re.compile(rf"{_NOT}{_REFS}|{_REFS}[均都]?{_NOT}")
+_AMOUNT = r"(\d+(?:\.\d+)?)美元"
+_AT_MOST = rf"(?:不高于|低于或等于|小于或等于|≤){_AMOUNT}"
+_AT_LEAST = rf"(?:不低于|高于或等于|大于或等于|≥){_AMOUNT}"
+_BELOW = rf"(?:严格)?(?:低于|小于|<){_AMOUNT}"
 
 
 @dataclass(frozen=True)
@@ -205,6 +216,8 @@ class Rule:
         trade = parse_iso(stamp)
         if not is_market_open(trade) or trade < parse_iso(written) or market_day(trade) != market_day(now):
             return False
+        if closes_early(market_day(now)) and now.astimezone(MARKET_TZ).time() >= EARLY_CLOSE:
+            return False  # what trades then trades after the close
         if self.next_session and market_day(trade) <= market_day(parse_iso(written)):
             return False
         if self.clock:
@@ -234,23 +247,26 @@ def _zone(point: dict, symbol: str, text: str) -> Rule | None:
     """A scheduled upper trigger with a lower price floor. Both endpoints must agree in both
     outcomes. A quote above the trigger is not a negative outcome for the rest of the plan.
     """
-    if len(point["outcomes"]) != 2 or "每个交易日" not in text or "美东" not in text:
+    if len(point["outcomes"]) != 2 or not re.search("每个" + _DAY, text) or "美东" not in text:
         return None
     times = {f"{int(m[1]):02}:{m[2]}" for m in checkpoints.CLOCK.finditer(text)}
     if len(times) != 1 or re.search(r"收盘|开盘|成交后|北京时间|公告|涨幅|跌幅", text):
         return None
-    a, b = [re.sub(r"\s+", "", o.get("evidence") or "") for o in point["outcomes"]]
+    a, b = [re.sub(r"\s+", "", o.get("evidence") or "").replace("：", ":") for o in point["outcomes"]]
     guard, _, first = a.rpartition("；")
     other, _, second = b.rpartition("；")
     if guard != other or (guard and not re.fullmatch(r"第[一二三四五六\d]+档仍有效，未触发[^；。]+", guard)):
         return None
-    blocked = tuple("c" + ref for ref in re.findall(r"[ce](\d+\.[abc])", point.get("when") or ""))
-    if (guard or "未触发" in text) and not blocked:
+    # The timing may name outcomes only to say that none of them has happened.
+    when = re.sub(r"\s+", "", point.get("when") or "")
+    absent = "".join(m[0] for m in _ABSENT.finditer(when))
+    blocked = tuple("c" + ref[1:] for ref in re.findall(_REF, absent))
+    if len(blocked) != len(re.findall(_REF, when)) or ((guard or "未触发" in text) and not blocked):
         return None
     clock = next(iter(times))
-    lead = rf"首次在美东{clock}看到(?:{re.escape(symbol)})?报价不高于(\d+(?:\.\d+)?)美元时，报价"
-    low = re.fullmatch(lead + r"严格低于(\d+(?:\.\d+)?)美元。?", first)
-    inside = re.fullmatch(lead + r"大于或等于(\d+(?:\.\d+)?)美元且小于或等于(\d+(?:\.\d+)?)美元。?", second)
+    lead = rf"首次在(?:{_DAY})?美东(?:时间)?{clock}看到(?:{re.escape(symbol)})?报价{_AT_MOST}时，报价"
+    low = re.fullmatch(rf"{lead}{_BELOW}。?", first)
+    inside = re.fullmatch(rf"{lead}{_AT_LEAST}且{_AT_MOST}。?", second)
     if not low or not inside or low[1] != inside[1] or low[1] != inside[3] or low[2] != inside[2]:
         return None
     if not 0 < float(low[2]) < float(low[1]) or any(bound not in text for bound in low.groups()):
@@ -262,7 +278,7 @@ def _zone(point: dict, symbol: str, text: str) -> Rule | None:
         clock,
         through=float(low[1]),
         unless=blocked,
-        next_session="下一交易日" in text,
+        next_session=bool(re.search("下一个?" + _DAY, text)),
     )
 
 
@@ -434,7 +450,7 @@ def recurring(point: dict, symbol: str) -> Rule | None:
     first = re.sub(r"\s+", "", outcomes[0].get("evidence") or "")
     if composite := _composite(point, symbol, text):
         return composite
-    if "区间" in text and (zone := _zone(point, symbol, text)):
+    if zone := _zone(point, symbol, text):
         return zone
     # A gap over a normal-session line is a touch. A question about the exact open is separate.
     first = first.replace("，包括直接开在该价上方", "")
