@@ -41,7 +41,7 @@ npm run test:browser
 
 ## 发布与验证
 
-Worker `quantpixie-web` 通过已有的根域名代理记录接管 `quantpixie.com/*`，直接提供自己的静态文件。根域名需要保持 Cloudflare 代理状态。此路由不涉及子域名。网页和直接下载的静态资源都要先经过 Worker，确保 HTTP 自动跳转到 HTTPS。查看 Worker 请求用量时要计入静态资源访问。响应头限制网页加载外部资源，并要求代理保持 HTML 原样。构建和 Worker 都不需要券商账户、模型凭据或 API 密钥。
+Worker `quantpixie-web` 通过已有的根域名代理记录接管 `quantpixie.com/*`，直接提供自己的静态文件。根域名需要保持 Cloudflare 代理状态。此路由不涉及子域名。网页和直接下载的静态资源都要先经过 Worker，确保 HTTP 自动跳转到 HTTPS。查看 Worker 请求用量时要计入静态资源访问。响应头限制网页加载外部资源，并要求代理保持 HTML 原样。构建不需要凭据。Worker 不接入券商或模型。
 
 在 `website/` 执行 `npx wrangler whoami`。如需登录，使用自己的终端运行 `npx wrangler login --device`，在有域名、Workers 脚本及路由权限的账号中授权。发布前记录当前版本。
 
@@ -53,6 +53,14 @@ SITE_URL=https://quantpixie.com npm run test:browser
 
 检查中英文首页、移动导航、跳转、静态文件、404 页面和模拟盘。中英文旧社区、定价和云服务地址都返回 410。核实导航、个股详情、切换语言和视图，确认受限操作仅弹出下载入口，并实际点击验证。
 
-Worker 将 `STORE` 绑定到 SQLite Durable Object `DemoSnapshot`，模拟盘和研究各用单独的实例。两份快照的 Ed25519 验签公钥分别是 `VERIFY_KEY` 和 `VERIFY_RESEARCH`。在仓库外通过部署配置或命令行传入 Base64 编码的公钥，每次更新都要保留。缺少某个公钥时，对应快照无法提交。用 `npm test` 核对数据边界。两把私钥分别留在各自的发布进程中。详见[模拟盘运维说明](paper-demo.md)。
+### 保留演示数据连接
+
+官网中英文演示沿用原网址。设置 `DISPLAY_BACKEND=sites` 时，`website/sites.mjs` 只把指定的读取请求和签名发布请求转给私有 ChatGPT Sites 接口。Worker 密文变量 `SITES_SERVICE` 保存一个 JSON 对象，包含站点的 HTTPS 源地址 `origin` 和服务令牌 `token`。不要把密文写入构建产物、代码库、命令行参数或浏览器请求。网关丢弃访客凭据，拒绝跟随重定向。
+
+展示、模拟盘和研究摘要分别使用 Base64 编码的 Ed25519 验签公钥 `VERIFY_VIEW`、`VERIFY_KEY` 和 `VERIFY_RESEARCH`。每把私钥只留在对应的发布进程。网关与 Sites 端的公钥及 `VIEW_DISTRIBUTION=licensed` 必须一致。更新 Sites 时保留原 D1 数据库、切换时间 `CUTOVER` 和模拟盘起始时间 `PAPER_START`。两个时间都用 Unix 秒。切流前核对绑定。`wrangler.jsonc` 中的 `keep_vars` 让官网更新时保留线上变量。
+
+发布后，跨一次更新核对 `/api/view/index` 的目录时间和 `/api/view/pulse` 的行情时间。确认 `/api/demo` 和 `/api/research` 都返回近期快照。这两个接口在不可用时也可能返回 HTTP 200，内容为 `null`。直接打开两种语言的个股页并检查图表。过期与撤回规则见[模拟盘运维说明](paper-demo.md)。
+
+自行部署且两个 Sites 设置都未配置时，Worker 使用 `STORE` 绑定的 SQLite Durable Object `DemoSnapshot`。Sites 配置不全或连接失败时，网关不会读取旧存储。回退版本时，选择仍连接当前数据源的版本。
 
 桌面版单独发布。确认公开版本和校验值都可以下载后，在构建和部署时设置 `DESKTOP_PREVIEW=desktop-v1.0.0`，页面才会显示各平台直接下载链接。未设置时提供源码 ZIP 和启动说明。首次创建 Durable Object 时需要迁移。之后回退站点版本请保留对象和绑定，并重新验证。Worker 版本与路由、DNS 分开管理。

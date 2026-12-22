@@ -52,7 +52,7 @@ async function instance(){
     return web.fetch(request,{...env,...override});
   }
   const get=(name,init={},options={})=>web.fetch(new Request(host+"/api/view/"+name,init),{...env,...options});
-  return {send,get,memory};
+  return {send,get,memory,store};
 }
 
 test("public press terms are only recognized in vendor text, never in linked analysis",()=>{
@@ -108,6 +108,38 @@ test("the full view needs independent opt-in, a signed fresh body and valid scop
   assert.equal((await get("pulse")).status,503);
 });
 
+test("a market document costs one row and its own timestamp prevents rollback",async()=>{
+  const {send,memory,store}=await instance();
+  const put=store.put;
+  let writes=0;
+  store.put=(rows,...args)=>{
+    writes+=typeof rows==="string" ? 1 : Object.keys(rows).length;
+    return put(rows,...args);
+  };
+  const name="chart-NVDA-1m";
+  const before=series("1m");
+  // A live upgrade can still find the old, separately stored timestamp.
+  memory.set("at:"+name,now-3);
+  memory.set("live:"+name,JSON.stringify({...before,asof:now-3}));
+  const market=(chart,tick)=>send("market",{items:[[name,JSON.stringify(chart)],["pulse",JSON.stringify(tick)]]});
+  assert.equal((await market(before,pulse)).status,204);
+  assert.equal(writes,2);
+  assert.equal((await market({...before,asof:now-2},{...pulse,asof:now-2})).status,204);
+  assert.equal((await market(before,pulse)).status,204);
+  assert.equal(writes,2);
+  assert.equal(JSON.parse(memory.get("live:"+name)).asof,now-1);
+  assert.equal(JSON.parse(memory.get("live:pulse")).asof,now-1);
+});
+
+test("a signed delivery interrupted in storage is retryable and leaks no diagnostic",async()=>{
+  const {send,store}=await instance();
+  store.put=()=>{throw new Error("Private storage failure");};
+  const result=await send("market",{items:[["pulse",JSON.stringify(pulse)]]});
+  assert.equal(result.status,503);
+  assert.equal(await result.text(),"");
+  assert.equal((await send("market",{items:[["pulse","invalid"]]})).status,400);
+});
+
 test("staged reports are invisible until complete, sealed, paired and committed, and can be withdrawn",async()=>{
   const {send,get,memory}=await instance();
   const revision=now-5;
@@ -126,6 +158,16 @@ test("staged reports are invisible until complete, sealed, paired and committed,
   assert.equal((await send("stage",{revision,items:batch(missing)})).status,204);
   assert.equal((await send("commit",{revision})).status,409);
   assert.equal((await send("market",{items})).status,204);
+  // Neither an old timestamp left behind by a withdrawal nor an expired
+  // document with a newer, separate timestamp can qualify a new edition.
+  const key="chart-NVDA-4h-ext";
+  const chart=memory.get("live:"+key);
+  memory.set("at:"+key,now);
+  memory.delete("live:"+key);
+  assert.equal((await send("commit",{revision})).status,409);
+  memory.set("live:"+key,JSON.stringify({...series("4h"),asof:now-901}));
+  assert.equal((await send("commit",{revision})).status,409);
+  memory.set("live:"+key,chart);
   assert.equal((await send("commit",{revision})).status,204);
   const stock=await get("zh-stock-NVDA");
   assert.equal(stock.headers.get("cache-control"),"private, no-store");

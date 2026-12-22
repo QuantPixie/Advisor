@@ -26,6 +26,15 @@ URL = "https://quantpixie.com/_publish/view"
 SCOPE = "advisor-view-v2"
 LIMIT = 3 * 1024 * 1024
 BATCH = 1024 * 1024  # Keep validation work bounded even with many small reports.
+MARKET_POLL = 10
+
+
+def market_interval(name: str) -> int:
+    # One quote snapshot, six 1-minute charts and 39 longer charts give a
+    # steady rate of 28,512 market rows per day if all change continuously.
+    if name == "pulse":
+        return MARKET_POLL
+    return 60 if name.endswith(("-1m", "-1m-ext")) else 300
 
 
 def chunks(rows: Iterable[tuple[str, str]]) -> Iterator[list]:
@@ -59,9 +68,11 @@ class TemporaryFailure(RuntimeError):
 
 
 class Publisher:
-    def __init__(self, client: httpx.Client, key: Ed25519PrivateKey):
+    def __init__(self, client: httpx.Client, key: Ed25519PrivateKey, *, follow: bool = False):
         self.client = client
         self.key = key
+        self.follow = follow
+        self.due: dict[str, float] = {}
         self.committed = 0
         self.reviewed = 0
         self.seen: dict[str, int] = {}
@@ -132,6 +143,8 @@ class Publisher:
         return len(requested)
 
     def market(self, directory: Path) -> int:
+        started = time.monotonic()
+        now = int(time.time())
         updates = {}
         sent = 0
         tape = directory / "pulse.json"
@@ -140,7 +153,12 @@ class Publisher:
 
         def documents():
             for path in (tape, *sorted(directory.glob("chart-*.json"))):
-                name, stamp = path.stem, path.stat().st_mtime_ns
+                name = path.stem
+                # Leave a deferred file unseen, so the next sweep sends the last
+                # real reading even if no more events arrive in the meantime.
+                if self.follow and started < self.due.get(name, started):
+                    continue
+                stamp = path.stat().st_mtime_ns
                 if not DOCUMENT.fullmatch(name) or fixed(name) or self.seen.get(name) == stamp:
                     continue
                 raw = contents(path)
@@ -166,6 +184,13 @@ class Publisher:
             for name, _ in batch:
                 self.seen[name], fingerprint, at = updates[name]
                 self.delivered[name] = (fingerprint, at)
+                if self.follow:
+                    # A chart may be minutes old at startup. Count that time,
+                    # but advance each slot by a full interval even on a late read.
+                    period = market_interval(name)
+                    age = 0 if name == "pulse" else min(period, max(0, now - at))
+                    sampled = started - age
+                    self.due[name] = max(self.due.get(name, sampled), sampled) + period
                 sent += 1
         return sent
 
@@ -181,7 +206,10 @@ def deliver_forever(deliver, directory: Path, channel: str) -> None:
         try:
             count = deliver(directory)
         except (TemporaryFailure, httpx.TransportError) as exc:
-            print(f"{channel} temporarily unavailable ({type(exc).__name__}), retry in {delay}s", flush=True)
+            # send() builds this message solely from the operation and HTTP
+            # status. Transport exceptions may contain a URL or other details.
+            reason = str(exc) if isinstance(exc, TemporaryFailure) else type(exc).__name__
+            print(f"{channel} temporarily unavailable ({reason}), retry in {delay}s", flush=True)
             time.sleep(delay)
             delay = min(delay * 2, 60)
             continue
@@ -194,7 +222,7 @@ def deliver_forever(deliver, directory: Path, channel: str) -> None:
         delay = 2
         if channel == "library" and count:
             print(f"Updated {count} reviewed files", flush=True)
-        time.sleep(2.0 if channel == "library" else 0.3)
+        time.sleep(2.0 if channel == "library" else MARKET_POLL)
 
 
 def main():
@@ -212,7 +240,7 @@ def main():
         parser.error("expected a private signing key")
     key = Ed25519PrivateKey.from_private_bytes(args.key.read_bytes())
     with httpx.Client(timeout=40, follow_redirects=False, trust_env=False) as client:
-        publisher = Publisher(client, key)
+        publisher = Publisher(client, key, follow=args.follow)
         if args.channel == "withdraw":
             publisher.send("withdraw")
             return

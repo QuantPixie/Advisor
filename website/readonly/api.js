@@ -15,7 +15,7 @@ export const promptDownload = () => window.dispatchEvent(new Event("qp:download"
 const emit = (kind, detail={}) => window.dispatchEvent(new CustomEvent("qp:"+kind, {detail}));
 const seconds = () => Math.floor(Date.now()/1000);
 let paper=null, tape=null, catalog=null, starting=null, started=false, disconnected=false;
-let missedIndex=false;
+let missedIndex=false, nextPaperCheck=0;
 async function sample() {
   try {
     const value = await documentFor("pulse",0);
@@ -46,17 +46,19 @@ async function sample() {
     if (!disconnected) { disconnected=true; emit("quotes"); }
   }
 }
-async function refresh() {
+async function refresh(forcePaper=true) {
   // A withdrawn or expired publication must invalidate previously cached
   // reports in open tabs, even when they were fetched only seconds ago.
   let unavailable = false;
-  const [next, index] = await Promise.all([paperFeed().catch(()=>null), documentFor("index",0).catch(e=>{
+  const checkPaper = forcePaper || (catalog && seconds()>=nextPaperCheck);
+  if (checkPaper) nextPaperCheck=seconds()+60;
+  const [next, index] = await Promise.all([checkPaper ? paperFeed().catch(()=>null) : null, documentFor("index",0).catch(e=>{
     unavailable = [404,410,503].includes(e.status);
     return null;
   })]);
   const before = paper;
   if (next?.v === 1 && (!paper || next.asof>=paper.asof)) paper=next;
-  if (before !== paper && before && (before.asof !== paper.asof || before.state !== paper.state)) {
+  if (catalog && paper && (before?.asof !== paper.asof || before?.state !== paper.state)) {
     emit("quotes"); emit("activity");
   }
   if (catalog && (unavailable || (!index && seconds()-(catalog.review_pending || catalog.asof) > 900) || index?.symbols?.length === 0)) {
@@ -81,16 +83,17 @@ const begin = () => starting ||= Promise.all([sample(),refresh()]);
 export function connectLive() {
   if (started) return;
   started=true;
-  const prices=async () => {
-    if (!document.hidden) await sample();
-    const day = new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",weekday:"short"}).format(new Date());
-    setTimeout(prices,tape?.open || !["Sat","Sun"].includes(day) ? 1000 : 15000);
+  // Match the publisher. During a withdrawal or outage one catalog probe
+  // suffices to wake the waiting page, without polling two unavailable feeds.
+  const schedule=()=>setTimeout(poll,catalog ? 10000 : 30000);
+  const poll=async () => {
+    if (!document.hidden) await Promise.all([catalog && sample(),refresh(false)]);
+    schedule();
   };
-  begin().then(() => setTimeout(prices,1000));
+  begin().then(schedule);
   const resume = () => { if (!document.hidden) { sample(); refresh(); } };
   document.addEventListener("visibilitychange",resume);
   window.addEventListener("pageshow",e => { if (e.persisted) resume(); });
-  setInterval(() => { if (!document.hidden) refresh(); },10000);
 }
 // Connection state can change while a research document is still downloading.
 export function quoteFeed() {

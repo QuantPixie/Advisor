@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from test_service import engine as engine
 
 from public_research.bundle import expected, resolve, seal
-from public_research.delivery import URL, Publisher, deliver_forever
+from public_research.delivery import URL, Publisher, TemporaryFailure, deliver_forever
 from public_research.presentation import read, strip_budget, write
 from public_research.preview import create
 from public_research.privacy import MASK, Redactor, checked, clean_link, collect, sensitive_values
@@ -295,7 +295,9 @@ def test_publication_deduplicates_and_checks_seals_even_after_signed_begin(tmp_p
         assert ops[-1] == "begin"
 
 
-def test_failed_upload_resumes_missing_files_without_exposing_an_incomplete_library(tmp_path, monkeypatch):
+def test_failed_upload_resumes_missing_files_without_exposing_an_incomplete_library(
+    tmp_path, monkeypatch, capsys
+):
     now = int(time.time())
     index = {"asof": now, "symbols": ["AAPL"], "buckets": [], "batches": [], "reports": {"AAPL": 0}}
     stage = tmp_path / "staging"
@@ -319,7 +321,7 @@ def test_failed_upload_resumes_missing_files_without_exposing_an_incomplete_libr
             for name, _ in msg["items"]:
                 missing.remove(name)
                 if len(counts) == 1:
-                    return httpx.Response(503)
+                    return httpx.Response(503, text="private upstream detail")
             return httpx.Response(204)
         assert action == "commit" and not missing
         return httpx.Response(204)
@@ -342,6 +344,8 @@ def test_failed_upload_resumes_missing_files_without_exposing_an_incomplete_libr
     assert replies == ["begin", "stage", "begin", "stage", "commit"]
     assert counts == [len(catalog["files"]), len(catalog["files"]) - 1]
     assert sleeps == [2]
+    log = capsys.readouterr().out
+    assert "stage rejected (503)" in log and "private upstream detail" not in log
 
 
 @pytest.mark.parametrize(
@@ -483,6 +487,91 @@ def test_chart_time_is_part_of_the_market_read_even_when_the_price_is_unchanged(
             assert seen[-1] == (name, reading)
         write(tmp_path, name, reading)
         assert sender.market(tmp_path) == 0
+
+
+def test_continuous_market_coalesces_fast_updates_and_delivers_the_last_real_read(tmp_path, monkeypatch):
+    now = int(time.time())
+    elapsed = 0
+    monkeypatch.setattr("public_research.delivery.time.monotonic", lambda: elapsed)
+    monkeypatch.setattr("public_research.delivery.time.time", lambda: now + elapsed)
+    names = ["pulse", "chart-NVDA-1m", "chart-TSLA-1m-ext", "chart-AAPL-1mo", "chart-TSLA-5m-ext"]
+    sent = []
+
+    def receive(request):
+        rows = json.loads(gzip.decompress(request.content))["items"]
+        sent.append({name: json.loads(text)["asof"] - now for name, text in rows})
+        return httpx.Response(204)
+
+    with httpx.Client(transport=httpx.MockTransport(receive)) as client:
+        publisher = Publisher(client, Ed25519PrivateKey.generate(), follow=True)
+        for elapsed in range(60):
+            for name in names:
+                write(tmp_path, name, {"asof": now + elapsed, "live": {"as_of": now + elapsed}})
+            publisher.market(tmp_path)
+        assert sent == [dict.fromkeys(names, 0), *[{"pulse": t} for t in range(10, 60, 10)]]
+        # If the source stops changing, suppressed files are still due. Neither
+        # the timestamp nor the live clock can be advanced by the publisher.
+        elapsed = 60
+        assert publisher.market(tmp_path) == 3
+        assert sent[-1] == dict.fromkeys(names[:3], 59)
+        elapsed = 300
+        assert publisher.market(tmp_path) == 2
+        assert sent[-1] == dict.fromkeys(names[3:], 59)
+        assert publisher.market(tmp_path) == 0
+        elapsed = 1000
+        write(tmp_path, "pulse", {"asof": now})
+        with pytest.raises(ValueError, match="stale tape"):
+            publisher.market(tmp_path)
+
+
+def test_continuous_charts_count_time_already_spent_waiting_without_catching_up_in_bursts(
+    tmp_path, monkeypatch
+):
+    now = int(time.time())
+    elapsed = 0
+    monkeypatch.setattr("public_research.delivery.time.monotonic", lambda: elapsed)
+    monkeypatch.setattr("public_research.delivery.time.time", lambda: now + elapsed)
+    chart = "chart-TSLA-1d"
+    write(tmp_path, "pulse", {"asof": now})
+    write(tmp_path, chart, {"asof": now - 150})
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(204))) as client:
+        publisher = Publisher(client, Ed25519PrivateKey.generate(), follow=True)
+        assert publisher.market(tmp_path) == 2
+        elapsed = 149
+        write(tmp_path, chart, {"asof": now + elapsed, "live": {"as_of": now + elapsed}})
+        assert publisher.market(tmp_path) == 0
+        elapsed = 150
+        assert publisher.market(tmp_path) == 1
+        # A delayed upload cannot move two consecutive slots closer together.
+        elapsed = 451
+        write(tmp_path, chart, {"asof": now + 151, "live": {"as_of": now + 151}})
+        assert publisher.market(tmp_path) == 1
+        elapsed = 452
+        write(tmp_path, chart, {"asof": now + elapsed, "live": {"as_of": now + elapsed}})
+        assert publisher.market(tmp_path) == 0
+        elapsed = 750
+        assert publisher.market(tmp_path) == 1
+
+
+def test_failed_market_batch_does_not_consume_the_next_update_window(tmp_path, monkeypatch):
+    now = int(time.time())
+    monkeypatch.setattr("public_research.delivery.time.monotonic", lambda: 400)
+    calls = []
+
+    def receive(request):
+        rows = json.loads(gzip.decompress(request.content))["items"]
+        calls.append([json.loads(text)["asof"] for _, text in rows])
+        return httpx.Response(503 if len(calls) == 1 else 204)
+
+    with httpx.Client(transport=httpx.MockTransport(receive)) as client:
+        publisher = Publisher(client, Ed25519PrivateKey.generate(), follow=True)
+        write(tmp_path, "pulse", {"asof": now - 1})
+        write(tmp_path, "chart-NVDA-1d", {"asof": now - 1})
+        with pytest.raises(TemporaryFailure):
+            publisher.market(tmp_path)
+        write(tmp_path, "pulse", {"asof": now})
+        assert publisher.market(tmp_path) == 2
+        assert calls == [[now - 1, now - 1], [now, now - 1]]
 
 
 @pytest.mark.parametrize(

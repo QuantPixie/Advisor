@@ -1,6 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "quantpixie-web",
+  // Keep the production gateway selection, display permission and public
+  // verification keys when deploying a website-only change.
+  "keep_vars": true,
   "compatibility_date": "2026-12-08",
   "main": "worker.mjs",
   "workers_dev": false,

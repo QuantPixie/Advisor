@@ -249,16 +249,24 @@ export async function view(request,env) {
   if (request.method!=="PUT" || path!=="/_publish/view" || request.headers.has("Origin")) return empty(405);
   const length=Number(request.headers.get("content-length"));
   if (!int(length) || !length || length>2**21) return empty(413);
+  let value;
   try {
     const bytes=await request.arrayBuffer();
     const key=await crypto.subtle.importKey("raw",unbase(env.VERIFY_VIEW),"Ed25519",false,["verify"]);
     const signature=unbase(request.headers.get("X-Demo-Signature") || "");
     if (bytes.byteLength!==length || !await crypto.subtle.verify("Ed25519",key,signature,bytes)) return empty(403);
-    const value=await checked(await inflate(bytes));
+    value=await checked(await inflate(bytes));
     if (!value) return empty(422);
-    return await store.fetch(new Request("https://view/",{method:"PUT",body:JSON.stringify(value)}));
   } catch { return empty(400); }
+  // A storage outage must trigger publisher backoff, not a malformed-input error.
+  try {
+    return await store.fetch(new Request("https://view/",{method:"PUT",body:JSON.stringify(value)}));
+  } catch { return empty(503); }
 }
+
+// The original, signed JSON already includes its source timestamp. Looking at
+// that value saves a write per update and cannot outlive the document on withdrawal.
+const marketTime = text => text ? JSON.parse(text).asof : 0;
 
 async function dispose(storage,previous,kept) {
   const keys=Object.entries(previous?.files || {}).filter(([k,id])=>kept?.files[k]!==id)
@@ -273,10 +281,9 @@ async function update(storage,data) {
   if (op==="market") {
     const save={};
     for (const {name,asof,text} of data.items) {
-      const before=await storage.get("at:"+name) || 0;
-      if (asof<=stopped || asof<=before) continue;
-      save["at:"+name]=asof;
-      save["live:"+name]=text;
+      const key="live:"+name;
+      if (asof<=stopped || asof<=marketTime(await storage.get(key))) continue;
+      save[key]=text;
     }
     if (Object.keys(save).length) await storage.put(save);
     return empty(204);
@@ -321,20 +328,20 @@ async function update(storage,data) {
       if (next.files[name]!==id) return empty(422);
       if (missing.delete(name)) save[keyFor(name,id)]=text;
     }
-    await storage.put({...save,staging:{...next,missing:Array.from(missing)}});
+    if (missing.size!==next.missing.length)
+      await storage.put({...save,staging:{...next,missing:Array.from(missing)}});
     return empty(204);
   }
   if (op!=="commit" || next.missing.length) return empty(409);
   const index=JSON.parse(await storage.get(keyFor("index",next.files.index)));
   if (index.asof!==revision || !complete(index,next.files)) return empty(422);
-  const pulse=await storage.get("live:pulse");
-  if (!pulse || !fresh(JSON.parse(pulse).asof) ||
-      !joined([...index.symbols,"SPY"],Object.keys(JSON.parse(pulse).ticks))) return empty(409);
+  const pulse=JSON.parse(await storage.get("live:pulse") || "null");
+  if (!fresh(pulse?.asof) || !joined([...index.symbols,"SPY"],Object.keys(pulse.ticks))) return empty(409);
   for (const symbol of index.symbols) {
     for (const interval of ["1d","1w","1mo","1m","5m","15m","30m","1h","4h"]) {
-      const name="at:chart-"+symbol+"-"+interval;
-      if (!fresh(await storage.get(name))) return empty(409);
-      if (!["1d","1w","1mo"].includes(interval) && !fresh(await storage.get(name+"-ext"))) return empty(409);
+      const name="live:chart-"+symbol+"-"+interval;
+      if (!fresh(marketTime(await storage.get(name)))) return empty(409);
+      if (!["1d","1w","1mo"].includes(interval) && !fresh(marketTime(await storage.get(name+"-ext")))) return empty(409);
     }
   }
   for (const lang of ["zh","en"]) {
@@ -381,8 +388,8 @@ export async function storedView(ctx,request) {
       return json({...JSON.parse(value),review_pending:current.review_pending});
   } else {
     if (!current.symbols.includes(name.split("-")[1])) return empty(404);
-    if (!fresh(await storage.get("at:"+name))) return empty(503);
     value=await storage.get("live:"+name);
+    if (!fresh(marketTime(value))) return empty(503);
   }
   return value ? new Response(value,{headers}) : empty(503);
 }

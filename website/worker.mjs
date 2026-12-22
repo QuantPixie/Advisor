@@ -1,4 +1,5 @@
 import feed from "./feed.mjs";
+import { relay, sitesEnabled } from "./sites.mjs";
 import { view } from "./view.mjs";
 export { DemoSnapshot } from "./feed.mjs";
 
@@ -16,8 +17,9 @@ export default {
       // The operator can only deliver a signed, redacted snapshot. This is never
       // forwarded to a dashboard. Reject browser writes before reading a body.
       if (["/_publish/demo", "/_publish/research", "/_publish/view"].includes(url.pathname) && request.method === "PUT" && url.protocol === "https:" &&
-          url.hostname === "quantpixie.com" && !url.search && env.STORE &&
+          url.hostname === "quantpixie.com" && !url.search && (env.STORE || sitesEnabled(env)) &&
           !request.headers.has("Origin") && /^[A-Za-z0-9+/]{86}==$/.test(request.headers.get("X-Demo-Signature") || "")) {
+        if (sitesEnabled(env)) return relay(request,env);
         return url.pathname === "/_publish/view" ? view(request, env) : feed.fetch(request, env);
       }
       return denied();
@@ -31,6 +33,8 @@ export default {
     if (/^\/(?:zh\/)?(?:community|cloud|pricing)(?:\/|$)/i.test(url.pathname)) {
       return new Response(null, { status: 410, headers: privateHeaders });
     }
+    if (sitesEnabled(env) && (url.pathname.startsWith("/api/view/") ||
+        ["/api/demo", "/api/research"].includes(url.pathname))) return relay(request,env);
     if (url.pathname.startsWith("/api/view/")) return view(request, env);
     if (["/api/demo", "/api/research"].includes(url.pathname) && !url.search) {
       let value = null;

@@ -518,4 +518,38 @@ export async function checkRefresh(browser, base, widths) {
     await at("#features [data-case]").first().waitFor();
   }
   await page.close();
+  if (local) await checkStockRecovery(browser,base);
+}
+
+// A direct stock link opened during an outage should resume on that stock,
+// even with the paper account offline. Only the catalog needs polling meanwhile.
+async function checkStockRecovery(browser,base) {
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  await page.clock.install();
+  await fixtures(page);
+  const attempts=[];
+  const down=route=>{
+    attempts.push(new URL(route.request().url()).pathname);
+    return route.fulfill({status:503,body:""});
+  };
+  await page.route("**/api/**",down);
+  const url=base+"/zh/demo/#/stock/TSLA";
+  await page.goto(url);
+  await page.locator("main.empty [role=status]").waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(attempts.sort(),["/api/demo","/api/view/index","/api/view/pulse","/api/view/zh-defaults"]);
+  attempts.length=0;
+  await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith("/api/view/index")),
+    page.clock.fastForward(30001)
+  ]);
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(attempts,["/api/view/index"]);
+  await page.unroute("**/api/**",down);
+  await page.route("**/api/demo",route=>route.fulfill({body:"null",contentType:"application/json"}));
+  await page.clock.fastForward(30001);
+  await page.locator(".stock-head").filter({hasText:"TSLA"}).waitFor();
+  assert.equal(page.url(),url);
+  assert.equal(await page.locator("main.empty").count(),0);
+  await page.close();
 }
