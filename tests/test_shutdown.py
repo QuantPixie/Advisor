@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -14,7 +14,7 @@ from test_standing_recovery import reopened
 from advisor import health
 from advisor.engine import Hub
 from advisor.trading import Desk, TradingRefused
-from advisor.util import MARKET_TZ, utcnow
+from advisor.util import MARKET_TZ, iso, utcnow
 
 engine_fixture = fixture.engine
 
@@ -182,17 +182,23 @@ def test_bad_heartbeat_and_failed_desktop_delivery_are_retried(tmp_path, monkeyp
     assert notify.call_count == 2
 
 
-async def test_restart_reports_last_healthy_check_without_replaying_orders(engine_fixture, monkeypatch):
+@pytest.mark.parametrize("stopped", [health.LATE - 60, health.LATE + 60])
+async def test_restart_reports_last_healthy_check_without_replaying_orders(
+    engine_fixture, monkeypatch, stopped
+):
     engine = engine_fixture
     engine.store.add_watch("EXMP", "Example", None)
-    engine._heartbeat.path.write_text(json.dumps({"healthy": 1}))
+    last = int(utcnow().timestamp()) - stopped
+    engine._heartbeat.path.write_text(json.dumps({"healthy": last}))
     engine._heartbeat = health.Heartbeat(engine.config.data_dir)
     alert = AsyncMock()
     monkeypatch.setattr(engine, "raise_alert", alert)
     monkeypatch.setattr(engine, "_spawn", lambda coroutine: coroutine.close())
     await engine.start()
-    body = alert.call_args.kwargs["body"]
-    assert "1970-01-01T00:00:01Z" in body and "不会根据历史触线补下单" in body
+    assert alert.call_count == (stopped > health.LATE)  # an update asks nothing of the reader
+    if alert.called:
+        body = alert.call_args.kwargs["body"]
+        assert iso(datetime.fromtimestamp(last, UTC)) in body and "不会根据历史触线补下单" in body
     assert engine.store.order_history("EXMP") == []
 
 

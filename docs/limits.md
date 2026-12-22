@@ -74,7 +74,7 @@ The personal RTPR view returned 15 links with caching disabled. None entered the
 
 ## Service interruptions
 
-A restart can miss a brief crossing. If you have a watchlist and a previous healthy heartbeat, a notice gives the last check and restart times in UTC. They bound a possible gap. Check market history and the original broker receipts. Advisor never places catch-up orders on historical crossings.
+A restart can miss a brief crossing. If you have a watchlist and the last healthy heartbeat is more than five minutes old, a notice gives the last check and restart times in UTC. They bound a possible gap. Check market history and the original broker receipts. A shorter stop, such as an update, raises no notice. The activity log records when the service started. Advisor never places catch-up orders on historical crossings.
 
 On normal shutdown the server closes dashboard event streams and stops taking new order claims. Requests already sent share up to ten seconds to record their replies, including time spent draining HTTP. A forced exit can interrupt this. An unanswered submission stays uncertain. Do not send it again. Allow at least five more seconds for cleanup in the service manager.
 

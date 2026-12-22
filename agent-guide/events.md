@@ -13,8 +13,9 @@
    Preserve differing parties, dates and filing identities in clustering. A missing model
    answer gets one focused retry, then remains visible as incomplete. `Engine._triage_round`
    reports two fully failed rounds with unresolved work waiting at least 60 seconds. Idle
-   wakes do not count as successful rounds. Announce recovery on recorded progress after
-   the failed backlog clears. Keep this incident independent of analysis-channel health.
+   wakes do not count as successful rounds. Record recovery in the activity log alone, on saved
+   progress after the failed backlog clears. Keep this incident independent of analysis-channel
+   health.
    The optional decision-model side channel (`jev.py`, named after Jev, its first provider) asks the
    one decision model the reader chose - TypeSafe Jev (`jev-latest`), OpenAI Decisions (`gpt-6-luna`)
    or Liquid (`d1.3-ultra`, `d1.2-ultra`, `d1.2`) - closed questions through one wire mapping

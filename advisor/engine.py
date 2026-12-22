@@ -863,7 +863,8 @@ class Engine:
         self._startup_receipts.clear()
         await self.planner.restore_ends()
         last = self._heartbeat.healthy
-        if last and self.store.watchlist():
+        # A stop as short as an update takes asks nothing of the reader: the activity record has it.
+        if last and utcnow().timestamp() - last > health.LATE and self.store.watchlist():
             self._startup_alerts.append(
                 dict(
                     level="notice",
@@ -2210,7 +2211,7 @@ class Engine:
         if outcome is None and (state.get("told") or not state.get("failures")):
             return float("inf")
         now = utcnow()
-        notice = None
+        notice, resumed = None, False
         check = float("inf")
         with self.store.transaction():
             backlog = self.store.triage_backlog()
@@ -2227,14 +2228,7 @@ class Engine:
                 if outcome.progress:
                     state.update(progress=outcome.progress, failures=0)
                     if state.get("told") and not backlog["failed"]:
-                        state["told"] = False
-                        notice = {
-                            "title": wording.say("标准新闻初筛已恢复"),
-                            "body": wording.say(
-                                "此前失败的新闻已不再等待处理。当前还有 {count} 件新闻待初筛。",
-                                count=backlog["stories"],
-                            ),
-                        }
+                        state["told"], resumed = False, True
                 elif failures and not outcome.incomplete and failures == len(outcome.failures):
                     state["failures"] = state.get("failures", 0) + 1
                 elif outcome.incomplete:
@@ -2256,6 +2250,11 @@ class Engine:
                 alert_id = self.store.add_alert(notice | {"created_at": iso(now), "level": "notice"})
             if outcome or notice or not backlog["failed"]:
                 self.store.cache_put("triage:health", state)
+        if resumed:  # for the record only: it asks nothing of the reader
+            waiting = backlog["stories"]
+            self.store.log(
+                "triage", wording.say("标准新闻初筛已恢复，还有 {count} 件新闻待初筛", count=waiting)
+            )
         if notice:
             self._spawn(
                 self._deliver_alert(alert_id=alert_id, level="notice", symbol="", advisory_id=None, **notice)

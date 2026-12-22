@@ -39,7 +39,7 @@ def broken(e):
     e.newsroom._llm.structured = AsyncMock(side_effect=LLMError("unavailable"))
 
 
-async def test_rounds_not_batches_and_one_notice_each_way_across_restarts(tmp_path, clock, monkeypatch):
+async def test_rounds_not_batches_and_one_notice_across_restarts(tmp_path, clock, monkeypatch):
     push = AsyncMock(return_value={"email": "ok"})
     monkeypatch.setattr("advisor.engine.dispatch", push)
     for stage in range(3):
@@ -86,8 +86,9 @@ async def test_rounds_not_batches_and_one_notice_each_way_across_restarts(tmp_pa
                 add(e, "healthy")
                 await e._triage_cycle()
             await asyncio.gather(*e._tasks)
-            assert len(e.store.alerts()) == push.await_count == (1 if stage == 0 else 2)
-            assert all(a["level"] == "notice" and not a["symbol"] for a in e.store.alerts())
+            [alert] = e.store.alerts()  # that it works again asks nothing of the reader
+            assert push.await_count == 1 and alert["level"] == "notice" and not alert["symbol"]
+            assert len([row for row in e.store.activity() if "已恢复" in row["message"]]) == bool(stage)
         finally:
             await e.stop()
 
@@ -219,7 +220,8 @@ async def test_skipped_admission_returns_new_story_and_retelling_needs_no_second
     same = add(engine, "same", cluster_id=first)["id"]
     gate = AsyncMock()
     monkeypatch.setattr(engine, "_weigh_news", gate)
-    assert await engine._take_news("DEMO", {"news_ids": [first], "incoming_news": [same]}) == ([], "")
+    running = {"news_ids": [first], "incoming_news": [same], "note": ""}
+    assert await engine._take_news("DEMO", running) == ([], "")
     gate.assert_not_awaited()
 
     async def skip(symbol, job):

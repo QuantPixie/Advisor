@@ -503,9 +503,9 @@ sent and saved, including verdicts of noise, with a fallback counted in the same
 by standard triage and the next scheduled retry when known. Two consecutive entirely failed
 rounds and an affected story waiting at least one minute produce one notice. Parallel batches
 form one round. Partial success, idle time and the optional noise screen cannot establish a
-total failure. Recovery requires a saved standard verdict and no failed versions still pending.
-Each notice is recorded once across restarts. External delivery follows the usual quiet hours
-and channel settings.
+total failure. Recovery requires a saved standard verdict and no failed versions still pending. It
+is written to the activity log without a notice, as it asks nothing of you. The notice is recorded
+once across restarts. External delivery follows the usual quiet hours and channel settings.
 
 **Manual combos and metered billing.** Only set this up if you want an API charge when a subscription
 runs out. The dashboard reads the combo you configure in OpenCodex.
