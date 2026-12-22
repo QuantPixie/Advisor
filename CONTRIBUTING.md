@@ -10,8 +10,8 @@ pull requests may be written in English or Chinese.
 ## Before you start
 
 - **Read [AGENTS.md](AGENTS.md).** Its invariants are promises to the person whose money is involved,
-  not conventions, and tests enforce several of them. Its "Where things go" table says which module a
-  change belongs in.
+  not conventions, and tests enforce several of them. See the [code layout](docs/code-layout.md) and the
+  [module table](agent-guide/modules.md) for the files and tests to change together.
 - **Talk first about anything large**, and about anything that would loosen an invariant: open an
   issue describing the problem before writing the code.
 - **A security problem is not an issue.** Report it privately, as [SECURITY.md](SECURITY.md) says.
@@ -20,13 +20,19 @@ pull requests may be written in English or Chinese.
 
 You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/). The front end has no build step.
 
+**Trying the demo?** You can start without entering credentials. Even with an empty data directory,
+Advisor can use an already connected local model through shared OpenCodex. News triage, analyses
+and assistant replies can use subscription quota or incur charges. To explore without running
+local models, open the [read-only dashboard](https://quantpixie.com/demo/).
+
 ```bash
 uv sync --locked
 ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600, simulated prices, no keys needed
 ```
 
-Demo mode simulates prices, option chains and a small portfolio, and still collects real news and
-filings. A model channel is needed only to write analyses; see [Models and OpenCodex](docs/models.md) for setup. Use `uv run python`, never a bare `python`.
+With no providers connected, demo prices, chains and holdings are simulated. News and filings can
+still be real. Check the brokerage account separately if one is connected. See
+[Models and OpenCodex](docs/models.md) for setup. Use `uv run python`, never a bare `python`.
 
 ## The checks
 
@@ -34,10 +40,34 @@ filings. A model channel is needed only to write analyses; see [Models and OpenC
 uv run pytest
 uv run ruff check advisor paper_demo public_research tests
 uv run ruff format --check advisor paper_demo public_research tests
+uv run --offline --no-sync mypy
 ```
 
+After `uv sync --locked`, run the offline mypy command above before committing.
+The `[tool.mypy]` list in `pyproject.toml` covers selected modules for access, recovery,
+alerts, spending and analysis. Mypy uses types from imports but only reports errors in the
+listed files. Add a file to the list once it passes on both Python versions.
+
 [CI](.github/workflows/ci.yml) runs these checks on Python 3.12 and 3.13 and runs
-`(cd website && npm ci && npm test)` on Node.js 24. All three jobs should pass on the latest commit.
+`(cd website && npm ci && npm test)` on Node.js 24. It also runs every Advisor scenario in
+`tests/browser/*.mjs`. On Linux, after `uv sync --locked`, install the browser once with the first
+command below. The second command runs the suite offline.
+
+```bash
+(cd website && npm ci --ignore-scripts && ./node_modules/.bin/playwright install --with-deps chromium)
+uv run --offline --no-sync python tests/browser/run.py
+```
+
+The suite covers desktop and phone layouts, Chinese and English, and both themes. It intercepts
+requests or starts a fresh fake dashboard for each scenario that needs one. Leave seven consecutive
+loopback ports free (default 18730–18736, or pass `--port 18800` to change the first). No account,
+model or existing dashboard is needed. A failed or timed-out scenario fails the run.
+
+[Dependency checks](.github/workflows/dependencies.yml) run on PRs that change a lockfile,
+`pyproject.toml` or the workflow itself, and on manual request.
+They query public advisory services. Known vulnerabilities or incomplete checks for the locked
+Python packages on Linux fail the audit. npm and RustSec report findings as warnings.
+An incomplete report, including an unreadable advisory database, fails the check.
 
 CI listens for new commits on a PR and for PRs being opened, reopened or marked ready for review.
 Resolve any merge conflicts first. If no run appears for a branch in this repository, a maintainer
@@ -52,7 +82,7 @@ For the optional Portfolio monitor, verify the login requirement, integrity chec
 
 For Parallel strategies, run `uv run pytest tests/test_parallel_portfolios.py` as well. With isolated broker doubles, exercise independent approval, same-symbol priority, shared buying power, partial fills, ambiguous replies, restart and a single residual exit. Inspect the bilingual approval preview on desktop and mobile. A private feed must never be able to grant itself trading authority.
 
-For Local replay, run `node tests/browser/local-replay.mjs` with the Playwright setup from `tests/browser/allocation.mjs`. Use `--engine-only` for the numerical checks alone. Test with fictional snapshots. Keep the calculation independent of the connected desk, including its foreground heartbeat.
+For Local replay, run the browser suite above, or `node tests/browser/local-replay.mjs --engine-only` for numerical checks alone. Test with fictional snapshots. Keep the calculation independent of the connected desk, including its foreground heartbeat.
 
 Use generic examples and demo screenshots only. Keep private research and renamed exports outside the checkout or in `private-intraday/`. Before publishing, inspect the Git archive, source distribution and wheel for private exports, database files and strategy details. Check the wheel built directly from source too, as the desktop app uses it.
 

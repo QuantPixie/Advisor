@@ -148,6 +148,12 @@ def outcomes(
         result[label] = {
             "status": "observed",
             "returns_pct": _returns(values, base),
+            # Keep the original difference: two displayed returns can round to the same value.
+            "excess_pct": {
+                name: 100 * (value - hold) / base
+                for name, value in values.items()
+                if value is not None and base
+            },
             "trigger_to_bid_bps": round((base / level - 1) * 10_000, 2) if base and level else None,
             "stop_underperformed_hold": immediate < hold if immediate is not None else None,
             "hold_underperformed_stop": hold < immediate if immediate is not None else None,
@@ -175,7 +181,9 @@ def summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 continue
             for method, value in returns.items():
                 if method != "hold" and value is not None:
-                    comparisons.setdefault(label, {}).setdefault(method, []).append(value - hold)
+                    comparisons.setdefault(label, {}).setdefault(method, []).append(
+                        horizon.get("excess_pct", {}).get(method, value - hold)
+                    )
                     tails.setdefault(label, {}).setdefault(method, []).append(value)
         if row["kind"] == "opportunity":
             fact = row["evidence"].get("trigger_fact") or {}

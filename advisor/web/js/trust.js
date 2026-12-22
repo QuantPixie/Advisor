@@ -60,10 +60,10 @@ export function Findings({ findings = [], log }) {
     ${log.reused_from && html`<div class="muted">${t`这次沿用了 ${log.reused_hours} 小时前的联网查证，没有重新上网。`}</div>`}
     ${!log.reused_from && findings.length === 0 && html`<div class="muted">模型没有报告联网查到的新事实。</div>`}
     <ul class="bullets">${findings.map((item) => html`<li key=${item.claim}>
-      <span class="sev-icon sev-good"><${Icon} name="check" size=${13} /></span>
+      <span class="sev-icon"><${Icon} name="search" size=${13} /></span>
       <span>${item.claim} ${item.url ? html`<a class="small" href=${item.url} target="_blank" rel="noopener noreferrer">${sourceName(item.source) || t("来源")}</a>`
         : html`<span class="small muted">${sourceName(item.source)}</span>`}
-        ${item.quote && html`<details class="ticket-basis"><summary>原文摘录（模型抄录，未经核对）</summary><${Excerpt} quote=${item.quote} /></details>`}</span></li>`)}</ul>
+        <${Excerpt} source=${item} /></span></li>`)}</ul>
     ${log.searches.length > 0 && html`<details class="ticket-basis"><summary>${log.model ? t`${log.model} 查了什么` : t("它搜了什么")}</summary>
       <ul>${log.searches.map((query) => html`<li key=${query}>${query}</li>`)}</ul></details>`}
   </div>`;

@@ -8,6 +8,7 @@ turns market structure and filing history into an explicit list of red and green
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from .. import fact_history, wording
@@ -188,18 +189,66 @@ def title_similarity(tokens: frozenset[str], other: frozenset[str]) -> float:
     return shared / (len(tokens) + len(other) - shared)
 
 
+# Normalise a few high-confidence paraphrases before measuring overlap. Do not erase
+# negation, single digits, signs, units or the order of parties and amounts.
+_REWORDINGS = (
+    (re.compile(r"\brating on watch (negative|positive)\b"), r"rating on \1 watch"),
+    (re.compile(r"\b(?:call(?:s|ed)? off|abandon(?:s|ed)?|scrap(?:s|ped)?)\b"), "abandon"),
+    (re.compile(r"\b(?:raise[sd]?|lift(?:s|ed)?|boost(?:s|ed)?)\b"), "raise"),
+    (re.compile(r"\b(?:cut[s]?|lower(?:s|ed)?|reduce[sd]?)\b"), "lower"),
+    (re.compile(r"\bre-elect"), "reelect"),
+    (re.compile(r"\b(?:end(?:s|ed)?|terminate[sd]?) (?=merger talks\b)"), "abandon"),
+)
+_INCIDENTAL = frozenset("the a an its is are has have inc corp says said reports".split())
+
+
+def _wording(title: str) -> str:
+    title = title.casefold().replace("−", "-")
+    for pattern, replacement in _REWORDINGS:
+        title = pattern.sub(replacement, title)
+    return title
+
+
+def _claim(text: str) -> list[str]:
+    return [
+        word
+        for word in re.findall(r"[+-]?\d+(?:[.,/]\d+)*|[^\W\d_]+|[%$€£¥]", text)
+        if word not in _INCIDENTAL
+    ]
+
+
+def _same_claim(title: str, other: str, ticker: str) -> bool:
+    # A generic SEC form label may include an issuer ticker in the press version.
+    if other.startswith("sec 8-k") and not title.startswith("sec 8-k"):
+        label = _claim(other.removeprefix("sec 8-k"))
+        words = [w for w in _claim(title) if w not in ("sec", "filing")]
+        return words == label or words == [ticker, *label]
+    return _claim(title) == _claim(other)
+
+
 def find_cluster(
-    title: str, candidates: list[dict[str, Any]], threshold: float = CLUSTER_SIMILARITY
+    title: str,
+    candidates: list[dict[str, Any]],
+    threshold: float = CLUSTER_SIMILARITY,
+    *,
+    compatible: Callable[[dict], bool] | None = None,
 ) -> int | None:
     """Cluster id of an earlier article that tells the same story, if one exists."""
+    prefix = re.match(r"[A-Z]{1,5}\b", title)
+    ticker = prefix[0].casefold() if prefix else ""
+    title = _wording(title)
     tokens = title_tokens(title)
     if len(tokens) < 3:
         return None
     best_id, best_score = None, threshold
     for candidate in candidates:
-        other = title_tokens(candidate["title"])
-        score = title_similarity(tokens, other)
-        if score >= best_score:
+        other = _wording(candidate["title"])
+        score = title_similarity(tokens, title_tokens(other))
+        if (
+            score >= best_score
+            and _same_claim(title, other, ticker)
+            and (compatible is None or compatible(candidate))
+        ):
             best_id, best_score = candidate["cluster_id"] or candidate["id"], score
     return best_id
 

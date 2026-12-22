@@ -19,6 +19,8 @@ News, reports and filings supply information. New facts, a price crossing a leve
 - **Send now.** The card checks the draft against the current account. Select **Confirm and send** to accept it. Changing any terms or letting a check expire requires a fresh check. Use **Draft an order now** for a separate ticket. If the broker requests approval in its app, complete that request and wait for the receipt.
 - **Decide now for a future event.** Confirm a price trigger or a scheduled indicator check in advance. A model verdict requires separate permission to trigger orders. When a specific filing applies, review the prefilled source and limits, select **Rehearse and review orders**, then confirm. For periodic reports the initial reading may send the order before independent review. You decide how to handle a disagreement. Current reports require both readings to agree.
 - **Evidence still unclear.** Open **Under review** on Overview for the gap and the next check. Established outcomes lead to their actions without an extra acknowledgement. Manually overriding an outcome voids unused approvals for that event.
+- **Check the reason and the stop.** The card shows the step’s rationale, the level that would invalidate the thesis when available, and how the stop works. A reminder alone sends no order. Check the preview for an attached stop, and check advance approvals and working broker orders separately.
+- **If you handled the step yourself**, choose **I dealt with it myself**. This and **Decline this step** void unused advance approvals for that step. The receipt identifies the step and how many approvals were voided. **Back to waiting** restores tracking only. Approve again if needed. Orders already in progress may still fill. Check receipts and request any cancellation separately.
 - **Decline or defer.** **Decline this step** skips the step in the plan. **Just remind me at this price** keeps the step and leaves it out of advance prompts and batches in this browser for this plan. You can revisit it on the card. It still shows up when due. Closing the card leaves the plan unchanged.
 
 Review standing orders and filing monitors on the card. Revoking unused approval and cancelling a working broker order are separate actions. See [orders](orders.md).
@@ -93,8 +95,8 @@ analyses remain available under **News and history**.
    or limit position size. For example, the service combines the model's
    manipulation score with rule-based signals. If the combined score is at
    least 70, a buy recommendation becomes a watch. A holdability grade of E
-   also blocks a buy recommendation. Without market data, conviction is
-   capped at 50 out of 100. Where the plan has a stop, the risk budget caps
+   also blocks a buy recommendation. Missing market data or a reported history of fewer than 30 trading
+   sessions caps conviction at 50 out of 100. Where the plan has a stop, the risk budget caps
    the position: the further the stop, the lower the ceiling.
 4. **Review the plan.** Every price level and event has a specific condition.
    A plan can record alternative outcomes and the associated action, or tell

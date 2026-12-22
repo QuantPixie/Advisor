@@ -175,6 +175,12 @@ def test_guardrails_say_so_when_a_stock_has_only_just_listed():
     )
     assert seasoned["conviction"] == 80 and seasoned["guardrails"] == []
     assert fresh["conviction"] == 50 and "上市仅 6 个交易日" in fresh["guardrails"][0]
+    assert seasoned["model_conviction"] == fresh["model_conviction"] == 80
+    assert seasoned["conviction_cap"] is None and fresh["conviction_cap"] == 50
+    low = apply_guardrails(
+        analysis(conviction=35), signals=quiet, holdability=GRADE_A, market=None, previous=None, holding=False
+    )
+    assert low["conviction"] == low["model_conviction"] == 35 and low["conviction_cap"] == 50
     assert fresh["position_cap_pct"] < seasoned["position_cap_pct"]  # its wild first days shrink the position
 
 
@@ -1625,9 +1631,31 @@ def test_a_quoted_passage_stands_only_if_it_was_really_read():
     )
     assert cite.quoted([hearing | {"quote": "take place on December 3, 2026"}], raw)[0]["quote"]
     assert not cite.quoted([hearing | {"quote": "take place on December 4, 2026"}], raw)[0]["quote"]
-    # With no separate research run the analyst read the page itself: a passage is only cut to size.
+    assert (
+        cite.quoted([hearing | {"quote": "take place on December 3, 2026"}], raw)[0]["quote_status"]
+        == "unverified"
+    )
+    # With no memo a passage is only a lead, even if the analyst says it read the page itself.
     own = cite.quoted([hearing | {"quote": "x" * 500}, written[2]], "")
     assert (len(own[0]["quote"]), own[1]["quote"]) == (cite.QUOTE_CHARS, "")
+    assert own[0]["quote_status"] == "unverified"
+
+
+def test_quotes_preserve_one_source_and_its_signed_figures_without_attesting_to_the_page():
+    a = {"claim": "季度变化", "source": "Report", "url": "https://a.test/q", "quote": "−12.5%"}
+    b = a | {"url": "https://b.test/q", "quote": "$3.2 million [r7]"}
+    memo = json.dumps({"findings": [a, b], "unverified": []})
+    disputed = [
+        a | {"quote": text} for text in ("125%", "12.5%", "+12.5%", "−12.5", "−12.5% $3.2 million [r7]")
+    ] + [b | {"quote": text} for text in ("€3.2 million [r7]", "$32 million [r7]", "3.2 million [r7]")]
+    disputed.extend([a | {"source": "Other"}, a | {"url": b["url"]}, a | {"url": ""}])
+    for finding in cite.quoted(disputed, memo):
+        assert finding["quote"] == "" and finding["quote_status"] == "mismatch"
+    assert cite.quoted([a], memo, state="interrupted")[0]["quote_status"] != "memo"
+    kept = cite.quoted([a, b], memo)
+    settled, sources = cite.settle({"research": kept, "summary": "变化[r2]"}, news={}, sections=set())
+    assert sources["r2"]["quote"] == b["quote"] and sources["r2"]["quote_status"] == "memo"
+    assert settled["research"][0]["quote_status"] == "memo"
 
 
 def ticket(**changes) -> dict:

@@ -245,6 +245,8 @@ export function NewsPage({ params }) {
   const [items, setItems] = useState([]);
   const [more, setMore] = useState(false);
   const [sources, setSources] = useState([]);
+  const [gaps, setGaps] = useState([]);
+  const [retrying, setRetrying] = useState(false);
   const [busy, setBusy] = useState(true);
   const [fresh, setFresh] = useState(0);
   const [published, setPublished] = useState(false);
@@ -263,6 +265,7 @@ export function NewsPage({ params }) {
       const page = await api.get(`/news${query({ ...filters, limit: PAGE, offset })}`);
       if (request !== ticket.current) return;
       if (page.sources) setSources(page.sources);
+      if (!offset) setGaps(page.triage_gaps || []);
       // A public edition can include many new or revised stories, or just
       // a report. Keep a reader's place in an expanded or scrolled list.
       if (background && items.length && (window.scrollY > 0 || items.length > PAGE || document.querySelector(".drawer"))) {
@@ -295,7 +298,7 @@ export function NewsPage({ params }) {
     return () => { clearTimeout(timer); ticket.current += 1; };
   }, [JSON.stringify(filters)]);
   useLive(["news"], (detail) => {
-    if (api.readOnly && detail?.edition) setPublished(true);
+    if ((api.readOnly && detail?.edition) || detail?.triage_gaps || gaps.length) setPublished(true);
     else setFresh(count => count + (detail.count || 1));
   }, 0);
   useEffect(() => {
@@ -304,11 +307,36 @@ export function NewsPage({ params }) {
     load(0, true);
   }, [published, busy]);
 
+  const retry = async (item) => {
+    setRetrying(true);
+    try {
+      await api.post(`/news/${item.id}/retry-triage?version=${item.version_id}`);
+      await load(0);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setRetrying(false);
+    }
+  };
   return html`<div class="news-page">
     <div class="page-head">
       <h1 class="page-title">新闻库</h1>
     </div>
     ${meta.rtpr && !meta.rtpr_pipeline && html`<${PersonalWire} key=${wire} />`}
+    ${!api.readOnly && gaps.length > 0 && html`<${Card} title="初筛结果不完整" icon="alert" sub="全库最多显示 10 篇。重试仍无有效结果时，系统会暂停该版本的初筛。">
+      <div class="stack tight">
+        ${gaps.map(item => html`<div class="row wrap" key=${item.version_id}>
+          <div class="grow stack tight">
+            <button class="ticket-link clamp-2" style="display:-webkit-box; text-align:left; overflow-wrap:anywhere; font-size:13px" onClick=${() => setOpen(item.id)}>${item.symbols.join(", ")} · ${headline(item)}</button>
+            <div class="small muted">
+              ${item.reason === "missing" ? t("模型漏答了这篇报道") : t("模型重复使用了这篇报道的编号")}
+              · ${item.retry_at ? t("等待单独重试") : t("已暂停，待复核")}
+            </div>
+          </div>
+          ${!item.retry_at && html`<button type="button" class="btn small" disabled=${retrying} onClick=${() => retry(item)}>重新初筛</button>`}
+        </div>`)}
+      </div>
+    <//>`}
     <${Card} flush>
       <div class="row wrap news-tools">
         <div class="search" style="flex: 1 1 220px"><${Icon} name="search" />

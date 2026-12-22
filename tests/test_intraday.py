@@ -1410,7 +1410,12 @@ async def test_legacy_report_explains_thin_bid_and_rounding_without_salvaging_pa
     st = app.state.engine.store
     spec = study(ticket_usd=100).model_dump(mode="json")
     del spec["strategy"]["fund_one_share"]
-    info = {"counts": {"gap": 1, "sizing": 2}, "error": "gap"}
+    info = {
+        "counts": {"gap": 1, "sizing": 2},
+        "error": "gap",
+        "metrics": {"net": 42, "sharpe": 5},
+        "tail": {"sharpe": 7},
+    }
     st.intraday_create("prior", spec, info)
     signal = dict(symbol=SYMBOL, slot=0, price=101)
     saved = {
@@ -1427,6 +1432,9 @@ async def test_legacy_report_explains_thin_bid_and_rounding_without_salvaging_pa
     ) as c:
         url = "intraday/runs/prior"
         view = (await c.get(url)).json()
+        for run in (view, (await c.get("intraday")).json()["history"][0]):
+            assert run["context"]["metrics"] == {"net": 42, "sharpe": None}
+            assert run["context"]["tail"]["sharpe"] is None
         d = view["diagnostics"]
         assert d["sizes"]["price_tick"] == d["sizes"]["ticket_limit"] == d["short_bids"] == 1
         assert d["examples"] == [dict(day=str(DAY), symbol=SYMBOL, shares=119, available=100)]

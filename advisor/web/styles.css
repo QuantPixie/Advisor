@@ -603,6 +603,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
   padding: 7px 12px; border-radius: var(--r-card); border: 1px solid var(--banner-demo-border);
   background: var(--banner-demo-bg); color: var(--ink-primary); font-size: 11px; line-height: 16px;
 }
+.banner.sync-notice {
+  position: sticky; top: 0; z-index: 9; flex: none; font-size: 13px; line-height: 1.45;
+  background: var(--surface); border-color: var(--ink-warn-icon); box-shadow: var(--shadow);
+}
+.banner.sync-notice .btn { min-height: 36px; }
 .banner.info { border-color: var(--border); background: var(--bg-card-soft); }
 .banner.model { background: var(--banner-model-bg); border-color: var(--banner-model-border); }
 .banner svg { width: 14px; height: 14px; color: var(--ink-warn-icon); flex-shrink: 0; }
@@ -839,6 +844,9 @@ table.data th:first-child, table.data td:first-child { padding-left: 16px; }
 table.data th:last-child, table.data td:last-child { padding-right: 16px; }
 /* The wider evidence: tables of many narrow figures, set inside a card's own margins. */
 .score-table { margin-inline: -16px; }
+@media (max-width: 640px) {
+  .score-periods .minis { grid-template-columns: 1fr; }
+}
 @media (max-width: 540px) {
   .score-table table.data :is(th, td) { padding-inline: 6px; }
   .score-table table.data th { white-space: normal; vertical-align: bottom; }
@@ -879,6 +887,7 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
 .feed-item:first-child { border-top: 0; }
 .feed-item:hover { background: var(--surface-2); text-decoration: none; }
 .feed-item.dim { opacity: 0.6; }
+.alert-group > summary { padding: 10px 16px; color: var(--ink-2); cursor: pointer; }
 .headline { font-weight: 600; font-size: 13px; line-height: 1.45; }
 .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--ink-3); }
 .meta .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--line-2); }
@@ -934,7 +943,7 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
 .card.fill { display: flex; flex-direction: column; }
 .card.fill > .tv { flex: 1; }
 .tv { display: flex; flex-direction: column; gap: 6px; }
-.tv.full { position: fixed; inset: 0; z-index: 60; background: var(--surface); padding: 12px 18px 14px; }
+.tv.full { overflow-y: auto; position: fixed; inset: 0; z-index: 60; background: var(--surface); padding: 12px 18px 14px; }
 .tv-bar {
   display: flex;
   align-items: center;
@@ -975,10 +984,19 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
   position: absolute; top: 32px; left: 0; z-index: 20; min-width: 188px; padding: 6px; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--r-box); box-shadow: var(--shadow);
 }
-.tv-menu label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-box); cursor: pointer; font-size: 13px; white-space: nowrap; }
-.tv-menu label:hover, .tv-menu label.on { background: var(--surface-2); }
-.tv-menu label.on { font-weight: 650; }
-.tv-stage { position: relative; flex: 1 1 380px; min-height: 380px; border-radius: var(--r-box); touch-action: none; }
+.tv-menu button { width: 100%; color: inherit; background: none; border: 0; }
+.tv-menu :is(label,button) { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-box); cursor: pointer; font-size: 13px; white-space: nowrap; }
+.tv-menu :is(label,button):hover, .tv-menu button.on { background: var(--surface-2); }
+.tv-menu button.on { font-weight: 650; }
+.tv-stage { position: relative; flex: 1 1 380px; min-height: max(380px, var(--mark-height)); border-radius: var(--r-box); touch-action: none; }
+.tv-history { min-width: 0; font-size: 13px; }
+.tv-history summary { cursor: pointer; color: var(--ink-2); line-height: 2; }
+.tv-history input { width: 100%; min-height: 32px; }
+.tv-rows { position: relative; overflow: auto; max-height: 230px; }
+.tv-rows table { width: 100%; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.tv-rows :is(th, td) { padding: 4px 6px; }
+.tv-rows th { position: sticky; top: 0; background: var(--surface); }
+.tv-rows [aria-current] { font-weight: 700; background: var(--surface-2); }
 .tv-host { position: absolute; inset: 0; }
 .tv-sources { display: flex; flex-wrap: wrap; gap: 3px 16px; line-height: 1.55; overflow-wrap: anywhere; }
 .tv-sources > span:first-child { color: var(--ink); font-weight: 550; }
@@ -989,6 +1007,8 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
 .tv-legend i { display: inline-block; width: 14px; height: 0; vertical-align: 3px; margin-right: 4px; }
 /* The marked prices: a line, its price on the axis and a word or two in the margin, never overlapping.
    The lane beside the axis is the plus's; what each kind of mark means is said in the key below. */
+.tv-label-toggle { align-self: flex-start; }
+.tv-tags.no-labels :is(.tv-tag, .tv-more, .tv-leaders) { visibility: hidden; }
 .tv-tags { position: absolute; left: 0; top: 0; right: 60px; z-index: 4; pointer-events: none; overflow: hidden; }
 .tv-leaders { position: absolute; inset: 0; width: 100%; height: 100%; }
 .tv-leaders path { fill: none; stroke-width: 1; opacity: 0.7; }
@@ -997,13 +1017,13 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
   background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--range) 30%, transparent) 0 1.5px, transparent 1.5px 7px);
 }
 .tv-tag, .tv-more {
-  position: absolute; right: 26px; top: 0; height: 20px; display: flex; align-items: stretch; border-radius: 6px; overflow: hidden;
+  position: absolute; right: 32px; top: 0; height: var(--tag-height, 28px); display: flex; align-items: stretch; border-radius: 6px; overflow: hidden;
   font-size: 11.5px; line-height: 1; white-space: nowrap; pointer-events: auto; color: var(--ink);
   border: 1px solid color-mix(in oklab, var(--tone) 50%, var(--line)); background: color-mix(in oklab, var(--tone) 9%, var(--surface));
 }
 .tv-tag button { border: 0; background: none; font: inherit; color: inherit; display: flex; align-items: center; cursor: pointer; }
 .tv-tag .name { gap: 5px; padding: 0 7px 0 6px; }
-.tv-tag .x { padding: 0 5px; color: var(--ink-3); border-left: 1px solid color-mix(in oklab, var(--tone) 28%, var(--line)); }
+.tv-tag .x { min-width: 26px; justify-content: center; padding: 0 5px; color: var(--ink-3); border-left: 1px solid color-mix(in oklab, var(--tone) 28%, var(--line)); }
 .tv-tag .x:hover { color: var(--critical); background: color-mix(in oklab, var(--critical) 12%, transparent); }
 .tv-tag i { width: 7px; height: 7px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--tone); }
 .tv-tag i.set { background: var(--tone); }  /* filled: there is an order at this price already */
@@ -1011,14 +1031,15 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
 .tv-tag.drag { border-width: 1.5px; touch-action: none; }
 .tv-tag.drag .name { cursor: ns-resize; }
 .tv-tag:hover, .tv-tag:focus-within, .tv-tag.open { box-shadow: 0 0 0 3px color-mix(in oklab, var(--tone) 26%, transparent); }
-.tv-tag button:focus-visible { outline: 0; }
+.tv-tag button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
 .tv-more { --tone: var(--ink-4); align-items: center; padding: 0 7px; cursor: pointer; color: var(--ink-2); font: inherit; font-size: 11.5px; }
+.tv-more.up, .tv-more.down { right: auto; left: 4px; }
 .tv-more.up { top: 4px; }
 .tv-more.down { top: auto; bottom: 4px; }
 .tv-more:hover { color: var(--ink); background: var(--surface-2); }
 .tv-legend { right: 130px; }  /* clear of the tags */
 .tv-plus {
-  position: absolute; right: 3px; top: 0; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; pointer-events: auto; cursor: pointer;
+  position: absolute; right: 3px; top: 0; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; pointer-events: auto; cursor: pointer;
   border: 0; border-radius: 6px; background: var(--ink-2); color: var(--surface);
 }
 .tv-plus:hover { background: var(--accent); }
@@ -1780,7 +1801,7 @@ textarea.key-text, .key-shown { font-family: ui-monospace, SFMono-Regular, Menlo
   table.data.activity-table :is(th, td) { padding-inline: 8px; }
 
   .grid.halves, .grid.thirds, .form-grid { grid-template-columns: minmax(0, 1fr); }
-  .tv-stage { min-height: 340px; }
+  .tv-stage { min-height: max(340px, var(--mark-height)); }
   .hide-narrow { display: none !important; }
   .ask-row { flex-wrap: wrap; }
   .ask-row .input { flex: 1 1 200px; }
@@ -1902,13 +1923,14 @@ textarea.key-text, .key-shown { font-family: ui-monospace, SFMono-Regular, Menlo
 }
 .menu-list > button:hover, .menu-list > a:hover { background: var(--surface-2); }
 .menu-list > .danger { color: var(--critical); }
+.attention-ahead { margin: 0; padding: 12px 16px; font-size: 14px; color: var(--ink); background: var(--surface-2); }
 .ticket-dock { display: none; }
 @media (max-width: 1120px) {
   .stock-layout { grid-template-columns: minmax(0, 1fr); }
   .stock-rail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .ticket-dock {
-    display: flex; align-items: center; justify-content: center; gap: 8px; position: fixed; right: 22px; bottom: 22px; z-index: 34;
-    min-height: 34px; padding: 0 14px; border: 1px solid var(--brand-bg); border-radius: var(--r-btn);
+    display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 12px;
+    min-height: 44px; padding: 0 14px; border: 1px solid var(--brand-bg); border-radius: var(--r-btn);
     background: var(--brand-bg); color: var(--brand-fg); font-size: 12px; font-weight: 500; cursor: pointer;
     box-shadow: var(--shadow);
   }
@@ -2202,8 +2224,15 @@ textarea.key-text, .key-shown { font-family: ui-monospace, SFMono-Regular, Menlo
   .pos-inline { border-left: none; padding-left: 0; }
   :lang(en) .pos-inline { font-size: 11px; }
   .tv > .tv-bar .grow { flex: 1 0 100%; height: 0; }
-  .tv-stage { flex-basis: 310px; min-height: 310px; }
-  .ticket-dock { right: 12px; bottom: 12px; }
+  .tv-stage { flex-basis: 310px; min-height: max(310px, var(--mark-height)); }
+  .stock-actions .btn, .stock-tabs .segmented button, .plan-multiplier button, .plan-multiplier input,
+  .tv-btn, .tv-key-item, .tv-menu :is(label,button), .tv-history .btn, .tv-history summary { min-height: 40px; min-width: 32px; }
+  .tv-bar { gap: 4px; }
+  .tv-tag .x { min-width: 36px; }
+  .tv-pop { position: static; }
+  .tv-bar { position: relative; }
+  .tv-menu { top: 100%; max-width: 100%; }
+  .tv-legend, .tv-btn, .tv-key-item { font-size: 12px; }
 }
 
 

@@ -1,7 +1,7 @@
 // Shared building blocks: icons, badges, meters, overlays and the data hooks every page uses.
 
 import { api } from "./api.js";
-import { pct, price } from "./format.js";
+import { dateTime, pct, price } from "./format.js";
 import { html, language, t } from "./i18n.js";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
 
@@ -365,6 +365,38 @@ export function useDialog(onClose) {
   return dialog;
 }
 
+// Carry the status of the page that opened a confirmation into the dialog itself.
+export const Snapshot = createContext(null);
+
+export function SyncNotice() {
+  const snapshot = useContext(Snapshot);
+  const [, redraw] = useState(0);
+  useLayoutEffect(() => {
+    const changed = () => redraw((n) => n + 1);
+    window.addEventListener("qp:disconnected", changed);
+    window.addEventListener("qp:reconnected", changed);
+    return () => {
+      window.removeEventListener("qp:disconnected", changed);
+      window.removeEventListener("qp:reconnected", changed);
+    };
+  }, []);
+  const reason = api.connection?.offline ? t("实时更新已中断")
+    : snapshot?.error ? t("刷新失败")
+    : snapshot?.at && snapshot.epoch !== api.connection?.epoch ? t("已重连，正在核对数据") : "";
+  if (!reason) return null;
+  return html`<div class="banner sync-notice" role="alert">
+    <div class="grow"><b>${reason}</b><div>数据可能已过时，请核对后再确认。</div>
+      ${snapshot?.error && html`<div class="small">${snapshot.error.message}</div>`}
+      ${snapshot?.at && html`<div>${t`上次同步 ${syncTime(snapshot.at)}`}</div>`}</div>
+    ${snapshot?.error && html`<button type="button" class="btn small" onClick=${snapshot.reload} disabled=${snapshot.loading}>重试</button>`}
+  </div>`;
+}
+
+export function syncTime(value) {
+  const at = new Date(value);
+  return value && Number.isFinite(at.getTime()) ? `${dateTime(value)}:${String(at.getSeconds()).padStart(2, "0")}` : "—";
+}
+
 /** A dialog over the page. `wide`: for what lays two things side by side; it narrows to the screen. */
 export function Modal({ title, onClose, wide = false, children }) {
   const dialog = useDialog(onClose);
@@ -372,6 +404,7 @@ export function Modal({ title, onClose, wide = false, children }) {
     <div ref=${dialog} tabindex="-1" class=${`modal stack${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label=${title}>
       <div class="row between"><div class="card-title">${title}</div>
         <button class="btn ghost icon" onClick=${onClose} aria-label="关闭"><${Icon} name="x" /></button></div>
+      <${SyncNotice} />
       ${children}
     </div>`;
 }
@@ -422,9 +455,11 @@ export function useAsync(load, deps) {
   const ticket = useRef(0);
   const reload = useCallback(() => {
     const current = ++ticket.current;
+    // A late response to a request started before reconnect cannot verify the new session.
+    const epoch = api.connection?.epoch;
     setState((previous) => ({ ...previous, loading: true }));
     load().then(
-      (data) => current === ticket.current && setState({ data, error: null, loading: false, at: Date.now() }),
+      (data) => current === ticket.current && setState({ data, error: null, loading: false, at: Date.now(), epoch }),
       (error) => current === ticket.current && setState((previous) => ({ ...previous, error, loading: false })),
     );
   }, deps);
@@ -457,14 +492,16 @@ export function Moving({ value, children }) {
 }
 
 /** Run `handler` when any of the named live events arrives, at most once per `wait` ms. */
-export function useLive(kinds, handler, wait = 1500) {
-  const latest = useRef(handler);
-  latest.current = handler;
+export function useLive(kinds, handler, wait = 1500, accepts = null) {
+  const latest = useRef(null);
+  latest.current = { handler, accepts };
   useEffect(() => {
     let timer = null;
     const onEvent = (event) => {
+      // An unrelated symbol must never claim this window. Unscoped events apply to all.
+      if (latest.current.accepts && !latest.current.accepts(event.detail, event.type)) return;
       if (timer) return;
-      timer = setTimeout(() => { timer = null; latest.current(event.detail, event.type); }, wait);
+      timer = setTimeout(() => { timer = null; latest.current.handler(event.detail, event.type); }, wait);
     };
     kinds.forEach((kind) => window.addEventListener(`qp:${kind}`, onEvent));
     return () => {

@@ -13,6 +13,8 @@ import json
 import re
 from typing import Any
 
+from ..schemas import Memo
+
 REF = r"(?:n\d+|r\d+|d:[a-z_]+)"
 NAMED = rf"(?<![A-Za-z0-9_]){REF}(?![A-Za-z0-9_])"  # a reference standing on its own, not part of a word
 MARKER = re.compile(rf"\[({REF})\]")
@@ -81,37 +83,61 @@ def plain_all(value: Any) -> Any:
     return value
 
 
-def _letters(text: str) -> str:
-    """Only the letters and digits, so the same words compare equal however they were spaced or punctuated."""
-    return re.sub(r"[\W_]+", "", text).lower()
+MARKDOWN_LINK = re.compile(r"\[(.+?)\]\((\S+?)\)")
+QUOTATION = str.maketrans("“”‘’", "\"\"''")
 
 
-def _passages(memo: str) -> str:
-    """What a research memo quotes from its sources; all of it when it is raw results, not a memo."""
-    try:
-        findings = json.loads(memo[memo.index("{") : memo.rindex("}") + 1])["findings"]
-        return "\n".join(str(finding.get("quote") or "") for finding in findings)
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return memo
+def source_link(source: str, url: str) -> tuple[str, str]:
+    """Apply the same Markdown and clickable-link rules to the memo and the final analysis."""
+    if linked := MARKDOWN_LINK.fullmatch(source.strip()):
+        source, url = linked[1], url or linked[2]
+    return source.strip(), url if url.startswith(("https://", "http://")) else ""
 
 
-def quoted(findings: list[dict[str, Any]], memo: str) -> list[dict[str, Any]]:
-    """Each finding with the passage it quotes tidied, and kept only where it was really read.
+def _text(text: str) -> str:
+    return " ".join(text.split()).translate(QUOTATION)
 
-    ``memo`` is the research the analyst was handed when another run did the reading: a passage then
-    stands only if that research carries those very words, since the analyst never saw the page.
-    Without one the analyst did its own reading and the passage stands as written. A "passage" that
-    only repeats the finding itself says nothing about the source and is dropped either way.
+
+def quoted(findings: list[dict[str, Any]], memo: str, *, state: str = "") -> list[dict[str, Any]]:
+    """Match one complete excerpt at its own source. Never attest to the underlying page.
+
+    Even substring matches can drop a leading minus or a trailing percent sign. Only spacing
+    and typographic quotation marks may differ. Raw results and direct reads remain leads.
     """
-    read = _letters(_passages(memo)) if memo.strip() else None
+    passages = set()
+    if state in ("", "complete", "reused") and "{" in memo:
+        try:
+            # Older memos omitted the list of unverified leads.
+            fields = json.loads(memo[memo.index("{") :])
+            details = Memo.model_validate({"unverified": []} | fields)
+        except ValueError:
+            pass
+        else:
+            for item in details.findings:
+                source, url = source_link(item.source, item.url)
+                if source and url and item.quote:
+                    passages.add((source, url, _text(item.quote)))
 
-    def passage(finding: dict[str, Any]) -> str:
-        quote = " ".join((finding.get("quote") or "").split())[:QUOTE_CHARS]
-        words = _letters(quote)
-        said = words and words not in _letters(finding["claim"]) and (read is None or words in read)
-        return quote if said else ""
+    def passage(finding: dict[str, Any]) -> dict[str, Any]:
+        quote = " ".join((finding.get("quote") or "").split())
+        words = _text(quote)
+        status = "missing"
+        if words and words not in _text(finding["claim"]):
+            identity = source_link(finding["source"], finding["url"])
+            if (*identity, words) in passages and len(quote) <= QUOTE_CHARS:
+                status = "memo"
+            elif not memo.strip() and not state:
+                status = "unverified"
+            elif (state == "interrupted" or (not state and "{" not in memo)) and words in _text(memo):
+                status = "unverified"
+            else:
+                status = "mismatch"
+        return finding | {
+            "quote": quote[:QUOTE_CHARS] if status in ("memo", "unverified") else "",
+            "quote_status": status,
+        }
 
-    return [finding | {"quote": passage(finding)} for finding in findings]
+    return [passage(finding) for finding in findings]
 
 
 def _settle_text(text: str, allowed: set[str], used: set[str]) -> str:
@@ -162,6 +188,9 @@ def settle(
         key: plan(value) if key == "plan" else walk(value, key not in UNMARKED)
         for key, value in analysis.items()
     }
+    # A literal [r1] in an excerpt or URL is source text, never a generated marker.
+    for original, kept in zip(findings, settled.get("research") or [], strict=True):
+        kept.update({key: original[key] for key in ("quote", "source", "url") if key in original})
     sources: dict[str, dict[str, Any]] = {}
     for ref in sorted(used):
         if ref.startswith("n"):

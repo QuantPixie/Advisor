@@ -98,7 +98,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "analysis": {
         "deep_threshold": 60,  # triage importance that earns a full analysis
-        "debounce_seconds": 180,  # let coverage of one event accumulate before analysing
+        "debounce_seconds": 90,  # let coverage of one event accumulate before analysing
         "fresh_hours": 36,  # older news is archived, never auto-analysed
         "daily_deep_limit": 60,  # hard ceiling on full analyses per day
         "review_days": 7,  # re-examine a quiet stock this often; 0 disables
@@ -121,6 +121,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "quiet_start": "23:00",
         "quiet_end": "07:00",
         "timezone": "America/New_York",
+        "daily_model_budget_usd": 0.0,  # list-price reminder only, per New York calendar day
         "digest_times": ["08:30", "16:30"],
     },
     "plan": {

@@ -387,6 +387,21 @@ def test_every_publication_must_be_in_session_and_two_reports_within_five_minute
     assert candidates(docs(0, 300), row, at)
 
 
+async def test_withdrawn_event_cannot_reopen_media_authorization(engine, monkeypatch):  # noqa: F811
+    app, broker, advice, calls = await desk_fixture(engine, monkeypatch, "pair")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://advisor.test") as c:
+        assert (await c.post("/api/login", json={"password": "correct horse"})).is_success
+        for outcome in ("b", None):
+            answered = await c.post(
+                "/api/stocks/NVDA/plan/events/c1", json={"advisory_id": advice["id"], "outcome": outcome}
+            )
+            assert answered.is_success
+        params = {"advisory_id": advice["id"], "event_id": "c1", "discovery": "true"}
+        draft = await c.get(DRAFT + "/draft", params=params)
+        assert draft.status_code == 409 and "手动确认" in draft.text
+        assert not calls and not broker.sent and not engine.store.event_watches("NVDA")
+
+
 @pytest.mark.parametrize("scenario", ["unknown", "approval", "denied", "interrupted"])
 async def test_only_the_original_receipt_can_complete_a_pending_event(engine, monkeypatch, scenario):  # noqa: F811
     app, broker, advice, _ = await desk_fixture(engine, monkeypatch, scenario)
@@ -431,8 +446,11 @@ async def test_only_the_original_receipt_can_complete_a_pending_event(engine, mo
             broker_order_id="test-1",
             expected=expected,
         )
-        if scenario == "unknown":
-            assert s.settle_standing_found(cid, "fired", "found")
+        # One receipt transaction now moves both rows. A second settlement cannot overwrite it.
+        resolved = "failed" if scenario == "denied" else "fired"
+        assert s.standing_order(leg["id"])["status"] == resolved
+        assert not s.settle_standing_found(cid, "fired", "duplicate")
+        assert s.standing_order(leg["id"])["status"] == resolved
         account = engine.research.account
         original = account["id"]
         account["id"] = "different-test-account"

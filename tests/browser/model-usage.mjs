@@ -79,7 +79,7 @@ try {
   for (const width of [1280, 390]) for (const language of ["zh", "en"]) for (const theme of ["light", "dark"]) {
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, timezoneId: "America/New_York" });
     const errors = [], usageRequests = [];
-    let saved = structuredClone(settings), settingsReads = 0;
+    let saved = structuredClone(settings), settingsReads = 0, promptsReads = 0;
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {
       const req = route.request(), url = new URL(req.url()), path = url.pathname;
@@ -98,7 +98,10 @@ try {
         settingsReads += 1;
         return route.fulfill({ json: saved });
       }
-      if (path === "/api/prompts") return route.fulfill({ json: { prompts: {} } });
+      if (path === "/api/prompts") {
+        promptsReads++;
+        return route.fulfill({ json: { prompts: {} } });
+      }
       if (path === "/api/models") return route.fulfill({ json: {
         channel: { backend: "codex" }, modes: {}, advisors: { tasks: [], effort: "none", efforts: ["none", "low", "high"] },
         jev: { providers: [], uses: [], days: 30 },
@@ -131,7 +134,13 @@ try {
     await page.goto("http://demo.invalid/");
     await page.evaluate((name) => { document.documentElement.dataset.theme = name; }, theme);
     const section = (name) => page.locator(`a[href="#/models?group=${name}"]`).click();
+    await page.locator('a[href="#/models?group=channel"][aria-current=page]').waitFor();
+    assert.equal(promptsReads, 0);
+    assert.deepEqual(usageRequests, []);
+    assert.equal(await page.locator(".task-table").count(), 0);
+    const promptResponse = page.waitForResponse("**/api/prompts");
     await section("tasks");
+    await promptResponse;
     const taskCell = page.locator(".task-table tbody tr");
     await taskCell.waitFor();
     assert.match(await taskCell.innerText(), /当前分配：combo\/gpt-6.3-astra|Assigned route: combo\/gpt-6.3-astra/);
@@ -171,6 +180,7 @@ try {
     await section("tasks");
     await taskCell.waitFor();
     assert.equal(await modelInput.inputValue(), alternate);
+    assert.equal(promptsReads, 1);
     assert.equal(await efforts.inputValue(), "low");
     await page.getByRole("button", { name: /^(保存|Save)$/ }).click();
     await efforts.locator("option[value=medium]").waitFor({ state: "attached" });

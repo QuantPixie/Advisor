@@ -53,7 +53,8 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from time import monotonic
 from typing import Any, NamedTuple, Protocol
@@ -179,10 +180,8 @@ ACCESSION = re.compile(r"\d{10}-\d{2}-\d{6}")
 # A watch's order that left this process, and of those the ones whose fill can be undone.
 SENT = ("firing", "fired", "unknown", "awaiting_approval", "filled", "unfilled", "replaced")
 CORRECTABLE = ("fired", "filled")
-# An order sent in the reader's absence is followed to its end for this long (a broker lets an order
-# that is good till cancelled stand for some ninety days), and while nothing says it is over it is
-# asked after no more often than this.
-FOLLOWED_FOR = timedelta(days=100)
+# Bound the clock's work, oldest query first. An old unanswered order is still unanswered.
+FOLLOW_BATCH = 8
 ASK_AGAIN_SECONDS = 300.0
 # A locked or crossed SIP book is a moment of the feed, not a price. Within a slice's own
 # window the desk reads the book again this often; every other refusal still ends the slice.
@@ -344,6 +343,22 @@ def _terms(order: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
+def _compatible(request: dict, order: dict) -> bool:
+    """After matching the basic terms, rule out known differences in duration, session or exits."""
+    for field, default in (("time_in_force", None), ("extended_hours", False), ("order_class", "simple")):
+        if order.get(field) is not None and order[field] != request.get(field, default):
+            return False
+    for exit_name, price in (("take_profit", "limit_price"), ("stop_loss", "stop_price")):
+        wanted = finite((request.get(exit_name) or {}).get(price))
+        actual = finite((order.get(exit_name) or {}).get(price))
+        for leg in order.get("legs") or []:
+            if (leg.get("type") == "limit") == (exit_name == "take_profit"):
+                actual = finite(leg.get(price))
+        if actual is not None and actual != wanted:
+            return False
+    return True
+
+
 class Desk:
     def __init__(
         self, store: Store, settings: Settings, research: Research, password_set: Callable[[], bool]
@@ -371,6 +386,9 @@ class Desk:
         self._day_sources: dict[str, tuple] = {}
         # A short-lived display of already verified receipts, one per watch. Not an execution input.
         self._day_receipts: dict[str, tuple] = {}
+        self._shutdown_at: float | None = None
+        self._writers: set[asyncio.Task[Any]] = set()
+        self._idle = asyncio.Event()
         self._dispatching: set[str] = set()  # broker writes in flight, including individual plan orders
         self._turns: dict[tuple[str, str], asyncio.Lock] = {}  # one order at a time per account and stock
         self._asked: dict[
@@ -378,12 +396,57 @@ class Desk:
         ] = {}  # orders sent in advance being followed: when each was last asked after
         # Orders confirmed in advance that the night gave no moment after all: why, as last said.
         self._deferred: dict[int, str] = {}
-        if store.orphan_pending_orders() + store.orphan_firing_standing():
+        self._looking: set[str] = set()
+        if store.orphan_firing_standing(describe):
             store.log(
                 "trade",
-                wording.say("上次运行时有订单在发送途中被打断，结果未知，将按订单号向券商核对"),
+                wording.say(
+                    "上次运行有订单在提交途中中断，已核对本地记录。尚未查明的订单请到原券商账户核实。"
+                ),
                 "warning",
             )
+
+    def begin_shutdown(self) -> None:
+        """Close the claim gate synchronously, before the server waits on HTTP requests."""
+        if self._shutdown_at is None:
+            self._shutdown_at = monotonic()
+
+    def _accepting(self) -> None:
+        if self._shutdown_at is not None:
+            raise TradingRefused([wording.say("服务正在停止，本次请求未发出。重启后请先核对原订单。")], 503)
+
+    @contextmanager
+    def _writing(self) -> Iterator[None]:
+        # No task switch between the final check, the durable claim and the broker call.
+        # Track the task only through recording its answer, not the loop which owns it.
+        task = asyncio.current_task()
+        assert task is not None
+        self._writers.add(task)
+        self._idle.clear()
+        try:
+            yield
+        finally:
+            self._writers.discard(task)
+            if not self._writers:
+                self._idle.set()
+
+    async def drain(self, seconds: float = 10) -> None:
+        """One shared deadline including HTTP shutdown. Never retry an interrupted write."""
+        self.begin_shutdown()
+        assert self._shutdown_at is not None
+        if self._writers:
+            try:
+                await asyncio.wait_for(self._idle.wait(), self._shutdown_at + seconds - monotonic())
+            except TimeoutError:
+                log.warning("Shutdown interrupted %d broker request(s)", len(self._writers))
+        # _once can outlive the HTTP request that started it, including during preflight.
+        remaining = {*self._writers, *self._sending.values()}
+        for task in remaining:
+            task.cancel()
+        if remaining:
+            _, pending = await asyncio.wait(remaining, timeout=1)
+            if pending:
+                raise RuntimeError("Broker tasks still active: refusing to close shared resources")
 
     @property
     def _at(self) -> str:
@@ -525,6 +588,7 @@ class Desk:
         return hashlib.sha256(said.encode()).hexdigest()[:16]
 
     def _require_enabled(self) -> None:
+        self._accepting()
         state = self.state()
         if not state["enabled"]:
             raise TradingRefused([state["reason"]], status=403)
@@ -625,6 +689,7 @@ class Desk:
             "covering": min(covering, shares),
             "counted": free is not None,  # whether ``sellable`` is the broker's own count
         }
+        self._research.check_units(symbol, quote)
         return Snapshot(
             provider,
             account,
@@ -783,22 +848,64 @@ class Desk:
             outcome,
             broker_order_id=order_id,
             detail=detail,
+            summary=describe(row["request"]) if outcome == "submitted" else "",
             expected=row["status"],
         )
         if changed:
             self._store.log(
                 "trade", wording.say("{symbol} 的订单经核对：{detail}", symbol=row["symbol"], detail=detail)
             )
-            # Sent for an order confirmed in advance, and nobody knew what became of it: found, it
-            # is followed to its end from here on like any other (``ended``); turned down, it
-            # placed nothing. Either way that order confirmed in advance is on file as what it came to.
-            placed = outcome == "submitted"
-            self._store.settle_standing_found(
-                row["client_order_id"],
-                "fired" if placed else "failed",
-                describe(row["request"]) if placed else detail,
-            )
         return outcome
+
+    @staticmethod
+    def _same_account(row: dict, account: dict) -> bool:
+        return bool(row["account_id"]) and (row["account_id"], row["paper"]) == (
+            account.get("id"),
+            account.get("paper"),
+        )
+
+    async def _lookup(self, order: dict, provider: Broker | None) -> dict | None:
+        """Read only the original request, including after approval. A stream event, the page
+        and the clock may all ask at once. A concurrent check leaves the request blocked."""
+        key = order["client_order_id"]
+        if not provider or key in self._looking or key in self._dispatching:
+            return None
+        if provider is not self._research.broker or not self._same_account(
+            order, self._research.account or {}
+        ):
+            return None
+        self._looking.add(key)
+        try:
+            approval = order.get("approval_id")
+            if order["status"] == "awaiting_approval":
+                lookup = getattr(provider, "find_approval", None)
+                found = await lookup(approval) if lookup and approval else None
+            else:
+                # Once the approval yields an order its ref_id is the approval id.
+                found = await provider.find_order(approval or key)
+        except SourceError:
+            return None
+        finally:
+            self._looking.discard(key)
+        if (
+            not found
+            or not found.get("id")
+            or found.get("status") == "approved"
+            or provider is not self._research.broker
+            or not self._same_account(order, self._research.account or {})
+            or found.get("client_order_id") not in (None, approval or key)
+            or (order.get("broker_order_id") and order["broker_order_id"] != found["id"])
+            or ("legs" not in order["request"] and found.get("symbol") not in (None, order["symbol"]))
+            or (
+                approval
+                and found["id"] == approval
+                and found.get("status") not in ("awaiting_approval", "rejected")
+            )
+        ):
+            return None
+        if order["status"] != "submitted":
+            self._record_found(order, found)
+        return found
 
     async def _unsettled(
         self, symbol: str, provider: Broker | None, account: dict[str, Any]
@@ -806,23 +913,8 @@ class Desk:
         """Reconcile this account's unfinished requests using only their original identities."""
         rows = self._store.unresolved_orders(symbol)
         for row in rows:
-            if row["account_id"] != account.get("id") or row["client_order_id"] in self._dispatching:
-                continue
-            try:
-                if row["status"] == "awaiting_approval":
-                    lookup = getattr(provider, "find_approval", None)
-                    found = await lookup(row["approval_id"]) if lookup and row["approval_id"] else None
-                else:
-                    found = await provider.find_order(row["client_order_id"])  # type: ignore[union-attr]
-            except SourceError:
-                continue
-            active = self._research.account or {}
-            if (
-                found is not None
-                and provider is self._research.broker
-                and active.get("id") == row["account_id"]
-            ):
-                self._record_found(row, found)
+            if self._same_account(row, account):
+                await self._lookup(row, provider)
         return [
             row for row in self._store.unresolved_orders(symbol) if row["account_id"] == account.get("id")
         ]
@@ -855,6 +947,12 @@ class Desk:
                         account=elsewhere[0]["account_id"][-6:],
                     )
                 ],
+                status=409,
+            )
+
+        if self._store.standing_blocked(symbol):
+            raise TradingRefused(
+                [wording.say("原订单结果未知，同一股票的新订单已暂停。请到原券商账户核实，切勿重复下单。")],
                 status=409,
             )
 
@@ -1049,6 +1147,7 @@ class Desk:
         A review may have awaited a broker while another symbol spent the buying
         power we read. Reject a stale purchasing snapshot without holding up sales.
         """
+        self._accepting()
         self._portfolio_guard(record["symbol"])
         if not self._shares_power():
             return
@@ -1388,7 +1487,8 @@ class Desk:
                 return
             # Any interruption from this point, including before the HTTP request,
             # leaves the claim on file. Only an original receipt can release it.
-            await snap.provider.cancel_order(k["order"])
+            with self._writing():
+                await snap.provider.cancel_order(k["order"])
             return
         if c != self._store.portfolio_position(row["id"])["context"] or state != row["state"]:
             self._store.portfolio_step(row, state, c)
@@ -2378,10 +2478,13 @@ class Desk:
                         count=result["unmatched_puts"],
                     )
                 )
+        repeats = {}
+        cautions = self._cautions(request, now, repeats)
         self._hold(
             confirmation,
             "order",
             now,
+            repeats=repeats,
             symbol=symbol,
             orders=[(ticket, request)],
             warnings={confirmation: warnings},
@@ -2399,43 +2502,53 @@ class Desk:
                 if buying and equity and notional
                 else None
             ),
-            "cautions": list(dict.fromkeys(allocation + self._cautions(request, now) + warnings)),
+            "cautions": list(dict.fromkeys(allocation + cautions + warnings)),
             "sellable": now.position["sellable"],
         }
 
-    def _repeat(self, request: dict[str, Any], now: Snapshot) -> str | None:
-        """Words for an order that looks like one already placed."""
-        if any(
-            _terms(order) == _terms(request) and order.get("status") not in CLOSED for order in now.working
-        ):
-            return wording.say(
-                "{broker} 上已经挂着一笔一模一样的订单（见下方“未成交订单”）。"
-                "请确认是要再下一笔，而不是把同一笔又提交了一次。",
-                broker=self._at,
-            )
-        for row in self._store.order_history(request["symbol"]):
-            minutes = int((utcnow() - parse_iso(row["created_at"])).total_seconds() // 60)
-            placed_here = row["status"] == "submitted" and row["account_id"] == now.account["id"]
-            if placed_here and minutes < REPEAT_MINUTES and _terms(row["request"]) == _terms(request):
-                if minutes > 0:
-                    return wording.say(
-                        "{minutes} 分钟前从看板提交过一笔一模一样的订单，它已经到了 {broker}。"
-                        "请确认是要再下一笔，而不是重复提交。",
-                        minutes=minutes,
-                        broker=self._at,
-                    )
-                return wording.say(
-                    "刚刚从看板提交过一笔一模一样的订单，它已经到了 {broker}。"
-                    "请确认是要再下一笔，而不是重复提交。",
-                    broker=self._at,
-                )
-        return None
+    def _repeats(self, request: dict, now: Snapshot) -> tuple[set[str], int]:
+        """Count similar orders once, retaining only possible duplicates for a fresh confirmation."""
+        since = iso(utcnow() - timedelta(minutes=REPEAT_MINUTES))
+        rows = self._store.recent_submissions(request["symbol"], now.account, since)
+        # A receipt (including one obtained after app approval) links our client ID to the
+        # broker ID. The same order can appear in either reading or both as it fills.
+        ids = {row["client_order_id"]: row["broker_order_id"] for row in rows}
+        local = [
+            {"extended_hours": False, "order_class": "simple"}
+            | row["request"]
+            | {"id": row["broker_order_id"], "client_order_id": row["client_order_id"]}
+            for row in rows
+        ]
+        similar, matches = set(), set()
+        terms = _terms(request)
+        for order in [*local, *now.working]:
+            if order.get("status") in CLOSED or _terms(order) != terms:
+                continue
+            client = order.get("client_order_id")
+            key = order.get("id") or ids.get(client) or f"client:{client}"
+            similar.add(key)
+            if _compatible(request, order):
+                matches.add(key)
+        return matches, len(similar)
 
-    def _cautions(self, request: dict[str, Any], now: Snapshot) -> list[str]:
+    def _cautions(self, request: dict[str, Any], now: Snapshot, shown: dict | None = None) -> list[str]:
         """What the reader should know before confirming; none of it stops the order."""
         session, quote = now.session, now.quote or {}
         buying, kind = request["side"] == "buy", request["type"]
-        cautions = [repeat] if (repeat := self._repeat(request, now)) else []
+        matches, count = self._repeats(request, now)
+        if shown is not None:
+            shown[request["client_order_id"]] = matches
+        cautions = []
+        if count:
+            cautions.append(
+                wording.say(
+                    "券商挂单和看板近 {minutes} 分钟提交的订单中，有 {count} 笔方向、类型、数量和价格相同，"
+                    "其中 {possible} 笔可能与本单重复。请核对后再决定是否加单。",
+                    minutes=REPEAT_MINUTES,
+                    count=count,
+                    possible=len(matches),
+                )
+            )
         if request.get("order_class") == "oco":
             cautions.append(
                 wording.say(
@@ -2587,9 +2700,26 @@ class Desk:
             )
         return cautions
 
+    def _require_price_units(self, symbol: str) -> None:
+        if self._store.split_hold(symbol):
+            raise TradingRefused(
+                [wording.say("疑似拆股或合股，旧计划已暂停。请先核对股数和报价，重新研判后再确认。")],
+                status=409,
+            )
+
+    def _check_preview_units(self, symbol: str, preview: dict) -> None:
+        if "last_split" in preview and preview["last_split"] != self._store.last_split(symbol):
+            raise TradingRefused(
+                [wording.say("预览后发现拆股或合股迹象。请核实股数和价格，重新预览。")], status=409
+            )
+
     def _hold(self, confirmation: str, kind: str, now: Snapshot, **shown: Any) -> None:
         """Keep what the reader was shown until they confirm it, tied to the account it was checked for."""
         self._require_current(now)
+        if kind in {"plan", "standing", "watch", "correction"} or shown.get("filed"):
+            self._require_price_units(shown["symbol"])
+        if kind in {"order", "plan", "option", "change", "correction"}:
+            shown["last_split"] = self._store.last_split(shown["symbol"])
         moment = time.monotonic()
         self._prepared = {key: held for key, held in self._prepared.items() if held["expires"] > moment}
         self._prepared[confirmation] = shown | {
@@ -2811,6 +2941,9 @@ class Desk:
         self._require_enabled()
         if confirmed.get("expires", float("inf")) < time.monotonic():
             raise TradingRefused([wording.say("这次确认已经过期，请重新预览订单。")], status=409)
+        self._check_preview_units(symbol, confirmed)
+        if confirmed.get("kind") in {"plan", "correction"} or ticket.get("position_review"):
+            self._require_price_units(symbol)
         if confirmed.get("standing"):
             self._require_still_standing(symbol, confirmed)
             # A tranche is bought one way: not in shares while an option order stands for it.
@@ -2821,6 +2954,14 @@ class Desk:
             self._allocation(symbol, ticket, now)
             record["position_review"] = ref
         self._shared_order(now, record)
+        if confirmed.get("kind") in ("order", "plan"):
+            matches, _ = self._repeats(request, now)
+            shown = confirmed["repeats"][request["client_order_id"]]
+            if matches - shown:
+                raise TradingRefused(
+                    [wording.say("预览后发现新的可能重复订单，本单未发出。请重新预览，核对后再确认。")],
+                    status=409,
+                )
         if not self._store.open_order(record):
             return self._replay(symbol, request["client_order_id"])
         return await self._send(now.provider, now.account, symbol, request)
@@ -2888,6 +3029,8 @@ class Desk:
             raise NotYet(wording.say("读不到夜盘的行情（{error}）", error=type(error).__name__)) from error
         if market is not self._research.market:
             raise NotYet(wording.say("行情来源刚刚变更"))
+        self._research.check_units(symbol, reading)
+        self._require_price_units(symbol)
         moment = utcnow()
         book = night_book(reading, began=night, now=moment)
         if book is None or not night_reached(step, reading, ticket["extended_pct"], began=night, now=moment):
@@ -2911,8 +3054,9 @@ class Desk:
         """Whether a price line is still among the steps of its plan as the plan stands now: an
         event's outcome may have withdrawn it since its order was claimed, and what takes orders
         out of service then reaches those on file, not the one being judged."""
-        plan = ((self._store.advisory(advisory_id) or {}).get("analysis") or {}).get("plan")
-        if not plan or "stop" not in plan:
+        current = self._store.advisory(advisory_id) or {}
+        plan = (current.get("analysis") or {}).get("plan")
+        if not plan or "stop" not in plan or current.get("split_at"):
             return False
         now_stands = table(plan, happened(plan, self._store.plan_states(advisory_id)))
         return any(step["id"] == step_id for step in steps(now_stands))
@@ -3168,6 +3312,7 @@ class Desk:
         options, the step its use is the counterpart of - not dealt with, and its date not passed."""
         standing = confirmed["standing"]
         self._require_standing()
+        self._require_price_units(symbol)
         self._check_exit_life(standing)
         if (
             standing["ticket"].get("side") == "buy" or standing["branch"] in ("long_call", "cash_secured_put")
@@ -3191,6 +3336,7 @@ class Desk:
     # --- an order in listed options: confirmed at the moment, or in advance for the next session ---
 
     def _require_options(self) -> None:
+        self._accepting()
         state = self.state()
         if not state["options"]:
             raise TradingRefused([state["options_reason"]], status=403)
@@ -3381,7 +3527,9 @@ class Desk:
             raise TradingRefused([wording.say("这次确认已经过期，请重新预览委托。")], status=409)
         record = {"symbol": symbol, "client_order_id": request["client_order_id"], "request": request}
         record |= {"paper": now.account["paper"], "account_id": now.account["id"]}
+        self._check_preview_units(symbol, held)
         if filed := held.get("filed"):  # for a step of the plan: as it stands this instant, like the rest
+            self._require_price_units(symbol)
             record["step"] = self._for_its_step(filed)
             self._one_way(symbol, filed, now.account, now.options, now.working)
         self._shared_order(now, record)
@@ -3681,6 +3829,7 @@ class Desk:
                 ],
                 status=409,
             )
+        self._check_preview_units(symbol, held)
         change = self._changed(order, held["prices"], now)  # the account may have moved since
         self._require_current(now)
         self._require_enabled()
@@ -3751,8 +3900,26 @@ class Desk:
             for _, request in orders
         }
         self._require_current(now)
-        self._hold(confirmation, "plan", now, symbol=symbol, orders=orders, warnings=warnings)
-        cautions = [caution for _, request in orders for caution in self._cautions(request, now)]
+        repeats, twins, cautions = {}, {}, []
+        for number, (_, request) in enumerate(orders, 1):
+            notes = self._cautions(request, now, repeats)
+            for earlier, (_, prior) in enumerate(orders[: number - 1], 1):
+                if prior | {"client_order_id": request["client_order_id"]} == request:
+                    twins.setdefault(prior["client_order_id"], []).append(request["client_order_id"])
+                    notes.append(
+                        wording.say("与同批第 {earlier} 笔相同，确认后会分别提交。", earlier=earlier)
+                    )
+            cautions.extend(wording.say("第 {number} 笔：{note}", number=number, note=note) for note in notes)
+        self._hold(
+            confirmation,
+            "plan",
+            now,
+            symbol=symbol,
+            orders=orders,
+            warnings=warnings,
+            repeats=repeats,
+            twins=twins,
+        )
         cautions += [
             wording.say("第 {number} 笔：{note}", number=number, note=warning)
             for number, notices in enumerate(warnings.values(), 1)
@@ -3790,11 +3957,14 @@ class Desk:
                 }
             else:
                 try:
+                    self._accepting()
                     placed = await self._place(symbol, ticket, held, request=request)
                     if placed["status"] == "awaiting_approval":
                         outcome |= {"status": "awaiting_approval", "detail": approval_wait()}
                     else:
                         outcome["id"] = placed["id"]
+                        for twin in held["twins"].get(request["client_order_id"], []):
+                            held["repeats"][twin].add(placed["id"])
                 except TradingRefused as refusal:
                     outcome |= {
                         "status": "unknown" if refusal.status == 504 else "refused",
@@ -4136,6 +4306,7 @@ class Desk:
             raise TradingRefused(
                 [wording.say("这一步所属的计划已替换，或这一步已处理，预授权没有保存。")], status=409
             )
+        self._require_price_units(symbol)
         self._never_on_a_reading(record["advisory_id"], record["step_id"])
         self._not_a_watched_event(record["advisory_id"], record["step_id"])
         # The way of its step may have been changed since it was checked: by the account as last read.
@@ -4365,7 +4536,7 @@ class Desk:
             ),
             None,
         )
-        if row is None:
+        if row is None or self._shutdown_at is not None:
             return None
         in_options = "legs" in row["ticket"]
         if in_options and not await self._session_open():
@@ -4382,6 +4553,7 @@ class Desk:
                 level,
             )
             return {
+                "standing_id": row["id"],
                 **({"exit_reason": exit_reason} if exit_reason else {}),
                 "fired": False,
                 "unknown": False,
@@ -4391,7 +4563,7 @@ class Desk:
             }
 
         latest = self._store.latest_advisory(symbol)
-        if latest is None or latest["id"] != advisory_id:
+        if latest is None or latest["id"] != advisory_id or latest.get("split_at"):
             return stood_down(wording.say("它属于已经被替换的旧计划"), "void")
         if self._on_a_reading(advisory_id, step_id):
             # None can be confirmed for such an event, and the planner reports none due: held here
@@ -4424,7 +4596,7 @@ class Desk:
         if provider is None or account.get("id") != row["account_id"]:
             return stood_down(wording.say("当前券商账户与预授权时的账户不同"), "void")
         client_order_id = f"advisor-auto-{uuid.uuid4().hex[:20]}"
-        if not self._store.claim_standing(row["id"], client_order_id):
+        if self._shutdown_at is not None or not self._store.claim_standing(row["id"], client_order_id):
             return None  # another caller has it
         confirmed = {
             "market_revision": self._research.market_revision,
@@ -4444,6 +4616,10 @@ class Desk:
                         symbol, row["ticket"], confirmed, client_order_id=client_order_id
                     )
         except NotYet as waiting:
+            if self._store.last_split(symbol) == advisory_id:
+                return stood_down(
+                    wording.say("疑似拆股或合股，旧价位不能沿用。请核实后重新研判并重新授权。"), "void"
+                )
             if not self._store.exit_current(row):
                 return stood_down(self._store.exit_ended(), "void", exit_reason="position_closed")
             # Not its moment in the night after all, and nothing was written down or sent: back on
@@ -4485,6 +4661,10 @@ class Desk:
             said = {"fired": False, "unknown": False, "summary": summary, "reason": str(waiting)}
             return said | {"deferred": True, "broker": self._at, "first": first}
         except HeldBack as held:
+            if self._store.last_split(symbol) == advisory_id:
+                return stood_down(
+                    wording.say("疑似拆股或合股，旧价位不能沿用。请核实后重新研判并重新授权。"), "void"
+                )
             if not self._store.exit_current(row):
                 return stood_down(self._store.exit_ended(), "void", exit_reason="position_closed")
             # Not its moment, and nothing was written down or sent: back on file as it was.
@@ -4509,7 +4689,7 @@ class Desk:
                 client_order_id if unknown else None,
             )
             said = {"fired": False, "unknown": unknown, "summary": summary, "reason": str(refusal)}
-            return said | {"broker": self._at}
+            return said | {"broker": self._at, "standing_id": row["id"]}
         except Exception as error:  # nothing left this process: _send turns its own failures into refusals
             log.exception("standing order %s could not be acted on", row["id"])
             return stood_down(wording.say("执行时出错（{error}）", error=type(error).__name__), level="error")
@@ -4517,6 +4697,7 @@ class Desk:
         sent = describe(placed["request"]) if placed else summary
         if order["status"] == "awaiting_approval":
             return {
+                "standing_id": row["id"],
                 "fired": False,
                 "awaiting_approval": True,
                 "unknown": False,
@@ -4534,7 +4715,15 @@ class Desk:
                 order=sent,
             ),
         )
-        said = {"fired": True, "unknown": False, "summary": sent, "order_id": order["id"], "reason": ""}
+        said = {
+            "fired": True,
+            "unknown": False,
+            "summary": sent,
+            "order_id": order["id"],
+            "reason": "",
+            "standing_id": row["id"],
+            "client_order_id": client_order_id,
+        }
         notes = []  # what the reader should know of the order that went out, beyond the order itself
         if in_options:
             notes.append(
@@ -4632,6 +4821,14 @@ class Desk:
         self._require_standing()
         if not self._settings["trading"].get("standing_on_source"):
             raise TradingRefused([wording.say("请在设置中开启“允许事件狙击”。")], status=403)
+
+    def _require_waiting_event(self, advisory_id: int, event_id: str) -> None:
+        """A withdrawn result returns to the reader, even if a previous preview is still open."""
+        state = self._store.plan_states(advisory_id).get(event_id, {})
+        if (state.get("verdict") or {}).get("held"):
+            raise TradingRefused([wording.say("你已撤回结果。请在本计划中手动确认这件事。")], status=409)
+        if state.get("status", "waiting") != "waiting":
+            raise TradingRefused([wording.say("这件事已经有了结果或已处理，不能再为它预授权。")], status=409)
 
     def _wire_for(self, spec: dict) -> Rtpr | None:
         """The live push connection a watch that needs one reads, or a refusal; None for a watch
@@ -4801,8 +4998,7 @@ class Desk:
         if latest is None or latest["id"] != advisory_id or awaited is None:
             raise TradingRefused([wording.say("这件事不在现在的计划里，请刷新后重新授权。")], status=409)
         self._never_on_a_reading(advisory_id, event_id)
-        if self._store.plan_states(advisory_id).get(event_id, {}).get("status") in ("due", "done", "skipped"):
-            raise TradingRefused([wording.say("这件事已经有了结果或已处理，不能再为它预授权。")], status=409)
+        self._require_waiting_event(advisory_id, event_id)
         written = {row["key"]: row for row in awaited["outcomes"]}
         shown = {
             row.get("key"): row
@@ -5145,6 +5341,7 @@ class Desk:
             or (account.get("id"), account.get("paper")) != (held["account_id"], held["paper"])  # type: ignore[index]
         ):
             raise TradingRefused([wording.say("账户在你确认之后有过变动，这条预授权没有保存。")], status=409)
+        self._require_price_units(symbol)
         record, orders = held["record"], held["orders"]  # type: ignore[index]
         if record["source"] == BUNDLE and (
             not self.bundles
@@ -5178,11 +5375,10 @@ class Desk:
         armed = [row for row in self._store.standing(symbol) if row["status"] == "armed"]
         old = held["replaces"]
         displaced = {r["id"] for r in old}
-        dealt = self._store.plan_states(record["advisory_id"]).get(record["event_id"], {}).get("status")
+        self._require_waiting_event(record["advisory_id"], record["event_id"])
         if (
             latest is None
             or latest["id"] != record["advisory_id"]
-            or dealt in ("due", "done", "skipped")
             or sum(row["id"] not in displaced for row in armed) + len(orders) > MAX_STANDING
         ):
             raise TradingRefused(
@@ -5419,6 +5615,7 @@ class Desk:
         symbol = row["symbol"]
         try:
             self._require_source()
+            self._require_waiting_event(row["advisory_id"], row["event_id"])
         except TradingRefused as off:
             return self._stand_down(row, str(off))
         provider, account = self._research.broker, self._research.account or {}
@@ -5438,7 +5635,12 @@ class Desk:
             )
             return {"fired": False, "unknown": False, "reason": reason, "decided": True}
         summary = self._watch_said(order["ticket"])
-        told = {"standing_id": order["id"], "decided": True, "broker": self._at}
+        told = {
+            "standing_id": order["id"],
+            "client_order_id": client_order_id,
+            "decided": True,
+            "broker": self._at,
+        }
         try:
             async with self._turns.setdefault((row["account_id"], symbol), asyncio.Lock()):
                 placed = await self._place_watch(provider, row, order, client_order_id)
@@ -5478,7 +5680,6 @@ class Desk:
         on_file = self._store.order(client_order_id)
         sent = describe(on_file["request"]) if on_file else summary
         if placed["status"] == "awaiting_approval":
-            self._store.settle_standing(order["id"], "awaiting_approval", approval_wait(), client_order_id)
             said = {"fired": False, "awaiting_approval": True, "unknown": False, "summary": sent}
             return told | said | {"reason": approval_wait(), "broker": provider.label}
         self._store.settle_standing(order["id"], "fired", sent, client_order_id)
@@ -5600,11 +5801,10 @@ class Desk:
         current, claimed = self._store.event_watch(row["id"]), self._store.standing_order(order["id"])
         latest = self._store.latest_advisory(symbol)
         review = (current or {}).get("review")
-        dealt = self._store.plan_states(row["advisory_id"]).get(row["event_id"], {}).get("status")
+        self._require_waiting_event(row["advisory_id"], row["event_id"])
         if (
             current is None
             or self._store.watch(symbol) is None
-            or dealt in ("done", "skipped")
             or claimed is None
             or (claimed["status"], claimed["client_order_id"]) != ("firing", client_order_id)
             or current["status"] != "decided"
@@ -5628,6 +5828,7 @@ class Desk:
             or parse_iso(row["expires_at"]) <= utcnow()
         ):
             raise TradingRefused([wording.say("预授权条件已经变化，这笔订单没有提交。")], status=409)
+        self._require_price_units(symbol)
         if row["source"] == BUNDLE:
             if (
                 not self.bundles
@@ -5871,6 +6072,7 @@ class Desk:
                 [wording.say("首单的成交数量在你确认之后有变化，请重新预览纠偏。")], status=409
             )
         self._require_market(held["market_revision"])
+        self._accepting()
         if not self._store.bind_correction(order["id"], request["client_order_id"], held["previous"]):
             raise TradingRefused([wording.say("这笔订单已经纠偏过一次，不能再纠偏。")], status=409)
         return await self._place(symbol, ticket, held, request=request)
@@ -5887,6 +6089,23 @@ class Desk:
         A request that ``replaces`` an order asks for that order's prices to be changed; it is one
         request like any other, known afterwards by its own id.
         """
+        with self._writing():
+            placed = await self._write_order(provider, account, symbol, request)
+        if placed["status"] != "awaiting_approval" and self._shutdown_at is None:
+            try:
+                await self._research.refresh_portfolio()
+            except Exception:
+                log.exception(
+                    "order %s is placed, but the portfolio refresh failed", request["client_order_id"]
+                )
+                self._store.log_error(
+                    "trade", wording.say("{symbol} 订单已提交，更新本地记录失败", symbol=symbol)
+                )
+        return placed
+
+    async def _write_order(
+        self, provider: Broker, account: dict[str, Any], symbol: str, request: dict[str, Any]
+    ) -> dict[str, Any]:
         confirmation, changing = request["client_order_id"], "replaces" in request
         self._dispatching.add(confirmation)
         try:
@@ -5982,7 +6201,6 @@ class Desk:
             self._store.log(
                 "trade", _sent_line(provider.label, account["paper"], changing, describe(request))
             )
-            await self._research.refresh_portfolio()  # what is held may just have changed
         except Exception:
             log.exception("order %s is placed, but noting it down failed", confirmation)
             self._store.log_error(
@@ -6012,6 +6230,128 @@ class Desk:
         raise TradingRefused([no_answer(self._at)], status=504)
 
     # --- afterwards -------------------------------------------------------------------
+
+    def _receipt_obstacle(self, row: dict) -> str:
+        """Legacy rows lack a broker field. Only tastytrade embeds broker and mode in the
+        account id AND searches the original external identifier without a local order."""
+        key = row["client_order_id"]
+        if row["watch_id"] is not None:
+            return wording.say("公告委托请对照原公告和券商回执核实，不能在这里结案。")
+        if row["notice"] == "lookup_found":
+            return wording.say("原券商查到了订单，请向券商核对成交和剩余委托，保留锁定。")
+        if row["status"] != "unknown" or row["notice"] not in (None, "unknown"):
+            return wording.say("请在原券商 App 核实审批和订单结果，不能按未送达处理。")
+        if not key or not re.fullmatch(r"advisor-auto-[0-9a-f]{20}", key):
+            return wording.say("缺少可核实的原客户单号，请向原券商索取回执并核对原始记录。")
+        if (
+            row["pending_end"] is not None
+            or row["correction_id"] is not None
+            or key in self._dispatching
+            or key in self._looking
+            or not self._store.isolated_attempt(row)
+        ):
+            return wording.say("原单号有冲突或仍在核对，请核对原始记录和券商回执。")
+        match = re.fullmatch(r"tastytrade:(sandbox|production):[A-Za-z0-9]{1,40}", row["account_id"])
+        if (
+            not match
+            or row["paper"] != (match[1] == "sandbox")
+            or "legs" in row["ticket"]
+            or row["step_id"].startswith(OPTION_STEP)
+        ):
+            return wording.say("旧记录无法核实原券商、模式或查单方式，请向原券商核对订单和审批记录。")
+        try:
+            created = parse_iso(row["created_at"])
+            recent = created <= utcnow() and market_day(created) >= market_day() - timedelta(days=101)
+        except (ValueError, OverflowError, AttributeError):
+            recent = False
+        if not recent:
+            return wording.say("无法确认原单在可查时段内，请向原券商索取历史回执。")
+        provider = self._research.broker
+        if (
+            getattr(provider, "name", None) != "tastytrade"
+            or hasattr(provider, "find_approval")
+            or not self._same_account(row, self._research.account or {})
+        ):
+            return wording.say("请接回原 tastytrade 账户和原交易模式，向券商核实原单。")
+        return ""
+
+    def _missing_receipts(self, symbol: str) -> list[dict]:
+        listed = []
+        for row in self._store.unpaired_standing(symbol):
+            reason = self._receipt_obstacle(row)
+            key = row["client_order_id"] or ""
+            account = row["account_id"].split(":")[-1]
+            listed.append(
+                dict(
+                    standing_id=row["id"],
+                    status=row["status"],
+                    created_at=row["created_at"],
+                    client_order_id=key if re.fullmatch(r"advisor-auto-[0-9a-f]{20}", key) else None,
+                    summary=wording.say(
+                        "预授权 #{number} · {mode} · 账户尾号 {suffix} · {order}",
+                        number=row["id"],
+                        mode=wording.say("模拟盘") if row["paper"] else wording.say("实盘"),
+                        suffix=account[-4:] if len(account) > 4 else "—",
+                        order=describe_standing(row["ticket"], stop=row["step_id"].startswith("s")),
+                    ),
+                    reason=reason
+                    or wording.say(
+                        "请先向原 tastytrade 账户的客服核实未收到原单。仅查无结果或未成交都不能结案。"
+                    ),
+                    may_confirm=not reason and self.state()["enabled"],
+                )
+            )
+        return listed
+
+    async def confirm_non_delivery(
+        self, symbol: str, standing_id: int, key: str, *, verified_with_broker: bool
+    ) -> None:
+        """A reader's independent verification, never a finding inferred from a search miss."""
+        self._require_enabled()
+        row = self._store.standing_order(standing_id)
+        provider = self._research.broker
+        session = self._research.pricing_session
+        if (
+            verified_with_broker is not True
+            or not row
+            or row["symbol"] != symbol
+            or not key
+            or key != row["client_order_id"]
+            or provider is None
+        ):
+            raise TradingRefused([wording.say("请先向原券商核实这笔预授权订单确实未送达。")], 409)
+
+        def check(account: dict) -> None:
+            self._require_enabled()
+            if issue := self._receipt_obstacle(row):
+                raise TradingRefused([issue], 409)
+            if (
+                provider is not self._research.broker
+                or session is not self._research.pricing_session
+                or not isinstance(account, dict)
+                or not self._same_account(row, account)
+            ):
+                raise TradingRefused([stale()], 409)
+
+        async with self._turns.setdefault((row["account_id"], symbol), asyncio.Lock()):
+            check(self._research.account or {})
+            try:
+                check(await provider.account())
+                found = await provider.find_order(key)
+                check(await provider.account())
+            except SourceError as error:
+                raise TradingRefused(
+                    [wording.say("无法完整核对原账户和订单，保留锁定。请稍后再试。")], 502
+                ) from error
+            detail = (
+                wording.say("原券商查到了订单，请向券商核对成交和剩余委托，保留锁定。")
+                if found is not None
+                else wording.say("你已向原券商核实未收到原单。看板不会补发。")
+            )
+            if not self._store.record_missing_receipt(row, found=found is not None, detail=detail):
+                raise TradingRefused([stale()], 409)
+            if found is not None:
+                raise TradingRefused([detail], 409)
 
     async def orders(self, symbol: str, *, fills: bool = True) -> dict[str, Any]:
         """Orders working at the broker for this symbol, those still unaccounted for, and the record:
@@ -6062,7 +6402,8 @@ class Desk:
                     "status": row["status"],
                 }
                 for row in unsettled
-            ],
+            ]
+            + self._missing_receipts(symbol),
             "history": [
                 {
                     "client_order_id": row["client_order_id"],
@@ -6086,51 +6427,52 @@ class Desk:
         cancelled, and an order that cannot be read or is not over is asked after again later.
 
         ``client_order_id``: the account's stream said something happened to this order, which is
-        a reason to look now. Without one, an order the account's working orders still listed when
-        last read is taken to be working, and any other is asked after every few minutes.
-
-        Each end is ``{standing, outcome, ended, filled, shares}``: the standing order as it was
-        when sent, ``filled`` | ``unfilled`` | ``replaced``, the broker's word for how the order
-        ended, and how much of how much was filled. An order the reader gave another price is
-        theirs from then on (``replaced``) and is followed no further.
+        a reason to look now. The periodic pass checks all ages, including missed approvals and
+        unknown submissions. Neither a cached working order nor its absence is a receipt.
         """
         provider, account = self._research.broker, self._research.account or {}
         if provider is None or not account.get("id") or self._research.account_mode != "live":
             return []
-        working = {order.get("client_order_id") for order in self._research.working or ()}
         over, moment = [], time.monotonic()
-        for row in self._store.sent_standing(iso(utcnow() - FOLLOWED_FOR)):
-            sent_as = row["client_order_id"]
-            if row["account_id"] != account["id"] or sent_as in self._dispatching:
+        rows = self._store.sent_standing(client_order_id)
+        rows.sort(key=lambda row: self._asked.get(row["client_order_id"], -ASK_AGAIN_SECONDS))
+        budget = FOLLOW_BATCH
+        for row in rows:
+            key = row["client_order_id"]
+            if not self._same_account(row, account) or key in self._dispatching or key in self._looking:
                 continue
-            if client_order_id is None:
-                if (
-                    sent_as in working
-                    or moment - self._asked.get(sent_as, -ASK_AGAIN_SECONDS) < ASK_AGAIN_SECONDS
-                ):
-                    continue
-            elif sent_as != client_order_id:
+            if not client_order_id and moment - self._asked.get(key, -ASK_AGAIN_SECONDS) < ASK_AGAIN_SECONDS:
                 continue
-            self._asked[sent_as] = moment
-            try:
-                found = await provider.find_order(sent_as)
-            except SourceError:
+            if not (order := self._store.original_order(row)):
                 continue
-            if (
-                provider is not self._research.broker
-                or (self._research.account or {}).get("id") != row["account_id"]
-            ):
-                break  # the answer is about an account that is no longer the one in use
+            if not budget:
+                break
+            budget -= 1
+            self._asked[key] = moment
+            found = await self._lookup(order, provider)
             if not found or found.get("status") not in CLOSED:
                 continue
-            filled, wanted = finite(found.get("filled")) or 0.0, finite(found.get("shares")) or 0.0
+            # An unanswered order may have been found and settled by this very lookup.
+            row = self._store.standing_order(row["id"])
+            if not row or row["status"] != "fired" or row["client_order_id"] != key:
+                continue
+            filled, wanted = finite(found.get("filled")), finite(found.get("shares"))
             ended = found["status"]
-            done = ended == "filled" or (wanted > 0 and filled >= wanted)
-            outcome = "replaced" if ended == "replaced" else "filled" if done or filled > 0 else "unfilled"
+            if (
+                filled is None
+                or wanted is None
+                or not 0 <= filled <= wanted
+                or wanted <= 0
+                or (ended == "filled" and filled != wanted)
+            ):
+                continue
+            done = filled == wanted
+            outcome = "replaced" if ended == "replaced" else "filled" if filled > 0 else "unfilled"
+            end = {"standing": row, "outcome": outcome, "ended": ended, "filled": filled, "shares": wanted}
             detail = _end_said(row["detail"], "filled" if done else ended, filled, wanted)
-            if not self._store.conclude_standing(row["id"], outcome, detail):
-                continue  # another look got there first, and has told it
-            self._asked.pop(sent_as, None)
+            if not self._store.conclude_standing(end, detail):
+                continue
+            self._asked.pop(key, None)
             self._store.log(
                 "trade",
                 wording.say(
@@ -6138,9 +6480,7 @@ class Desk:
                 ),
                 "info" if done or outcome == "replaced" else "warning",
             )
-            over.append(
-                {"standing": row, "outcome": outcome, "ended": ended, "filled": filled, "shares": wanted}
-            )
+            over.append(end)
         return over
 
     async def dismiss(self, symbol: str, client_order_id: str) -> None:
@@ -6158,7 +6498,7 @@ class Desk:
             row is not None
             and row["symbol"] == symbol
             and row["status"] in ("pending", "unknown")
-            and row["account_id"] == account.get("id")
+            and self._same_account(row, account)
             and client_order_id not in self._dispatching
         )
         if not waiting:
@@ -6189,7 +6529,7 @@ class Desk:
                 status=502,
             ) from error
         self._require_provider(provider, account)  # type: ignore[arg-type]
-        if not before.get("id") == after.get("id") == row["account_id"]:  # type: ignore[index]
+        if not self._same_account(row, before) or not self._same_account(row, after):  # type: ignore[index]
             raise TradingRefused(
                 [
                     wording.say(
@@ -6204,17 +6544,14 @@ class Desk:
             if not self._store.settle_order(
                 client_order_id,
                 "dismissed",
-                detail=wording.say("读者到券商核对后确认没有成交"),
+                detail=wording.say("读者已核实券商未收到订单"),
                 expected=row["status"],  # type: ignore[index]
             ):
                 raise TradingRefused([wording.say("订单状态刚刚更新，请刷新后查看。")], status=409)
-            # The order confirmed in advance it was sent for, if it was sent for one, placed nothing.
-            self._store.settle_standing_found(
-                client_order_id, "failed", wording.say("读者到券商核对后确认没有成交")
-            )
+            # settle_order also retires the matching standing order in that transaction.
             self._store.log(
                 "trade",
-                wording.say("{symbol} 一笔结果未知的订单经读者到券商核对后，标记为没有成交", symbol=symbol),
+                wording.say("{symbol} 一笔结果未知的订单经读者核实，标记为券商未收到", symbol=symbol),
                 "warning",
             )
         elif (status := self._record_found(row, found)) != "rejected":  # type: ignore[arg-type]
@@ -6248,6 +6585,10 @@ class Desk:
 
     async def _cancel_verified(self, order_id: str) -> None:
         self._require_enabled()
+        with self._writing():
+            await self._write_cancel(order_id)
+
+    async def _write_cancel(self, order_id: str) -> None:
         try:
             await self._research.broker.cancel_order(order_id)  # type: ignore[union-attr]
         except SourceError as error:

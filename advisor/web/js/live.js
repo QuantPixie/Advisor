@@ -8,7 +8,7 @@ const pages = new Set();
 
 window.addEventListener("qp:tick", ({ detail }) => {
   const at = Date.now();
-  for (const [symbol, [price, change]] of Object.entries(detail.prices || {})) latest.set(symbol, { price, change_pct: change, at });
+  for (const [symbol, [price, change]] of Object.entries(detail.prices || {})) latest.set(symbol, { price, change_pct: change, at, as_of: detail.as_of?.[symbol] });
   pages.forEach((redraw) => redraw());
 });
 

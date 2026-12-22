@@ -5,7 +5,7 @@ import { useAppearance } from "../appearance.js";
 import { dateTime } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useState } from "../lib.js";
-import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, Segmented, Switch, toast, useAsync, useLive, useMeta, ViewSwitch } from "../ui.js";
+import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, Segmented, Switch, toast, useAsync, useFold, useLive, useMeta, ViewSwitch } from "../ui.js";
 import { Field, Outcome, Text, Toggle } from "../settings-form.js";
 import { ActivityTable } from "./activity.js";
 
@@ -177,7 +177,7 @@ function Routes({ form, status, connected }) {
     </div>`;
   });
   return html`<div class="stack">
-    <div><h3>按用途选择数据源</h3><div class="small muted">填好凭证或完成授权后即可选择。指定来源不可用时，该项会暂停，直到重新接入或改选。</div></div>
+    <div><h2>按用途选择数据源</h2><div class="small muted">填好凭证或完成授权后即可选择。指定来源不可用时，该项会暂停，直到重新接入或改选。</div></div>
     <div class="form-grid">${routes}</div>
     ${status && html`<div class="row wrap small muted">
       ${active.market && active.market !== "demo" && html`<${Chip} icon="info">${status.routes.quotes_pending
@@ -222,7 +222,7 @@ function SourceCheck({ status, dirty, reloadStatus }) {
         ${checks.map(([key, provider]) => html`<option value=${key} key=${key}>${label(key)} · ${provider}</option>`)}
       </select>
       <button class="btn" onClick=${test} disabled=${testing || dirty}>${testing && html`<span class="spinner"></span>`}测试此项</button>
-      <span role="status"><${Outcome} result=${result} /></span>
+      <span role="status">${result?.ok && html`<b>所选项目已验证</b>`}<${Outcome} result=${result} /></span>
     </div>
     <div class="small muted">${dirty ? t("先保存设置，再测试已启用的来源。") : t("只读查询 AAPL 或异动榜，会占用接口额度。推送状态见上方，不会另开连接。")}</div>
   </div>`;
@@ -247,12 +247,14 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
     ? Boolean(status?.[name]?.market?.configured) : filledIn({ draft: settings.sources }, provider.market));
   const others = listed.filter((entry) => !saved.includes(entry));
   const polls = newsPolls(meta, form.draft);
+  const [feedsOpen, toggleFeeds] = useFold("settings.feeds");
+  const enabledNews = polls.filter(([source]) => form.draft[source]).length;
   const calendars = connected.filter(([name, provider]) => provider.capabilities.includes("calendar")
     && (eligible(provider, "calendar", form.draft) || form.draft[`${name}_calendar`]));
   if (status?.robinhood?.connected) calendars.push(["robinhood", meta.providers.robinhood]);
   const dirty = Object.keys(form.draft).some((key) => form.draft[key] !== settings.sources[key]);
   const card = ([name, provider]) => html`<${Provider} key=${name} provider=${provider} role="market" form=${form} onSaved=${onSaved}
-    state=${filledIn(form, provider.market) && html`<${Chip} icon="check">${provider.market.fields.length ? t("已填写") : t("可用")}<//>`} />`;
+    state=${filledIn(form, provider.market) && html`<${Chip} icon="check">${!provider.market.fields.length ? t("可用") : provider.market.fields.some(({ key }) => form.draft[key] !== settings.sources[key]) ? t("已填写") : t("已保存")}<//>`} />`;
   const now = !status ? null : status.data_mode === "none" ? ["info", t("当前：未接入")]
     : status.data_mode === "simulated" ? ["info", t("当前：模拟行情（演示模式）")]
     : status.errors.quotes ? ["alert", t`当前：${status.market.label}（连接失败）`]
@@ -267,52 +269,10 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
     sub="行情凭证只读，券商账户单独接入。"
     actions=${now && html`<${Chip} icon=${now[0]}>${now[1]}<//>`}>
     <div class="stack loose">
-      <${Routes} form=${form} status=${status} connected=${connected} />
-      <${SourceCheck} status=${status} dirty=${dirty} reloadStatus=${reloadStatus} />
-      <hr class="divider" style="margin: 0" />
       <div class="stack">
-        <div><h3>新闻来源（多选）</h3>
-          <div class="small muted">每个来源可单独开关。定时采集的间隔以秒为单位，查询会占用各自的额度。</div></div>
-        <div class="form-grid">
-          ${polls.map(([source, label, interval]) => {
-            const provider = meta.providers[source.slice(0, -5)];
-            const on = form.draft[source];
-            const allowed = !provider || eligible(provider, "news", form.draft);
-            const push = provider?.capabilities.includes("news_push");
-            const personal = provider?.capabilities.includes("personal_news");
-            return html`<div class="field source-toggle" key=${source}>
-              <div class="row between">
-                <span class="label">${label}</span>
-                <${Switch} checked=${on} disabled=${!allowed && !on} onChange=${form.set(source)} label=${t`采集 ${label}`} />
-              </div>
-              ${!allowed ? html`<div class="small muted">请先填写支持新闻的套餐。</div>`
-               : interval && (!personal || form.draft.rtpr_pipeline) ? html`<div class="row between wrap">
-                  <label class="small muted" for=${interval}>查询间隔（秒）</label>
-                  <input class="input" id=${interval} name=${interval} type="number" min="1" step="1" inputmode="numeric"
-                    value=${form.draft[interval] ?? ""} onInput=${form.set(interval)} disabled=${!on} /></div>`
-               : html`<div class="small muted">${push ? t("新闻推送和历史回补") : personal ? t("仅供个人在新闻页查看，不入库，不参与研判或下单。") : t("仅按需查询")}</div>`}
-              ${personal && on && html`<${Toggle} form=${form} name="rtpr_push" label="接收 RTPR 提醒"
-                hint="标题只随提醒推送到达。要让新闻稿参与研判和事件狙击，请开启此项。同一密钥只能连接一次，开启后会断开其他客户端。" />`}
-              ${personal && on && html`<${Toggle} form=${form} name="rtpr_pipeline" label="RTPR 入库与研判"
-                hint="默认开启，与其他新闻来源一样入库、初筛和研判，缺标题时只存索引。RTPR 标准条款限制自动化交易、留存与转发，用途是否在许可范围内由你自行确认。关闭后仅供个人在新闻页阅读，已入库记录保留。" />`}
-              ${on && provider?.capabilities.includes("shared_news_push") && html`<${Toggle}
-                form=${form} name=${`${source}_push`} label="同时接收实时新闻"
-                hint="需 Premium 权限，与图表共用一条连接。定时查询继续运行。" />`}
-            </div>`;
-          })}
-        </div>
-      </div>
-      ${calendars.length > 0 && html`<div class="stack">
-        <div><h3>财报日历（多选）</h3>
-          <div class="small muted">合并各家列出的日期并保留分歧。关闭后仍可根据公司公告估算。</div></div>
-        <div class="row wrap">${calendars.map(([name, provider]) => html`<${Toggle} key=${name}
-          form=${form} name=${`${name}_calendar`} label=${provider.label}
-          hint=${status?.routes?.problems[`${name}_calendar`] || provider.usage?.calendar} />`)}</div>
-      </div>`}
-      <hr class="divider" style="margin: 0" />
-      <div class="stack">
-        <div><h3>接入数据源</h3>
-          <div class="small muted">选择数据商填写凭证。可用数据取决于订阅。</div></div>
+        <div><h2>接入数据源</h2>
+          <div class="small muted">选择数据商填写凭证并保存，再分项测试。保存不代表已验证，测试只核实所选项目。</div>
+          <div class="small muted">SIP 汇集多家交易所的股票报价，OPRA 提供美国上市期权的综合行情。</div></div>
         <div class="provider-list">${[...saved, ...others].map(([key, provider]) => provider.signs_in
           ? html`<details key=${key} class=${status?.[key]?.market?.reauthorize ? "provider-option attention" : "provider-option"}>
             <summary>${provider.label}${status && html`<${SignIn} state=${status[key]?.market} />`}</summary>
@@ -324,11 +284,65 @@ export function Sources({ settings, onSaved, status, session, reloadStatus }) {
             ${card([key, provider])}
           </details>`)}</div>
       </div>
-      <div class="form-grid">
-        <${Text} form=${form} name="quote_poll_seconds" label="盘中行情刷新间隔（秒）" type="number" hint=${pace} />
-        <${Text} form=${form} name="backfill_days" label="新加股票时回补新闻的天数" type="number" />
-        <${Text} form=${form} name="sec_user_agent" label="SEC 访问标识" wide
-          hint="SEC 要求自动化访问声明联系方式。加入你的邮箱（如 “MyDesk/1.0 me@example.com”）后才能读取公告正文，否则只能看到公告类型。" />
+      <${SourceCheck} status=${status} dirty=${dirty} reloadStatus=${reloadStatus} />
+      <${Routes} form=${form} status=${status} connected=${connected} />
+      <hr class="divider" style="margin: 0" />
+      <div class="row wrap between">
+        <button type="button" class="btn" aria-expanded=${feedsOpen} aria-controls="feed-options" onClick=${toggleFeeds}>
+          <${Icon} name="chevron" size=${14} rotate=${feedsOpen ? 90 : 0} />新闻、财报日历与刷新频率
+        </button>
+        <span class="small muted">${t`已选 ${enabledNews} 个新闻来源`}</span>
+      </div>
+      ${!feedsOpen && form.draft.rtpr_news && form.draft.rtpr_pipeline && html`<div class="small muted">
+        已选择 RTPR 入库与研判，请展开核对许可范围。
+      </div>`}
+      <div class="stack loose" id="feed-options" hidden=${!feedsOpen}>
+        <div class="stack">
+          <div><h2>新闻来源（多选）</h2>
+            <div class="small muted">每个来源可单独开关。定时采集的间隔以秒为单位，查询会占用各自的额度。</div></div>
+          <div class="form-grid">
+            ${polls.map(([source, label, interval]) => {
+              const provider = meta.providers[source.slice(0, -5)];
+              const on = form.draft[source];
+              const allowed = !provider || eligible(provider, "news", form.draft);
+              const push = provider?.capabilities.includes("news_push");
+              const personal = provider?.capabilities.includes("personal_news");
+              return html`<div class="field source-toggle" key=${source}>
+                <div class="row between">
+                  <span class="label">${label}</span>
+                  <${Switch} checked=${on} disabled=${!allowed && !on} onChange=${form.set(source)} label=${t`采集 ${label}`} />
+                </div>
+                ${!allowed ? html`<div class="small muted">请先填写支持新闻的套餐。</div>`
+                 : interval && (!personal || form.draft.rtpr_pipeline) ? html`<div class="row between wrap">
+                    <label class="small muted" for=${interval}>查询间隔（秒）</label>
+                    <input class="input" id=${interval} name=${interval} type="number" min="1" step="1" inputmode="numeric"
+                      value=${form.draft[interval] ?? ""} onInput=${form.set(interval)} disabled=${!on} /></div>`
+                 : html`<div class="small muted">${push ? t("新闻推送和历史回补") : personal ? t("仅供个人在新闻页查看，不入库，不参与研判或下单。") : t("仅按需查询")}</div>`}
+                ${personal && on && html`<${Toggle} form=${form} name="rtpr_push" label="接收 RTPR 提醒"
+                  hint="标题只随提醒推送到达。要让新闻稿参与研判和事件狙击，请开启此项。同一密钥只能连接一次，开启后会断开其他客户端。" />`}
+                ${personal && on && html`<${Toggle} form=${form} name="rtpr_pipeline" label="RTPR 入库与研判"
+                  hint="默认开启，与其他新闻来源一样入库、初筛和研判，缺标题时只存索引。RTPR 标准条款限制自动化交易、留存与转发，用途是否在许可范围内由你自行确认。关闭后仅供个人在新闻页阅读，已入库记录保留。" />`}
+                ${on && provider?.capabilities.includes("shared_news_push") && html`<${Toggle}
+                  form=${form} name=${`${source}_push`} label="同时接收实时新闻"
+                  hint="需 Premium 权限，与图表共用一条连接。定时查询继续运行。" />`}
+              </div>`;
+            })}
+          </div>
+        </div>
+        ${calendars.length > 0 && html`<div class="stack">
+          <div><h2>财报日历（多选）</h2>
+            <div class="small muted">合并各家列出的日期并保留分歧。关闭后仍可根据公司公告估算。</div></div>
+          <div class="row wrap">${calendars.map(([name, provider]) => html`<${Toggle} key=${name}
+            form=${form} name=${`${name}_calendar`} label=${provider.label}
+            hint=${status?.routes?.problems[`${name}_calendar`] || provider.usage?.calendar} />`)}</div>
+        </div>`}
+        <hr class="divider" style="margin: 0" />
+        <div class="form-grid">
+          <${Text} form=${form} name="quote_poll_seconds" label="盘中行情刷新间隔（秒）" type="number" hint=${pace} />
+          <${Text} form=${form} name="backfill_days" label="新加股票时回补新闻的天数" type="number" />
+          <${Text} form=${form} name="sec_user_agent" label="SEC 访问标识" wide
+            hint="SEC 要求自动化访问声明联系方式。加入你的邮箱（如 “MyDesk/1.0 me@example.com”）后才能读取公告正文，否则只能看到公告类型。" />
+        </div>
       </div>
     </div>
     <div class=${dirty ? "source-save changed" : ""}><${SaveBar} form=${form}>
@@ -670,6 +684,8 @@ function Rules({ settings, onSaved }) {
         <${Text} form=${alerts} name="min_importance" label="推送的最低重要度" type="number" hint="低于它只记录在看板里" />
         <${Text} form=${alerts} name="urgent_importance" label="紧急提醒的重要度" type="number" hint="紧急提醒无视免打扰与冷却" />
         <${Text} form=${alerts} name="cooldown_minutes" label="同一股票的提醒冷却（分钟）" type="number" />
+        <${Text} form=${alerts} name="daily_model_budget_usd" type="number" label="每日模型预算（美元）"
+          hint="按美东自然日和 API 标价估算，达到预算每天提醒一次，继续运行。填 0 关闭。" />
         <${Text} form=${alerts} name="timezone" label="时区" placeholder="America/New_York" hint="免打扰与简报时间按此时区计算" />
         <${Field} label="定时简报时间" hint="用逗号分隔，工作日发送，例如 08:30, 16:30">
           <input class="input" value=${times} onInput=${(event) => setTimes(event.target.value)} /><//>
@@ -709,7 +725,7 @@ function Plan({ settings, onSaved }) {
     <div class="stack loose">
       <div class="stack">
         <div><div style="font-weight: 650">我什么时候能手动操作</div>
-          <div class="small muted" style="margin-top: 2px">分析师会照这个来安排计划：你不在的时候，需要动手的步骤要么能预授权或提前挂单，要么排到你能操作的时间。价位到了的提醒也会攒到那个时间之前一起发给你；止损触发除外，它任何时候都会立刻通知。</div></div>
+          <div class="small muted" style="margin-top: 2px">分析师会把手动步骤排在你方便的时间，或提供预授权、提前挂单的选择。到价提醒会在操作时间前汇总。止损触发后立即记入看板，普通止损提醒仍受个股静音和免打扰设置限制。系统尝试执行预授权后，无论是否提交，结果都按紧急提醒推送。</div></div>
         <div class="form-grid">
           <${Choice} form=${form} name="availability" label="操作频率" options=${meta.plan.availability} />
           ${scheduled && html`<${Text} form=${form} name="act_time" label="通常在几点操作" type="time" hint=${t`按提醒规则里的时区（${settings.alerts.timezone}）`} />`}
@@ -729,7 +745,7 @@ function Plan({ settings, onSaved }) {
           ${judging && html`<${Choice} form=${form} name="judge_by" label="由谁判断" options=${meta.plan.judges}
             hint="指标快而且不花模型调用；需要读新闻才能回答的问题只能交给模型" />`}
           <div class="stack tight" style="justify-content:center"><${Toggle} form=${form} name="break_quiet_hours" label="可以打破免打扰"
-            hint="计划的节点有时效，关掉后免打扰时段内只记在看板里" /></div>
+            hint="关掉后，免打扰时段内的普通计划提醒只记在看板。开启也不会解除个股静音。" /></div>
         </div>
       </div>
       <hr class="divider" style="margin: 0" />
@@ -994,7 +1010,7 @@ function Appearance() {
       <div class="row between wrap"><span class="language-text"><span class="label">${LANGUAGE}</span>
         <div class="small muted">${api.readOnly ? t("中英文版共用行情和研判。翻译在脱敏后生成，可在新闻详情中对照原文。") : t("页面和推送出去的提醒、简报都用选定的语言；模型写的内容（研判、新闻解读、分析师和助理的回答）仍是中文，换语言之前写下的也保持原样")}</div></span>
         <${LanguageSwitch} /></div>
-      <div class="row between wrap"><span class="label">${t("主题")}</span>
+      <div class="row between wrap"><span class="label">${t("外观主题")}</span>
         <${Segmented} options=${THEMES} value=${theme} onChange=${(value) => choose("theme", value)} /></div>
       <div class="row between wrap"><span><span class="label">${t("涨跌配色")}</span>
         <div class="small muted">${t("三套配色在色觉障碍下都能分辨；涨跌同时用箭头和正负号表示")}</div></span>
@@ -1003,7 +1019,7 @@ function Appearance() {
   <//>`;
 }
 
-function Status({ status, settings }) {
+function Status({ status, settings, build }) {
   const meta = useMeta();
   if (!status) return null;
   const errors = Object.entries(status.errors);
@@ -1016,6 +1032,7 @@ function Status({ status, settings }) {
     : status.account.paper ? t`账户：${status.account.broker} 模拟盘` : t`账户：${status.account.broker} 实盘`;
   const feed = status.routes?.quotes_pending ? t("主报价权限待核实") : status.market?.feeds.stocks;
   const summary = [
+    t`后端 ${meta.version} · 界面 ${build} · 数据库结构 ${meta.schema_version}`,
     status.market ? t`行情：${status.market.label}` : t("行情：未配置"),
     account,
     errors.length && t`${errors.length} 处报错`,
@@ -1024,6 +1041,7 @@ function Status({ status, settings }) {
   return html`<${Card} flush title="系统状态" icon="info" fold="settings.status" summary=${summary}
     actions=${html`<a class="btn small" href="#/activity">运行日志</a>`}>
     <div style="padding: 0 20px 16px" class="stack">
+      <div class="small muted">${t`后端 ${meta.version} · 界面 ${build} · 数据库结构 ${meta.schema_version}`}</div>
       <div class="row wrap">
         <${Chip} icon="chart">${status.market
           ? t`主报价：${status.market.label} · ${feed}` : t("行情：未配置")}<//>
@@ -1098,6 +1116,7 @@ export function SettingsPage({ session, onSessionChanged, group }) {
   // Switching sections must not unmount, submit or overwrite a half-filled form.
   const hidden = (key) => active !== "all" && active !== key;
   const authRequired = session.auth_required;
+  const [logoutState, setLogoutState] = useState("idle");
   const [settings, setSettings] = useState(null);
   const initial = useAsync(() => api.get("/settings"), []);
   const status = useAsync(() => api.get("/status"), []);
@@ -1124,13 +1143,27 @@ export function SettingsPage({ session, onSessionChanged, group }) {
     <button class="btn" disabled=${initial.loading} onClick=${initial.reload}>重试</button><//>`;
   if (!settings) return html`<div class="empty"><span class="spinner"></span></div>`;
   const onSaved = (next) => { setSettings(next); status.reload(); };
-  const logout = () => api.post("/logout").then(() => location.reload());
+  const logout = async (event) => {
+    event.currentTarget.disabled = true;
+    setLogoutState("pending");
+    try {
+      const result = await api.post("/logout");
+      if (result?.ok === true) return location.reload();
+    } catch (error) {
+      // The shared 401 handler already takes the reader to the sign-in screen.
+      if (error.status === 401) return;
+    }
+    setLogoutState("failed");
+  };
   return html`<div class="settings-page">
     <div class="page-head">
       <h1 class="page-title">设置</h1>
       <div class="row wrap"><${ViewSwitch} />
-        ${authRequired && html`<button class="btn" onClick=${logout}><${Icon} name="logout" />退出登录</button>`}</div>
+        ${authRequired && html`<button class="btn" onClick=${logout} disabled=${logoutState === "pending"}>
+          ${logoutState === "pending" ? html`<span class="spinner"></span>` : html`<${Icon} name="logout" />`}<span>退出登录</span></button>`}</div>
     </div>
+    ${authRequired && logoutState === "failed" && html`<div class="banner" role="alert" style="margin-bottom: 10px">
+      <${Icon} name="alert" /><span class="grow">未能确认已退出。请点击“退出登录”重试。</span></div>`}
     <nav class="settings-nav" aria-label="设置分类">
       ${GROUPS.map(([key, name]) => html`<a key=${key} aria-current=${active === key ? "page" : null}
         href=${`#/settings?group=${key}`}>${name}</a>`)}
@@ -1158,7 +1191,7 @@ export function SettingsPage({ session, onSessionChanged, group }) {
       </div>
       <div class="stack loose" hidden=${hidden("display")}>
         <${Appearance} />
-        <${Status} status=${status.data} settings=${settings} />
+        <${Status} status=${status.data} settings=${settings} build=${session.build} />
       </div>
     </div>
   </div>`;

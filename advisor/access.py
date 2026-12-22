@@ -1,4 +1,4 @@
-"""Who may use the dashboard: one optional password and the signed cookie it grants.
+"""Who may use the dashboard: one optional password and the sessions it grants.
 
 The password comes from ``ADVISOR_PASSWORD`` when that is set; otherwise the reader sets it on the
 Settings page and only a salted scrypt digest is kept. It lives in its own settings section,
@@ -58,19 +58,23 @@ class Gate:
         """Invalidate a private live mandate on a dashboard key change, even across restarts."""
         return self._sign(f"portfolio-approval:{ident}:{terms}") if self.required else ""
 
+    def _session_digest(self, token: str) -> str:
+        # Only the browser holds the random cookie. A different password cannot match its record.
+        return self._sign(f"dashboard-session:{token}")
+
     def issue(self) -> str:
-        issued = str(int(time.time()))
-        return f"{issued}.{self._sign(issued)}"
+        token = secrets.token_hex(32)
+        self._store.add_dashboard_session(self._session_digest(token), SESSION_SECONDS)
+        return token
 
     def valid(self, token: str | None) -> bool:
-        if not self.required:
-            return True
-        issued, _, signature = (token or "").partition(".")
-        return (
-            issued.isdigit()
-            and time.time() - int(issued) < SESSION_SECONDS
-            and hmac.compare_digest(signature, self._sign(issued))
+        return not self.required or bool(
+            token and self._store.dashboard_session_active(self._session_digest(token))
         )
+
+    def revoke(self, token: str | None) -> None:
+        if token:
+            self._store.revoke_dashboard_session(self._session_digest(token))
 
     def _matches(self, password: str) -> bool:
         if self._fixed:
@@ -98,12 +102,15 @@ class Gate:
             raise ValueError(wording.say("访问密码由环境变量 ADVISOR_PASSWORD 设定，请在那里修改"))
         if password and len(password) < MIN_PASSWORD_CHARS:
             raise ValueError(wording.say("密码至少需要 {count} 个字符", count=MIN_PASSWORD_CHARS))
-        self._saved = {}
+        saved = {}
         if password:
             salt = secrets.token_bytes(16)
-            self._saved = {
+            saved = {
                 "salt": salt.hex(),
                 "hash": _digest(password, salt),
                 "secret": secrets.token_hex(32),
             }
-        self._store.save_settings(SECTION, self._saved)
+        with self._store.transaction():
+            self._store.save_settings(SECTION, saved)
+            self._store.clear_dashboard_sessions()
+        self._saved = saved

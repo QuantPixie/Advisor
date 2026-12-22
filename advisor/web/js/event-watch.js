@@ -5,6 +5,7 @@ import { EventEstimate, publicLink, usd } from "./event-estimate.js";
 import { dateTime, integer, price as money } from "./format.js";
 import { html, language, t } from "./i18n.js";
 import { useEffect, useRef, useState } from "./lib.js";
+import { announceable } from "./plan.js";
 import { useWork, WorkLive } from "./progress.js";
 import { Account, Notes, STATUS } from "./ticket.js";
 import { Card, Icon, Modal, toast, useAsync, useLive, useMeta } from "./ui.js";
@@ -651,14 +652,10 @@ export function EventWatchCard({ symbol, plan, onChanged, initialEventId }) {
     return () => window.removeEventListener("qp:open-event-watch", open);
   }, [symbol, advisoryId, initialEventId]);
   const state = useAsync(() => api.get(pathFor(symbol)), [symbol, advisoryId]);
-  useLive(["plan", "orders", "advisory", "alert", "settings", "reconnected"], (detail) => {
-    if (!detail?.symbol || detail.symbol === symbol) state.reload();
-  }, 300);
+  useLive(["plan", "orders", "advisory", "alert", "settings", "reconnected"], state.reload, 300, (detail) => !detail?.symbol || detail.symbol === symbol);
   const reloadAll = () => { state.reload(); onChanged?.(); };
   const monitors = state.data?.watches || [];
-  const events = (plan?.graph?.events || []).filter((e) => e.awaited && e.what && e.question && e.outcomes?.length >= 2 && e.outcomes.length <= 3 &&
-    e.outcomes.every((o) => ["a", "b", "c"].includes(o.key) && o.label?.trim() && (o.evidence || o.then)?.trim()) && !e.by_indicator && !e.advisory && !e.verdict?.answer &&
-    !["due", "done", "skipped"].includes(e.status));
+  const events = (plan?.graph?.events || []).filter((e) => e.what && e.question && e.outcomes && announceable(e));
   const blocked = !state.data || state.error ? t("正在核实预授权条件。") : state.data.blocked_reason || "";
   const selected = events.find((e) => e.id === eventId);
   const draftKey = selected ? JSON.stringify([symbol, advisoryId, selected.id]) : "";

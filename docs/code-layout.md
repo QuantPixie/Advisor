@@ -65,7 +65,8 @@ advisor/
 tests/          no network, no real model
 ```
 
-State lives in `data/advisor.sqlite3` (one file; copying it is a backup). Secrets live in `.env` or in
+State lives in `data/advisor.sqlite3` by default. While running, committed changes may still be in
+the WAL. Use an [online backup and restore drill](backup.md). Secrets live in `.env` or in
 that database, unencrypted; neither is committed. The service keeps the database file readable by its
 owner only, and a data directory it creates likewise; one that was already there keeps the permissions
 you gave it.

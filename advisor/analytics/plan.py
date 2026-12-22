@@ -995,6 +995,8 @@ def carried(
             continue
         if state := dealt_with.get(same(step)):
             kept[step["id"]] = {"status": state["status"], "settled_at": state.get("settled_at")}
+            if state.get("done_by"):
+                kept[step["id"]]["done_by"] = state["done_by"]
         elif same(step) in spoke:
             kept[step["id"]] = {"verdict": SPOKEN}
         elif step.get("price") is None and step["id"] not in from_the_start:

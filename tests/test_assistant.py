@@ -561,6 +561,7 @@ async def test_a_setting_is_named_as_the_page_names_it_and_changes_only_when_the
         ("propose_setting", {"setting": "trading.standing_on_model", "value": "on", "reason": "r"}),
         ("propose_setting", {"setting": "plan.act_days", "value": "thu, tue", "reason": "只有这两天有空"}),
         ("propose_setting", {"setting": "alerts.min_importance", "value": "70", "reason": "少打扰一点"}),
+        ("propose_setting", {"setting": "alerts.daily_model_budget_usd", "value": "5.25", "reason": "提醒"}),
     ]
     answer = await asked(engine, "把风险预算调到 8%，我只有周二周四能操作")
     system, proposed, same, low, switch, *_ = engine.model.found  # type: ignore[attr-defined]
@@ -580,7 +581,7 @@ async def test_a_setting_is_named_as_the_page_names_it_and_changes_only_when_the
     assert "现在就是 5" in same[0] and "0.5 到 100" in low[0]
     assert "没有这样一项" in switch[0]  # what lets an order be sent is not the assistant's to propose
 
-    budget, days, quieter = answer["proposals"]
+    budget, days, quieter, reminder = answer["proposals"]
     assert (budget["kind"], budget["title"]) == ("setting", "把“单只股票的风险预算（净值的 %）”改为 8")
     assert (budget["where"], budget["was"], budget["becomes"]) == (
         "设置 → 计划与节点 → 一只股票最多让账户亏多少",
@@ -611,6 +612,12 @@ async def test_a_setting_is_named_as_the_page_names_it_and_changes_only_when_the
     assert engine.settings["plan"]["act_days"] == ["mon"]
     await engine.assistant.apply(quieter["id"])
     assert engine.settings["alerts"]["min_importance"] == 70
+    models = dict(engine.settings["llm"])
+    assert engine.settings["alerts"]["daily_model_budget_usd"] == 0
+    assert "继续运行" in reminder["about"]
+    await engine.assistant.apply(reminder["id"])
+    assert engine.settings["alerts"]["daily_model_budget_usd"] == 5.25
+    assert engine.settings["llm"] == models
     with pytest.raises(ValueError, match="没有这样一条"):
         await engine.assistant.apply(budget["id"])  # once
 

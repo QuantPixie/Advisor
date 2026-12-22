@@ -23,6 +23,7 @@ async function request(method, path, body) {
 }
 
 export const api = {
+  connection: { offline: false, epoch: 0 },
   get: (path) => request("GET", path),
   post: (path, body = {}) => request("POST", path, body),
   put: (path, body) => request("PUT", path, body),
@@ -45,7 +46,7 @@ export function query(params) {
   return entries.length ? `?${new URLSearchParams(entries)}` : "";
 }
 
-const LIVE_EVENTS = ["event_monitor", "intraday", "news", "advisory", "alert", "delivered", "quotes", "tick", "bars", "orders", "job", "progress", "settings", "background", "plan",
+const LIVE_EVENTS = ["event_monitor", "intraday", "news", "advisory", "alert", "alerts-read", "delivered", "quotes", "tick", "bars", "orders", "job", "progress", "settings", "background", "plan",
   "discussion", "assistant", "activity", "comparison", "work", "chart_source", "rtpr"];
 let stream = null;
 const BUILD_CHECK_MS = 10 * 60 * 1000;
@@ -54,11 +55,35 @@ const BUILD_CHECK_MS = 10 * 60 * 1000;
 export function connectLive() {
   if (stream) return;
   stream = new EventSource("/api/events");
-  let interrupted = false;
-  stream.addEventListener("error", () => { interrupted = true; });
+  const link = api.connection;
+  const lost = () => {
+    if (link.offline) return;
+    link.offline = true;
+    window.dispatchEvent(new Event("qp:disconnected"));
+  };
+  const offline = () => {
+    // Some browsers leave the old stream open across an offline/online transition.
+    stream.close();
+    lost();
+    window.removeEventListener("offline", offline);
+    stream = null;
+    window.addEventListener("online", connectLive, { once: true });
+  };
+  window.addEventListener("offline", offline);
+  stream.addEventListener("error", () => {
+    lost();
+    // EventSource retries a dropped connection itself, but a rejected handshake closes it.
+    if (stream.readyState === EventSource.CLOSED) {
+      window.removeEventListener("offline", offline);
+      stream = null;
+      setTimeout(connectLive, 3000);
+    }
+  });
   stream.addEventListener("open", () => {
-    if (interrupted) window.dispatchEvent(new Event("qp:reconnected"));
-    interrupted = false;
+    if (!link.offline) return;
+    link.offline = false;
+    link.epoch++;
+    window.dispatchEvent(new Event("qp:reconnected"));
   });
   stream.addEventListener("hello", () => window.dispatchEvent(new Event("qp:connected")));
   for (const kind of LIVE_EVENTS) {

@@ -33,6 +33,7 @@ from . import (
     intraday_portfolio,
     portfolio,
     portfolio_rules,
+    preferences,
     roles,
     spending,
     tuning,
@@ -42,7 +43,7 @@ from .access import SESSION_SECONDS, Gate, TooManyAttempts
 from .analyst import TRIGGERS
 from .analytics import checkpoints
 from .analytics.credibility import TIER_LABELS, flags_said
-from .analytics.intraday import Combination, LiveFunds, Study, track_key
+from .analytics.intraday import Combination, LiveFunds, Study, reported, track_key
 from .analytics.peers import MAX_PEERS
 from .analytics.peers import named as peers_named
 from .analytics.plan import MAX_LOTS, MAX_SAFE_SHARES, METRICS
@@ -79,7 +80,7 @@ from .sources.moomoo import keypair
 from .sources.rtpr import HEADLINE_FORM, HEADLINE_SOURCE, WIRE_FORM
 from .sources.rtpr import article as wire_article
 from .sources.webull import Webull
-from .store import ACTIVITY_LIMIT, COMPARISON_FIELDS, comparison_source
+from .store import ACTIVITY_LIMIT, COMPARISON_FIELDS, SCHEMA_VERSION, comparison_source
 from .trading import Desk, TradingRefused
 from .util import finite, iso, market_day, utcnow
 from .watch_draft import draft as watch_draft
@@ -144,6 +145,13 @@ class AlertsRead(BaseModel):
 
     ids: list[int] | None = None
     symbol: str = ""
+
+
+class AlertDelivery(BaseModel):
+    alert_id: int = Field(gt=0, le=MAX_SAFE_SHARES)
+    channel: str = Field(max_length=64)
+    attempts: int = Field(ge=0, le=MAX_SAFE_SHARES)
+    action: Literal["retry", "dismiss"]
 
 
 class ChannelTest(BaseModel):
@@ -483,6 +491,11 @@ class StandingSet(BaseModel):
     advisory_id: int | None = Field(None, strict=True, gt=0)
 
 
+class NonDelivery(BaseModel):
+    client_order_id: str
+    verified_with_broker: bool = Field(strict=True)
+
+
 class OrderConfirmation(BaseModel):
     """The confirmation dialog's answer: which prepared order, and the click that was the reader's own."""
 
@@ -612,6 +625,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             gate.set_password(body.new)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
+        engine.hub.recheck_sessions()
         store.portfolio_suspend()
         engine.intraday.suspend_tracks()
         if not gate.required:  # no password, no trading
@@ -625,7 +639,9 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         return signed_in(request, {"ok": True, "auth_required": True})
 
     @router.post("/logout")
-    async def logout() -> JSONResponse:
+    async def logout(request: Request) -> JSONResponse:
+        gate.revoke(request.cookies.get(SESSION_COOKIE))
+        engine.hub.recheck_sessions()
         response = JSONResponse({"ok": True})
         response.delete_cookie(SESSION_COOKIE)
         return response
@@ -633,9 +649,10 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     # --- reference data and live events -------------------------------------------------
 
     @router.get("/meta")
-    async def meta() -> dict[str, Any]:
+    async def meta(compact: bool = False) -> dict[str, Any]:
         return {
             "version": __version__,
+            "schema_version": SCHEMA_VERSION,
             "languages": wording.LANGUAGES,
             "stances": wording.labels(STANCES),
             "event_types": wording.labels(EVENT_TYPES),
@@ -643,7 +660,11 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             "levels": wording.labels(LEVELS),
             "triggers": wording.labels(TRIGGERS),
             "channels": describe_channels(),
-            "providers": describe_providers(),
+            "providers": (
+                {key: {"label": provider.label} for key, provider in PROVIDERS.items()}
+                if compact
+                else describe_providers()
+            ),
             "rtpr": engine.connections.rtpr is not None,
             "rtpr_pipeline": engine.newsroom.feed("rtpr") is not None,
             "broker": engine.research.broker.label if engine.research.broker else "",
@@ -660,9 +681,11 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         }
 
     @router.get("/events")
-    async def events() -> StreamingResponse:
+    async def events(request: Request) -> StreamingResponse:
+        token = request.cookies.get(SESSION_COOKIE)
+        protected = gate.required
         return StreamingResponse(
-            engine.hub.stream(),
+            engine.hub.stream(lambda: protected == gate.required and gate.valid(token)),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
@@ -699,11 +722,16 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         """A small model's few lines on one stock against its plan; said, kept nowhere, changing nothing."""
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("还没有可用的模型通道"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         try:
             said = await engine.brief(watch["symbol"])
         except LLMError as error:
-            raise HTTPException(502, wording.say("快速提炼没有完成：{error}", error=str(error))) from error
+            raise HTTPException(
+                502,
+                wording.say(
+                    "摘要生成失败，请到「模型 → 任务与提示词」查看任务记录。详情：{error}", error=str(error)
+                ),
+            ) from error
         if said is None:
             raise HTTPException(
                 409, wording.say("{symbol} 还没有计划，先等首次研判完成", symbol=watch["symbol"])
@@ -816,7 +844,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         if symbol:
             symbol = watched(symbol, advisory_id)["symbol"]
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("还没有可用的模型通道"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         try:
             return await allocation.suggest(engine, symbol, advisory_id)
         except ValueError as error:
@@ -845,13 +873,13 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             raise HTTPException(409, str(error)) from error
 
     @router.post("/stocks/{symbol}/plan/steps/{step_id}")
-    async def mark_plan_step(symbol: str, step_id: str, body: StepMark) -> dict[str, bool]:
+    async def mark_plan_step(symbol: str, step_id: str, body: StepMark) -> dict[str, bool | int]:
         """The reader says what they did about a step of the plan."""
         try:
-            engine.planner.settle(watched(symbol, body.advisory_id)["symbol"], step_id, body.status)
+            voided = engine.planner.settle(watched(symbol, body.advisory_id)["symbol"], step_id, body.status)
         except ValueError as error:
             raise HTTPException(404, str(error)) from error
-        return {"ok": True}
+        return {"ok": True, "voided": voided}
 
     @router.post("/stocks/{symbol}/plan/position-checks/{step_id}")
     async def decide_position(symbol: str, step_id: str, body: PositionDecision) -> dict:
@@ -926,7 +954,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         """Say something to the analyst; the answer arrives by itself and is announced on the event stream."""
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("尚未配置可用的模型通道，请先到设置页配置"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         try:
             said = engine.discuss(watch["symbol"], body.kind, body.text, body.quote, body.thread, body.how)
             return said | {"ready": True}
@@ -947,7 +975,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         """Redo the analysis in the light of a discussion; the reader's view is kept as their note."""
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("尚未配置可用的模型通道，请先到设置页配置"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         try:
             engine.reanalyse_after(watch["symbol"], answer_id)
         except ValueError as error:
@@ -1214,6 +1242,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         )
         if plan.get("advisory_id") != advisory_id or event is None:
             raise HTTPException(409, wording.say("这件事不在现在的计划里，或已经有了结果：请刷新后再试"))
+        if (event.get("verdict") or {}).get("held"):
+            raise HTTPException(409, wording.say("你已撤回结果。请在本计划中手动确认这件事。"))
         if not cross and checkpoints.issuer(event, symbol) != symbol:
             raise HTTPException(409, wording.say("此事件取证于另一家公司，不能用本股的公告签署委托。"))
         return event
@@ -1591,6 +1621,20 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         engine.hub.publish("plan", {"symbol": symbol.upper()})
         return {"ok": True}
 
+    @router.post("/stocks/{symbol}/standing/{standing_id}/non-delivery")
+    async def confirm_non_delivery(symbol: str, standing_id: int, answer: NonDelivery) -> dict[str, bool]:
+        try:
+            await desk.confirm_non_delivery(
+                watched(symbol)["symbol"],
+                standing_id,
+                answer.client_order_id,
+                verified_with_broker=answer.verified_with_broker,
+            )
+        except TradingRefused as refusal:
+            raise HTTPException(refusal.status, str(refusal)) from refusal
+        engine.hub.publish("plan", {"symbol": symbol.upper()})
+        return {"ok": True}
+
     @router.post("/stocks/{symbol}/orders/{client_order_id}/dismiss")
     async def dismiss_order(symbol: str, client_order_id: str) -> dict[str, bool]:
         """The reader checked with the broker: this unanswered order was never placed."""
@@ -1656,7 +1700,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def consolidate_background(symbol: str) -> dict[str, Any]:
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("尚未配置可用的模型通道，请先到设置页配置"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         outcome = await engine.consolidate(watch["symbol"])
         return {**outcome, "background": engine.dossier.view(watch["symbol"])}
 
@@ -1664,7 +1708,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def analyze(symbol: str) -> dict[str, Any]:
         watch = watched(symbol)
         if not engine.llm.ready:
-            raise HTTPException(409, wording.say("尚未配置可用的模型通道，请先到设置页配置"))
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
         engine.request_analysis(watch["symbol"], trigger="manual", delay=0)
         return {"ok": True, "state": engine.job_state(watch["symbol"])}
 
@@ -1698,7 +1742,15 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             "items": [flags_said(row) for row in rows],
             "has_more": len(rows) == limit,
             "sources": store.news_sources() if offset == 0 else None,
+            **({"triage_gaps": gaps} if not offset and (gaps := store.triage_gaps()) else {}),
         }
+
+    @router.post("/news/{news_id}/retry-triage")
+    async def retry_triage(news_id: int, version: int) -> dict:
+        if not store.retry_gap(news_id, version):
+            raise HTTPException(409, wording.say("该版本已不在待复核列表中，请刷新新闻库。"))
+        engine.hub.publish("news", {"count": 1})
+        return {"ok": True}
 
     @router.get("/wire/rtpr")
     async def press_releases(
@@ -1779,7 +1831,17 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         else:
             alert = store.alert(alert_id)
             items = [alert] if alert else []
-        return {"items": items, "unread": store.unread_alerts()}
+        return {
+            "items": items,
+            "unread": store.unread_alerts(),
+            "delivery_problems": store.delivery_problems() if alert_id is None else [],
+        }
+
+    @router.post("/alerts/delivery")
+    async def alert_delivery(body: AlertDelivery) -> dict[str, bool]:
+        if not await engine.handle_delivery(body.alert_id, body.channel, body.attempts, body.action):
+            raise HTTPException(409, wording.say("推送状态已变更，请刷新后核对"))
+        return {"updated": True}
 
     @router.get("/decision-replay")
     async def decision_replay(
@@ -1790,7 +1852,9 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     @router.post("/alerts/read")
     async def alerts_read(body: AlertsRead) -> dict[str, int]:
         store.mark_alerts_read(body.ids, body.symbol.strip().upper())
-        return {"unread": store.unread_alerts()}
+        result = {"unread": store.unread_alerts()}
+        engine.hub.publish("alerts-read", result)
+        return result
 
     # --- settings -----------------------------------------------------------------------
 
@@ -1817,6 +1881,14 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     @router.put("/settings")
     async def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
+        alerts = patch.get("alerts")
+        if isinstance(alerts, dict) and "daily_model_budget_usd" in alerts:
+            try:
+                alerts["daily_model_budget_usd"] = preferences.settled(
+                    "alerts.daily_model_budget_usd", alerts["daily_model_budget_usd"]
+                )
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
         if "events" in patch:
             events = patch["events"]
             if not isinstance(events, dict) or any(
@@ -2201,6 +2273,14 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         )
         return private_result(request, result)
 
+    @router.get("/intraday/portfolios/positions/{ident}")
+    async def portfolio_record(ident: str, request: Request) -> Response:
+        portfolio_session(request)
+        row = store.portfolio_position(ident)
+        if not row:
+            raise HTTPException(404, "portfolio")
+        return private_result(request, portfolio.display(row))
+
     @router.get("/intraday/portfolios/{key}/ledger")
     async def portfolio_ledger(
         key: str, request: Request, offset: int = Query(0, ge=0, le=1000000)
@@ -2344,7 +2424,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         record = store.intraday_run(key)
         if not record:
             raise HTTPException(404, "run")
-        result = record | {
+        result = reported(record) | {
             "days": store.intraday_days(key, offset, limit),
             "curve": store.intraday_curve(key),
         }
@@ -2934,6 +3014,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                     outcome,
                     str(receipt.get("reason") or ""),
                     sent=bool(result.get("fired")),
+                    client_order_id=result.get("client_order_id"),
                     doc=str(receipt.get("url") or ""),
                     by="双媒体核实" if receipt.get("form") == PAIR else "一手原文",
                 )
@@ -2953,6 +3034,8 @@ def create_app(config: Config | None = None) -> FastAPI:
                 [
                     wording.say("已按你的预授权向券商提交：{order}", order=result.get("summary") or "")
                     if result.get("fired")
+                    else result["reason"]
+                    if result.get("awaiting_approval")
                     else wording.say(
                         "订单结果未知，请不要重新提交：{order}", order=result.get("summary") or ""
                     )
@@ -2988,6 +3071,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             symbol=symbol,
             advisory_id=watch["advisory_id"],
             plan_step=watch["event_id"],
+            standing_id=result.get("standing_id") if stage == "fast" else None,
             prompt=bool(
                 result.get("disagreement") or result.get("unknown") or (follows and not result.get("fired"))
             ),
@@ -3087,7 +3171,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                 again[track] = ((current or {}).get("id", ""), asyncio.get_running_loop().time() + delay)
                 jobs.pop(track, None)
 
-        while True:
+        while not engine.hub.closed:
             try:
                 now = asyncio.get_running_loop().time()
                 scopes = {r["context"].get("track", ""): r for r in engine.store.intraday_positions()}
@@ -3107,37 +3191,9 @@ def create_app(config: Config | None = None) -> FastAPI:
                 await asyncio.sleep(1)
 
     def portfolio_alert(row: dict) -> None:
-        c = row["context"]
-        title = wording.say("并行策略 {key} · {symbol}", key=row["strategy"], symbol=row["symbol"])
-        states = {
-            "entry": wording.say("已发出一笔分批买单，正在核对回执。"),
-            "holding": wording.say("系统正在跟踪已成交数量、保护条件和退出时间。"),
-            "cancelling": wording.say("已请求撤销本批余单，正在等待原订单的最终回执。"),
-            "exiting": wording.say("已发出分批退出委托，正在核对回执。"),
-            "closed": wording.say("原始成交回执已确认平仓。"),
-            "blocked": wording.say("仍有未核清的风险，请立即到券商核对订单和持仓。"),
-            "miss": wording.say("未能入场，请查看原因。"),
-        }
-        message = states.get(row["state"], "")
-        if c["children"] and c["children"][-1]["kind"] == "fallback" and row["state"] == "exiting":
-            message = wording.say("已发出唯一一次兜底市价卖单，正在核对原单成交。")
-        reasons = {
-            "book": wording.say("下单时刻的实时盘口一直是锁盘或交叉盘，没有有效的买卖报价，未发出委托。"),
-            "stale": wording.say("下单时刻没有足够新的实时报价，未发出委托。"),
-            "spread": wording.say("下单时刻买卖价差过宽或已低于止损线，未发出委托。"),
-            "ceiling": wording.say("下单时刻卖一价已高于授权限价，未发出委托。"),
-            "depth": wording.say("下单时刻盘口挂单量不足，未发出委托。"),
-            "power": wording.say("可用资金不足或无法核实，未发出委托。"),
-            "window": wording.say("已错过本批的下单时间窗。"),
-        }
-        # A miss has nothing at the broker. Anything else still holds shares or an order.
-        if c.get("issue") in reasons:
-            message += reasons[c["issue"]]
-        if c.get("issue") and c["issue"] != "guard" and (c["issue"] not in reasons or row["state"] != "miss"):
-            message += wording.say("有检查或成交未按计划完成，请立即核查。")
-        message += portfolio.receipt_summary(row)
+        title, message = portfolio.alert_text(row)
         engine.hub.publish("intraday", {})
-        engine._spawn(engine.raise_alert(level="urgent", title=title, body=message))
+        engine._spawn(engine.raise_alert(level="urgent", title=title, body=message, portfolio_id=row["id"]))
 
     def portfolio_issue(key: str, code: str) -> str:
         # Never put a file path, an exception or any producer-supplied text in a push.
@@ -3199,7 +3255,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                 again[name] = monotonic() + delay
                 engine._spawn(follow(row))
 
-        while True:
+        while not engine.hub.closed:
             delay = 1.0
             try:
                 now = utcnow()
@@ -3256,6 +3312,10 @@ def create_app(config: Config | None = None) -> FastAPI:
                 delay = 0.5
             await asyncio.sleep(delay)
 
+    def begin_shutdown() -> None:
+        desk.begin_shutdown()
+        engine.begin_shutdown()
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
         await engine.start()
@@ -3265,8 +3325,12 @@ def create_app(config: Config | None = None) -> FastAPI:
             from .display import capture
 
             engine._spawn(capture(engine, Path(directory)))
-        yield
-        await engine.stop()
+        try:
+            yield
+        finally:
+            begin_shutdown()
+            await desk.drain()
+            await engine.stop()
 
     app = FastAPI(
         title="QuantPixie Advisor",
@@ -3277,6 +3341,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         openapi_url=None,
     )
     app.state.engine, app.state.gate = engine, gate
+    app.state.begin_shutdown = begin_shutdown
 
     @app.exception_handler(community.CommunityError)
     async def community_error(request: Request, error: community.CommunityError) -> JSONResponse:

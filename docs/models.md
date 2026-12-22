@@ -2,11 +2,13 @@
 
 Languages: [English](models.md) | [中文](zh/models.md)　·　[Back to the README](../README.md)
 
+[Task assignments](#standard-models-task-assignments) · [Fallback models](#fallback-models) · [Usage and cost](#usage-and-cost) · [Decision models](#decision-models) · [Replay and calibration](#news-replay-and-calibration)
+
 [Event Sniper](event-sniper.md) adds fast screening (`event_match`) and web checks (`event_search`) for the researcher. At 80% probability and 75% confidence or higher, a “yes” adds a lead and a “no” filters the headline for that event. Screening leaves newsroom coverage and plan decisions unchanged. News against the plan (`gate`) then decides whether a finding confirmed for a plan event affects the plan. With the extra media switch and a signed grant, the trader checks two independent reports (`event_corroboration`) before both readings of each original. New channels require a verified direct subscription for standard-model tasks.
 
 The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. GPT-6.3 Astra Fast uses the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for Astra. News calibration and intraday backtests keep separate records.
 
-**Models** opens on decision models. Choose **Tasks & prompts** to edit assignments or prompts, **Connection** to check OpenCodex, or **Usage & performance** for costs and timings. Switching sections keeps unsaved edits in place.
+**Models** opens on **Connection**. Check OpenCodex here before running a test. Choose **Tasks & prompts** to edit assignments or prompts, **Decision model** for optional decision settings, or **Usage & performance** for costs and timings. Prompts load when you open **Tasks & prompts** or **All**. Switching sections keeps unsaved edits in place.
 
 - **Standard models** write. They are large language models reached through [OpenCodex](https://opencodex.me),
   where your model accounts and subscriptions are managed. They triage news, weigh it against the plan,
@@ -404,6 +406,35 @@ Tasks run in separate lanes. News is triaged in parallel batches, several stocks
 once, and background tidying has its own lane. Each advisory shows its model, elapsed time and
 recorded tokens.
 
+### Comparing saved answers before changing a prompt or model
+
+Developers can compare two sets of answers to six fictional cases offline. From a synced checkout, run
+
+```sh
+uv run --offline --no-sync python tests/support/promptcheck.py --cases
+uv run --offline --no-sync python tests/support/promptcheck.py --example
+uv run --offline --no-sync python tests/support/promptcheck.py ../before.json ../after.json
+```
+
+`--cases` prints the inputs. `--example` prints a hand-written answer file for testing the format.
+For each version, keep the input fingerprint (`suite`), label `version` with the model, prompt revision
+and rules revision, and fill `answers` by case ID from independently saved outputs. Use `null` for no
+answer. Keep files outside the repository and use only these fictional inputs. Running a model
+requires separate permission. This script never calls one or changes any settings.
+
+- Three `gate` answers (`Bearing`) should flag a new default for review and ignore a repeat and an
+  unrelated namesake. `miss` means dismissing the default.
+- Two `checkpoint` answers (`Verdict`) should leave a rumor unclear and recognize the announced
+  opening. Both the stated answer and the result computed from ordered checks count.
+- One `analysis` excerpt (`Finding`) must quote the supplied memo at the right source. The test
+  cannot verify the underlying fact or grade an entire analysis.
+
+Read `regressions` (pass to fail) and `improvements` alongside individual results. Each denominator
+includes invalid answers and missing answers (`no_answer`, including omitted IDs listed in `omitted`).
+A mismatched suite, duplicate key or unknown case stops the comparison. A valid report exits
+successfully even with regressions. Review them before switching. Example scores measure only
+the fixture, and these cases cannot estimate live error rates.
+
 ### Fallback models
 
 In **Models → Tasks & prompts**, choose automatic fallback, a particular model, or off for each
@@ -442,6 +473,40 @@ If both calls fail, the stories stay pending. Retries wait 30, 60, then 120 seco
 seconds each. A revised article wakes triage immediately, even when a poll adds no new headlines.
 An unchanged copy leaves the queue alone.
 
+A matching headline alone cannot establish a repeat. Within the grouping window the newsroom
+compares each headline with the first report, allowing a limited set of paraphrases. It keeps
+different dates, people, proposals, directions and amounts apart. New or changed excerpts also get
+a separate reading. This conservative comparison can split retellings and cannot verify the facts.
+Outside that window, triage can compare an earlier same-title excerpt for the stock. The title
+alone never rules out new information.
+
+When a batch omits a number or uses it twice, other unique results still count. The affected story
+waits 30 seconds for a separate retry. A second numbering error pauses that version, including
+after restart. **News → Incomplete news triage** lists up to ten affected articles across the archive.
+Open a headline to check the source, then choose **Retry triage** to requeue that version.
+A revision starts fresh. Neither numbering error archives a story.
+
+**Two separate waits.** After a qualifying story enters the analysis queue, the default wait for
+further reports is now 90 seconds. Later reports for that stock do not restart the clock. Saved
+overrides still apply. An installation with no stored override uses the new default, including
+one that used the old 180-second default. A report arriving during analysis can still require a
+new check or rewrite.
+
+Before standard triage, advanced setting `triage_wait_seconds` can group routine arrivals for
+up to 3 seconds from the first arrival. The default is 0 (off). A full batch of distinct stories,
+SEC or RTPR news, protected disclosures, reopened articles, onboarding, due retries and work
+already queued bypass this wait. After six productive rounds by default, the scheduler yields
+and continues if standard triage can still run. The local batch record counts distinct stories
+sent and saved, including verdicts of noise, with a fallback counted in the same batch.
+
+**If standard triage stalls**, Overview shows pending stories, failures, the last result saved
+by standard triage and the next scheduled retry when known. Two consecutive entirely failed
+rounds and an affected story waiting at least one minute produce one notice. Parallel batches
+form one round. Partial success, idle time and the optional noise screen cannot establish a
+total failure. Recovery requires a saved standard verdict and no failed versions still pending. It
+is written to the activity log without a notice, as it asks nothing of you. The notice is recorded
+once across restarts. External delivery follows the usual quiet hours and channel settings.
+
 **Manual combos and metered billing.** Only set this up if you want an API charge when a subscription
 runs out. The dashboard reads the combo you configure in OpenCodex.
 
@@ -464,6 +529,8 @@ own, outside the run. Through Claude Code an advisor is consulted on the model i
 combo, because there it shares the run, opencodex follows one combo within a run, and with the judging
 model and an advisor both on combos the run cannot go on once the advisor has answered.
 
+## Usage and cost
+
 Open **Models → Usage & performance → Analysis timing** to see analyses queued in the last 30 days in the current market
 data mode. Select a trigger to see its unfinished jobs, attempts, failures and total measured model
 time. The failure rate uses attempts with a known success or failure, including unsuccessful attempts
@@ -476,7 +543,19 @@ Open **Models → Usage & performance → Usage and cost** to see the past 24 ho
 calls, tokens, estimated cost and errors by model or task. Advisor usage is counted under the advisor's
 model and the task that consulted it. Decision models are listed by use where recorded.
 
-The estimate uses API list prices and is for comparison, including on subscriptions. When OpenCodex
+Expand **Costs by analysis trigger and outcome** for calls that ended in the selected period.
+The latest 20 linked analyses and each stock's analysis show all retained attempts, including retries
+outside the period, with the last attempt broken out. These details already count in the chart for
+their respective dates. Calls from other tasks and older calls without exact job and attempt IDs
+remain unlinked. Missing usage and unpriced tokens are shown separately and excluded from the estimate.
+
+Under **Settings → Analysis & plans → Alert rules**, set **Daily model budget (USD)** to receive
+one reminder per New York calendar day when known usage across all models reaches that amount
+at API list prices. Zero (the default) turns it off. The service checks about once a minute while
+running. Restarting does not repeat that day's reminder. Normal delivery rules apply. The reminder
+does not pause models, change the daily analysis limit or affect orders.
+
+The estimate uses API list prices for comparison, including on subscriptions. Check your provider’s bill for actual charges. When OpenCodex
 provides request details, the dashboard reads the serving model, channel and speed tier from its logs,
 including for manually selected combos. The details can arrive after the call. Usage that cannot be
 priced stays in the token counts, including calls that requested Fast when the applied tier is unknown.

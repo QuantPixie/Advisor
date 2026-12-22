@@ -1,11 +1,12 @@
 // What each model was asked, what it used and what that would cost, over a day, a week, a month or a quarter,
 // added up by model or by the task that asked.
 
+import { STATES as JOB_STATES } from "./analysis-timing.js";
 import { api } from "./api.js";
 import { dateTime, day, integer } from "./format.js";
 import { html, language, t } from "./i18n.js";
 import { useState } from "./lib.js";
-import { Card, Segmented, useAsync, useTip } from "./ui.js";
+import { Card, Segmented, useAsync, useMeta, useTip } from "./ui.js";
 
 const RANGES = [[1, t("24 小时")], [7, t("7 天")], [30, t("30 天")], [90, t("90 天")]];
 const MEASURES = [["cost", t("花费")], ["tokens", "tokens"], ["calls", t("调用次数")], ["errors", t("出错次数")]];
@@ -302,6 +303,44 @@ function RequestMetrics({ usage, by }) {
   </details>`;
 }
 
+function receipt(row) {
+  if (!row) return t("无关联记录");
+  return t`${dollars(row.cost)} · ${integer(row.tokens)} tokens · ${row.calls} 次调用 · ${row.unreported} 次用量未知 · ${integer(row.unpriced_tokens)} tokens 未计价`;
+}
+
+export function JobUsage({ usage }) {
+  if (!usage) return null;
+  return html`<details class="ticket-basis small">
+    <summary>${t`本次研判含重试 · 按 API 标价估算 ${dollars(usage.total.cost)} · ${integer(usage.total.tokens)} tokens`}</summary>
+    <div class="stack tight">
+      <div>${t`全部尝试 · ${receipt(usage.total)}`}</div>
+      ${usage.attempts.filter(row => row.number !== usage.number).map(row => html`<div>${t`第 ${row.number} 次尝试 · ${receipt(row)}`}</div>`)}
+      <div>${t`末次（第 ${usage.number} 次） · ${receipt(usage.last)}`}</div>
+      <div class="muted">只计仍有记录且明确关联的调用。未报告的用量和未计价的 tokens 不计入金额。</div>
+    </div>
+  </details>`;
+}
+
+function AnalysisUsage({ analyses }) {
+  const { triggers } = useMeta();
+  const trigger = key => triggers?.[key] || key;
+  return html`<details class="ticket-basis"><summary>按触发原因与研判结果查看费用</summary>
+    <div class="stack">
+      <div class="small muted">分组只计所选时段内结束的调用。未关联的调用包括其他任务和没有研判编号的历史记录。</div>
+      ${analyses.groups.map(row => html`<div>
+        <b>${trigger(row.trigger)} · ${JOB_STATES[row.state] || row.state} · ${t`${row.jobs} 项研判`}</b>
+        <div class="small">${receipt(row)}</div>
+      </div>`)}
+      <div><b>未关联到研判的调用</b><div class="small">${receipt(analyses.unlinked)}</div></div>
+      ${analyses.recent.length > 0 && html`<div class="small muted">以下最多列出最近 20 项研判，每项包含所选时段以外的重试。金额已计入相应时段，不要重复相加。</div>`}
+      ${analyses.recent.map(job => html`<div>
+        <b>${job.symbol}</b> · ${trigger(job.trigger)} · ${JOB_STATES[job.job_state] || job.job_state} · ${dateTime(job.queued_at)}
+        <${JobUsage} usage=${job.usage} />
+      </div>`)}
+    </div>
+  </details>`;
+}
+
 export function UsageCard({ refreshedAt }) {
   const [days, setDays] = useState(30);
   const [measure, setMeasure] = useState("cost");
@@ -330,6 +369,7 @@ export function UsageCard({ refreshedAt }) {
         </div>
         <${Bars} usage=${usage} measure=${measure} by=${by} />
         ${usage[by].length ? html`<${UsageTable} usage=${usage} by=${by} />` : html`<div class="muted">这段时间还没有模型调用的记录。</div>`}
+        ${usage.analyses && html`<${AnalysisUsage} analyses=${usage.analyses} />`}
         ${usage.cache && html`<${RequestMetrics} key=${by} usage=${usage} by=${by} />`}
         <${RecentErrors} usage=${usage} by=${by} />
         <div class="small muted stack tight" style="line-height:1.7">

@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { TimingCard } from "../analysis-timing.js";
 import { dateTime } from "../format.js";
 import { html, language, t } from "../i18n.js";
-import { useEffect, useLayoutEffect, useState } from "../lib.js";
+import { useEffect, useLayoutEffect, useRef, useState } from "../lib.js";
 import { CALIBRATION_URL, calibrationUse, DECISION_KIND, DECISION_MODE, ModelWorkflow, STANDARD_TASK } from "../model-workflow.js";
 import { FALLBACK_REASON, UsageCard } from "../model-usage.js";
 import { PROMPT_STATE, PromptDrawer } from "../prompts.js";
@@ -359,7 +359,7 @@ function TaskSettings({ settings, models, prompts, onPrompt, onChanged }) {
         <div class="field wide"><${Toggle} form=${form} name="web_research" label="联网查证"
           hint="分析前先让模型上网核实消息、补充背景" /></div>
       </div>
-      <div class="small muted">模型可从清单中选，也可直接填写。逐项测试会先保存当前配置。</div>
+      <div class="small muted">模型可从清单中选，也可直接填写。逐项测试会先保存当前配置，再调用模型，可能消耗额度或产生费用。</div>
       <div class="small muted">支持自动备用的任务默认使用另一家已确认的订阅。主模型执行失败且允许重试时，系统会把同样的材料发给另一家提供商，只重试失败的步骤一次。你可以关闭备用或手选型号。手选线路和组合可能按量计费。</div>
       <${TaskTable} form=${form} saved=${settings.llm} plan=${plan} catalog=${opencodex.models} decisions=${models.jev}
         results=${results} testing=${testing} probing=${probing} saving=${saving} onTest=${save} told=${told} />
@@ -605,16 +605,21 @@ function Catalog({ models }) {
 }
 
 const GROUPS = [
-  ["decision", t("决策模型")], ["tasks", t("任务与提示词")], ["channel", t("模型通道")],
+  ["channel", t("模型通道")], ["tasks", t("任务与提示词")], ["decision", t("决策模型")],
   ["metrics", t("用量与性能")], ["all", t("全部")],
 ];
 
 export function ModelsPage({ focusUse, group }) {
-  const active = !focusUse && GROUPS.some(([key]) => key === group) ? group : "decision";
+  const active = focusUse ? "decision" : GROUPS.some(([key]) => key === group) ? group : "channel";
+  // Load each pane once, then keep it mounted: switching tabs must preserve unsaved edits.
+  const visited = useRef(new Set());
+  visited.current.add(active);
+  const opened = (key) => visited.current.has(key) || visited.current.has("all");
   const hidden = (key) => active !== "all" && active !== key;
   const state = useAsync(() => api.get("/models"), []);
   const settings = useAsync(() => api.get("/settings"), []);
-  const prompts = useAsync(() => api.get("/prompts"), []);
+  const wantsPrompts = opened("tasks");
+  const prompts = useAsync(() => wantsPrompts ? api.get("/prompts") : Promise.resolve(null), [wantsPrompts]);
   const [reading, setReading] = useState("");  // the name of the prompt open in the drawer
   useLive(["settings", "advisory"], state.reload, 2000);
   useLive(["settings"], prompts.reload, 2000);
@@ -655,23 +660,24 @@ export function ModelsPage({ focusUse, group }) {
     </nav>
     <div class="stack loose">
       ${state.data ? html`
-        <div class="stack loose" hidden=${hidden("decision")}>
-          <${DecisionSettings} stats=${state.data.jev} onChanged=${state.reload} />
-          <${ModelWorkflow} decisions=${state.data.jev} />
-        </div>
-        <div hidden=${hidden("tasks")}>
+        ${opened("channel") && html`<div class="stack loose" hidden=${hidden("channel")}>
+          <${Proxy} proxy=${opencodex} modes=${modes} harnesses=${harnesses} onChanged=${state.reload} />
+          <${Catalog} models=${opencodex.models} />
+        </div>`}
+        ${opened("tasks") && html`<div hidden=${hidden("tasks")}>
+          ${prompts.error && html`<div class="small negative">${prompts.error.message} <button class="btn" onClick=${prompts.reload}>重试</button></div>`}
           ${prompts.data?.can_undo_import && html`<button type="button" class="btn" onClick=${undoImport}>撤销上次导入的提示词</button>`}
           <${TaskSettings} settings=${settings.data} models=${state.data} prompts=${prompts.data?.prompts}
             onPrompt=${setReading} onChanged=${refreshAssignments} />
-        </div>
-        <div class="stack loose" hidden=${hidden("channel")}>
-          <${Proxy} proxy=${opencodex} modes=${modes} harnesses=${harnesses} onChanged=${state.reload} />
-          <${Catalog} models=${opencodex.models} />
-        </div>
-        <div class="stack loose" hidden=${hidden("metrics")}>
+        </div>`}
+        ${opened("decision") && html`<div class="stack loose" hidden=${hidden("decision")}>
+          <${DecisionSettings} stats=${state.data.jev} onChanged=${state.reload} />
+          <${ModelWorkflow} decisions=${state.data.jev} />
+        </div>`}
+        ${opened("metrics") && html`<div class="stack loose" hidden=${hidden("metrics")}>
           <${UsageCard} refreshedAt=${state.at} />
           <${TimingCard} refreshedAt=${state.at} />
-        </div>`
+        </div>`}`
         : html`<div class="empty">${state.error?.message || html`<span class="spinner"></span>`}</div>`}
     </div>
     ${reading && prompts.data && html`<${PromptDrawer} prompt=${prompts.data.prompts[reading]} limit=${prompts.data.limit}

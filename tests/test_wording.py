@@ -75,6 +75,7 @@ CONVERTED = {
     "charts.js",
     "cite.js",
     "decision-replay.js",
+    "delivery.js",
     "discuss.js",
     "longcard.js",
     "long-actions.js",
@@ -133,13 +134,10 @@ AS_WRITTEN = {
     "pages/models.js": {"{0} 万 tokens"},
     "assistant.js": {"{0} 万"},
 }
-# One Chinese word that is two in English, one on each side: the level of an alert ("Notice", which
-# the service says) and the page that lists them all ("Alerts", which the page says); who judged an
+# One Chinese word that is two in English, one on each side: who judged an
 # outcome ("the model", in a sentence the service writes) and the page about the models ("Models");
-# an order at the market ("at market", in a sentence) and the kind of order on the ticket ("Market");
-# the ntfy topic an alert is sent to ("Topic", a field the service describes) and the page's colour
-# theme ("Theme", which the page says).
-TWO_WORDS = {"提醒", "模型", "市价", "主题"}
+# an order at the market ("at market", in a sentence) and the kind of order on the ticket ("Market").
+TWO_WORDS = {"模型", "市价"}
 
 SAMPLE = """\
 // 注释里的中文不算

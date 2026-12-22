@@ -5,6 +5,9 @@ import { onDemand } from "./ui.js";
 
 const LongCard = onDemand(() => import("./longcard.js"), "LongCard");
 const OPEN = "qp:long-card";
+export const alertLink = (alert) => alert.portfolio_id
+  ? `#/intraday?tab=parallel&position=${encodeURIComponent(alert.portfolio_id)}`
+  : alert.symbol ? `#/stock/${alert.symbol}?act=1&alert=${alert.id}` : "#/alerts";
 export const LEVEL_TONE = { urgent: "critical", plan: "accent", notice: "accent", digest: "good", info: "accent" };
 export const LEVEL_ICON = { urgent: "alert", plan: "target", notice: "bell", digest: "doc", info: "info" };
 

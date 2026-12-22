@@ -311,9 +311,9 @@ function Control({ row, position, refresh }) {
   </div>`;
 }
 
-function Position({ record: r, row, refresh }) {
+function Position({ record: r, row, refresh, focused = false }) {
   const active = !["closed","miss","manual"].includes(r.state);
-  return html`<details class="parallel-position">
+  return html`<details class="parallel-position" open=${focused}>
     <summary><b>${r.symbol}</b><span>${states[r.state] || r.state}</span>
       <span class="small muted">${r.day} · ${when(r.decision)} ET</span>
       <span>${active ? t`回执差额 ${r.left} 股` : r.state === "miss" ? "—" : cash(r.pnl)}</span></summary>
@@ -336,7 +336,7 @@ function Position({ record: r, row, refresh }) {
           ${k.cancel && html`<span>${t("撤单请求登记时间")} ${when(k.cancel)} ET</span>`}</span>
         <code>${k.client} · ${k.order || "—"}</code>
       </div>`)}
-      ${active && !row.grant && html`<${Control} row=${row} position=${r} refresh=${refresh} />`}
+      ${active && row && !row.grant && html`<${Control} row=${row} position=${r} refresh=${refresh} />`}
     </div>
   </details>`;
 }
@@ -461,7 +461,24 @@ export function Strategies({ Facts, watch, observe, rankAction, native, onProfil
   </div>`;
 }
 
-export function ParallelPage({ Facts }) {
+function AlertRecord({ id }) {
+  const { data, error, reload } = useAsync(() => api.get(`${root}/positions/${encodeURIComponent(id)}`), [id]);
+  useLive(["intraday", "connected"], reload, 500);
+  useEffect(() => {
+    const timer = setInterval(reload, 7000);
+    return () => clearInterval(timer);
+  }, [reload]);
+  return html`<${Card} icon="bell" title="提醒对应的执行记录">
+    ${error ? html`<div class="note serious" role="alert">无法读取这条记录，请到券商核对订单和持仓。
+      <button class="btn small" onClick=${reload}>重试</button></div>` :
+      !data ? html`<span class="spinner"></span>` : html`
+        <b>${data.strategy}</b>
+        ${data.receipt_summary && html`<div class="note serious">${data.receipt_summary}</div>`}
+        <${Position} record=${data} focused />`}
+  <//>`;
+}
+
+export function ParallelPage({ Facts, position }) {
   return html`<div class="day-page stack local-workspace parallel-page">
     <header class="page-head">
       <div><h1 class="page-title">并行策略 <span class="day-beta">Beta</span></h1>
@@ -470,6 +487,7 @@ export function ParallelPage({ Facts }) {
         <a class="btn" href="#/intraday">返回日内交易台</a>
       </div>
     </header>
+    ${position && html`<${AlertRecord} key=${position} id=${position} />`}
     <${Strategies} Facts=${Facts} />
   </div>`;
 }

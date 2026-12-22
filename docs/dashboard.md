@@ -2,6 +2,20 @@
 
 Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to the README](../README.md)
 
+[Overview and pending actions](#overview-and-pending-actions) · [Stock page](#stock-page) · [News and alerts](#news-and-alerts) · [Logs and settings](#logs-and-settings) · [Troubleshooting](#troubleshooting) · [Live charts](#live-charts) · [Minute reconciliation](#minute-reconciliation-on-matching-alpaca-feeds)
+
+## Overview and pending actions
+
+**First analysis.** In Settings, enter and save the data provider’s credentials. A manual test uses quota and verifies only the selected task. Under **Models → Connection**, check the account, including any shared service. The overview uses the last completed model task since startup or reconfiguration. A configured backend without a result is unverified. A success applies only to the named task. A failure need not mean a connection problem. Opening the overview runs no test. Check **Tasks & prompts** for details. A manual model test saves the current settings and may incur charges.
+
+**Local demo.** Simulated prices can appear with fictional holdings, a paper account or a live account. Check the account label separately. An unknown account type offers no assurance of simulation. News and filings can be real, and model calls can still cost money.
+
+**Reading an analysis.** The stock page highlights changes and exit conditions. In Simple view expand the supporting data to read the full rationale. An identical plan explanation can be expanded in place. Orders, approvals and historical versions retain their own records.
+
+**Signing out.** With a dashboard password, each sign-in lasts up to 30 days. Choose **Sign out** in Settings to end this session, including any copies of its cookie and live updates on tabs using it. Other sign-ins stay active. Changing the password ends all previous sessions. After upgrading from a version without server-side sessions, sign in again. Signing out does not cancel orders or revoke separate trading authorisations.
+
+**Checking freshness.** On a stock page, Quote is the source timestamp (— if unavailable). Last sync is when your browser received the stock snapshot. Both use your local time. If live updates disconnect, check the warning on the page and in any open confirmation. Wait for the snapshot to refresh after reconnection. Retry reads the data again. It never resubmits an order. If you lost the connection while submitting, check the original order with your broker before acting again.
+
 **[Event Sniper](event-sniper.md)** opens with the events being watched, today's findings, today's spend and the state of the sources. Below are any decisions for you, findings from the last seven days with their effect on the plan, and every monitor. Expand a monitor to check timing and cost, adjust it or pause it. Open today's spend for the budget details. Orders still require separate approval on the stock's plan.
 
 **AI stock picks.** From the overview, compare the watchlist and, when available, the most active stocks, gainers and losers. The model can return up to three names. An unwatched stock stays a research idea until you add it. Open an existing plan to try the suggested size.
@@ -22,10 +36,8 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   next 5 trading days, leaning up", or "Analysis rules: full analysis from news importance 60"); a
   title opens its card, and what you opened stays open. "Full" opens every detail, as before. Choosing
   "simple" again folds what was opened one by one.
-- **Overview**: first, what waits for you - the steps of a plan whose price has come or whose outcome
-  has called for them (one click opens the [action card](workflow.md) on the corresponding step),
-  urgent alerts not yet read, and the judgments due in the week ahead; when there is nothing, it says
-  so. The same card names the price lines nothing stands ready for: lines of a plan with no order
+- **Overview** counts due steps and unread urgent alerts. Open the [action card](workflow.md) from a step.
+  Advance arrangements and upcoming events appear separately and do not increase that count. The same card names the price lines nothing stands ready for: lines of a plan with no order
   confirmed in advance and none resting, whose price coming would only tell you. Where orders
   confirmed in advance are switched on, it says stock by stock how many could be confirmed - the
   dashboard then sends the order when the price comes, before the open and after the close as well;
@@ -71,6 +83,9 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     events and everything outside the regular session are as they were. The stream's state in the
     overview's header, and the note beside the "intraday quote refresh interval" in Settings, say
     which of the two is in force.
+
+## Stock page
+
 - **Stock** shows **What to do now** on the right, including the advice for your position, the stop and preauthorizations.
   While waiting, it shows the nearest price level and its distance from the latest price. Select **Review now** or **Arrange in advance** to inspect the next action. Use **Summarize** or **View rationale** for more context.
   In Simple view the separate ticket starts folded for a plan, except when there are working orders, submissions or an unresolved order status.
@@ -298,8 +313,10 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     and the option orders confirmed in advance are listed here too, to be taken back at any time - see
     [Placing orders](orders.md).
   - **How the plan is watched**: when a price or a date arrives you are told - at once if you can act at
-    any time, as one list shortly before your hours if you only act at set times. A stop is announced at
-    once, always, and the stock is analysed again. A dated event is announced ahead of time (the
+    any time, as one list shortly before your hours if you only act at set times. A triggered stop appears on the dashboard
+    immediately and prompts a fresh analysis. Ordinary stop alerts respect stock mute and the plan’s
+    quiet-hours setting. An attempted advance order triggers an urgent alert even when muted or in
+    quiet hours, whether the order was submitted or blocked. A dated event is announced ahead of time (the
     judgment to make, and what to do for each outcome), and when it comes the system can judge it, by
     the question's indicator or by the model, send you the conclusion, and move the plan on to the steps
     written for that outcome. It judges, reminds and follows the plan as written; it never places an
@@ -334,9 +351,18 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     a side drawer - the news item with its link to the original; the chart and figures for that part of
     the data (price action, options positioning, reported financials and valuation, ...) together with
     the numbers exactly as the analyst saw them at the time; or, for a fact found on the web, its source,
-    its link and the sentence or two the research copied from the original (the model's copy, which the
-    system has not checked against the page; the web research among what the analysis rests on shows
-    it too). Marks that point at nothing are removed by rule, so every mark on the page opens something.
+    its link and any excerpt. A match requires the same source name, URL and complete passage from one
+    memo entry. Only spacing and quotation style can differ. Signs, decimal points, currency and percent
+    symbols must match. A mismatch hides the passage but keeps the link. Without a memo or with only
+    interrupted search results, displayed excerpts are unverified leads. Advisor does not recheck the
+    page or validate the model's interpretation of the figures. Marks with no destination are removed.
+  - **Conviction** is a subjective score, not a win probability. Expand the analysis details to see
+    the model score, any rule cap and the final score. The default position is the per-stock ceiling
+    times the final score divided by 100. The score cannot raise that ceiling. Missing original scores
+    on older analyses are not inferred.
+  - **Draft review** appears under “Time by attempt” in the analysis evidence. New records show counts
+    of rule conflicts and reviewer findings by category and round, fields edited, and which parts needed
+    rewriting and why. Timing records do not store draft text or account details.
   - **Chart**: nine intervals from 1 minute to monthly; ranges 1D / 5D / 1M / 3M / 6M / YTD / 1Y / 5Y / All;
     candles, bars, line or area; moving averages, Bollinger bands, VWAP, volume, RSI and MACD; extended
     and overnight hours (intraday charts show trading outside the regular session - with Alpaca as the
@@ -431,18 +457,39 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     is never handed to the model to guess at. Nor can news
     settle such an event: when a story is weighed against the plan, it is not among what the plan is
     said to be waiting for.
+
+## News and alerts
+
 - **News** lets you search titles, summaries and publishers or select a stock. Open the filters for source, importance,
   direction, date range and noise. The filter button counts active extra filters. Reset clears all filters.
   Open a story for credibility, related coverage, analysis and research.
 - **Alerts**: where each alert was delivered, or why it was held back. An alert is read once it has been
-  put in front of you: opening the alerts page, or the stock an alert is about, clears it from the count.
+  displayed. Opening the list marks the visible entries as read. Opening a stock clears its alerts.
+  Read counts sync across dashboards and refresh on reconnect or return to the foreground. Check plan steps
+  and broker receipts separately. Reading an alert does not resolve a task or confirm an order.
+  Within 30 minutes, routine updates on the same story and stock with unchanged advice and no reported new
+  facts can fold under the latest one. Expand to read the earlier records. Urgent alerts stay separate.
+  Advisory alerts lead with the relevant action, order status and any scheduled check for the event to arrange.
+  An ellipsis marks a shortened event. Open the advisory for the full text.
+  New parallel execution alerts open the corresponding record under **Intraday → Parallel strategies**.
+  Tracking, missed entries, exceptions and requests to take over still go out immediately. If a receipt is
+  unresolved, verify the original orders and holdings with your broker before acting.
+  The dashboard records each channel separately. A check mark means the channel accepted the request, without proving receipt or readership. Up to 20 delivery problems appear above the list, urgent first. Marking an alert read leaves its warnings in place.
+  A stock's cooldown for ordinary notices applies only after at least one channel accepts a message. While delivery is in progress, another ordinary notice for the same stock waits for the result.
+  If no connection was made, the service retries after successive waits of 30 seconds, 2 minutes and 8 minutes. After restart it resumes only queued work. It skips successful channels, held alerts and pre-upgrade history. The same mute, quiet hours, cooldown and urgent exceptions apply. Disabling or changing the channel stops automatic retries.
+  A refusal, a timeout awaiting a response or an interrupted send requires review. Check the inbox and the current recipient before choosing **Send again** for one more attempt on that channel. A duplicate may arrive. **Dismiss warning** removes the warning without recording success. Sending again never repeats an order.
 - **[Team](team.md)** starts with your desk and trading permissions, followed by roles, triggers and recent activity.
-- **[Models](models.md)** groups decision models, tasks and prompts, connections, and usage and performance.
+- **[Models](models.md)** opens on Connection. Other sections cover tasks and prompts, decision models, and usage and performance.
+
+## Logs and settings
+
 - **Logs** shows recent activity with timestamps, the affected area and details. Choose **Errors only**
   to find failures. The navigation shows a red warning when a new error is logged. Opening the log
   clears the warning in that browser and keeps the record in the log.
 - **Settings** opens on **Markets & news**. You can also choose brokerage, analysis and plans, access and orders,
   alert channels, appearance and status, or all sections. Switching sections preserves drafts.
+  In Simple view, expand **News, earnings & refresh intervals** to adjust polling or the SEC contact.
+  **Appearance & status → System status** lists the server version, dashboard build and database schema.
   The cards of rules (analysis, alerts, plan and key dates) work well at their defaults: in the simple
   view each is one line saying what is in force. "Appearance" is where the interface language is chosen,
   中文 or English; the foot of the navigation has the same choice (a phone shows no foot, so there it is
@@ -451,17 +498,16 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   dashboard itself has been updated, a page that was already open says so and loads the new version when
   you tap the notice; nothing reloads by itself.
   What the model writes follows the language chosen from its next call on: the
-  [README's Limits](../README.md#limits) say what stays as it was.
+  [README's Limits](../README.md#limits-and-license) say what stays as it was.
 
-The scorecard compares advice from the last 180 days with simply holding the S&P 500 ETF over the
-same period, and always shows the sample size next to the hit rate. Compared with today's price, the
-older the advice and the higher the market, the better it looks; so beneath it "After the same stretch
-of time" counts each view once (a run of advice on one stock that leaned the same way is one view - a
-stock analysed dozens of times in a week while the view of it stayed the same is one view, not dozens
-of samples), follows it from the first close after the advice was written, and shows how much more or
-less it gained than the S&P 500 ETF after 5, 20 and 60 sessions. A span that has not run is said to be
-still running, never estimated. Both ends of a return come from one adjusted daily series, so a split
-is not mistaken for a crash.
+The scorecard covers 180 days of advice and compares each stock with the S&P 500 ETF. These are stock returns, not trading profits. A positive unrounded excess return counts as correct for a bullish call, a negative one for a bearish call. Ties (including the benchmark against itself) stay in the average but have no verdict. Neutral calls also have no verdict. Fewer than 20 directional verdicts triggers a small-sample warning. A larger count alone does not prove accuracy.
+
+- **Latest quote.** A call enters at the second close after publication. Its return uses the recorded price and latest quote. Calls written before a suspected split are listed separately and excluded from this comparison. Fixed horizons still use a single historical series and rely on the provider’s adjustments. Each average shows its own sample size. A missing stock price rules out a return. A missing benchmark only rules out the comparison. Older calls can look better in a rising market.
+- **After the same stretch of time.** Consecutive calls on one stock in the same direction form one run, even without a price recorded at publication. From the first close after the initial call, compare adjusted daily closes 5, 20 and 60 sessions later. Today's bar is excluded. A gap between endpoints is flagged without moving the endpoint. Pending runs and missing prices are reported separately. Each horizon counts runs with stock returns, distinct stocks and later runs overlapping an earlier measured run on the same stock. Sharing just the boundary close does not count as overlap. These observations may be dependent.
+- **Calendar.** The history provider's session schedule accounts for early closes when available. Otherwise the page estimates closes at 4 pm New York time on dates seen in settled bars across the series. A missing date across all series or a short session can shift the window. With no dates at all, timing is unknown.
+- **Stop and first target.** Compare the original stop and lowest target only when both have distinct trigger times after that version was written and before replacement or a split pause. Single-sided records are listed separately. Ties within a second and unreliable times give no ordering. Manual marks, reminders, daily extremes and current quotes do not establish a trigger. Resets can erase or replace times, so these records cannot establish first market touches or fills.
+- **Event probabilities and recorded verdicts.** Count each event once per plan version, using the two or three normalized probabilities on file summing to 100%. Missing or invalid distributions are listed separately. Among valid distributions, unanswered events (including branches never reached), unclear verdicts and exclusions receive no score. Use only the current matching verdict with a known source and time inside that version. Exclusions include inherited earlier verdicts and unmet branch conditions. Repeat reviews add no observations. Counts distinguish reader, model, indicator, disclosure and two-report verdicts.
+- **Brier score.** For each event, sum squared differences between probabilities on a 0–1 scale and the verdict (1 for the selected outcome, 0 for the others). Average over scored events for a score from 0 to 2. The equal-probability reference uses the same events. Lower scores indicate closer agreement with the record. A warning appears below 20 scored events. Verdicts lack independent verification, probabilities can be written after the event and events may recur across versions. Real-world predictive accuracy remains unknown.
 
 The stop card estimates the gain or loss against purchase cost for the unprotected shares available to sell now, assuming a fill at the stop price. A fully protected holding has no current stop ticket. Portfolio risk separately measures a change from current stock and option values; an unavailable mark or mismatched expiry prevents a dollar estimate.
 
@@ -477,7 +523,23 @@ Enter a loss budget in dollars or as a percentage of equity to compare ways thro
 
 "What is left after the event", at the bottom of the plan card, estimates the first morning after the next dated event: the one the plan waits for, or else the next results an earnings calendar lists. First what you hold now (shares and the account's options on the stock), then several ways sized by the same risk budget: staying out, shares with a stop, fewer shares, shares with a protective put, a long call and a bull call spread. The cases are up, unchanged, down (by the move the option market prices for the event, or 10% where that cannot be read), down 10% and back to today's price, and the prices the analyst wrote for each outcome of the event. Each case has three figures: implied volatility falling as the event's premium goes, volatility unchanged, and volatility falling with the bid-ask spread twice as wide. The figures after the event are a Black-Scholes estimate, the figures at expiry use no model, and a contract that cannot be estimated is named. It is a comparison only: it drafts no order and changes no plan's size, and the dashboard sends no bull call spread.
 
+**Reading a stock chart.** Hold or hover to inspect prices. Tap a bar to see news for that day. To keep the chart in view, open **Price data** and focus the slider. Use the left and right arrows or the previous and next buttons to read each bar’s open, high, low, close and volume. The table shows up to 20 rows around your selection. Reopen it to refresh the snapshot. Hide price labels to see the chart underneath. On narrow screens the action button sits below the chart. Repeated source errors appear once with the affected sources listed.
+
 <a id="live-charts"></a>
+
+## Troubleshooting
+
+In **Logs**, choose **Errors only**. Note the time, affected area and first error. Opening the log
+clears the warning in this browser. Check for a later successful reading to confirm recovery.
+
+| What you see | What to check next |
+| --- | --- |
+| Demo prices or unexpected holdings | Check **Settings → Markets & news** and the brokerage account separately. A simulated quote says nothing about the account. A paper account simulates broker execution. Verify the account and mode in the preview before confirming anything. |
+| An order has no receipt or needs approval | Do not resubmit. Check the original broker account and approval request. Follow [missing receipts](orders.md#missing-receipts-and-broker-approval) before trying another order. |
+| A strategy ran but no order appeared | A [backtest](intraday.md#read-the-report) simulates results. Check the watch and [approval scope](intraday.md#choose-how-to-approve-entries). Advance approval can allow future orders under its terms. |
+| A chart stopped updating | Check the selected source, feed, timestamp and session. Compare with [intraday history](#live-charts) and the main quote. A chart gap gives no evidence of a fill. |
+| No analysis or unexpected usage | Check **Models → Connection** and [usage and cost](models.md#usage-and-cost). Shared local models can run even in demo mode. Verify actual charges with the provider before repeating a task. |
+| The service fails after an upgrade | Stop the failed instance. Keep its data and logs private. Recover the previous version with its matching [backup](backup.md) in isolation. Verify records offline and reconcile outstanding orders with the broker before resuming. |
 
 ## Live charts
 

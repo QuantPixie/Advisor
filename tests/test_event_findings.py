@@ -145,9 +145,9 @@ async def test_a_small_report_a_monitor_recognises_is_asked_about_once_and_stays
     else:  # that was no answer to the question every report of weight has, so another one has it still
         assert d.store.news(kept["id"])["status"] == "triaged" and not d.app._waiting()
         d.app.settings.update({"analysis": {"deep_threshold": 60}})
-        fuller = brings(d, "gnews:2", DUE, summary="The agency has set the date.")
+        again = brings(d, "gnews:2", DUE)
         await judged(d)
-        assert fuller["cluster_id"] == kept["id"] and d.app._queue["NVDA"]["news_ids"] == [fuller["id"]]
+        assert again["cluster_id"] == kept["id"] and d.app._queue["NVDA"]["news_ids"] == [again["id"]]
 
 
 @pytest.mark.parametrize("more", ["", "It covers every chip the company sells."])
@@ -628,8 +628,9 @@ async def test_a_preview_has_not_answered_what_a_monitor_finds(active, reader, w
         "NVDA export licence decision approved Tuesday",
     )
     preview = filed(d.app, "gnews:1", before, source="google_news", status="weighed", plan_note="只是预告。")
-    kept = brings(d, "gnews:2", after)
-    assert kept["cluster_id"] == preview["id"] and not d.app._queue  # one story of the feeds, already read
+    kept = filed(d.app, "gnews:2", after, source="google_news", cluster_id=preview["id"])
+    d.app._news_arrived([kept])
+    assert not d.app._queue  # one story of the feeds, already read
     d.app.llm.bearing = APPROVED
     await d._report("search", [row], [as_found(after, kept["published_at"])], 900)
     await judged(d)

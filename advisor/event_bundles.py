@@ -648,7 +648,10 @@ class Bundles:
             if row["status"] != "decided" or not outcome:
                 self.store.end_event_handoff(number)
                 continue
-            leg = next((o for o in row["orders"] if o["branch"] == outcome), None)
+            legs = [o for o in row["orders"] if o["branch"] == outcome]
+            if len(legs) > 1:
+                continue
+            leg = legs[0] if legs else None
             sent = False
             if leg:
                 if leg["status"] in {"firing", "unknown", "awaiting_approval"}:
@@ -656,8 +659,13 @@ class Bundles:
                 order = self.store.order(leg["client_order_id"]) if leg.get("client_order_id") else None
                 if order is None:
                     reason = wording.say("提交前核实中断，未发送订单，事件仍待你确认。")
-                    self.store.invalidate_unsubmitted(number, reason)
+                    if leg["status"] not in ("failed", "void") or not self.store.invalidate_unsubmitted(
+                        number, reason
+                    ):
+                        continue
                     self.store.end_event_handoff(number)
+                    if leg.get("notice") == leg["status"]:
+                        continue  # Startup committed the urgent notice with the unsubmitted claim.
                     await self.app.raise_alert(
                         level="urgent",
                         symbol=symbol,
@@ -669,13 +677,31 @@ class Bundles:
                     )
                     continue
                 if (
-                    order["account_id"] != row["account_id"]
-                    or bool(order["paper"]) != row["paper"]
-                    or order["symbol"] != symbol
-                    or order["status"] not in ("submitted", "dismissed", "rejected")
+                    not self.store.matches_handoff(row, leg, order)
+                    or (
+                        order["status"] == "submitted"
+                        and (
+                            not order["broker_order_id"]
+                            or leg["status"] not in ("fired", "filled", "unfilled", "replaced")
+                        )
+                    )
+                    or (
+                        order["status"] != "submitted"
+                        and (order["status"] not in ("dismissed", "rejected") or leg["status"] != "failed")
+                    )
                 ):
                     continue
                 sent = order["status"] == "submitted" and leg["status"] in ("fired", "filled", "replaced")
+            fast = row["fast"] or {}
+            if (
+                not row["doc_id"]
+                or row["doc_id"] != fast.get("doc_id")
+                or not row["sha256"]
+                or row["sha256"] != fast.get("sha256")
+                or fast.get("outcome") != outcome
+                or outcome not in {option["key"] for option in row["outcomes"]}
+            ):
+                continue
             account = self.app.research.account or {}
             if (account.get("id"), account.get("paper")) != (row["account_id"], row["paper"]):
                 continue
@@ -683,6 +709,9 @@ class Bundles:
             if not current:
                 continue
             with self.store.transaction():
+                if row["recovered"] and not self.store.may_restore_event(row):
+                    self.store.end_event_handoff(number)
+                    continue
                 lines = self.app.planner.source_verdict(
                     symbol,
                     aid,
@@ -690,10 +719,13 @@ class Bundles:
                     outcome,
                     (row["fast"] or {}).get("reason", ""),
                     sent=sent,
+                    client_order_id=leg["client_order_id"] if sent else None,
                     doc=row["url"] or "",
-                    by="双媒体核实" if row["spec"]["form"] == PAIR else "一手原文",
+                    by="双媒体核实" if row["spec"].get("form") == PAIR else "一手原文",
                 )
                 self.store.end_event_handoff(number)
+            if leg and leg.get("notice") == leg["status"] and not lines:
+                continue  # Receipt and its urgent notification were committed together.
             note = wording.say("已按原委托回执核对事件记录，没有重新发单。")
             await self.app.raise_alert(
                 level="urgent",

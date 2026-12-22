@@ -1596,6 +1596,16 @@ def test_separately_approved_clock_through_the_real_http_adapter_and_ledger(tmp_
             assert result["state"] == "closed" and result["left"] == 0 and result["pnl"] == -1.0
             assert len(sent) == 2 and sent[-1]["side"] == "sell" and sent[-1]["type"] == "market"
             assert [k["order"] for k in result["children"]] == list(rows)
+            until(lambda: any(a["portfolio_id"] == result["id"] for a in e.store.alerts()))
+            alerts = [a for a in e.store.alerts() if a["portfolio_id"] == result["id"]]
+            assert all(a["level"] == "urgent" and not a["symbol"] for a in alerts)
+            path = "/api/intraday/portfolios/positions/"
+            record = c.get(path + result["id"])
+            assert record.json() == result and "no-store" in record.headers["cache-control"]
+            assert c.get(path + "missing").status_code == 404
+            c.cookies.clear()
+            assert c.get(path + result["id"]).status_code == 401
+            assert len(sent) == 2
     finally:
         asyncio.run(http.close())
 

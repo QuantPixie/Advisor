@@ -7,10 +7,14 @@ const pageHtml = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" hr
 <main class="sheet"></main><script type="module">
 import { render, html } from "/static/js/lib.js";
 import { Meta } from "/static/js/ui.js";
-import { AddSymbol } from "/static/js/pages/overview.js";
+import { AssistantEntry, AssistantDock } from "/static/js/assistant.js";
+import { AddSymbol, DemoNotice, ModelStatus } from "/static/js/pages/overview.js";
 import { NewsPage } from "/static/js/pages/news.js";
+const show = document.createElement("section");
+document.body.append(show);
+window.preview = (portfolio, data) => render(html\`<\${DemoNotice} portfolio=\${portfolio} /><\${ModelStatus} data=\${data} />\`, show);
 const meta = { tiers: {1: "Primary"}, providers: {} };
-render(html\`<\${Meta.Provider} value=\${meta}><\${AddSymbol} /><\${NewsPage} params=\${{}} /><//>\`, document.querySelector("main"));
+render(html\`<\${Meta.Provider} value=\${meta}><\${AddSymbol} /><\${AssistantEntry} /><\${AssistantDock} /><\${NewsPage} params=\${{}} /><//>\`, document.querySelector("main"));
 </script>`;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
 try {
@@ -25,7 +29,7 @@ try {
   });
   const article = (title) => ({ items: [{ id: 1, symbols: [], tier: 1, title, published_at: "2026-01-01T00:00Z" }] });
   page.on("pageerror", e => errors.push(e.message));
-  let failed = false;
+  let failed = false, paused = true;
   await page.route("**/*", async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname;
     const q = url.searchParams.get("q");
@@ -34,11 +38,19 @@ try {
       if (path.startsWith("/static/")) {
         return route.fulfill({ body: await readFile(new URL(path.slice(8), web)), contentType: types[path.split(".").at(-1)] });
       }
+      if (path === "/api/assistant" && req.method() === "GET") return route.fulfill({ json: {
+        thread: 1, threads: [], messages: [{ id: 1, role: "reader", text: "Previous question" }],
+      } });
       if (path === "/api/session") return route.fulfill({ json: { language: "zh" } });
       if (path === "/api/overview") return route.fulfill({ json: { watchlist: [] } });
       if (path === "/api/watchlist" && req.method() === "POST") {
         additions.push(req.postDataJSON());
         return route.fulfill({ json: {} });
+      }
+      if (path === "/api/news/12/retry-triage" && req.method() === "POST" && url.searchParams.get("version") === "15") {
+        assert.ok(paused);
+        paused = false;
+        return route.fulfill({ json: { ok: true } });
       }
       if (path === "/api/symbols" || path === "/api/news") {
         if (q === "slow") { pending.set(path, route); return; }
@@ -47,13 +59,20 @@ try {
           failed = true;
           return route.fulfill({ status: 503, json: { detail: "Try later" } });
         }
-        return route.fulfill({ json: article(q || "Initial") });
+        const triage_gaps = paused ? [{ id: 12, version_id: 15, symbols: ["ZXQQ"],
+          title: "Quillwave shareholders approve a new board resolution", reason: "duplicate", retry_at: null }] : [];
+        return route.fulfill({ json: { ...article(q || "Initial"), triage_gaps } });
       }
     }
     errors.push(req.method() + " " + path);
     return route.abort();
   });
   await page.goto("http://demo.invalid/");
+  const retry = page.getByRole("button", { name: "重新初筛" });
+  await page.getByText(/模型重复使用了这篇报道的编号/).waitFor();
+  await retry.click();
+  await retry.waitFor({ state: "detached" });
+  assert.ok(!paused);
   const box = page.locator(".add-symbol input"), options = page.getByRole("option").and(page.locator(".menu-item"));
   const race = async (input, path, latest, old) => {
     const slow = nextSearch(path, "slow");
@@ -91,6 +110,31 @@ try {
   await page.getByText("Initial", { exact: true }).waitFor();
   assert.equal(await input.inputValue(), "");
   assert.equal(await page.locator("#news-filters select").last().inputValue(), "");
+  for (const [portfolio, label] of [
+    [{ simulated: true, account: { paper: false } }, "模拟持仓"], [null, "账户类型未核实"],
+    [{ account: { paper: false } }, "实盘"], [{ account: { paper: true } }, "模拟盘"],
+  ]) {
+    await page.evaluate(data => window.preview(data, { llm_ready: true }), portfolio);
+    const notice = await page.locator(".banner.demo").innerText();
+    assert.ok(notice.includes(label) && notice.includes("费用"));
+  }
+  const channel = page.locator('.banner a[href="#/models?group=channel"]');
+  assert.match(await channel.locator("xpath=../..").innerText(), /尚无任务结果/);
+  for (const [ready, ok, result] of [[false, false, "尚未配置"], [true, false, "任务失败"], [true, true, "任务成功"]]) {
+    await page.evaluate(([ready, ok]) => window.preview(null, {
+      llm_ready: ready, last_model_task: { ok, label: "Example", at: 1767225600 },
+    }), [ready, ok]);
+    assert.ok((await channel.locator("xpath=../..").innerText()).includes(result));
+  }
+  await page.locator(".ask-starters button").first().click();
+  assert.ok(await page.locator(".ask input").inputValue());
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("qp:assistant-open")));
+  await page.getByText("Previous question").waitFor();
+  const draft = page.locator(".assistant textarea");
+  await draft.fill("Draft");
+  await page.locator(".dock-foot summary").click();
+  await page.locator(".dock-foot .starter").first().click();
+  assert.match(await draft.inputValue(), /^Draft\n我的账户/);
   assert.deepEqual(errors, []);
   console.log("Passed symbol and news search races, keyboard selection, retry and reset.");
 } finally {

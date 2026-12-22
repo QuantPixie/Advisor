@@ -366,6 +366,7 @@ function SendInline({ symbol, step, order, onSubmitted, onDraft, onDecline }) {
   const tune = html`<button type="button" class="ticket-link" onClick=${() => setTuning(!tuning)}>${tuning ? t("收起调整") : t("微调数量和价格")}</button>
     <button type="button" class="ticket-link" onClick=${onDecline}>否决这一步</button>`;
   return html`<div class="stack tight long-inline">
+    ${draft.stop_loss != null && html`<div class="small">${t`本单另附止损委托 · ${money(draft.stop_loss)}。`}</div>`}
     ${preview.fresh
       ? html`<${SendChecked} key=${preview.fresh.confirmation} symbol=${symbol} prepared=${preview.fresh} order=${draft} after=${after}
           onSubmitted=${onSubmitted} onRecheck=${preview.check}>${tune}<//>`
@@ -437,6 +438,8 @@ export function Advance({ symbol, advisoryId, target, branch, template, standing
   const controls = html`<button type="button" class="ticket-link" onClick=${() => edit({ key, draft, tuning: !tuning })}>${tuning ? t("收起") : t("调整这张单")}</button>
     ${onLater && html`<button type="button" class="ticket-link" onClick=${onLater}>暂不授权，到价只提醒</button>`}`;
   return html`${filed}<div class="advance">
+    ${inline && draft.stop_loss != null && html`<div class="small">${draft.extended_pct
+      ? t("常规时段随单挂止损，盘前盘后提交时不附止损。") : t`本单另附止损委托 · ${money(draft.stop_loss)}。`}</div>`}
     ${!(inline && preview.fresh) && html`<div class="advance-head"><${Icon} name="clock" size=${14} /><b>${when}</b>
       <span class="muted">${selling && estimate === 0 ? t("当前没有可卖股数。届时有可卖持股，这一步才会执行。") : auto ? t("预授权后，满足条件时自动提交") : t("届时提醒你，确认后才会提交")}</span></div>`}
     ${!(inline && preview.fresh) && html`<${Slip} rows=${advanceRows(draft, (stop || reserved) && estimate != null ? Math.floor(estimate * draft.sell_pct / 100) : estimate, auto, early, stop, reserved)} />`}
@@ -545,9 +548,16 @@ export function Act({ symbol, step, plan, orders = [], lineEditor, trading, inli
   const partner = partnerOf(plan, step);  // the line at the other end of this same order, when it has two
   const settled = step.status === "done" || step.status === "skipped";
   const due = step.status === "due";
-  const mark = (status) => api.post(`/stocks/${symbol}/plan/steps/${step.id}`, { status, advisory_id: plan.advisory_id }).then(() => onChanged({ status }), failed(t("没有记上")));
+  const mark = (status) => api.post(`/stocks/${symbol}/plan/steps/${step.id}`, { status, advisory_id: plan.advisory_id })
+    .then(({ voided }) => onChanged({ status, voided, step: step.id }), failed(t("没有记上")));
+  const open = (step.standing || []).filter(standingOpen);
+  const effects = html`<div class="small muted step-effects">
+    ${!settled && open.some((row) => row.status === "armed") && html`<b>跳过或标记自行处理会作废这一步尚未执行的预授权。</b>`}
+    ${!settled && (orders.length > 0 || open.some((row) => row.status !== "armed")) && html`<b>这一步有挂单或在途订单，请先核对回执。</b>`}
+    ${t("恢复等待不会恢复预授权。更改步骤不会撤单，在途订单仍可能成交。")}
+  </div>`;
   const decline = () => mark("skipped");
-  const dealt = html`<div class="row wrap">
+  const dealt = html`${effects}<div class="row wrap">
       ${settled
         ? html`<button data-try type="button" class="btn small" onClick=${() => mark("waiting")}>恢复为等待</button>`
         : html`<button data-try type="button" class="btn small" onClick=${() => mark("done")}><${Icon} name="check" size=${13} />我已经自己处理了</button>
@@ -644,6 +654,7 @@ export function Act({ symbol, step, plan, orders = [], lineEditor, trading, inli
     ${order && !orders.length && !watched && !direct && html`<${Slip} rows=${orderRows(order)} />`}
     ${partner && !orders.length && !watched && html`<div class="small muted">这条线和“${lineWhen(partner)} · ${stepDoes(partner)}”是同一张单的两头：一头成交，另一头由券商撤销。在哪一条上挂出都一样，只挂一次。</div>`}
     ${!orders.length && !watched && order?.warnings.map((line) => html`<div class="note" key=${line}><${Icon} name="alert" /><div>${line}</div></div>`)}
+    ${direct && effects}
     ${direct && html`<${SendInline} key=${step.id} symbol=${symbol} step=${step} order=${order} onSubmitted=${submitted} onDecline=${decline} onDraft=${(draft) => onDraft({ ...step, order: { ...step.order, ...draft } })} />`}
     ${sendable && now && !direct && html`<div class="row wrap">
       ${trading?.enabled
@@ -1120,7 +1131,7 @@ export function ReviewInfo({ event }) {
 }
 
 /** The server binds a cross-stock event to the named issuer, never to the affected stock's filing. */
-export const announceable = (event) => Boolean(event.awaited && !event.by_indicator && !event.advisory && !event.verdict?.answer &&
+export const announceable = (event) => Boolean(event.awaited && !event.by_indicator && !event.advisory && !event.verdict?.answer && !event.verdict?.held &&
   event.outcomes.length >= 2 && event.outcomes.length <= 3 &&
   event.outcomes.every((row) => ["a", "b", "c"].includes(row.key) && row.label?.trim() && (row.evidence || row.then)?.trim()) &&
   !["due", "done", "skipped"].includes(event.status));
@@ -1189,7 +1200,8 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
       ${event.awaited && !outcome.happened && html`<div class="small muted">选定结果会更新计划，并使该事件尚未提交的预授权失效。需要下单时，再由你确认。</div>`}
     </div>`;
   }
-  const judged = !event.due ? t("日期待定，相关消息到达后系统会对照计划。")
+  const judged = event.verdict?.held ? t("你已撤回结果。请在本计划中手动确认这件事。")
+    : !event.due ? t("日期待定，相关消息到达后系统会对照计划。")
     : event.advisory && !event.by_indicator ? t("趋势条件缺少明确阈值或唯一结果，暂缓操作。模型不会代猜，也不会触发预授权。")
     : event.advisory ? t("到点由指标直接判断。这是趋势类指标（相对均线、大盘、行业或同行）：只把结论和计划里的做法告诉你，不触发预授权，订单由你到时确认。")
     : event.by_indicator ? t("到点由指标直接判断。")
@@ -1207,7 +1219,7 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
     }} />
     <ul class="plan-outcome">${event.outcomes.map((row) => html`<li key=${row.ref}><b>${row.label}</b>${row.probability == null ? ""
       : priceAfter(row) ? t`（${row.probability}%，股价预计 ${priceAfter(row)}）` : t`（${row.probability}%）`}：<${Cited} text=${row.then || t("按原计划继续")} /></li>`)}</ul>
-    ${verdict && !event.followup && !event.evidence_review && html`<div class="small" style="color: var(--ink-2)"><b>结论：${concluded?.label || t("系统判断不了")}</b>（${verdict.by}）${verdict.reasoning || ""}</div>`}
+    ${verdict && !verdict.held && !event.followup && !event.evidence_review && html`<div class="small" style="color: var(--ink-2)"><b>结论：${concluded?.label || t("系统判断不了")}</b>（${verdict.by}）${verdict.reasoning || ""}</div>`}
     ${state !== "closed" && state !== "resolved" && !event.evidence_review && !event.followup && html`<div class="small muted">${judged}</div>`}
     ${state === "resolved" && html`<div class="small muted">结论不对的话，点图上实际出现的那个结果改过来。</div>`}
     ${draftOnAnnouncement && html`<div>${draftOnAnnouncement}</div>`}
@@ -1359,7 +1371,7 @@ function PlanSizing({ symbol, written, plan, amount, onAmount, sizing, onMultipl
         ${amount != null && html`<div><button type="button" class="ticket-link" disabled=${busy} onClick=${() => apply(multiplier, lots, target)}>${target ? t`恢复 ${integer(target)} 股目标` : lots ? t`恢复凑成 ${lots} 手的计划` : t`恢复 ${multiplier} 倍计划`}</button></div>`}
         <div class="small muted">${budget.target_value == null
           ? t("账户净值暂缺，可填写预算估算各档股数。")
-          : t`1 倍仓位按净值 ${usd(budget.equity)} × 单只仓位上限 ${budget.cap_pct}% × 把握 ${budget.conviction}% 计算。${budget.held_value > 0 ? t`当前持有 ${usd(budget.held_value)}。` : ""}`}${budget.target_value != null && multiplier !== 1
+          : t`1 倍仓位按净值 ${usd(budget.equity)} × 单只仓位上限 ${budget.cap_pct}% ×（主观把握分 ${budget.conviction} ÷ 100）计算。${budget.held_value > 0 ? t`当前持有 ${usd(budget.held_value)}。` : ""}`}${budget.target_value != null && multiplier !== 1
           ? t("倍数放大的是金额：每一批的金额乘以倍数，再按它自己的价位取整股。") : ""}</div>
         ${budget.to_buy === 0 && budget.held_value > 0 && amount == null && html`<div class="small muted">现有持仓已达到计划仓位。可以填入追加预算，查看各档股数。</div>`}
       </div></details>`}
@@ -1395,7 +1407,7 @@ export function SettlementCheck({ symbol, plan, onChanged }) {
     </div></div>`;
 }
 
-export function PlanCard({ symbol, plan: written, trading, working, unsettled, optionOrders, onDraft, onOrders, onChanged, sizing, onMultiplier, onRetrySizing }) {
+export function PlanCard({ symbol, analysis, plan: written, trading, working, unsettled, optionOrders, onDraft, onOrders, onChanged, sizing, onMultiplier, onRetrySizing }) {
   const [amount, setAmount] = useState(null);
   useEffect(() => { setAmount(null); setTogether(null); }, [written.budget.multiplier, written.budget.lots, written.budget.target_shares]);
   const [picked, setPicked] = useState(() => written.graph?.events.find((event) => eventState(event) === "due")?.id ?? null);
@@ -1438,10 +1450,12 @@ export function PlanCard({ symbol, plan: written, trading, working, unsettled, o
       html`<div key=${event.id} class="stack tight"><b>${event.what}</b><${ReviewInfo} event=${event} /></div>`)}
     <div class="stack tight">
       ${plan.price_checks?.some((line) => line.legacy) && html`<div class="small muted">原计划中的到价核对已由系统接手，交易限制仍按原计划执行。</div>`}
-      <div style="font-size: 15px; line-height: 1.65"><${LiveInstructions} plan=${plan} text=${plan.summary} /></div>
+      ${analysis && plan.summary && !olderCheck(plan.summary) && [analysis.summary, analysis.action.holders, analysis.action.non_holders].includes(plan.summary)
+        ? html`<details class="ticket-basis"><summary>计划说明与研判相同，展开查看原文</summary><${Cited} text=${plan.summary} /></details>`
+        : html`<div style="font-size: 15px; line-height: 1.65"><${LiveInstructions} plan=${plan} text=${plan.summary} /></div>`}
       <div class="row wrap small muted" style="gap: 4px 12px">
         <span>第 ${plan.versions.length} 版 · ${ago(plan.written_at)}更新</span>
-        ${plan.change && plan.change !== "首版计划" && html`<span><b>这一版改了：</b><${Cited} text=${plan.change} /></span>`}
+        ${plan.change && plan.change !== analysis?.change_from_previous && plan.change !== "首版计划" && html`<span><b>这一版改了：</b><${Cited} text=${plan.change} /></span>`}
       </div>
       ${(plan.moved?.length > 0 || kept.length > 0) && html`<div class="row wrap" style="gap: 6px">${(plan.moved || []).map((line) => html`<${Chip} key=${line} icon="refresh">${line}<//>`)}
         ${kept.length > 0 && html`<${Chip} icon="check" title=${kept.map((row) => `${row.condition} → ${row.summary}`).join("\n")}>这版计划沿用了 ${kept.length} 条预授权<//>`}</div>`}

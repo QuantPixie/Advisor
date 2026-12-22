@@ -59,8 +59,18 @@ function Records({ items }) {
   </table></div>`;
 }
 
-/** The passage a finding quotes from its source: the model's copy of it, which nothing has checked against the page. */
-export const Excerpt = ({ quote }) => quote && html`<blockquote class="excerpt">${quote}</blockquote>`;
+/** A matched passage supports only a transcription check. Older reports have no such receipt. */
+export function Excerpt({ source }) {
+  const status = source.quote_status;
+  if (!source.quote) return status === "mismatch"
+    ? html`<div class="small muted">摘录或出处与材料不符，已隐去摘录。请核对原文。</div>`
+    : html`<div class="small muted">没有可核对的摘录，请查阅原文。</div>`;
+  return html`<details class="ticket-basis"><summary>${status === "memo"
+    ? t("模型摘录与同一出处的备忘一致，未核对网页")
+    : t("模型摘录待核实，未与同一出处的备忘核对")}</summary>
+    <blockquote class="excerpt">${source.quote}</blockquote>
+  </details>`;
+}
 
 /**
  * The drawer for a fact found on the web or a section of the data. `children` is the panel that
@@ -70,11 +80,7 @@ export function SourceDrawer({ source, writtenAt, evidence, onClose, children })
   if (source.kind === "web") {
     return html`<${Drawer} title="出处：联网查到的事实" onClose=${onClose}>
       <div class="advice" style="line-height: 1.7">${source.claim}</div>
-      ${source.quote && html`<div class="stack tight">
-        <div class="label">原文摘录</div>
-        <${Excerpt} quote=${source.quote} />
-        <div class="small muted">模型查证时从来源原文里抄下的一段，系统没有再去核对。</div>
-      </div>`}
+      <${Excerpt} source=${source} />
       <div class="stack tight">
         <div class="label">来源</div>
         <div>${source.source || t("模型没有写明来源名称")}</div>

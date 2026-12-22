@@ -32,7 +32,7 @@ If a publisher revises a report while it is being checked, the answer does not c
 
 - For an event with a pre-authorized order or a signed disclosure authorization, findings are only recorded. The event is judged on its original conditions when due. For a pre-authorized order, that judgment leaves out news that only the monitors found.
 - When another event in the plan has one, ordinary findings are likewise only recorded, and only important ones are checked against the plan. If following a finding would end an order you pre-authorized, the plan is analyzed again first, outside the daily analysis limit.
-- News from your own feeds, SEC filings included, always keeps its existing rule and can move the plan at once, whether or not monitoring found the same report. You are alerted immediately if that voids a pre-authorization. If a feed brings important news about the stock while a finding has the plan being analyzed again, that news is checked against the plan by itself after its usual wait (3 minutes by default), without waiting for the analysis to finish.
+- News from your own feeds, SEC filings included, always keeps its existing rule and can move the plan at once, whether or not monitoring found the same report. You are alerted immediately if that voids a pre-authorization. If a feed brings important news about the stock while a finding has the plan being analyzed again, that news is checked against the plan by itself after its usual wait (90 seconds by default), without waiting for the analysis to finish.
 
 ## When you are alerted
 

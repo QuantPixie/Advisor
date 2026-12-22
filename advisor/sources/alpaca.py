@@ -628,6 +628,57 @@ class Alpaca:
             if session in found
         ]
 
+    async def stock_splits(self, symbols: list[str], start: date, end: date) -> dict[str, str]:
+        """Latest ex-date per security, never the announcement or processing date.
+
+        https://docs.alpaca.markets/us/reference/corporateactions-1
+        The feed can arrive late. An empty result cannot clear local evidence.
+        """
+        if not symbols:
+            return {}
+        pages, status = await self._paged(
+            f"{DATA_URL}/v1/corporate-actions",
+            {
+                "symbols": ",".join(sorted(set(symbols))),
+                "types": "forward_split,reverse_split",
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "limit": 1000,
+            },
+        )
+        days: dict[str, str] = {}
+        for page in pages:
+            events = page.get("corporate_actions") if isinstance(page, dict) else None
+            if not isinstance(events, dict) or status != "whole":
+                raise SourceError(self.name, wording.say("拆股与合股记录不完整。"))
+            for key in ("forward_splits", "reverse_splits"):
+                rows = events.get(key, [])
+                if rows is None:
+                    continue
+                if not isinstance(rows, list):
+                    raise SourceError(self.name, wording.say("拆股与合股记录不完整。"))
+                for event in rows:
+                    try:
+                        day = date.fromisoformat(event["ex_date"])
+                        old, new = finite(event["old_rate"]), finite(event["new_rate"])
+                        symbol = event["symbol"]
+                    except (TypeError, KeyError, ValueError) as error:
+                        raise SourceError(self.name, wording.say("拆股与合股记录不完整。")) from error
+                    if (
+                        not isinstance(symbol, str)
+                        or not symbol
+                        or not old
+                        or not new
+                        or min(old, new) <= 0
+                        or old == new
+                    ):
+                        raise SourceError(self.name, wording.say("拆股与合股记录不完整。"))
+                    if start <= day <= end:
+                        for ticker in (symbol, event.get("new_symbol")):
+                            if isinstance(ticker, str) and ticker in symbols:
+                                days[ticker] = max(day.isoformat(), days.get(ticker, ""))
+        return days
+
     async def daily_bars(self, symbols: list[str], start: date) -> dict[str, list[list[Any]]]:
         return await self.bars(symbols, start, "1d")
 
@@ -1435,7 +1486,8 @@ class Alpaca:
             if missing.status == 404:
                 return None
             raise
-        return _order(found)
+        # A missing cumulative quantity cannot prove zero execution on a terminal receipt.
+        return _order(found) | {"filled": finite(found.get("filled_qty"))}
 
     async def open_orders(self, symbol: str) -> list[dict[str, Any]]:
         """Orders still working for one symbol, newest first; with no symbol, for every one.

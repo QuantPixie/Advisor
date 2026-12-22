@@ -47,8 +47,6 @@ const BARS_SHOWN = 160;  // what an interval button shows when no range is selec
 const SETTLE_SECONDS = 3;  // after a bar's time is over, how long its last minute is waited for before it is checked
 const FINAL = 2;  // a minute as the broker sent it (the kinds of minute are the server's: livebars.py)
 const DRAG_REACH = 6;  // pixels around a price line that grab it
-const TAG_HEIGHT = 20;
-const TAG_SLOT = 23;  // the least room a tag takes, so two never overlap
 const TAG_GUTTER = [96, 132];  // air kept right of the newest bar for the tags to stand in: on a narrow chart, on a wide one
 const CARD_WIDTH = 224;
 const SOLID = 0, DOTTED = 1, DASHED = 2, LONG_DASHED = 3, SPARSE = 4;
@@ -137,10 +135,10 @@ function monday(day) {
 const sameBar = (left, right) => left.length === right.length && left.every((value, index) => value === right[index]);
 
 /** Where tags stand so that none overlaps another: as near their own price as the others allow. */
-function arrange(wanted, height) {
+function arrange(wanted, height, slot) {
   const at = [];
-  wanted.forEach((y, index) => at.push(Math.max(y, index ? at[index - 1] + TAG_SLOT : TAG_SLOT / 2)));
-  for (let index = at.length - 1, floor = height - TAG_SLOT / 2; index >= 0 && at[index] > floor; index -= 1, floor -= TAG_SLOT) at[index] = floor;
+  wanted.forEach((y, index) => at.push(Math.max(y, index ? at[index - 1] + slot : slot / 2)));
+  for (let index = at.length - 1, floor = height - slot / 2; index >= 0 && at[index] > floor; index -= 1, floor -= slot) at[index] = floor;
   return at;
 }
 
@@ -296,6 +294,47 @@ function Legend({ api: handle, symbol, intervalLabel, studies }) {
   </div>`;
 }
 
+const dayOf = (time) => typeof time === "number" ? ISO_DAY.format(new Date(time * 1000)) : String(time);
+
+/** Freeze the rows while reading so new trades cannot move a keyboard or screen reader selection. */
+function BarHistory({ bars, onPickDay }) {
+  const [rows, setRows] = useState([]);
+  const [index, select] = useState(0);
+  const table = useRef(null);
+  const selected = rows[index];
+  useEffect(() => {
+    const box = table.current, current = box?.querySelector("[aria-current]");
+    if (current) box.scrollTop = current.offsetTop - box.clientHeight / 2;
+  }, [selected]);
+  const start = Math.floor(index / 20) * 20;
+  const values = (bar) => [timeLabel(bar[0]), ...bar.slice(1, 5).map((value) => money(value)), bar[5] == null ? "—" : integer(bar[5])];
+  const labels = [t("美东时间"), t("开盘"), t("最高", "bar"), t("最低"), t("收盘"), t("成交量")];
+  const description = selected && values(selected).map((value, i) => `${labels[i]} ${value}`).join(" · ");
+  return html`<details class="tv-history" onToggle=${(event) => {
+    setRows(event.currentTarget.open ? bars.slice() : []);
+    select(bars.length - 1);
+  }}>
+    <summary>行情数据表 · 用左右方向键逐根查看</summary>
+    ${selected && html`<div class="stack tight">
+      <span class="small muted">表格保留展开时的行情，重新展开可更新。</span>
+      <input type="range" min="0" max=${rows.length - 1} value=${index} aria-label="选择 K 线" aria-valuetext=${description}
+        onInput=${(event) => select(event.currentTarget.valueAsNumber)} />
+      <div class="small">${description}</div>
+      <div class="row wrap">
+        <button class="btn small" type="button" disabled=${!index} onClick=${() => select(index - 1)}>上一根</button>
+        <button class="btn small" type="button" disabled=${index === rows.length - 1} onClick=${() => select(index + 1)}>下一根</button>
+        ${onPickDay && html`<button class="btn small" type="button" onClick=${() => onPickDay(dayOf(selected[0]))}>查看当日新闻</button>`}
+      </div>
+      <div class="tv-rows" ref=${table} tabindex="0" role="region" aria-label="行情数据表"><table>
+        <thead><tr>${labels.map((label) => html`<th scope="col">${label}</th>`)}</tr></thead>
+        <tbody>${rows.slice(start, start + 20).map((bar) => html`<tr aria-current=${bar === selected ? "true" : null}>
+          ${values(bar).map((value) => html`<td>${value}</td>`)}
+        </tr>`)}</tbody>
+      </table></div>
+    </div>`}
+  </details>`;
+}
+
 /** The key to the marks: each kind drawn as the chart draws it. Pointing at one explains it; a click switches it. */
 function Key({ entries, hidden, told, onTell, onToggle, fit, onFit }) {
   const explained = entries.find(([key]) => key === told);
@@ -371,6 +410,7 @@ export function PriceChart({ symbol, lines = [], fills = [], band, priceActions,
   const { interval, range, fit } = prefs;
   const [menu, setMenu] = useState(null);
   const [full, setFull] = useState(false);
+  const [labels, setLabels] = useState(true);
   const [theme, setTheme] = useState(0);
   const [built, setBuilt] = useState(0);
   const intraday = interval in INTERVAL_SECONDS;
@@ -739,14 +779,14 @@ export function PriceChart({ symbol, lines = [], fills = [], band, priceActions,
       const button = plus.current;
       if (button && !state.dragging && !(at == null && button.matches(":hover"))) {
         button.hidden = !(value > 0) || !offers.current;
-        if (value > 0) { button.style.transform = `translateY(${Math.round(at - 10)}px)`; button.dataset.price = String(cents(value)); }
+        if (value > 0) { button.style.transform = `translateY(${Math.round(at - 13)}px)`; button.dataset.price = String(cents(value)); }
       }
       if (!state.pointed) return state.describe(state.bars.length - 1, state.latest);
       state.describe(index, Object.fromEntries(shown.map(([key]) => [key, param.seriesData.get(series[key])?.value])));
     });
     chart.subscribeClick((param) => {
       if (!param.time || !onPickDay || state.measuring || opened.current) return;  // a click that closes a card picks nothing
-      onPickDay(typeof param.time === "number" ? ISO_DAY.format(new Date(param.time * 1000)) : String(param.time));
+      onPickDay(dayOf(param.time));
     });
 
     // Dragging an order line, and measuring with Shift held, both take over the pointer from the chart.
@@ -1076,6 +1116,7 @@ export function PriceChart({ symbol, lines = [], fills = [], band, priceActions,
 
   // The tags follow their lines as the chart is scrolled, zoomed or resized: placed every frame, redrawn only on a change.
   useEffect(() => {
+    const narrow = matchMedia("(max-width: 760px)");
     let frame = 0, drawn = "";
     const place = () => {
       frame = requestAnimationFrame(place);
@@ -1088,22 +1129,25 @@ export function PriceChart({ symbol, lines = [], fills = [], band, priceActions,
       });
       const inside = found.filter((item) => item.y != null && item.y >= 0 && item.y <= height).sort((left, right) => left.y - right.y);
       const above = found.filter((item) => item.y != null && item.y < 0), below = found.filter((item) => item.y != null && item.y > height);
-      const at = arrange(inside.map((item) => item.y), height);
+      const slot = Math.min(narrow.matches ? 41 : 31, Math.floor(height / Math.max(1, inside.length)));
+      const tagHeight = Math.max(26, slot - 3);
+      const at = arrange(inside.map((item) => item.y), height, tagHeight + 3);
       // The range the options market expects is about the days ahead, so its strip stands after the newest bar.
       const scale = state.chart.timeScale();
       const newest = state.bars.length ? scale.logicalToCoordinate(state.bars.length - 1) : null;
       const [top, bottom] = ["bandHigh", "bandLow"].map((key) => (state.lines.has(key) ? state.main.priceToCoordinate(state.lines.get(key).spec.price) : null));
       const strip = newest == null || top == null || bottom == null ? null
         : [Math.round(newest + scale.options().barSpacing / 2 + 3), Math.round(Math.max(top, 0)), Math.round(Math.min(bottom, height))];
-      const picture = `${axis}|${height}|${box.clientWidth}|${above.length}|${below.length}|${strip}|`
+      const picture = `${tagHeight}|${axis}|${height}|${box.clientWidth}|${above.length}|${below.length}|${strip}|`
         + inside.map((item, index) => `${item.key}:${Math.round(item.y)}:${Math.round(at[index])}:${item.element.offsetWidth}`).join(",");
       if (picture === drawn) return;
       drawn = picture;
       Object.assign(box.style, { right: `${axis}px`, height: `${height}px` });
+      box.style.setProperty("--tag-height", `${tagHeight}px`);
       found.forEach((item) => { item.element.hidden = !inside.includes(item); });
       const width = box.clientWidth;
       const leaders = inside.map((item, index) => {
-        item.element.style.transform = `translateY(${Math.round(at[index] - TAG_HEIGHT / 2)}px)`;
+        item.element.style.transform = `translateY(${Math.round(at[index] - tagHeight / 2)}px)`;
         const edge = item.element.offsetLeft;
         // A tag pushed off its own price is tied back to it.
         return Math.abs(at[index] - item.y) < 4 ? "" : `<path d="M${edge - 22} ${item.y} L${edge} ${at[index]}" style="stroke: ${item.element.style.getPropertyValue("--tone")}" />`;
@@ -1141,6 +1185,10 @@ export function PriceChart({ symbol, lines = [], fills = [], band, priceActions,
     setOffer({ price: Number(plus.current.dataset.price), place: beside(plus.current) });
   };
   const shown = card && levels.find((line) => line.key === card.key);
+  // Keep a full pointer target for each price even with indicator panes open.
+  const tagged = levels.filter((line) => line.tag);
+  const panes = studies.filter((key) => key === "rsi" || key === "macd").length;
+  const height = Math.ceil(tagged.length * 29 * (1 + 0.28 * panes)) + 32;
   const label = INTERVALS.find(([key]) => key === interval)[1];
   const toolbarButton = (key, text, on, onClick, title) => html`<button type="button" key=${key} title=${title}
     class=${`tv-btn ${on ? "on" : ""}`} onClick=${onClick}>${text}</button>`;
@@ -1152,7 +1200,7 @@ export function PriceChart({ symbol, lines = [], fills = [], band, priceActions,
         ${toolbarButton("type", html`<${Icon} name="chart" size=${14} />${TYPES.find(([key]) => key === prefs.type)[1]}`, menu === "type",
           () => setMenu(menu === "type" ? null : "type"))}
         ${menu === "type" && html`<div class="tv-menu">${TYPES.map(([key, text]) => html`
-          <label key=${key} class=${key === prefs.type ? "on" : ""} onClick=${() => { update({ type: key }); setMenu(null); }}>${text}</label>`)}</div>`}
+          <button type="button" key=${key} class=${key === prefs.type ? "on" : ""} onClick=${() => { update({ type: key }); setMenu(null); }}>${text}</button>`)}</div>`}
       </div>
       <div class="tv-pop">
         ${toolbarButton("studies", html`<${Icon} name="layers" size=${14} />${t("指标", "studies")}`, menu === "studies", () => setMenu(menu === "studies" ? null : "studies"))}
@@ -1172,12 +1220,17 @@ export function PriceChart({ symbol, lines = [], fills = [], band, priceActions,
     </div>`}
     ${data?.error && html`<div class="small muted">${data.error}</div>`}
     <${Legend} api=${legend} symbol=${symbol} intervalLabel=${label} studies=${view.current?.shown || []} />
-    <div class="tv-stage" ref=${stage}>
+    ${data?.interval === interval && data.bars.length > 0 && html`
+      ${onPickDay && html`<div class="small muted">长按或悬停查看行情，轻点 K 线打开当日新闻。</div>`}
+      <${BarHistory} key=${viewKey} bars=${data.bars} onPickDay=${onPickDay} />`}
+    ${tagged.length > 0 && html`<button type="button" class="tv-btn tv-label-toggle"
+      onClick=${() => setLabels(!labels)}>${labels ? t("隐藏价位标签") : t("显示价位标签")}</button>`}
+    <div class="tv-stage" ref=${stage} style=${{ "--mark-height": `${height}px` }}>
       <div class="tv-host" ref=${host}></div>
-      <div class="tv-tags" ref=${tags}>
+      <div class=${`tv-tags${labels ? "" : " no-labels"}`} ref=${tags}>
         <div class="tv-band" hidden></div>
         <svg class="tv-leaders"></svg>
-        ${levels.filter((line) => line.tag).map((line) => html`<div key=${line.key} data-key=${line.key} hidden style=${`--tone: ${token(line.tone)}`}
+        ${tagged.map((line) => html`<div key=${line.key} data-key=${line.key} hidden style=${`--tone: ${token(line.tone)}`}
           class=${`tv-tag ${line.quiet ? "quiet" : ""} ${line.drag ? "drag" : ""} ${card?.key === line.key ? "open" : ""}`}>
           <button type="button" class="name" title=${line.drag ? t`${line.title} ${money(line.price)}：上下拖动可以改价` : `${line.title} ${money(line.price)}`}
             onClick=${(event) => openCard(line.key, event.currentTarget.parentNode)}><i class=${line.style === SOLID ? "set" : ""}></i>${line.tag}</button>

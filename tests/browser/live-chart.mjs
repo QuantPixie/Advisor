@@ -75,11 +75,26 @@ try {
     assert.match(await said(), /3018/);
     assert.match(await page.locator(".tv").innerText(), language === "zh" ? /逐笔实时/ : /Live from trades/);
 
+    const table = page.locator(".tv-history");
+    await table.locator("summary").click();
+    const slider = table.getByRole("slider");
+    await slider.press("ArrowLeft");
+    assert.match(await slider.getAttribute("aria-valuetext"), /104\.25/);
+    assert.equal(await table.locator("tbody tr").count(), 3);
+    assert.match(await table.locator('[aria-current="true"]').innerText(), /104\.25/);
+    await slider.press("End");
+    assert.match(await slider.getAttribute("aria-valuetext"), /107\.25/);
+
     // A minute moves: the bar is its minutes again, its volume with it.
     await page.evaluate(() => window.tell({ n: 8, s: Date.parse("2026-12-09T10:01:20-05:00") / 1000,
       m: [[Date.parse("2026-12-09T10:07:00-05:00") / 1000, 107, 108, 106.5, 107.9, 1500, 1]] }));
     assert.match(await said(), /107\.90/);
     assert.match(await said(), /3511/);  // 1005 + 1006 + 1500
+    assert.match(await slider.getAttribute("aria-valuetext"), /107\.25/, "reading stays put");
+    await table.locator("summary").click();
+    await table.locator("summary").click();
+    assert.match(await slider.getAttribute("aria-valuetext"), /107\.90/, "reopened table is current");
+    await table.locator("summary").click();
 
     // A bar begun after the page was drawn, heard whole: a new bar, from its first minute.
     await page.evaluate(() => window.tell({ n: 9, s: Date.parse("2026-12-09T10:01:20-05:00") / 1000,
@@ -137,6 +152,9 @@ try {
     assert.doesNotMatch(await displayed(), /0\.75/);  // the fill has no matching bar yet
     await page.evaluate((at) => window.tell({ e: "split", n: 1, s: at,
       m: [[at, 45, 48, 45, 47.75, null, 1]] }), first);
+    // The source label and the previous 107.25 can render before the new chart effect
+    // replays the first buffered trade. Wait for that render before reading the legend.
+    await page.waitForFunction(() => document.querySelector(".tv-legend-row")?.innerText.includes("47.75"), null, { timeout: 2000 });
     assert.match(await said(), /47\.75/);
     assert.match(await displayed(), /0\.75/);
     assert.match(await displayed(), /47\.25/);

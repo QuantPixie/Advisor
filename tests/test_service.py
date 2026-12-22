@@ -18,8 +18,8 @@ from conftest import FakeLLM, analysis, article
 from fastapi.testclient import TestClient
 from pagetext import CHINESE
 
-from advisor import wording
-from advisor.access import Gate
+from advisor import __version__, wording
+from advisor.access import SESSION_SECONDS, Gate
 from advisor.analyst import ACCOUNT_SHOWN, expiry_rules
 from advisor.analytics.cite import SECTIONS
 from advisor.analytics.credibility import find_cluster
@@ -27,7 +27,7 @@ from advisor.analytics.overlays import delivery as delivery_of
 from advisor.analytics.plan import EXTENDED_PAST_PCT, PUSH_HOLD_SECONDS
 from advisor.analytics.plan import events as plan_events
 from advisor.analytics.ticket import contract_terms
-from advisor.api import create_app
+from advisor.api import SESSION_COOKIE, create_app
 from advisor.config import Config
 from advisor.engine import OWED_FOR, RETRY_AFTER, Engine
 from advisor.jev import Asked, Choice
@@ -40,7 +40,7 @@ from advisor.schemas import Consolidation
 from advisor.sources import Http, SourceError
 from advisor.sources.alpaca import Alpaca
 from advisor.sources.demo import DemoMarket
-from advisor.store import Store
+from advisor.store import MONITORED, SCHEMA_VERSION, Store
 from advisor.trading import Desk, TradingRefused, committed_to_sell
 from advisor.util import MARKET_TZ, cents, iso, market_day, parse_iso, utcnow
 
@@ -684,10 +684,81 @@ def test_dashboard_requires_a_session_when_a_password_is_set(tmp_path):
         assert client.post("/api/login", json={"password": "open-sesame"}).status_code == 429  # throttled
 
 
+async def test_logout_revokes_only_this_session_and_ends_its_live_stream(tmp_path):
+    app = create_app(config(tmp_path, password="fixture-password"))
+    hello = asyncio.Event()
+
+    async def observe(scope, receive, send):
+        async def forward(message):
+            if message.get("body", b"").startswith(b"event: hello"):
+                hello.set()
+            await send(message)
+
+        await app(scope, receive, forward)
+
+    transport = httpx.ASGITransport(app=observe)
+    engine, gate = app.state.engine, app.state.gate
+    try:
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="https://advisor.test") as first,
+            httpx.AsyncClient(transport=transport, base_url="https://advisor.test") as second,
+            asyncio.timeout(5),
+        ):
+            for client in (first, second):
+                assert (await client.post("/api/login", json={"password": "fixture-password"})).is_success
+            old = first.cookies[SESSION_COOKIE]
+            assert old != second.cookies[SESSION_COOKIE]
+            seal = gate.approval_seal("example", "terms")
+            events = asyncio.create_task(first.get("/api/events"))
+            await hello.wait()
+            assert (await first.post("/api/logout")).is_success
+            assert SESSION_COOKIE not in first.cookies
+            assert (await events).text == "event: hello\ndata: {}\n\n"
+            assert not engine.hub._subscribers
+            first.cookies.set(SESSION_COOKIE, old)
+            assert not (await first.get("/api/session")).json()["authenticated"]
+            assert (await first.get("/api/meta")).status_code == 401
+            assert (await second.get("/api/meta")).is_success
+            assert gate.approval_seal("example", "terms") == seal
+    finally:
+        await engine.stop()
+
+
+def test_session_lifetime_password_rotation_and_restart(tmp_path, monkeypatch):
+    path = tmp_path / "fixture.sqlite3"
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    with closing(Store(path)) as store:
+        gate = Gate(store)
+        gate.set_password("fixture-password")
+        old, other = gate.issue(), gate.issue()
+        assert old != other
+        gate.revoke(old)
+    with closing(Store(path)) as store:
+        gate = Gate(store)
+        assert not gate.valid(old) and gate.valid(other)
+        now += SESSION_SECONDS
+        assert not gate.valid(other)
+        fresh = gate.issue()
+        now -= SESSION_SECONDS  # a clock correction cannot revive the pruned session
+        assert not gate.valid(other) and gate.valid(fresh)
+        previous = Gate(store)
+        gate.set_password("replacement-password")
+        assert not gate.valid(fresh) and not previous.valid(fresh)
+        fixed = Gate(store, "fixture-fixed")
+        token = fixed.issue()
+        assert Gate(store, "fixture-fixed").valid(token)
+        assert not Gate(store, "fixture-different").valid(token)
+
+
 def test_without_a_password_the_api_is_open(tmp_path):
     with TestClient(create_app(config(tmp_path))) as client:
         session = client.get("/api/session").json()
         assert session.pop("build")
+        for suffix in ("", "?compact=true"):
+            meta = client.get("/api/meta" + suffix).json()
+            assert meta["version"] == __version__
+            assert meta["schema_version"] == SCHEMA_VERSION
         assert session == {
             "auth_required": False,
             "authenticated": True,
@@ -1064,6 +1135,184 @@ async def test_each_finished_news_batch_reaches_the_engine_once_before_slow_batc
     assert seen == [fast, slow]
 
 
+async def test_a_reworded_headline_can_inherit_only_the_same_facts(engine):
+    desk = engine.newsroom
+
+    def story(uid, title, **fields):
+        return article(uid, title, symbols=["ZXQQ"], publisher="Synthetic Wire", **fields)
+
+    original = "Quillwave and Starpond abandon merger talks"
+    rewritten = "Quillwave and Starpond call off merger talks"
+    [head] = desk._store_articles([story("head", original)])
+    await desk.triage()
+    [retold, added, detail] = desk._store_articles(
+        [
+            story("retold", rewritten),
+            story("added", rewritten + " and announce a supply agreement"),
+            story("detail", rewritten, summary="The parties agreed to pay a termination fee."),
+        ]
+    )
+    assert retold["cluster_id"] == head["id"] and retold["status"] == "triaged"
+    assert all(row["cluster_id"] == row["id"] and row["status"] == "new" for row in (added, detail))
+
+    desk._store_articles([story("head", "Quillwave and Starpond resume merger talks")])
+    assert engine.store.news(retold["id"])["cluster_id"] == retold["id"]
+    assert engine.store.news(head["id"])["status"] == "new"
+
+    for index, (left, right) in enumerate(
+        (
+            (
+                "Quillwave files annual ownership report on April 1",
+                "Quillwave files annual ownership report on April 2",
+            ),
+            (
+                "Quillwave investors re-elect director Arden Vale",
+                "Quillwave investors re-elect director Arden Lake",
+            ),
+            (
+                "Quillwave shareholders approve proposal A on warrants",
+                "Quillwave shareholders approve proposal B on warrants",
+            ),
+            ("Quillwave raises full year sales guidance", "Quillwave lowers full year sales guidance"),
+            ("Quillwave changes target from $8 to $9", "Quillwave changes target from $9 to $8"),
+            ("Quillwave quarterly earnings growth +15%", "Quillwave quarterly earnings growth -15%"),
+        )
+    ):
+        [first] = desk._store_articles([story(f"fact-{index}", left)])
+        await desk.triage()
+        [second] = desk._store_articles([story(f"other-{index}", right)])
+        assert second["status"] == "new" and second["cluster_id"] != first["cluster_id"]
+
+
+@pytest.mark.parametrize("found_by", ["", *MONITORED])
+async def test_an_old_matching_title_supplies_evidence_without_deciding_novelty(engine, found_by):
+    desk = engine.newsroom
+    title = "Quillwave updates quarterly shipment figures"
+    now = article(
+        "current",
+        title,
+        symbols=["ZXQQ"],
+        summary="Orders are confirmed.",
+        published_at=iso(utcnow()),
+    )
+    older = now | {
+        "uid": "old",
+        "source": found_by or now["source"],
+        "summary": "Orders are expected.",
+        "published_at": iso(utcnow() - timedelta(days=10)),
+    }
+    desk._store_articles([older])
+    [current] = desk._store_articles([now])
+    assert current["status"] == "new" and current["id"] == current["cluster_id"]
+    [saved] = await desk.triage()
+    assert saved["status"] == "triaged"
+    assert current["summary"] in engine.llm.prompts[-1]
+    # Nothing a monitor came upon is handed on with what the feeds bring.
+    assert (older["summary"] in engine.llm.prompts[-1]) == (not found_by)
+
+
+async def test_bad_triage_numbers_pause_by_version_survive_restart_and_can_be_retried(engine, monkeypatch):
+    now = utcnow()
+    for module in ("advisor.store", "advisor.newsroom"):
+        monkeypatch.setattr(module + ".utcnow", lambda: now)
+    desk, store = engine.newsroom, engine.store
+
+    def story(key):
+        return article(key, f"Quillwave report {key}", symbols=["ZXQQ"], published_at=iso(now))
+
+    missed = store.add_news(story("missing"))
+    sibling = store.add_news(story("retelling") | {"cluster_id": missed})
+    duplicate = store.add_news(story("duplicate"))
+    good = store.add_news(story("matched"))
+    original = engine.llm.structured
+
+    async def incomplete(*args, **kwargs):
+        batch = await original(*args, **kwargs)
+        if len(batch.items) == 3:
+            valid, doubled, _ = batch.items
+            batch.items = [
+                doubled,
+                valid,
+                doubled.model_copy(update={"relevant": False}),
+                valid.model_copy(update={"id": 99}),
+            ]
+        else:
+            assert len(batch.items) == 1
+            batch.items = []
+        return batch
+
+    monkeypatch.setattr(engine.llm, "structured", incomplete)
+    assert [row["id"] for row in await desk.triage()] == [good]
+    assert {r["id"]: r["reason"] for r in store.triage_gaps()} == {
+        missed: "missing",
+        sibling: "missing",
+        duplicate: "duplicate",
+    }
+    assert 0 < desk.next_triage(60) <= 30
+    assert not await desk.triage() and engine.llm.calls == ["triage"]
+    now += timedelta(seconds=31)
+    assert not await desk.triage() and len(engine.llm.calls) == 3
+    with closing(Store(engine.config.data_dir / "advisor.sqlite3")) as restarted:
+        assert not restarted.pending_triage(50)
+        assert len(restarted.triage_gaps()) == 3
+        assert all(
+            not g["retry_at"] and restarted.news(g["id"])["status"] == "new" for g in restarted.triage_gaps()
+        )
+    now += timedelta(days=1)
+    assert not await desk.triage() and len(engine.llm.calls) == 3
+    monkeypatch.setattr("advisor.api.Engine", lambda config: engine)
+    transport = httpx.ASGITransport(app=create_app(engine.config))
+    async with httpx.AsyncClient(transport=transport, base_url="http://advisor.test") as client:
+        gaps = (await client.get("/api/news")).json()["triage_gaps"]
+        versions = {row["id"]: row["version_id"] for row in gaps}
+        engine._wakes["triage"].clear()
+        path = f"/api/news/{duplicate}/retry-triage?version={versions[duplicate]}"
+        assert (await client.post(path, json={})).is_success and engine._wakes["triage"].is_set()
+        assert (await client.post(path, json={})).status_code == 409
+        monkeypatch.setattr(engine.llm, "structured", original)
+        assert [r["id"] for r in await desk.triage()] == [duplicate]
+        store.refresh_news(story("missing") | {"summary": "A new factory opened."})
+        assert (
+            await client.post(f"/api/news/{missed}/retry-triage?version={versions[missed]}", json={})
+        ).status_code == 409
+        monkeypatch.setattr(engine.llm, "structured", incomplete)
+        assert not await desk.triage()
+        by_id = {g["id"]: g for g in store.triage_gaps()}
+        assert by_id[missed]["retry_at"] and not by_id[sibling]["retry_at"]
+        assert by_id[missed]["version_id"] != versions[missed]
+    # Revised by an earlier release, which knows nothing of the list, it is asked about like any new text.
+    stale = "UPDATE triage_gaps SET version_id=?, retry_at=NULL WHERE news_id=?"
+    store.execute(stale, (versions[missed], missed))
+    with closing(Store(engine.config.data_dir / "advisor.sqlite3")) as upgraded:
+        assert [row["id"] for row in upgraded.pending_triage(50)] == [missed]
+
+
+async def test_an_empty_triage_reply_costs_at_most_one_extra_wave_per_round(engine, monkeypatch):
+    now = utcnow()
+    for module in ("advisor.store", "advisor.newsroom"):
+        monkeypatch.setattr(module + ".utcnow", lambda: now)
+    engine.settings.update({"tuning": {"triage_lanes": 1, "triage_batch": 4}})
+    for key in ("a", "b", "c"):
+        engine.store.add_news(article(key, f"Quillwave {key}", symbols=["ZXQQ"]))
+    original = engine.llm.structured
+
+    async def empty(*args, **kwargs):
+        batch = await original(*args, **kwargs)
+        batch.items = []
+        return batch
+
+    monkeypatch.setattr(engine.llm, "structured", empty)
+    assert not await engine.newsroom.triage()
+    monkeypatch.setattr(engine.llm, "structured", original)
+    now += timedelta(seconds=31)
+    fresh = engine.store.add_news(
+        article("fresh", "Starpond reports", symbols=["ZXQQ"], published_at=iso(now))
+    )
+    saved = await engine.newsroom.triage()
+    assert len(saved) == 2 and saved[0]["id"] == fresh
+    assert len(engine.store.triage_gaps()) == 2 and len(engine.llm.calls) == 3
+
+
 async def test_failed_batch_waits_without_blocking_new_stories_or_overwriting_independent_results(
     engine, monkeypatch
 ):
@@ -1082,7 +1331,7 @@ async def test_failed_batch_waits_without_blocking_new_stories_or_overwriting_in
 
     monkeypatch.setattr(engine.llm, "structured", attempt)
     assert 0 < await engine._triage_cycle() <= 30
-    assert engine.store.news(first)["status"] == "new" and not engine.newsroom._misses
+    assert engine.store.news(first)["status"] == "new" and not engine.store.triage_gaps()
     second = engine.store.add_news(
         article("other", "Other story", published_at=iso(utcnow() - timedelta(hours=4)))
     )
@@ -1429,7 +1678,9 @@ async def test_the_price_stream_is_followed_only_while_its_source_is_the_source(
     # What is held, what is watched, and the benchmark - each once.
     assert asked == [["NVDA", "AAPL", "TSLA", "SPY"]]
     change = (price / previous["prev_close"] - 1) * 100
-    assert published == [("tick", {"prices": {"NVDA": [price, pytest.approx(change)]}})]
+    assert published == [
+        ("tick", {"prices": {"NVDA": [price, pytest.approx(change)]}, "as_of": {"NVDA": now}})
+    ]
     assert engine.research.quote("NVDA") is None  # the new source starts with nothing of the old one's
 
 
@@ -2206,6 +2457,86 @@ async def test_one_confirmation_is_one_order_however_often_it_is_sent(engine: En
     broker.account = read_account  # type: ignore[method-assign]
 
 
+async def test_independent_confirmations_recheck_new_duplicates_inside_the_account_turn(engine: Engine):
+    broker = Broker()
+    desk, _, watch = await trading_desk(engine, broker)
+    first, second = [await desk.prepare(watch, BUY) for _ in range(2)]
+    results = await asyncio.gather(
+        *(desk.submit(watch, shown["confirmation"]) for shown in (first, second, first, second)),
+        return_exceptions=True,
+    )
+    assert len(broker.sent) == 1 and results[0] == results[2]
+    assert results[0]["id"] == "order-1" and results[0]["client_order_id"] == first["confirmation"]
+    for refusal in (results[1], results[3]):
+        assert isinstance(refusal, TradingRefused) and refusal.status == 409 and "重新预览" in str(refusal)
+    assert engine.store.order(second["confirmation"]) is None
+
+    # A fill can disappear from the book. The receipt counts once, even when both sources see it.
+    broker.working = [broker.sent[0] | {"id": "order-1", "status": "new"}]
+    seen, stale = [await desk.prepare(watch, BUY) for _ in range(2)]
+    assert "有 1 笔" in seen["cautions"][0] and "其中 1 笔可能" in seen["cautions"][0]
+    broker.working.clear()
+    assert (await desk.submit(watch, seen["confirmation"]))["id"] == "order-2"
+    for n in range(21):
+        key = f"other-{n}"
+        engine.store.open_order(
+            {
+                "symbol": watch["symbol"],
+                "account_id": broker.account_id,
+                "paper": True,
+                "client_order_id": key,
+                "request": broker.sent[0] | {"qty": "5", "client_order_id": key},
+            }
+        )
+        engine.store.settle_order(key, "submitted", broker_order_id=f"other-order-{n}")
+    with pytest.raises(TradingRefused, match="重新预览"):
+        await desk.submit(watch, stale["confirmation"])
+    assert len(broker.sent) == 2
+
+
+async def test_duplicate_review_distinguishes_receipts_and_exit_terms(engine: Engine):
+    broker = Broker()
+    desk, _, watch = await trading_desk(engine, broker)
+    working = BUY | {"id": "external", "symbol": watch["symbol"], "status": "new"}
+    broker.working = [working]
+    shown = await desk.prepare(watch, BUY)
+    broker.working = [working | {"id": "replacement"}]
+    with pytest.raises(TradingRefused, match="重新预览"):
+        await desk.submit(watch, shown["confirmation"])
+    assert not broker.sent
+    ticket = BUY | {"stop_loss": 95}
+    shown = await desk.prepare(watch, ticket)
+    broker.working = [
+        working
+        | {"id": "different-stop", "order_class": "oto", "legs": [{"type": "stop", "stop_price": 90}]},
+        working | {"id": "day", "time_in_force": "day"},
+        working | {"id": "outside", "extended_hours": True},
+    ]
+    await desk.submit(watch, shown["confirmation"])
+    assert len(broker.sent) == 1
+    shown = await desk.prepare(watch, BUY)
+    assert "其中 0 笔可能" in shown["cautions"][0]
+    broker.working = [broker.sent[0] | {"id": "order-1"}]
+    await desk.submit(watch, shown["confirmation"])
+    assert len(broker.sent) == 2
+
+
+async def test_batch_allows_shown_twins_but_stops_at_an_unseen_order(engine: Engine):
+    broker = Broker()
+    desk, _, watch = await trading_desk(engine, broker)
+    twins = await desk.prepare_plan(watch, [BUY, BUY])
+    assert any("第 2 笔：与同批第 1 笔相同" in note for note in twins["cautions"])
+    await desk.submit_plan(watch, twins["confirmation"])
+    assert len(broker.sent) == 2
+    shown = await desk.prepare_plan(watch, [BUY | {"shares": 5}, BUY, BUY | {"shares": 7}])
+    broker.working = [
+        BUY | {"id": shown["confirmation"] + "-fake", "symbol": watch["symbol"], "status": "new"}
+    ]
+    result = await desk.submit_plan(watch, shown["confirmation"])
+    assert [o["status"] for o in result["orders"]] == ["submitted", "refused", "not_sent"]
+    assert "重新预览" in result["orders"][1]["detail"] and len(broker.sent) == 3
+
+
 async def test_switching_orders_off_stops_a_confirmation_that_is_already_under_way(engine: Engine):
     broker = Broker()
     desk, _, watch = await trading_desk(engine, broker)
@@ -2517,7 +2848,10 @@ async def test_the_confirmation_says_what_the_reader_should_know_before_real_mon
     # The same order again, moments after the first: more likely a second click than a second thought.
     first = await desk.prepare(watch, BUY)
     await desk.submit(watch, first["confirmation"])
-    assert "刚刚从看板提交过一笔一模一样的订单" in (await desk.prepare(watch, BUY))["cautions"][0]
+    assert (
+        "有 1 笔方向、类型、数量和价格相同，其中 1 笔可能与本单重复"
+        in (await desk.prepare(watch, BUY))["cautions"][0]
+    )
     assert (await desk.prepare(watch, {**BUY, "shares": 11}))["cautions"] == []  # a different order is not
     engine.store.execute("UPDATE orders SET created_at = ?", (iso(utcnow() - timedelta(hours=1)),))
     assert (await desk.prepare(watch, BUY))["cautions"] == []  # nor is the same one an hour on
@@ -2525,7 +2859,10 @@ async def test_the_confirmation_says_what_the_reader_should_know_before_real_mon
         {"id": "w1", "symbol": "NVDA", "side": "buy", "type": "limit", "status": "new", "shares": 10.0}
         | {"limit_price": 100.0, "stop_price": None}
     ]
-    assert "已经挂着一笔一模一样的订单" in (await desk.prepare(watch, BUY))["cautions"][0]
+    assert (
+        "有 1 笔方向、类型、数量和价格相同，其中 1 笔可能与本单重复"
+        in (await desk.prepare(watch, BUY))["cautions"][0]
+    )
     broker.working = []
 
     # The broker's clock cannot be read: without knowing the session, nothing is checked or sent.
@@ -2933,6 +3270,7 @@ async def test_what_is_pushed_is_written_in_the_readers_language_and_quotes_what
         pushed.append(message)
         return {}
 
+    engine.settings.update({"channels": {"email": {"enabled": True}}})
     monkeypatch.setattr("advisor.engine.dispatch", dispatch)
     engine.settings.update({"plan": {"availability": "anytime"}})
     advisory, levels, stop = await a_plan_for(engine)  # analysed while the reader's language was Chinese
@@ -2943,10 +3281,11 @@ async def test_what_is_pushed_is_written_in_the_readers_language_and_quotes_what
     # are the model's, quoted as it wrote them, until the model writes in the reader's language too.
     await engine._alert_for_advisory(advisory, engine.store.watch("NVDA"))
     told = engine.store.alerts(limit=1)[0]
-    assert told["title"] == f"NVDA | Accumulate (conviction {advisory['conviction']})"
+    assert told["title"] == "NVDA | Accumulate"
     lines = told["body"].split("\n")
-    assert lines[0] == advisory["headline"] and lines[1].startswith("Event: ")
-    assert any(line.startswith("Advice: ") for line in lines)
+    assert lines[0].startswith("Advice: ") and "submitted no order" in lines[0]
+    assert lines[lines.index(advisory["headline"]) + 1].startswith("Event: ")
+    assert f"Model confidence: {advisory['conviction']}/100" in lines
     assert not CHINESE.search(next(line for line in lines if line.startswith("Manipulation risk ")))
     assert not CHINESE.search(next(line for line in lines if line.startswith("Draft order: Limit buy ")))
 
@@ -3084,6 +3423,33 @@ async def test_what_the_desk_tells_the_reader_is_in_their_language_and_it_checks
     # What the analyst's discussion refuses is said in the reader's language too.
     with pytest.raises(ValueError, match="Write what you want to say first"):
         engine.discuss("NVDA", "ask", "  ", "")
+
+
+@pytest.mark.parametrize("muted", [True, False])
+@pytest.mark.parametrize("breaks_quiet", [True, False])
+async def test_stop_alerts_follow_the_stock_page_settings_unless_an_order_was_attempted(
+    engine: Engine, monkeypatch, muted, breaks_quiet
+):
+    advisory, _, _ = await a_plan_for(engine)
+    engine.store.update_watch("NVDA", {"muted": int(muted)})
+    engine.settings.update(
+        {
+            "alerts": {
+                "quiet_enabled": True,
+                "quiet_start": "23:00",
+                "quiet_end": "07:00",
+                "timezone": "UTC",
+            },
+            "plan": {"break_quiet_hours": breaks_quiet},
+        }
+    )
+    monkeypatch.setattr("advisor.engine.utcnow", lambda: utcnow().replace(hour=1))
+    page = await engine.stock("NVDA")
+    assert page["plan_quiet"] is not breaks_quiet and bool(page["watch"]["muted"]) is muted
+    for level in ("plan", "urgent"):
+        await engine.planner._tell("NVDA", advisory, level=level, title="stop", lines=[])
+        alert = engine.store.alerts(limit=1)[0]
+        assert ("held" in alert["deliveries"]) == (level == "plan" and (muted or not breaks_quiet))
 
 
 async def test_a_reader_with_set_hours_gets_one_list_before_them_and_stops_at_once(
@@ -3608,7 +3974,10 @@ async def test_a_holders_target_and_stop_leave_as_one_order_that_claims_its_shar
     ]
     assert engine.store.order(prepared["confirmation"])["status"] == "submitted"
     # The stand-in keeps no book, so the shares are still free: the same pair again is a second click.
-    assert "刚刚从看板提交过一笔一模一样的订单" in (await desk.prepare(watch, ticket))["cautions"][0]
+    assert (
+        "有 1 笔方向、类型、数量和价格相同，其中 1 笔可能与本单重复"
+        in (await desk.prepare(watch, ticket))["cautions"][0]
+    )
     dearer = await desk.prepare(watch, ticket | {"limit_price": target["price"] + 1})
     assert not any("一模一样" in caution for caution in dearer["cautions"])  # another target, another order
 
@@ -4164,7 +4533,7 @@ async def test_an_order_sent_in_advance_that_nobody_answered_is_followed_once_it
     await engine.planner.watch(["NVDA"])
     assert filed()["status"] == "unknown" and len(broker.sent) == 1
     await desk.dismiss("NVDA", filed()["client_order_id"])
-    assert (filed()["status"], filed()["detail"]) == ("failed", "读者到券商核对后确认没有成交")
+    assert (filed()["status"], filed()["detail"]) == ("failed", "读者已核实券商未收到订单")
     await engine.planner.watch(["NVDA"])
     assert len(broker.sent) == 1  # used up all the same: nothing is sent for it again
 
@@ -4727,10 +5096,13 @@ async def test_a_standing_order_stands_down_whenever_what_it_was_confirmed_for_n
     with pytest.raises(TradingRefused):
         desk.revoke("NVDA", revoked)
     by_hand = await confirm("b1", buy(levels[0]))
-    engine.planner.settle("NVDA", "b1", "skipped")
+    assert engine.planner.settle("NVDA", "b1", "skipped") == 1
     assert (status(revoked)[0], status(by_hand)) == ("revoked", ("void", "这一步已由你处理"))
     await reach(levels[0])
     assert broker.sent == []
+    assert engine.planner.settle("NVDA", "b1", "waiting") == 0
+    assert status(by_hand)[0] == "void"
+    assert engine.planner.settle("NVDA", "b1", "done") == 0
 
     # The switch is off, or the cap has come down, by the time the step is due: not sent, and said so.
     # What became of an order confirmed in advance is told on a stock the reader has muted, too.
@@ -5171,7 +5543,9 @@ async def test_action_card_alert_is_immediate_and_keeps_its_exact_step(engine: E
     seen, links = [], []
     monkeypatch.setattr(engine.hub, "publish", lambda kind, data: seen.append((kind, data)))
 
-    async def channel(channels, message):
+    engine.settings.update({"channels": {"email": {"enabled": True}}})
+
+    async def channel(channels, message, **kwargs):
         assert seen[-1][0] == "alert"  # the dashboard never waits for the external channel
         links.append(message.url)
         return {"email": "ok"}
@@ -5792,6 +6166,8 @@ async def test_a_fact_found_on_the_web_shows_the_passage_the_researcher_copied(e
     )
     advisory = await engine.analyst.analyse(engine.store.watch("NVDA"), trigger="manual", news_ids=[])
     sources = advisory["context"]["sources"]
+    assert sources["r1"]["quote_status"] == "memo" and sources["r2"]["quote_status"] == "mismatch"
+    assert advisory["analysis"]["model_conviction"] == engine.llm.reply.conviction
     assert sources["r1"]["quote"] == said  # the drawer shows the words the researcher copied from the page
     assert sources["r2"]["quote"] == ""  # a passage the research never carried was read by no one
     assert [finding["quote"] for finding in advisory["analysis"]["research"]] == [said, ""]
@@ -5835,9 +6211,13 @@ async def test_a_plans_source_marks_stay_on_the_plan_card(engine: Engine):
     )
 
 
-def test_an_alert_is_read_once_it_has_been_put_in_front_of_the_reader(tmp_path):
+def test_an_alert_is_read_once_it_has_been_put_in_front_of_the_reader(tmp_path, monkeypatch):
     with TestClient(create_app(config(tmp_path))) as client:
         store = client.app.state.engine.store
+        frames = []
+        monkeypatch.setattr(
+            client.app.state.engine.hub, "publish", lambda kind, data: frames.append((kind, data))
+        )
         for symbol in ("NVDA", "NVDA", "AMD", None):
             store.add_alert(
                 {"created_at": iso(utcnow()), "level": "notice", "symbol": symbol, "title": "t", "body": "b"}
@@ -5858,6 +6238,9 @@ def test_an_alert_is_read_once_it_has_been_put_in_front_of_the_reader(tmp_path):
             client.get("/api/alerts").json()["items"][0]["read_at"] == first_read_at
         )  # read once, not re-stamped
         assert client.post("/api/alerts/read", json={}).json() == {"unread": 0}  # "mark all as read"
+        assert [data for kind, data in frames if kind == "alerts-read"] == [
+            {"unread": n} for n in (2, 1, 1, 0)
+        ]
 
 
 def test_the_plan_and_the_discussion_over_the_api(tmp_path):
@@ -6093,7 +6476,10 @@ async def test_an_order_travels_the_whole_way_through_the_real_adapter(engine: E
         ("stop", None, 95.0),
     ]
     assert listed["unreadable"] is False and listed["history"][0]["status"] == "submitted"
-    assert "已经挂着一笔一模一样的订单" in (await desk.prepare(watch, guarded))["cautions"][0]
+    assert (
+        "有 1 笔方向、类型、数量和价格相同，其中 1 笔可能与本单重复"
+        in (await desk.prepare(watch, guarded))["cautions"][0]
+    )
 
     # A sale is held to the broker's own count of what is free.
     api.available = "25"
@@ -8729,6 +9115,7 @@ async def test_nvda_advisory_is_published_only_after_account_and_same_outcome_ch
     """Exercise the real analysis writer, reviewer, rewrite and store boundary, with offline replies."""
     from test_core import Backend, make_llm
 
+    from advisor import timing
     from advisor.llm import DraftRejected, Reply
 
     broker, _, watch, previous = await a_live_plan(engine)
@@ -8777,6 +9164,7 @@ async def test_nvda_advisory_is_published_only_after_account_and_same_outcome_ch
             calls.append((job.task, keys[0]))
             if job.task == "draft_check":
                 asked = json.loads(user)
+                assert "_rule_codes" not in asked["account_checks"]
                 assert asked["account_checks"]["shares"] == 40
                 if len([t for t, _ in calls if t == "draft_check"]) == 1:
                     assert any("0 张" in r for r in asked["rule_findings"])
@@ -8792,20 +9180,30 @@ async def test_nvda_advisory_is_published_only_after_account_and_same_outcome_ch
 
     model = make_llm(Canned("test", []))
     engine.analyst._llm = model
+    trace = timing.Attempt()
     try:
-        if fix_draft:
-            saved = await engine.analyst.analyse(watch, trigger="manual", news_ids=[], web_research=False)
-            assert (
-                saved["context"]["draft_check"]["passed"] and saved["context"]["draft_check"]["account_as_of"]
-            )
-            plan = saved["analysis"]["plan"]
-            assert plan["options"]["protection"] == "none"
-            assert "撤掉买单" in plan["checkpoints"][0]["outcomes"][1]["then"]
-            assert saved["context"]["cost"]["tokens"] == 70  # the text edits are asked for first
-        else:
-            with pytest.raises(DraftRejected, match="发布前核对"):
-                await engine.analyst.analyse(watch, trigger="manual", news_ids=[], web_research=False)
-            assert engine.store.latest_advisory("NVDA")["id"] == previous["id"]
+        with timing.using_attempt(trace):
+            if fix_draft:
+                saved = await engine.analyst.analyse(watch, trigger="manual", news_ids=[], web_research=False)
+                assert (
+                    saved["context"]["draft_check"]["passed"]
+                    and saved["context"]["draft_check"]["account_as_of"]
+                )
+                plan = saved["analysis"]["plan"]
+                assert plan["options"]["protection"] == "none"
+                assert "撤掉买单" in plan["checkpoints"][0]["outcomes"][1]["then"]
+                assert saved["context"]["cost"]["tokens"] == 70  # the text edits are asked for first
+            else:
+                with pytest.raises(DraftRejected, match="发布前核对"):
+                    await engine.analyst.analyse(watch, trigger="manual", news_ids=[], web_research=False)
+                assert engine.store.latest_advisory("NVDA")["id"] == previous["id"]
+        checks = [s for s in trace.stages if s["name"] == "draft_check"]
+        assert checks[0]["issue_counts"]["options"] >= 1
+        assert sum(checks[0]["issue_counts"].values()) == checks[0]["issues"]
+        assert bool(checks[1]["issue_counts"]) != fix_draft
+        edits = next(s for s in trace.stages if s["name"] == "edits")
+        assert "plan" in edits["rewrite"] and edits["rewrite_causes"]
+        assert "40股" not in json.dumps(trace.stages, ensure_ascii=False)
         assert sum(t == "draft_check" for t, _ in calls) == 2
         assert not broker.sent
     finally:

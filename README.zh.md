@@ -47,6 +47,10 @@
 打开安装包前，先对照版本页面的 SHA-256 文件核验。macOS 预览包使用临时签名，未经 Apple 公证。
 Windows 预览包没有发行者证书。安装和启动方式见[桌面版指南](docs/zh/desktop.md)。
 
+**试用前请留意模型用量。** 演示可以不填凭证直接启动。即使用空数据目录，也可能通过共享的 OpenCodex
+调用本机已接入的模型。新闻初筛、研判和助理回答都可能消耗订阅额度或产生费用。
+想先看看界面、避免调用本机模型，可打开[只读研究台](https://quantpixie.com/zh/demo/)。
+
 从源码运行时，请安装 Python 3.12 或更新版本及 [uv](https://docs.astral.sh/uv/)。macOS 和 Linux 在仓库目录中运行下列命令。
 Windows 在 PowerShell 里先执行 `$env:ADVISOR_DEMO = "1"`，再运行 `uv run advisor`。
 
@@ -55,7 +59,7 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-打开 [http://127.0.0.1:8600](http://127.0.0.1:8600)。演示模式无需券商或模型凭证。
+打开 [http://127.0.0.1:8600](http://127.0.0.1:8600)。
 到「设置 → 行情与新闻」接入数据源，按用途选择并保存，逐项测试。券商账户单独设置。
 在「模型 → 任务与提示词」中，可以分别设置主模型、[备用模型](docs/zh/models.md#备用模型)及各自的推理强度。
 自动选型优先直连 OpenAI 和 Anthropic 订阅。默认情况下，调用失败的步骤可能把同一份材料发给另一家。
@@ -88,7 +92,9 @@ ADVISOR_DEMO=1 uv run advisor
 | [事件狙击](docs/zh/event-sniper.md) | 监测组合、响应时间、共用预算与签署依据 |
 | [下单](docs/zh/orders.md) | 订单预览、事件狙击与券商支持范围 |
 | [局限与验证](docs/zh/limits.md) | 数据覆盖、语言范围和券商验证记录 |
-| [参与贡献](CONTRIBUTING.zh.md) | 代码结构、检查与问题报告 |
+| [备份与恢复](docs/zh/backup.md) | 保存一致的快照、验证恢复结果 |
+| [代码结构](docs/zh/code-layout.md) | 按功能查找模块 |
+| [参与贡献](CONTRIBUTING.zh.md) | 检查与问题报告 |
 | [商标政策](TRADEMARKS.zh.md) | 如何注明项目来源，区分官方版本与第三方分支 |
 
 ## 局限与许可
@@ -99,7 +105,7 @@ ADVISOR_DEMO=1 uv run advisor
 本机运行时，模型和数据服务仍需要联网。分析时，与任务相关的持仓和账户信息可能发给你配置的模型通道。
 
 QuantPixie™ Advisor 是一款投研工具。研判可能出错，仅供参考。建议先用模拟账户。
-安全问题按 [SECURITY.md](SECURITY.md) 的方式报告。
+安全问题按 [SECURITY.md（英文）](SECURITY.md) 的方式报告。
 
 你可以按 [MIT 许可证](LICENSE) 使用、修改和分发项目代码。随附组件各自的许可见
 [NOTICE](NOTICE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

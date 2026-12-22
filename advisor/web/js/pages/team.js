@@ -17,7 +17,7 @@ const NEWS_STATUS = { new: t("待初筛"), noise: t("噪音"), triaged: t("已�
 const WATCH_STATUS = { armed: t("等待公告"), decided: t("已判定"), void: t("已作废"), revoked: t("已撤销"), expired: t("已过期") };
 const STANDING_STATUS = { armed: t("等待触发"), fired: t("已发出"), filled: t("已成交"), unfilled: t("未成交"), failed: t("没有提交"),
   unknown: t("结果未知"), void: t("已作废"), revoked: t("已撤销"), expired: t("已过期"), firing: t("正在提交"), replaced: t("已改单") };
-const ALERT_LEVEL = { urgent: t("紧急"), notice: t("提醒"), digest: t("摘要"), info: t("信息") };
+const ALERT_LEVEL = { urgent: t("紧急"), notice: t("一般提醒"), digest: t("摘要"), info: t("信息") };
 const ROLE_ICON = { lead: "chat", researcher: "news", planner: "target", trader: "trend", reader: "check" };
 
 function tally(counts, labels) {

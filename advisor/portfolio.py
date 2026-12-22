@@ -57,6 +57,62 @@ def locked(g: dict) -> wire.Program:
     return p
 
 
+def alert_text(row: dict) -> tuple[str, str]:
+    c = row["context"]
+    if row["state"] == "blocked":
+        status = wording.say("需立即接管")
+    elif row["state"] == "miss":
+        status = wording.say("未入场")
+    elif c.get("issue") or (c.get("guard_gap") and row["state"] != "closed"):
+        status = wording.say("执行异常")
+    elif row["state"] == "closed":
+        status = wording.say("已平仓")
+    else:
+        status = wording.say("系统跟踪中")
+    title = wording.say(
+        "{status}｜并行策略 {key} · {symbol}", status=status, key=row["strategy"], symbol=row["symbol"]
+    )
+    states = {
+        "entry": wording.say("已发出一笔分批买单，正在核对回执。"),
+        "holding": wording.say("系统正在跟踪已成交数量、保护条件和退出时间。"),
+        "cancelling": wording.say("已请求撤销本批余单，正在等待原订单的最终回执。"),
+        "exiting": wording.say("已发出分批退出委托，正在核对回执。"),
+        "closed": wording.say("原始成交回执已确认平仓。"),
+        "blocked": wording.say("仍有未核清的风险，请立即到券商核对订单和持仓。"),
+        "miss": wording.say("未入场。请到日内交易台的并行策略记录核对原因。"),
+    }
+    message = states.get(row["state"], "")
+    if c["children"] and c["children"][-1]["kind"] == "fallback" and row["state"] == "exiting":
+        message = wording.say("已发出唯一一次兜底市价卖单，正在核对原单成交。")
+    reasons = {
+        "book": wording.say("下单时刻的实时盘口一直是锁盘或交叉盘，没有有效的买卖报价，未发出委托。"),
+        "stale": wording.say("下单时刻没有足够新的实时报价，未发出委托。"),
+        "spread": wording.say("下单时刻买卖价差过宽或已低于止损线，未发出委托。"),
+        "ceiling": wording.say("下单时刻卖一价已高于授权限价，未发出委托。"),
+        "depth": wording.say("下单时刻盘口挂单量不足，未发出委托。"),
+        "power": wording.say("可用资金不足或无法核实，未发出委托。"),
+        "empty": wording.say("本批订单已结束，未成交。"),
+        "partial": wording.say("本批订单已结束，仅部分成交。"),
+        "unsettled": wording.say("原订单的最终回执仍未核清。"),
+        "cancel_blocked": wording.say("无法安全撤单，请核实原委托是否仍在生效。"),
+        "refused": wording.say("本批委托未获接受。"),
+        "residual": wording.say("退出后仍有余股待核实。"),
+        "suspended": wording.say("交易权限或执行时段已结束。"),
+        "checks": wording.say("本批未通过执行检查。"),
+        "conflict": wording.say("其他策略已占用这只股票。"),
+        "late": wording.say("已错过首次入场时间。"),
+        "window": wording.say("已错过本批的下单时间窗。"),
+    }
+    if issue := c.get("issue"):
+        if issue == "empty" and c["children"] and c["children"][-1]["status"] == "rejected":
+            issue = "refused"
+        if issue != "guard":
+            message += reasons.get(issue, wording.say("本批执行异常。"))
+        if row["state"] not in ("miss", "blocked") and issue != "guard":
+            message += wording.say("请立即到日内交易台的并行策略记录核对本批回执。")
+    return title, message + "\n" + receipt_summary(row)
+
+
 def receipt_summary(row: dict) -> str:
     """Use the same validated child receipts in the dashboard and the urgent alert."""
     c = row["context"]

@@ -5,12 +5,12 @@ import { useAppearance } from "./appearance.js";
 import { api, connectLive, getSession, watchBuild } from "./api.js";
 import { AssistantDock, openAssistant } from "./assistant.js";
 import { html, initialSession, language, t } from "./i18n.js";
-import { LongCardHost, openLongCard, canInterrupt, LEVEL_TONE } from "./long-actions.js";
-import { render, useEffect, useLayoutEffect, useState } from "./lib.js";
-import { Icon, LanguageSwitch, onDemand, Meta, Modal, Segmented, setBrokerName, toast, Toasts, useAsync, useLive, useRoute } from "./ui.js";
+import { alertLink, LongCardHost, openLongCard, canInterrupt, LEVEL_TONE } from "./long-actions.js";
+import { render, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
+import { Icon, LanguageSwitch, onDemand, Meta, Modal, Segmented, setBrokerName, SyncNotice, toast, Toasts, useAsync, useLive, useRoute } from "./ui.js";
 
 // What the reader works with, then how the service is set up and what it is doing.
-const WORK = [["", t("概览"), "home"], ["news", t("新闻库"), "news"], ...(visitor ? [] : [["events", t("事件狙击"), "eye"]]), ["intraday", t("日内交易台"), "clock"], ["alerts", t("提醒"), "bell"]];
+const WORK = [["", t("概览"), "home"], ["news", t("新闻库"), "news"], ...(visitor ? [] : [["events", t("事件狙击"), "eye"]]), ["intraday", t("日内交易台"), "clock"], ["alerts", t("全部提醒"), "bell"]];
 const SYSTEM_NAV = [["team", t("团队"), "layers"], ["models", t("模型"), "spark"], ["activity", t("日志"), "doc"], ["settings", t("设置"), "settings"]];
 // A URL is only ever a lookup key. Only the pages named here become imports.
 const routes = Object.create(null);
@@ -95,13 +95,13 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
       <button class="jump-key" type="button" onClick=${find} aria-keyshortcuts="Control+k Meta+k">
         <${Icon} name="search" size=${16} />快速前往<kbd>${/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
       </button>
-      <nav class="nav-group">
+      <nav class="nav-group" aria-label="投研与交易">
         ${WORK.map(navLink)}
         <button type="button" class="nav-link" onClick=${() => { onClose(); openAssistant(); }}
           title="和助理对话：选股、查账户、改提示词"><${Icon} name="chat" size=${14} />助理</button>
       </nav>
       <div class="nav-divider" aria-hidden="true"></div>
-      <nav class="nav-group">${SYSTEM_NAV.map(navLink)}</nav>
+      <nav class="nav-group" aria-label="系统管理">${SYSTEM_NAV.map(navLink)}</nav>
       <a href=${PROJECT} class="nav-link repo-link" target="_blank" rel="noopener noreferrer">
         <${Icon} name="star" size=${15} />${STAR}<${Icon} name="external" size=${12} />
       </a>
@@ -111,7 +111,7 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
       ${dataMode === "simulated" && html`<div class="mode-indicator"><span class="mode-dot"></span>演示模式（模拟行情）</div>`}
       <div class="pref-row">
         <${LanguageSwitch} compact />
-        <div class="segmented" role="group" aria-label="主题">
+        <div class="segmented" role="group" aria-label="外观主题">
           ${THEMES.map(([key, label, icon]) => html`<button type="button" class=${key === (theme || system) ? "on" : ""}
             title=${label} aria-label=${label} aria-pressed=${key === (theme || system)} onClick=${() => choose("theme", key)}>
             <${Icon} name=${icon} size=${12} width=${1.75} /></button>`)}
@@ -174,8 +174,7 @@ function App() {
   const restricted = visitor && !visitor.allows(route);
   const [section = "", argument] = restricted ? [] : route.path;
   const [session, setSession] = useState(initialSession);
-  const [meta, setMeta] = useState(null);
-  const [offline, setOffline] = useState(false);
+  const [details, setDetails] = useState(section === "settings");
   const [unread, setUnread] = useState(0);
   const [jump, setJump] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -194,7 +193,13 @@ function App() {
   }, [navOpen]);
 
   const refreshSession = () => getSession().then(setSession);
-  const refreshUnread = () => api.get("/alerts?limit=1").then((page) => setUnread(page.unread), () => {});
+  const unreadRequest = useRef(0);
+  const refreshUnread = () => {
+    const current = ++unreadRequest.current;
+    api.get("/alerts?limit=1").then((page) => {
+      if (current === unreadRequest.current) setUnread(page.unread);
+    }, () => {});
+  };
   useEffect(() => {
     if (!initialSession) refreshSession();
     const expire = () => setSession((current) => current && { ...current, authenticated: false });
@@ -206,6 +211,12 @@ function App() {
   })), []);
 
   const ready = Boolean(session && (session.authenticated || !session.auth_required));
+  // Only Settings needs the credential fields and provider capabilities. Retain them once read.
+  const full = details || !!visitor;
+  useLayoutEffect(() => { if (section === "settings") setDetails(true); }, [section]);
+  const reference = useAsync(() => ready ? api.get(full ? "/meta" : "/meta?compact=true")
+    .then((meta) => ({ meta, full })) : Promise.resolve(null), [ready, full]);
+  const meta = section === "settings" && !reference.data?.full ? null : reference.data?.meta;
   const Page = section === "models" && argument === "calibration" ? routes.calibration
     : section === "calibration" || (section === "stock" && !argument) ? routes[""] : routes[section] || routes[""];
   useLayoutEffect(() => { if (ready) Page.warm(); }, [ready, Page]);
@@ -234,36 +245,45 @@ function App() {
     window.addEventListener("storage", syncSeenError);
     return () => window.removeEventListener("storage", syncSeenError);
   }, []);
-  useLive(["activity", "connected"], () => { if (ready) activity.reload(); }, 400);
+  useLive(["activity", "reconnected"], () => { if (ready) activity.reload(); }, 400);
   // The tab itself says how many alerts are waiting: it is seen even where system notifications are not allowed.
   useEffect(() => { document.title = `${unread > 0 ? `(${unread > 99 ? "99+" : unread}) ` : ""}${TITLE}`; }, [unread]);
   useEffect(() => {
     if (!ready) return;
-    api.get("/meta").then(setMeta, () => setOffline(true));
     refreshUnread();
     connectLive();
     const onAlert = ({ detail }) => {
-      setUnread((count) => count + 1);
+      refreshUnread();
       // An alert about a stock opens that stock's action card where the reader is: what happened, and what to do about it.
       const act = detail.symbol ? () => openLongCard({ symbol: detail.symbol, alert: detail }) : null;
       if (act && detail.prompt && canInterrupt()) act();
       else toast({ title: detail.title, body: detail.body, sticky: detail.level === "urgent" || detail.prompt, tone: LEVEL_TONE[detail.level],
-        icon: detail.level === "urgent" ? "alert" : "bell", ...(act ? { onClick: act, action: t("打开操作卡片") } : { href: "#/alerts" }) });
+        icon: detail.level === "urgent" ? "alert" : "bell", ...(act ? { onClick: act, action: t("打开操作卡片") } : { href: alertLink(detail) }) });
       const pushed = !detail.deliveries?.held && (detail.level === "urgent" || detail.level === "notice" || detail.level === "plan");
       if (pushed && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
         const note = new Notification(detail.title, { body: detail.body, tag: `advisor-${detail.id}` });
-        note.onclick = () => { window.focus(); if (act) act(); else location.hash = "#/alerts"; };
+        note.onclick = () => { window.focus(); if (act) act(); else location.hash = alertLink(detail); };
       }
     };
+    const onDelivery = ({ detail }) => {
+      if (detail?.urgent_failure) toast({ title: detail.urgent_failure, sticky: true, icon: "alert", tone: "serious", href: "#/alerts" });
+    };
+    window.addEventListener("qp:delivered", onDelivery);
+    const visible = () => { if (!document.hidden) window.dispatchEvent(new Event("qp:alerts-read")); };
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("qp:connected", refreshUnread);
     window.addEventListener("qp:alert", onAlert);
     window.addEventListener("qp:alerts-read", refreshUnread);  // a page showed some of them to the reader
     return () => {
+      window.removeEventListener("qp:delivered", onDelivery);
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("qp:connected", refreshUnread);
       window.removeEventListener("qp:alert", onAlert);
       window.removeEventListener("qp:alerts-read", refreshUnread);
     };
   }, [ready]);
   useLive(["settings"], (change) => {
-    api.get("/meta").then(setMeta);  // e.g. keys saved: demo mode ends
+    if (ready) reference.reload();  // e.g. keys saved: demo mode ends
     // Another language, chosen on another page: this one has said its words already, and is loaded
     // again only when the reader says so - they may be in the middle of something here.
     if (change?.sections?.includes("reader")) {
@@ -274,7 +294,9 @@ function App() {
 
   if (!session) return null;
   if (!ready) return html`<${Login} onDone=${refreshSession} />`;
-  if (!meta && offline && visitor) return html`<${visitor.Offline} />`;
+  if (!meta && reference.error && visitor) return html`<${visitor.Offline} />`;
+  if (!meta && reference.error) return html`<div class="empty" role="alert">${reference.error.message}
+    <button class="btn" onClick=${reference.reload} disabled=${reference.loading}>重试</button></div>`;
   if (!meta) return html`<div class="empty" style="min-height:100vh; justify-content:center"><span class="spinner"></span></div>`;
   setBrokerName(meta.broker);
 
@@ -294,7 +316,7 @@ function App() {
       ${meta.data_mode === "simulated" && html`<span class="demo-tag">演示数据</span>`}
       <nav class="quick-nav" aria-label="常用功能">
         <a class="repo-star" href=${PROJECT} aria-label=${STAR} title=${STAR} target="_blank" rel="noopener noreferrer"><${Icon} name="star" size=${19} /></a>
-        <a href="#/alerts" aria-label=${unread > 0 ? t`提醒 · ${unread} 条未读` : t("提醒")} aria-current=${section === "alerts" ? "page" : null}>
+        <a href="#/alerts" aria-label=${unread > 0 ? t`提醒 · ${unread} 条未读` : t("全部提醒")} aria-current=${section === "alerts" ? "page" : null}>
           <${Icon} name="bell" size=${18} />${unread > 0 && html`<i></i>`}
         </a>
         <button aria-label="助理" onClick=${() => openAssistant()}><${Icon} name="chat" size=${18} /></button>
@@ -306,6 +328,7 @@ function App() {
         newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} />
       <main class="main-band"><div class=${`sheet ${section === "stock" ? "stock-sheet" : ""}`}>
         ${visitor?.Review && html`<${visitor.Review} />`}
+        ${Page !== routes.stock && Page !== routes[""] && html`<${SyncNotice} />`}
         <${Page} ...${props} />
       </div></main>
     </div>

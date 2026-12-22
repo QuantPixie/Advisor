@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import httpx
 from conftest import article
 
-from advisor.analytics.replay import at_horizon, outcomes
+from advisor.analytics.replay import at_horizon, outcomes, summary
 from advisor.api import create_app
 from advisor.config import Config
 from advisor.replay import Replays, record_followup, record_stop
@@ -210,3 +210,13 @@ async def test_api_serves_a_tickers_partial_replay_through_the_normal_router(tmp
     (item,) = response.json()["items"]
     assert item["kind"] == "stop"
     assert item["outcomes"]["m1"]["status"] == "pending"
+
+
+def test_event_replay_counts_a_small_advantage_before_display_rounding():
+    first = START + timedelta(minutes=1)
+    result = outcomes(
+        {"market": {"bid": 100}}, {"m1": {"seen_at": iso(first), "bid": 99.94996}}, start_at=START, now=first
+    )
+    r = result["m1"]["returns_pct"]
+    assert r["hold"] == r["stop_now"]
+    assert summary([{"kind": "stop", "outcomes": result}])["matched"]["m1"]["stop_now"]["positive"] == 1

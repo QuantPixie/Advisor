@@ -202,12 +202,14 @@ def test_draft_issues_keep_distinct_steps_and_boundary_events():
             ),
         ]
     )
-    assert llm._review_issues(review, ["buy：missing limit"]) == [
+    counts = {}
+    assert llm._review_issues(review, ["buy：missing limit"], counts=counts) == [
         ("plan", "buy：missing limit"),
         ("plan", "sale: missing limit"),
         ("plan", "missing source"),
         ("plan", "missing source"),
     ]
+    assert counts == {"rule": 1, "review_plan": 1, "boundary": 2}
 
 
 def test_cli_receipts_count_cache_once_and_keep_mixed_models_separate():

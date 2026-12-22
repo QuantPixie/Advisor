@@ -45,6 +45,7 @@ def test_every_preference_is_called_what_the_settings_page_calls_it():
         ("analysis.daily_deep_limit", 120, 120, "120"),  # a value already settled passes as it is
         ("analysis.weigh_news", "off", False, "关"),
         ("alerts.quiet_enabled", True, True, "开"),
+        ("alerts.daily_model_budget_usd", "5.25", 5.25, "5.25"),
         ("plan.availability", "anytime", "anytime", "盘中随时可以操作"),
         ("plan.act_days", "thu, tue", ["tue", "thu"], "周二、周四"),  # in the week's own order
         ("plan.act_time", "9:05", "09:05", "09:05"),
@@ -70,6 +71,8 @@ def test_a_value_written_out_becomes_what_the_settings_keep(name, said, kept, sh
         ("analysis.daily_deep_limit", "100000", "0 到 500"),
         ("analysis.dossier_notes", "2", "6 到 60"),
         ("analysis.weigh_news", "maybe", "开关"),
+        ("alerts.daily_model_budget_usd", "5%", "非负美元金额"),
+        ("alerts.daily_model_budget_usd", "-1", "非负美元金额"),
         ("plan.judge_by", "the stars", "只能选"),
         ("plan.act_days", "", "一个或几个"),
         ("plan.act_days", "tue, someday", "一个或几个"),

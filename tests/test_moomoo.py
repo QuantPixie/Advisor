@@ -1785,3 +1785,101 @@ async def test_long_news_retains_safe_pdf_paths_and_the_end_of_a_transcript():
     (row,) = await src.news(["TEST"], datetime(2000, 1, 1, tzinfo=UTC), 1)
     assert row["content"].endswith("adjourned") and row["files"] == [url]
     await src._http.close()
+
+
+async def test_poll_delivers_before_next_page_and_late_stock_gets_the_same_story(
+    news_engine, monkeypatch, pacing_clock
+):
+    engine, api, article, _ = news_engine
+    engine.apply_settings({"sources": {"moomoo_app_key": "app-1", "moomoo_private_key": api.private}})
+    for symbol in ("DEMA", "DEMB"):
+        engine.store.add_watch(symbol, "Demo", None)
+    api.routes[("GET", NEWS)] = [
+        news_page(article, flag="next", completed=False),
+        news_page(article),
+        news_page(article | {"abstract": "Different excerpt for the second company."}),
+    ]
+    requested = []
+    monkeypatch.setattr(engine, "request_analysis", lambda symbol, **kw: requested.append(symbol))
+    feed = engine.newsroom.feed("moomoo")
+    send = feed._send
+    starts = []
+
+    async def check(method, path, query):
+        if path == NEWS and len(starts) == 1:
+            assert engine._wakes["triage"].is_set()
+            assert engine.status()["last_poll"]["moomoo_news"] == 0
+            assert len(engine.store.search_news()) == 1
+            await engine._triage_cycle()
+            assert requested == ["DEMA"]
+            engine._wakes["triage"].clear()
+        response = await send(method, path, query)
+        starts.append(pacing_clock())
+        return response
+
+    monkeypatch.setattr(feed, "_send", check)
+    await engine._poll_news_source("moomoo_news")
+    assert starts == [0, 2, 4]
+    assert requested == ["DEMA", "DEMB"]
+    assert engine.newsroom._llm.calls == ["triage"]
+    assert not engine._wakes["triage"].is_set()
+    (saved,) = engine.store.search_news()
+    assert saved["symbols"] == ["DEMA", "DEMB"]
+    assert engine.status()["last_poll"]["moomoo_news"] > 0
+
+
+async def test_poll_keeps_earlier_page_but_reports_late_failure(news_engine):
+    engine, api, article, _ = news_engine
+    engine.apply_settings({"sources": {"moomoo_app_key": "app-1", "moomoo_private_key": api.private}})
+    engine.store.add_watch("DEMA", "Demo", None)
+    api.routes[("GET", NEWS)] = [
+        news_page(article, flag="next", completed=False),
+        httpx.Response(504),
+        httpx.Response(504),
+    ]
+    await engine._poll_news_source("moomoo_news")
+    assert len(engine.store.search_news()) == 1 and engine._wakes["triage"].is_set()
+    assert engine.status()["last_poll"]["moomoo_news"] == 0
+    assert engine.status()["errors"]["moomoo"] == "moomoo: HTTP 504"
+    assert len(api.sent("GET", NEWS)) == 3
+
+
+async def test_poll_discards_page_from_replaced_connection(news_engine, monkeypatch):
+    engine, api, article, _ = news_engine
+    engine.apply_settings({"sources": {"moomoo_app_key": "app-1", "moomoo_private_key": api.private}})
+    engine.store.add_watch("DEMA", "Demo", None)
+    feed = engine.newsroom.feed("moomoo")
+
+    async def replaced(*args):
+        monkeypatch.setattr(engine.newsroom, "feeds", [])
+        return news_page(article, flag="next", completed=False)
+
+    monkeypatch.setattr(feed, "_send", replaced)
+    await engine._poll_news_source("moomoo_news")
+    assert not engine.store.search_news()
+    assert engine.status()["last_poll"]["moomoo_news"] == 0
+
+
+async def test_moomoo_later_page_updates_one_record_without_a_second_arrival(news_engine, monkeypatch):
+    engine, api, article, _ = news_engine
+    engine.apply_settings({"sources": {"moomoo_app_key": "app-1", "moomoo_private_key": api.private}})
+    engine.store.add_watch("DEMA", "Demo", None)
+    api.routes[("GET", NEWS)] = [
+        news_page(article, flag="next", completed=False),
+        news_page(article | {"content": "Updated report with revised sales figures."}),
+    ]
+    arrivals = []
+
+    def record(rows):
+        arrivals.extend(row["id"] for row in rows)
+        for row in rows:
+            engine.store.set_news_status([row["id"]], "triaged")
+            engine._wakes["triage"].clear()
+
+    monkeypatch.setattr(engine, "_news_arrived", record)
+    await engine._poll_news_source("moomoo_news")
+    (saved,) = engine.store.search_news()
+    assert arrivals == [saved["id"]]
+    latest = engine.store.news(saved["id"])
+    assert latest["content"] == "Updated report with revised sales figures."
+    assert latest["status"] == "new" and engine._wakes["triage"].is_set()

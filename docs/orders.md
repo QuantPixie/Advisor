@@ -2,9 +2,13 @@
 
 Languages: [English](orders.md) | [中文](zh/orders.md)　·　[Back to the README](../README.md)
 
+[Single orders](#single-orders) · [Missing receipts](#missing-receipts-and-broker-approval) · [Interrupted orders](#after-an-interruption) · [Share splits](#when-a-split-may-have-changed-the-share-count) · [Batch submission](#batch-submission) · [Advance confirmation](#advance-confirmation) · [Options](#option-orders) · [Event Sniper](#event-sniper)
+
 The [intraday desk](intraday.md) needs your advance approval for a complete plan or, separately, for recurring rules on a completed Alpaca replay. Applying a study alone only starts observation. Recurring approval allows whole-share day limit brackets, cancellation of their own unfilled or protective orders and exits of incremental shares under the signed terms, including when the page is closed. Be ready to take over. A timely fill after cancelling protection is uncertain.
 
 Each executable strategy in **Parallel strategies** requires its own approval and funding limits. Check the triggers, slice sizes, exits and fallback before approving. Priority only affects competing future entries in the same symbol. The service monitors exits, and market sales may slip. Previewing, watching or reordering grants no authority.
+
+## Single orders
 
 Orders start disabled. The dashboard needs a password, a readable brokerage account, a verified
 session clock and your order switch on. The [broker and data tables](sources.md) show which
@@ -26,19 +30,29 @@ to send that order once.
   closed: it would fill at whatever the open brings, so no cap could be held to it.
 - What the dialog tells you first, without blocking the order: that it will wait for the next open;
   that exits on a day order lapse with it at the close; that a stop triggers only in regular hours and
-  promises no price; that the limit is far through the market; that the same order is already working or
+  promises no price; that the limit is far through the market; that a similar order is already working or
   was submitted minutes ago; and how much of the account the stock will be after a buy.
 - The preview is tied to the current account and main quote connection. Changing the main quote
   requires a fresh preview. Changing brokerage accounts or trading credentials also switches
   "Submit orders from the dashboard" off until you enable it for the new account.
-- One confirmation is one order. It is acted on once, as one piece of work, and the order is written
-  to the `orders` table before it is sent: a second click, a lost response or a restart is answered by
-  that work or from its record instead of making another. A submission is sent once and never retried.
+- A single ticket sends one order. A batch covers the orders listed for confirmation in the preview.
+  Check the count and each ticket. Immediate buys go one by one and stop at the first failure,
+  unknown result or request for broker approval. Check each result, including any orders left unsent.
+  Orders approved in advance wait for their own conditions. Advisor records each submission in
+  `orders` before sending it once. Another click, a lost response or a restart never resends it.
+- For single stock orders and batches of plan buys, the desk checks open orders and the past
+  ten minutes of dashboard submissions on the same account. A possible duplicate that appeared
+  after preview stops that order and the rest of its batch. Earlier orders remain submitted.
+  Check the original orders, then preview and confirm again if you still want another order.
+  The desk cannot see orders placed elsewhere after its last broker check.
+
+## Missing receipts and broker approval
+
 - A submission without a broker response stays marked "Outcome unknown". A missing lookup cannot
   establish that the order failed. The dashboard checks the original receipt with the original
   account and blocks further orders for that symbol even if you switch accounts.
-  Where manual resolution is available, verify the outcome at that broker before choosing
-  "Checked, not filled" on the stock page. The dashboard queries the broker again before accepting
+  Choose "Checked, broker did not receive it" on the stock page only after the original broker
+  confirms non-receipt. If the order is unfilled, missing or still working, keep the block in place. The dashboard queries the broker again before accepting
   your answer. A request that never established a connection is recorded as unsent and may be tried
   again. A cancellation without a response may have taken effect.
 - **Robinhood.** The dashboard supports whole-share buy and sell orders for individual stocks and ETFs,
@@ -107,6 +121,49 @@ to send that order once.
   the new price: what has filled stays filled, and the order's place in the queue starts again. An
   order still queued for the open cannot be given another price: Alpaca refuses, and the dashboard
   says so and what to do instead.
+
+## After an interruption
+
+**If shutdown interrupts a scheduled event decision before the desk claims an order,**
+the unfinished answer is discarded. On restart the service can judge the event afresh within
+six hours of its scheduled time. Your own decision takes precedence. All regular checks
+and the original expiry still apply. If the window closes, any unclaimed advance orders
+for that event lapse and you receive an urgent alert. Check the outcome and confirm any
+orders separately.
+
+The dashboard checks its records and looks up each interrupted order
+in the original account without waiting for you to open the stock page. Each interrupted
+advance confirmation gets its own alert. Only an intact original database can establish
+that the attempt stopped before the order was recorded for dispatch. That confirmation is spent.
+While an outcome is unknown or App approval is pending, new orders for the stock are blocked.
+Check the original account and avoid resubmitting. Missing or conflicting identifiers cannot
+clear the block automatically. Switching accounts, a lookup miss or a long wait proves nothing.
+After approval the dashboard keeps checking by the approval reference. Acceptance does not
+establish a fill or mark an open step complete. If you restored a backup or lost a database
+journal, keep trading off and verify the orders with your broker. Later records may be missing.
+
+**Missing local order.** On the stock page, check unresolved orders for the advance confirmation
+number, account suffix and next steps. Only ordinary stock orders with a verifiable tastytrade
+account and mode, confirmed within the last 101 days, with a unique, uncontested original client
+order ID qualify. With trading enabled on that account, select **I verified non-delivery with the
+original broker** only after the broker confirms non-delivery. A missing fill or search result
+proves nothing. The dashboard checks the account and order again. If still absent, your confirmation
+records the order as unsent with an urgent alert. It never rearms or resends. A match, incomplete
+search, unresolved approval or insufficient records keeps the block. Request a receipt from the
+original broker and compare it with the original records.
+
+**Following the order.** The dashboard reads the original receipt every few minutes and
+whenever the account stream reports a change. For a cancellation, expiry or rejection with
+verified zero fills, an urgent alert explains the result. Only a completion recorded by that
+order can be undone. Price steps return to waiting and immediate actions in the original
+event plan return to “needs you”. Your own marks and older steps without reliable attribution
+stay as they are. Partial fills are reported without changing the step. Missing quantities
+remain under review. A second interruption leaves any unfinished step change and local alert
+for the next restart. Orders are never resent. Confirm again for a new automatic submission.
+Once you change an order's price, follow the replacement yourself.
+
+## Batch submission
+
 - **The whole buy plan under one confirmation.** Where the broker supports attached stops, the
   remaining tranches of a plan can be checked and confirmed together: each rests at its price as a good-till-cancelled limit order, with the
   plan's stop attached where it can go with a buy (see the point above). They are sent one after another, each checked against the account as it is
@@ -116,10 +173,13 @@ to send that order once.
   that the last share is gone, its untriggered stop, target and event sales can no longer submit,
   in any session. Buying the stock again requires fresh confirmation. Shares that are held but reserved
   or protected by puts still count as held. Broker orders and outstanding receipts retain their own status.
+
+## Advance confirmation
+
 - **Orders confirmed in advance (off by default).** Switched on under "Access and orders", this lets
   you confirm an order for one step of a plan ahead of time: when the price gets there, or a key
-  date's question is answered, the system can send it to the connected broker without asking again. It is the only case
-  in which an order leaves in your absence, so: each one is confirmed on its own; a buy names its
+  date's question is answered, the system can send it to the connected broker without asking again. You can
+  approve eligible steps together. Event outcomes require individual approval. A buy names its
   shares and a sale names a share of whatever is held when it fires; it is checked like any other order
   against the account as it is then (the cap, no shorting, the same account) and not sent if a check
   fails; it is sent once; it is out of service the moment you deal with the step by hand, the keys
@@ -230,16 +290,6 @@ to send that order once.
   What goes out is the same limit order marked for extended hours (good till cancelled, its limit
   the confirmed margin past the night's bid or offer and never further from the limit you confirmed
   than that margin), without a stop.
-  **Followed to its end.** An order sent as confirmed in advance is followed until it is over at the
-  broker (looked up by its id, read-only: at once when the account stream says something happened to
-  it, every few minutes otherwise). Filled in full, its step is carried out. Ended with nothing
-  filled - cancelled, a day order expired, turned down by the broker - its step is set back to
-  waiting (a step an outcome called for at once: back to "needs you"), and you are told by an urgent
-  alert; the confirmation is used up and the dashboard does not send the order again, so to have it
-  sent when the price comes, confirm it in advance again in the plan. Ended with a part filled, the
-  step still stands as carried out and the alert says how much was filled. Once you have given that
-  order another price, the repriced order is yours to follow. A step you have dealt with yourself
-  since the order went out, or one the plan in force no longer has, is left alone, and the alert says so.
   The order to confirm is the one the plan gives: pick a line or an outcome on
   the plan's graph and it is laid out as a ticket (how many, at what price, good for how long), to be
   adjusted before you confirm. Two things about resting orders are said beforehand: a sale is a share
@@ -293,6 +343,9 @@ to send that order once.
   Each is checked once more as it is put on file (has the plan been replaced, has the way of its step
   been changed) and answers for itself; each can be taken back on its own afterwards, and each is
   still checked against the account as it is when it is sent.
+
+## Option orders
+
 - **Option orders (off by default).** With "Allow option orders" switched on as
   well, under "Access and orders", the use of options you chose for a step of the plan (above) and
   every option the account holds can be checked and then sent or closed from the dashboard; so far
@@ -420,6 +473,34 @@ to send that order once.
   is working at the broker (with a cancel button that says so when the order is a position's stop),
   what is still unaccounted for, and the last few orders sent from the dashboard with what became of each.
 
+## When a split may have changed the share count
+
+**Check the broker first.** Verify shares, unit price, open orders and protection.
+An urgent warning stops the old plan's price checks and retires its unused advance
+confirmations. The service never rescales them. It does not cancel an order already
+sent or guess its outcome. It continues checking the original receipts. A preview
+from before the warning also needs a fresh review. Check the new basis, request a
+new analysis on the stock page and confirm any orders you still want separately.
+Restoring a step to waiting does not restore authority.
+
+With Alpaca as the main quote source, the service checks the last 90 days of
+[split and reverse split notices](https://docs.alpaca.markets/us/reference/corporateactions-1)
+for the watchlist, normally once an hour. An effective date after the plan's
+price date can stop a plan even with no holding. A failure is recorded and tried
+again after five minutes. With a connected broker, a substantial change in a
+continuing holding and a matching inverse change in price or per-share cost can
+also raise the warning. For a quantity ratio of 1.15 or more (larger divided
+by smaller), total cost must match within 1.5%. A price comparison on its own
+requires a ratio of at least 1.25 and market value within 1.5% (6% from 2:1).
+A price drop without a quantity change cannot trigger this check. If the share count
+changes first, the old basis survives a restart. A new comparison needs a different
+price stamped at least five minutes after the count changed. Another read of the same
+old quote is insufficient. Material price moves are saved so a later sale is compared
+with a recent price. A large gap needs a later matching broker and market reading.
+Late data, missing positions and simultaneous
+trades can hide a split or cause a false alarm. A separate intraday or parallel
+mandate and orders resting at the broker have their own rules.
+
 ## Waiting out a brief drop on an event day
 
 Open a touch stop in the stock plan. Before confirming it in advance, select **Use an event stop on one date**. Enter a New York weekday within the authorization period or choose a date from the plan or earnings calendar. A calendar estimate can change. The date you sign stays fixed. For a release outside the regular session, select extended hours separately in the ticket and review the limit offset.
@@ -431,6 +512,9 @@ For **all** advance touch stops, the desk checks the trade and best bid again be
 <a id="disclosure-sniper"></a>
 
 ## Event Sniper
+
+If you withdraw a result, that event stays under your manual control for this plan. Old previews
+can no longer be signed. A late receipt still updates the order record, while your decision stays in place.
 
 Start with [monitoring and estimated costs](event-sniper.md) for alerts alone. A monitor conveys no authority to trade. A new evidence source needs a separate signature even when the same event already has a monitor.
 

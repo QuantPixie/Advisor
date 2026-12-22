@@ -71,3 +71,81 @@ The personal RTPR view returned 15 links with caching disabled. None entered the
 - Finding nothing does not mean nothing happened. Web checks have a daily limit, so later moves may go unexplained once it is used up. Pages without a verifiable publication time stay on the Event Sniper page and do not affect the plan. The small model can misjudge a finding against the plan, so open the original for anything important.
 - On December 12, 2026, initial requests for the SEC's litigation release pages and feed returned HTTP 403. The application's public SEC client subsequently read 25 releases with timestamps. Its dual-source rehearsal path parsed [an NVIDIA 8-K](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000100/nvda-20261207.htm) and [LR-26715 about a different case](https://www.sec.gov/enforcement-litigation/litigation-releases/lr-26715). Each original had the same SHA-256 on a second read. Actual discovery latency for newly published disclosures remains unmeasured. The 90-second discovery limit is an eligibility rule. Rate limits, outages and review delays can cause the system to miss a disclosure.
 - Order path tests use offline examples, simulated model answers and broker doubles. Rehearsals show performance on examples only. Neither establishes live execution or fills. See [Placing orders](orders.md#event-sniper).
+
+## Service interruptions
+
+A restart can miss a brief crossing. If you have a watchlist and the last healthy heartbeat is more than five minutes old, a notice gives the last check and restart times in UTC. They bound a possible gap. Check market history and the original broker receipts. A shorter stop, such as an update, raises no notice. The activity log records when the service started. Advisor never places catch-up orders on historical crossings.
+
+On normal shutdown the server closes dashboard event streams and stops taking new order claims. Requests already sent share up to ten seconds to record their replies, including time spent draining HTTP. A forced exit can interrupt this. An unanswered submission stays uncertain. Do not send it again. Allow at least five more seconds for cleanup in the service manager.
+
+### Optional independent check on Linux
+
+The event loop writes `advisor-health.json` in the private data directory every 15 seconds. A separate one-shot check treats a missing or invalid heartbeat, one older than 60 seconds, or a market, plan or news triage cycle overdue by more than five minutes as a fault. Scheduled sleep does not count. A failed quote poll with a watchlist does not count as progress. Recovery requires progress from all three loops after startup. This checks scheduling and quote reads, without establishing that every quote is current, that a model works or that a broker received an order.
+
+Example user units follow. Replace both absolute paths. Run the check as the service user, with no dashboard credentials. It writes only the transition marker `advisor-probe.json` and prints fault and recovery messages to the journal. The optional `--desktop` flag requires a graphical user session and `notify-send`. Omit it on a headless host and route the journal to your alert system. A failed notification command is tried at the next check. Exit codes are 0 for no fault detected, 1 for a fault and 2 for a probe error.
+
+`advisor-probe.service`
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/opt/advisor/.venv/bin/python -m advisor.health /srv/advisor/data --language en --desktop
+SuccessExitStatus=1
+TimeoutStartSec=15
+```
+
+`advisor-probe.timer`
+
+```ini
+[Timer]
+OnStartupSec=90
+OnUnitActiveSec=30
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target
+```
+
+These examples are inactive by default. To test, use a separate empty directory and run the command twice. Expect one missing-heartbeat alert. Never run a second Advisor against the same data. The timer cannot report a host outage or its own failure. Use an off-host monitor for those.
+
+### Before changing permissions or systemd limits
+
+For a user service, set shell variables `env_file`, `data_dir` and `backup_dir` to absolute paths
+and `unit` to the Advisor service name. Omit unused paths. These read-only checks show metadata.
+Keep paths and account names private. Never paste the environment, full unit or logs into a report.
+
+```sh
+for path in "${env_file:?}" "${data_dir:?}" "${backup_dir:?}"; do
+  namei -l "$path"
+  getfacl -p "$path"
+done
+systemctl --user show "${unit:?}" \
+  -p FragmentPath -p DropInPaths -p NeedDaemonReload -p ActiveState \
+  -p MemoryCurrent -p MemoryPeak -p MemoryHigh -p MemoryMax -p EffectiveMemoryMax \
+  -p Restart -p RestartUSec -p StartLimitIntervalUSec -p StartLimitBurst \
+  -p TimeoutStopUSec -p NRestarts -p Result
+```
+
+- **Access.** Repeat `getfacl -p` for each parent, database, WAL, SHM and snapshot present.
+  Check named users, groups, effective masks and inherited defaults. A shared host is fine if
+  untrusted users cannot read secrets or replace paths through writable parents. Retain necessary
+  traversal and service access. Prefer owner-only `.env` (0600). [Online backup](backup.md)
+  requires the running user's own data and backup directories (0700) and files (0600), without
+  symlinks. Verify the encrypted mount. Avoid recursive permission changes.
+- **Overrides.** Compare the loaded properties with the intended settings. Trace repeated scalar
+  directives from the main file through the listed drop-ins in order, recording only filenames,
+  directive names and line numbers. The last applicable assignment wins. Resolve pending reloads
+  and conflicting overrides before tuning. Missing metrics are unknown. Check parent slice limits too.
+- **Sizing.** Measure peak memory across startup, busy sessions and recovery, reserving RAM for
+  the OS and other services. Test `MemoryHigh` above normal peaks and a higher `MemoryMax` within
+  available capacity in isolation. Throttling can delay checks and a hard cap can kill the service.
+  If headroom is insufficient, address capacity first. Fit `RestartSec` and the number of starts
+  (`StartLimitBurst` per `StartLimitIntervalSec`) to measured recovery time and tolerable downtime.
+  Alert on exhausted retries. Allow at least 15 seconds for `TimeoutStopSec` and more if measured.
+- **Change window.** First preserve prior modes, ACLs and overrides privately, pass a
+  [restore drill](backup.md) and record the [independent check](#optional-independent-check-on-linux)
+  baseline. Schedule authorized changes outside active trading and pending submissions.
+  After reload and any required restart, repeat the checks. Verify one active instance, progress
+  in all three loops, stable restart counts, no memory kills and a successful backup. If checks
+  fail, revert only the changed settings to the last safe configuration and verify again.
+  Preserve current data and reconcile uncertain orders with the broker before resuming.

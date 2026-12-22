@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import date, datetime, timedelta
@@ -48,7 +47,7 @@ from .sources import SourceError
 from .sources.sec import FILING_TEXT_CHARS, LEGACY_FILING_CHARS, Sec
 from .store import STANDING_REPLACED, Store
 from .tuning import DEFAULTS as DEFAULT_TUNING
-from .util import iso, market_day, parse_iso, utcnow
+from .util import iso, market_day, parse_iso, trade_day, utcnow
 
 TRIGGERS = {
     "news": "重要新闻",
@@ -61,7 +60,6 @@ TRIGGERS = {
 }
 MANIPULATION_BLOCK = 70  # blended risk at which buy-side advice is withheld
 RECENT_NEWS_DAYS = 14
-MARKDOWN_LINK = re.compile(r"\[(.+?)\]\((\S+?)\)")
 # The sections of measured data a statement may cite, and where each sits in the material.
 EVIDENCE = {
     "market": "market",
@@ -184,11 +182,8 @@ def apply_guardrails(
     """
     result = analysis.model_dump()
     notes: list[str] = []
-    for finding in result["research"]:  # models like to write the source as a Markdown link
-        if linked := MARKDOWN_LINK.fullmatch(finding["source"].strip()):
-            finding["source"], finding["url"] = linked[1], finding["url"] or linked[2]
-        if not finding["url"].startswith(("https://", "http://")):
-            finding["url"] = ""  # the reader will click it: a web address or nothing
+    for finding in result["research"]:
+        finding["source"], finding["url"] = cite.source_link(finding["source"], finding["url"])
 
     total = sum(scenario["probability"] for scenario in result["scenarios"]) or 1
     for scenario in result["scenarios"]:
@@ -223,17 +218,21 @@ def apply_guardrails(
     elif grade == "D" and stance == "buy":
         stance = "accumulate"
         notes.append(wording.say("可持有性评级偏低，只适合小仓位分批参与，不宜一次性买入。"))
+    result["model_conviction"] = analysis.conviction
+    result["conviction_cap"] = None
     if market is None:
-        result["conviction"] = min(result["conviction"], 50)
+        result["conviction_cap"] = 50
         notes.append(wording.say("缺少行情数据，本次建议的把握程度已被限制在 50 以内。"))
     elif (sessions := market.get("history_sessions") or SEASONED_SESSIONS) < SEASONED_SESSIONS:
-        result["conviction"] = min(result["conviction"], 50)
+        result["conviction_cap"] = 50
         notes.append(
             wording.say(
                 "上市仅 {sessions} 个交易日，可参考的行情历史太短，本次建议的把握程度已被限制在 50 以内。",
                 sessions=sessions,
             )
         )
+    if result["conviction_cap"] is not None:
+        result["conviction"] = min(analysis.conviction, result["conviction_cap"])
     if stance != analysis.stance:
         result["original_stance"] = analysis.stance
     result["stance"] = stance
@@ -363,6 +362,22 @@ class Analyst:
         ``availability`` says when the reader can act by hand; the plan is written to fit it.
         """
         symbol = watch["symbol"]
+        split_at = self._store.split_hold(symbol)
+        if split_at:
+            if trigger != "manual":
+                raise DraftRejected(wording.say("旧计划已暂停，请核实股数与报价后手动重新研判。"))
+            previous_quote = self._research.quote(symbol)
+            await self._research.refresh_quotes([symbol])
+            refreshed = self._research.quote(symbol) or {}
+            price_day = self._research.share_context(symbol, refreshed)["price_day"]
+            if (
+                refreshed is previous_quote
+                or not refreshed.get("price")
+                or not price_day
+                or self._research.errors.get("quotes")
+                or price_day < trade_day(parse_iso(split_at)).isoformat()
+            ):
+                raise DraftRejected(wording.say("旧计划已暂停，请核实股数与报价后手动重新研判。"))
         searching = web_research and self._llm.can_research
         tuning = self._settings["tuning"].copy() if self._settings is not None else None
         tell("stage", wording.say("读取行情、财报、期权和相关新闻"))
@@ -370,6 +385,8 @@ class Analyst:
             broker, market_sources = self._research.broker, self._research.evidence_sources
             if self._research.account_mode == "live":
                 await self._research.refresh_portfolio()
+                if split_at and (not self._research.account or self._research.errors.get("account")):
+                    raise DraftRejected(wording.say("旧计划已暂停，请核实股数与报价后手动重新研判。"))
 
             def identity():
                 current = self._research.account or {}
@@ -395,7 +412,9 @@ class Analyst:
         )
         with timing.stage("preparation"):
             previous = self._store.latest_advisory(symbol)
-            if previous and previous["context"]["data_mode"] != snapshot["data_mode"]:
+            if previous and (
+                previous.get("split_at") or previous["context"]["data_mode"] != snapshot["data_mode"]
+            ):
                 previous = (
                     None  # written from another market source: its prices and stance are not comparable
                 )
@@ -724,14 +743,29 @@ class Analyst:
                 numbers_at = basis_at
                 found["account_as_of"] = basis_at
             judgment = draft.model_dump()
-            conflicts = event_problems(judgment, raw)
-            conflicts.extend(exit_problems(judgment, raw, ruled["plan"], restrictions=restrictions))
-            if conflicts:
+            events = event_problems(judgment, raw)
+            exits = exit_problems(judgment, raw, ruled["plan"], restrictions=restrictions)
+            if events or exits:
                 found["requires_plan_rewrite"] = True
                 if invalidation_conflict(judgment["action"], restrictions):
                     found["requires_judgment_rewrite"] = True
-                reasons.extend(conflicts)
-            reasons.extend(plan_rules.exit_buy_conflicts(ruled["plan"]))
+            # Keep the rule of origin next to each refusal, without copying its text into timing.
+            codes = [
+                "equity"
+                if reason.startswith("正股买入 ")
+                else "replacement"
+                if reason.startswith("长期看涨只能作条件比较")
+                else "options"
+                for reason in reasons
+            ]
+            for code, problems in (
+                ("events", events),
+                ("exits", exits),
+                ("exit_buy", plan_rules.exit_buy_conflicts(ruled["plan"])),
+            ):
+                reasons.extend(problems)
+                codes.extend([code] * len(problems))
+            found["_rule_codes"] = codes
             # When the figures were read, and when the account was last read and found to agree.
             return found | {"numbers_as_of": numbers_at, "checked_at": checked_at}, reasons
 
@@ -771,7 +805,9 @@ class Analyst:
             result = guard(analysis)
             # A passage quoted from a source must have been read, and every marker in the text must
             # point at something that was in front of the analyst.
-            result["research"] = cite.quoted(result["research"], receipt.memo)
+            result["research"] = cite.quoted(
+                result["research"], receipt.memo, state=first_receipt.research_state
+            )
             shown = [int(item["ref"][1:]) for item in (*context["trigger_news"], *context["recent_news"])]
             evidence = {section: context[key] for section, key in EVIDENCE.items() if context.get(key)}
             result, sources = cite.settle(
@@ -868,6 +904,8 @@ class Analyst:
                 else ({}, [])
             )
         with timing.stage("save"):
+            if split_at != self._store.split_hold(symbol) or (split_at and not (market or {}).get("price")):
+                raise DraftRejected(wording.say("旧计划已暂停，请核实股数与报价后手动重新研判。"))
             if not same_account() or (checked_position is not None and position_state() != checked_position):
                 raise DraftRejected(wording.say("研判期间账户或持仓已变更，请按最新持仓重新研判。"))
             versions = {
@@ -892,7 +930,9 @@ class Analyst:
                     "analysis": result,
                     "plan_ways": ways,
                     "context": {
+                        **self._research.share_context(symbol, spot_quote),
                         "trigger_label": TRIGGERS.get(trigger, trigger),
+                        "previous_stance": previous["stance"] if previous else None,
                         "news_versions": versions,
                         "observations": [
                             fact for item in context["trigger_news"] for fact in item["observations"]

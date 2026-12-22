@@ -79,7 +79,7 @@ from advisor.sources.demo import DemoMarket
 from advisor.trading import Desk, TradingRefused
 from advisor.util import MARKET_TZ, iso, parse_iso
 
-# The sentences of invariant 1 that are checked, word for word as AGENTS.md has them (a test below
+# The sentences of invariant 1 that are checked, word for word as agent-guide/orders.md has them (a test below
 # says so): a check that fails quotes the one it fails.
 SAID = {
     "confirmed": "An order is confirmed in one of two ways and there is no third",
@@ -129,7 +129,8 @@ def said(key: str) -> str:
 def test_the_sentences_checked_here_are_still_what_the_guide_says():
     """Each check quotes its sentence of invariant 1. A sentence that was reworded is one whose
     check wants reading again: this says which."""
-    guide = " ".join((Path(__file__).parent.parent / "AGENTS.md").read_text(encoding="utf-8").split())
+    rule = Path(__file__).parent.parent / "agent-guide" / "orders.md"
+    guide = " ".join(rule.read_text(encoding="utf-8").split())
     assert [key for key in SAID if said(key) not in guide] == []
 
 
@@ -664,7 +665,7 @@ class OrderSequences(RuleBasedStateMachine):
         return sum(order["shares"] - order["filled"] for order in book.working if order["side"] == "sell")
 
     def breaks(self, key: str, what: str) -> None:
-        self.broken.append(f"{what}\n    AGENTS.md, invariant 1: “{said(key)}”")
+        self.broken.append(f"{what}\n    agent-guide/orders.md, invariant 1: “{said(key)}”")
 
     # --- the instant a request reaches the broker --------------------------------------
 
@@ -1373,7 +1374,16 @@ class OrderSequences(RuleBasedStateMachine):
         self.engine.llm.reply = planned(self.base, options=PROTECTED)
         self.act(self.engine.analyst.analyse(self.watch, trigger="manual", news_ids=[]))
         self.lines = self.read_lines()
-        asked_for = set(self.lines.values())
+        # The page hides exits when the displayed account holds no shares. An order may
+        # still belong to a different account that holds the stock. Check the lines the
+        # new plan actually contains. These fixtures have no conditional steps.
+        advisory = self.engine.store.latest_advisory(SYMBOL)
+        assert advisory is not None
+        plan = advisory["analysis"]["plan"]
+        asked_for = {("buy", entry["price"]) for entry in plan["entries"]}
+        asked_for.update(("target", target["price"]) for target in plan["targets"])
+        if plan["stop"]:
+            asked_for.add(("stop", plan["stop"]["price"]))
         TALLY["new plans"] += 1
         for advance in self.advances.values():
             # The put is for the holding, and every plan here advises it: only a line can go.
@@ -1534,6 +1544,22 @@ REACHED = (
     "orders not offered for one of unknown fate under other keys",
     *(f"orders at the broker that ended: {how}" for how in ENDS),
 )
+
+
+def test_expired_advance_order_stays_unsent_when_the_price_arrives():
+    """Always cover expiry even when the generated orders all fire or retire before a week passes."""
+    state = OrderSequences()
+    try:
+        state.set_up()
+        state.confirm_in_advance(steps=["b1"], days=3, comes=False, answers=[])
+        (advance,) = state.advances.values()
+        assert not advance.out
+        state.a_week_passes()
+        state.price_reaches(which=0, answers=[ACCEPTED])
+        assert advance.out == "its date passed"
+        assert not state.attempts
+    finally:
+        state.teardown()
 
 
 def test_the_sequences_reached_the_broker_in_every_way_they_are_meant_to():

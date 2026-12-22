@@ -152,7 +152,7 @@ class IfWrong(BaseModel):
     )
     reasoning: str = Field(description="两三句话：凭基本面与历史回撤，为什么拿得住或拿不住")
     worst_case: str = Field(description="一句话描述最坏情况：可能跌多少、多久回不来")
-    exit_condition: str = Field(description="出现什么情况必须认错离场")
+    exit_condition: str = Field(description="什么条件下需要退出")
 
 
 class Action(BaseModel):

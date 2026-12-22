@@ -8,20 +8,24 @@
 ## 动手之前
 
 - **先读 [AGENTS.md](AGENTS.md)。** 里面的不变量不是编码习惯，而是对出钱的那个人的承诺，其中好几条有测试守着。
-  “Where things go”一表写明了每类改动该落在哪个模块。
+  见[代码结构](docs/zh/code-layout.md)和[模块与测试对照表（英文）](agent-guide/modules.md)。
 - **大的改动先商量**，会放松某条不变量的改动更要先商量：写代码之前先开一个 issue，把要解决的问题说清楚。
-- **安全问题不要开 issue。** 请按 [SECURITY.md](SECURITY.md) 私下报告。
+- **安全问题不要开 issue。** 请按 [SECURITY.md（英文）](SECURITY.md) 私下报告。
 
 ## 环境
 
 需要 Python 3.12 或更新的版本，以及 [uv](https://docs.astral.sh/uv/)。前端没有构建步骤。
+
+**试用前请留意模型用量。** 演示可以不填凭证直接启动。即使用空数据目录，也可能通过共享的 OpenCodex
+调用本机已接入的模型。新闻初筛、研判和助理回答都可能消耗订阅额度或产生费用。
+想先看看界面、避免调用本机模型，可打开[只读研究台](https://quantpixie.com/zh/demo/)。
 
 ```bash
 uv sync --locked
 ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600，模拟行情，不需要任何密钥
 ```
 
-演示模式模拟行情、期权链和一个小持仓，新闻和财报仍然是真实采集的。只有写研判才需要模型通道，可选的通道见
+未接入数据源和券商时，演示行情、期权链和持仓均为模拟，新闻和公告仍可来自真实来源。已接入券商时请单独核对账户。模型设置见
 [模型与 OpenCodex](docs/zh/models.md)。运行 Python 一律用 `uv run python`，不要直接用 `python`。
 
 ## 检查
@@ -30,10 +34,29 @@ ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600，模拟行情，不需
 uv run pytest
 uv run ruff check advisor paper_demo public_research tests
 uv run ruff format --check advisor paper_demo public_research tests
+uv run --offline --no-sync mypy
 ```
 
+先用 `uv sync --locked` 安装依赖，提交前运行上面的离线 mypy 命令。
+`pyproject.toml` 的 `[tool.mypy]` 列出了检查范围，涵盖访问控制、恢复、提醒、用量和分析的部分模块。
+mypy 会读取导入模块的类型，只报告清单内的错误。新纳入的文件应在两个 Python 版本上都通过检查。
+
 [CI](.github/workflows/ci.yml) 在 Python 3.12 和 3.13 上运行以上检查，另用 Node.js 24 运行
-`(cd website && npm ci && npm test)`。最新提交需要通过全部三个任务。
+`(cd website && npm ci && npm test)`。CI 还会运行 `tests/browser/*.mjs` 中的所有看板用例。
+在 Linux 上执行 `uv sync --locked` 后，用下面第一条命令安装浏览器，只需安装一次。第二条命令离线运行整套测试。
+
+```bash
+(cd website && npm ci --ignore-scripts && ./node_modules/.bin/playwright install --with-deps chromium)
+uv run --offline --no-sync python tests/browser/run.py
+```
+
+测试覆盖桌面和手机宽度、中英文及深浅主题。各用例会拦截请求，或按需启动独立的模拟看板。
+请留出连续七个本机端口，默认使用 18730–18736，可加 `--port 18800` 更改起始端口。
+无需账户、模型或已有看板。任一用例失败或超时，整套检查就会报错。
+
+PR 改动锁文件、`pyproject.toml` 或[依赖检查工作流](.github/workflows/dependencies.yml)时，CI 会查询公开的漏洞通报。
+也可以手动运行。Linux 上锁定的 Python 依赖有已知漏洞或检查不完整时，审计失败。
+npm 和 RustSec 将发现的问题列为警告，请逐项核对。未能生成完整报告时，检查会失败，例如公告库无法解析时。
 
 CI 监听创建 PR、推送新提交、重新打开 PR 和将草稿转为待审这四类事件。
 如有合并冲突，请先解决。如果本仓库的分支没有出现运行记录，维护者可以将
@@ -48,7 +71,7 @@ CI 监听创建 PR、推送新提交、重新打开 PR 和将草稿转为待审�
 
 改动并行策略时，加跑 `uv run pytest tests/test_parallel_portfolios.py`。使用隔离的券商替身核验独立授权、同股优先级、共享购买力、部分成交、回执不明、重启和一次余股退出。用桌面和手机尺寸检查中英文授权预览。私有信号源不能自行授予交易权限。
 
-改动本地模拟时，按照 `tests/browser/allocation.mjs` 配置 Playwright，运行 `node tests/browser/local-replay.mjs`。加 `--engine-only` 可单独检查计算。使用虚构快照，确保模拟和交易台的在线功能完全分开，包括前台盯盘回执。
+改动本地模拟时，运行上面的浏览器测试，或用 `node tests/browser/local-replay.mjs --engine-only` 单独检查计算。使用虚构快照，确保模拟和交易台的在线功能完全分开，包括前台盯盘回执。
 
 只用通用示例和演示截图。私人研究和改过文件名的导出文件放在仓库之外或 `private-intraday/` 目录。发布前核对 Git 归档、源码包和 wheel，排查私人导出、数据库和策略细节。桌面端直接从源目录构建 wheel，也要单独检查。
 

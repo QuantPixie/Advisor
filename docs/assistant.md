@@ -8,6 +8,8 @@ On the desk, commands such as “View last backtest”, “Change watch funding�
 
 Ask a question in the Overview, choose **Assistant** in the navigation, or tap the chat icon at the top of a phone screen. The same conversation follows you across the dashboard. The assistant chooses which tools to use based on your question.
 
+Choose a starter on the overview or open **Common questions** in any conversation. It appends the question to your draft. Edit it before sending. **Ask** sends from the overview. In a conversation, choose whether to queue the question or steer the current answer.
+
 - **Research and stock picking**: searches the web and reads pages for leads and sources, narrows candidates
   with real numbers side by side (returns, volatility, drawdown, valuation, growth, margins, holdability),
   then looks closely at the few that remain; any US ticker, not only the watchlist. A close look takes in,

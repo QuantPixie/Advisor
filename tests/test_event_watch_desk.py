@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from test_service import NO_ANSWER, a_live_plan, asking, engine  # noqa: F401
 
+from advisor.event_bundles import Bundles
 from advisor.trading import TradingRefused, checked_outcome
 from advisor.util import iso, utcnow
 
@@ -720,3 +721,93 @@ async def test_draft_reads_period_of_delayed_report_not_the_notice_date():
     rows = await filing_rows(Source(), "1045810", event)
     assert draft(event, rows, None)["spec"]["period"] == "2026-10-25"
     assert draft(event, await Source().event_rows("1045810"), None)["spec"]["period"] == ""
+
+
+@pytest.mark.parametrize("manual", [False, True])
+@pytest.mark.parametrize("journal", ["current", "missing", "legacy_firing"])
+async def test_interrupted_disclosure_restores_only_the_signed_outcome_once(engine, manual, journal):  # noqa: F811
+    broker, desk, _, advisory, watch, _, _ = await armed(engine)
+    response = await desk.on_verdict(watch["id"], "fast", finding("a"))
+    assert response["fired"]
+    event = watch["event_id"]
+    if journal != "current":
+        engine.store.end_event_handoff(watch["id"])
+    if journal == "legacy_firing":
+        engine.store.execute(
+            "UPDATE standing_orders SET notice=NULL,status='firing' WHERE id=?", (response["standing_id"],)
+        )
+    bundles = Bundles(engine, None, None)
+    if manual:
+        engine.planner.resolve("NVDA", event, "b")
+    for _ in range(2):
+        engine.store.orphan_firing_standing()
+        await bundles.reconcile()
+        assert not engine.store.pending_event_handoffs()
+        state = engine.store.plan_states(advisory["id"])[event]
+        assert state["verdict"]["answer"] == ("b" if manual else "a")
+        assert statuses(engine, watch["id"]) == {"a": "fired", "b": "void"}
+        assert len(broker.sent) == 1
+        assert len([alert for alert in engine.store.alerts() if alert["level"] == "urgent"]) == 1
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+async def test_interrupted_filing_releases_only_a_provably_unsent_claim(engine, snapshot):  # noqa: F811
+    broker, _, _, advice, watch, _, _ = await armed(engine)
+    store, wid = engine.store, watch["id"]
+    assert store.record_event_verdict(wid, "fast", finding("a")) == "recorded"
+    claim = store.claim_event_watch(wid, "a", "advisor-src-fixture")
+    if snapshot:  # The recovery copy cannot prove what happened after it was cut.
+        store.execute("UPDATE standing_orders SET notice=NULL WHERE id=?", (claim["id"],))
+    for _ in range(2):
+        store.orphan_firing_standing()
+        await Bundles(engine, None, None).reconcile()
+        assert store.standing_order(claim["id"])["status"] == ("unknown" if snapshot else "failed")
+        assert bool(store.event_watch_on(advice["id"], watch["event_id"])) == snapshot
+        assert bool(store.pending_event_handoffs()) == snapshot
+        assert store.event_watch(wid)["status"] == ("decided" if snapshot else "void")
+        assert watch["event_id"] not in store.plan_states(advice["id"])
+        assert len([alert for alert in store.alerts() if alert["level"] == "urgent"]) == 1
+        assert not broker.sent
+
+
+async def test_a_withdrawn_result_remains_manual_even_with_an_open_preview(engine):  # noqa: F811
+    broker, desk, stock, _, watch, _, terms = await armed(engine)
+    desk.revoke_watch("NVDA", watch["id"])
+    preview = await desk.prepare_watch(stock, **terms, days=1)
+    for out in ("b", None):
+        engine.planner.resolve("NVDA", terms["event_id"], out)
+    with pytest.raises(TradingRefused, match="手动确认"):
+        desk.authorise_watch(stock, preview["confirmation"])
+    with pytest.raises(TradingRefused, match="手动确认"):
+        await desk.prepare_watch(stock, **terms, days=1)
+    assert not broker.sent and not engine.store.event_watch_on(terms["advisory_id"], terms["event_id"])
+
+
+@pytest.mark.parametrize("intervene", ["account", "new_authorization", "withdrawn", "changed_doc"])
+async def test_old_claim_cannot_override_new_terms_or_an_explicit_withdrawal(engine, intervene):  # noqa: F811
+    broker, desk, _, advice, watch, _, terms = await armed(engine)
+    result = await desk.on_verdict(watch["id"], "fast", finding("a"))
+    store = engine.store
+    store.end_event_handoff(watch["id"])
+    store.orphan_firing_standing()
+    (pending,) = store.pending_event_handoffs()
+    assert pending["recovered"]
+    if intervene == "account":
+        engine.research.account["id"] = "another-test-account"
+    elif intervene == "new_authorization":
+        store.execute(
+            "UPDATE standing_orders SET status='armed',watch_id=NULL,step_id='b1' "
+            "WHERE watch_id=? AND branch='b'",
+            (watch["id"],),
+        )
+    elif intervene == "withdrawn":
+        engine.planner.resolve("NVDA", terms["event_id"], "b")
+        engine.planner.resolve("NVDA", terms["event_id"], None)
+    else:
+        store.execute("UPDATE event_watches SET sha256='changed' WHERE id=?", (watch["id"],))
+    await Bundles(engine, None, None).reconcile()
+    state = store.plan_states(advice["id"]).get(terms["event_id"], {})
+    assert state.get("status", "waiting") == "waiting"
+    assert bool((state.get("verdict") or {}).get("held")) == (intervene == "withdrawn")
+    assert store.standing_order(result["standing_id"])["status"] == "fired"
+    assert len(broker.sent) == 1 and not broker.cancelled

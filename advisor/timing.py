@@ -82,6 +82,7 @@ class Attempt:
     alert_at: str | None = None
     requeued: bool = False
     closed: bool = False
+    job_id: str | None = None
 
     def finish(self) -> tuple[float, float]:
         self.closed = True
@@ -109,6 +110,13 @@ class Attempt:
 
 _attempt: ContextVar[Attempt | None] = ContextVar("analysis_attempt", default=None)
 _parent: ContextVar[str | None] = ContextVar("analysis_stage", default=None)
+
+
+def call_ids() -> dict[str, str]:
+    """Capture at call start, since an in-flight page read can finish after the attempt closes."""
+    if (attempt := current_attempt()) and attempt.job_id:
+        return {"job_id": attempt.job_id, "attempt_id": attempt.id}
+    return {}
 
 
 def current_attempt() -> Attempt | None:
@@ -184,6 +192,7 @@ def measure(store: Store, job: dict[str, Any]) -> Iterator[Attempt]:
     if job_id is None:  # a caller exercising admission directly, outside the instrumented queue
         yield attempt
         return
+    attempt.job_id = job_id
     number = job["attempt_number"] = job.get("attempt_number", 0) + 1
     record(
         store.start_attempt_timing,

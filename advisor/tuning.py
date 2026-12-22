@@ -95,6 +95,7 @@ FIELDS = {
     "retry_owed_hours": Field("模型故障期间待补任务有效期（小时）", 24, 1, 168),
     "outage_notice_failures": Field("模型故障提醒的失败次数", 2, 1, 10),
     "triage_rounds": Field("每轮最多新闻初筛批次", 6, 1, 30),
+    "triage_wait_seconds": Field("普通新闻初筛合批等待（秒，0 表示关闭）", 0, 0, 3),
     "triage_idle_seconds": Field("新闻初筛空闲重查（秒）", 180, 30, 3600),
     "triage_hours": Field("初筛新闻年龄（小时）", 72, 12, 720),
     "cluster_hours": Field("新闻聚类窗口（小时）", 72, 1, 720),
