@@ -125,6 +125,32 @@
    Keep market-wide moves out of individual stock research. Filter headlines per event only,
    leaving newsroom processing intact.
 
+   `event_search.py` words a query where the plan writer gave none that can be used. Text of the plan
+   that says anything of its reader (`event_policy.personal`) is only translated by the tables there: none
+   of its own words may enter a query. No number of any text may either, but a fiscal quarter and a
+   docket, since a share count, a cost and an account look like any other number. A plan writer's query is
+   held to the same rule. One the reader typed goes by `clean_query` alone. A monitor's search words and
+   the words that feeds, filings, agencies, courts and company sites are held against are kept apart
+   (`spec["feed_query"]`, `event_policy.feed_query`), since the English a search needs would match ordinary
+   news. The latter never leave the machine and keep the rules they always had.
+
+   For `search` and `deep`, any word of either or the company's name is enough to ask the fast reader.
+   Only a page that is certainly there every day (`event_search.standing`: front pages, quote pages,
+   calendars, definitions, each known by its whole title) is kept as `filtered` unasked. Never add a rule
+   there that a report's headline can meet. Where the reader is unsure or cannot be asked,
+   `Discovery._borne_out` goes by the title: it has a word of the event or of its query, and where that is
+   only a `GENERIC` one the article names the company, if only by a part of its registered name. A headline
+   that is a remark on the price from end to end (`price_remark`) and an article from before a figure was
+   due (`early`) are no leads. Do not guess from the wording of a headline that it is a preview or an
+   opinion: rules for that lost real reports. A search has headlines only. Where nothing came of one, the
+   same article is asked about again once a feed has more of it to read (`Store.observed`).
+
+   `Store.reword_monitor` changes the query of an automatic monitor in place. Never raise `revision` or
+   move `changed_at` for that: findings are told apart by the revision, and old articles would come back
+   as new. A monitor the reader made or changed is left alone. An event with no word but those of prices
+   (`price_alone`) has no monitor, and one it had ends for good. So a word in doubt keeps it, in the
+   evidence as well, and so does a query of the plan writer's.
+
    Only a confirmed finding goes further: a clear fast-screen yes or, with the screen unavailable, an
    event term in the title from a source followed for that event. Uncertain findings and pages without
    a verified publication time stay on the page. For a plan event, `event_checks.py` (`PlanChecks`)

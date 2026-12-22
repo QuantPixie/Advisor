@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, model_validator
 
-from . import wording
+from . import event_search, wording
 from .analytics import checkpoints, market_checks, plan
 from .decision_wire import PROVIDERS
 from .metering import fingerprint
@@ -79,7 +79,24 @@ PRIVATE = re.compile(
     r"limit.price|brokerage|portfolio)\b|[@$])",
     re.I,
 )
+# What a plan may say of its reader besides. No word of such a text is searched for, nor a query of the plan
+# writer's that has any of it. A year after COST is none, nor is the number the FDA gives a device. What the
+# reader types is not held to this: a lawsuit can be about a cost basis.
+PERSONAL = re.compile(
+    r"我的|我们的|本人|户头|登录名|用户名|"
+    r"\b(?:my|mine|our|login|(?:user|broker).?(?:id|name)|acct|shs|cost.basis|average.cost|avg\.?.cost|"
+    r"qty\d*|entry.price|(?![kp]\d{6}\b)[a-z]{1,2}\d{6,}[a-z]?|[a-z]+\d{2,}[a-z]+\d+[a-z]*)\b|"
+    r"\b(?:cost|usd)\W*(?!20\d\d(?!\d|[.,]\d))\d|\d\W*(?:usd|dollars?)\b",
+    re.I,
+)
+QUERY_WORDS = 8  # a company and what the plan writer is asked for
+CHINESE = re.compile(r"[\u4e00-\u9fff]")
 SEARCH_TERM = re.compile(r"[\w .,:，：、。+%/()（）\-\"'’]{1,180}")
+
+
+def personal(text: str) -> bool:
+    """Whether a text of a plan says anything of its reader."""
+    return bool(PRIVATE.search(text) or PERSONAL.search(text))
 
 
 def clean_query(value: str) -> str:
@@ -161,7 +178,35 @@ def subject(point: dict, symbol: str) -> tuple[str, str]:
     return kind, checkpoints.issuer(point, symbol)
 
 
-def query_for(point, kind, issuer):
+def query_for(point, kind, issuer, name="", *, listed=False):
+    if kind in MACRO:
+        return MACRO_TERMS[kind]
+    # Each text is looked at whole, before anything is taken from it or cut short. Of an open one no
+    # number is taken either (``event_search.wording``).
+    opened = point | {key: "" for key in ("what", "question", "when") if personal(point.get(key) or "")}
+    case = CASE.search(checkpoints.subject(opened))
+    try:
+        return clean_query(
+            event_search.wording(
+                point, opened, kind, issuer, name, listed=listed, case=case[0] if case else ""
+            )
+        )
+    except ValueError:
+        return f"{issuer} company news".strip()
+
+
+def feed_query(point, symbol, has_cik):
+    """The words that headlines of the feeds and of followed sources are held against. They are never
+    searched for. A feed says what company it is about, so these say what the event is called in the
+    plan. The plain English a search needs would match ordinary news."""
+    kind, issuer = subject(point, symbol)
+    try:
+        methods, period, query = str(point.get("discovery") or "").split("|", 2)
+        names = methods.split(",")
+        if query and set(names) <= set(methods_for(point, kind, issuer, symbol, has_cik=has_cik)):
+            return Recipe(methods=names, interval=int(period), query=query).query
+    except ValueError:
+        pass
     if kind in MACRO:
         return MACRO_TERMS[kind]
     if kind == "bis":
@@ -170,9 +215,8 @@ def query_for(point, kind, issuer):
         return f"{case[0]} court order"
     if kind == "earnings":
         return f"{issuer} earnings results {checkpoints.fiscal_period(point)}".strip()
-    text = (point.get("what") or "")[:130]
     try:
-        return clean_query(f"{issuer} {text}")
+        return clean_query(f"{issuer} {(point.get('what') or '')[:130]}")
     except ValueError:
         return f"{issuer} company news".strip()
 
@@ -198,7 +242,18 @@ def methods_for(point, kind, issuer, symbol, *, has_cik):
     return methods
 
 
-def recipe_for(point: dict, symbol: str, has_cik: bool) -> Recipe | None:
+def hinted(point: dict) -> str:
+    """The plan writer's own query, where it has one that says nothing of the reader."""
+    query = [*str(point.get("discovery") or "").split("|", 2), "", ""][2]
+    try:
+        return "" if personal(query) else clean_query(query)
+    except ValueError:
+        return ""
+
+
+def recipe_for(point: dict, symbol: str, has_cik: bool, name: str = "") -> Recipe | None:
+    if event_search.price_alone(point, symbol, name):
+        return None
     kind, issuer = subject(point, symbol)
     choices = methods_for(point, kind, issuer, symbol, has_cik=has_cik)
     if not choices:
@@ -209,28 +264,33 @@ def recipe_for(point: dict, symbol: str, has_cik: bool) -> Recipe | None:
             days = max(1, min(120, (datetime.fromisoformat(at).date() - market_day()).days + 2))
         except ValueError:
             pass
-    default = Recipe(
+    recipe = Recipe(
         methods=choices,
-        query=query_for(point, kind, issuer),
+        query=query_for(point, kind, issuer, name, listed=has_cik),
         interval=900 if kind == "bis" else 1800,
         days=days,
     )
     # The plan writer can narrow or reorder available sources. It never supplies a URL or a grant.
+    # A good query outlives methods or an interval that cannot be had. Of one that says anything of the
+    # reader nothing is taken.
     hint = point.get("discovery")
-    if isinstance(hint, str) and hint:
+    methods, period, query = [*str(hint or "").split("|", 2), "", ""][:3]
+    if personal(query):
+        return recipe
+    # Hardly any report has Chinese words, or every one of a long list.
+    if not 0 < len(query.split()) <= QUERY_WORDS or CHINESE.search(query):
+        case = CASE.search(hinted(point))
+        query = event_search.with_case(recipe.query, case[0]) if case else recipe.query
+    names = methods.split(",")
+    changes: list[dict] = [{"query": query}]
+    if set(names) <= set(choices) and period.strip().isdecimal():
+        changes.insert(0, {"methods": names, "interval": int(period), "query": query})
+    for change in changes:
         try:
-            methods, period, query = hint.split("|", 2)
-            names = methods.split(",")
-            if set(names) <= set(choices):
-                return Recipe(
-                    **(
-                        default.model_dump()
-                        | {"methods": names, "interval": int(period), "query": query or default.query}
-                    )
-                )
-        except (TypeError, ValueError):
-            pass
-    return default
+            return Recipe(**(recipe.model_dump() | change))
+        except ValueError:
+            continue
+    return recipe
 
 
 def forms_for(point: dict, symbol: str, has_cik: bool) -> list[str]:

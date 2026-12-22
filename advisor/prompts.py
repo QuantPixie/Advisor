@@ -274,10 +274,11 @@ when、question。at 只用有依据的日期，估算写在 when。披露类用
 申报截止日均有依据时填定期报告来源。临时报告正文可直接证明时填 8-K，SEC 民事诉讼公告直接点名公司为被告\
 时填 SEC-LR，任一可证明时填 8-K+SEC-LR。其他来源不填。只看到摘录不能推断全文未提及。
 - 为重要外部事件拟事件狙击组合。可以在 source 的文件类型或 none 后加 ~方式列表|普通搜索间隔秒|公开检索词，\
-例如 none~news,quick,agency,move,halt,search,deep|1800|BIS export controls。可选 news 新闻、quick 新闻快筛\
-（须有 news）、sec 申报、exhibit 附件、ir 公司官网、agency 官署、court 法院、move 异动、halt 停牌、\
-search 定时检索、deep 深入查证。一般 1800 秒，重点 900 秒，临近发布自动提速。检索词仅含公开主体、案号、\
-产品和事件，禁止发送账户或交易信息。没有把握就省略，系统会按可用来源和预算安排。不能据此下单。
+例如 none~news,quick,agency,move,halt,search,deep|1800|Nvidia BIS export license。可选 news 新闻、quick \
+新闻快筛（须有 news）、sec 申报、exhibit 附件、ir 公司官网、agency 官署、court 法院、move 异动、halt 停牌、\
+search 定时检索、deep 深入查证。一般 1800 秒，重点 900 秒，临近发布自动提速。每个外部新闻事件都给\
+英文检索词，用公司通用英文名加二到五个事件关键词，因为报道多为英文。检索词仅含公开主体、案号、产品和事件，\
+禁止发送账户或交易信息。方式和间隔没有把握就留空，系统会按可用来源和预算安排。不能据此下单。
 - 每件事给两到三个可区分的 outcomes，概率合计 100。evidence 写可查的主体、期间、口径与阈值（含等号归属）。\
 先卖出或撤单，后加仓。第一个证据确立的结果生效，前项无法排除或都不成立就交读者。then 与实际生效或撤销的步骤\
 一致。price_low、price_high 给结果出现后一周的合理区间，和波动相称，确实无关才都留空。

@@ -24,7 +24,7 @@ from uuid import uuid4
 import httpx
 
 from . import event_policy as rules
-from . import roles, wording
+from . import event_search, roles, wording
 from .analytics import checkpoints
 from .analytics.credibility import noise_reason
 from .event_meter import (
@@ -45,7 +45,6 @@ from .metering import fingerprint
 from .pagereader import Unreadable
 from .research import BENCHMARK
 from .sources import SourceError, publications
-from .sources.rss import short_company_name
 from .util import MARKET_OPEN, MARKET_TZ, finite, is_market_open, iso, market_day, parse_iso, utcnow
 
 log = logging.getLogger("advisor")
@@ -53,6 +52,9 @@ log = logging.getLogger("advisor")
 FOLLOW = {"sec", "exhibit", "ir", "agency", "halt", "court", "page", "search"}
 # Followed for one event alone: a company's own releases, an authority's list, a page the reader chose.
 LISTED = {"ir", "agency", "page"}
+# These answer a query with whatever has its words.
+SEARCHED = {"search", "deep"}
+RESULTS = 12  # of one search, and as many further down that name its company
 # Lists without a time on every entry. The first look at one is what later looks are held against.
 DIRECTORIES = {"agency", "court", "page"}
 # The newsroom's name for whoever a finding comes from (``store.MONITORED``).
@@ -132,8 +134,59 @@ def terms_in(text):
     return result
 
 
-def relevant(spec, article):
+def feed_words(spec):
+    """What a source other than a search is held against: the event's name and what it was always called
+    by. An automatic monitor searches with other words (``event_policy.feed_query``)."""
+    return terms_in((spec.get("feed_query") or spec["recipe"]["query"]) + " " + spec["what"])
+
+
+def of_company(spec):
+    """Whether an event is a company's. A figure or a rule is no company's."""
+    return bool(spec["issuer"]) and spec["kind"] not in rules.MACRO and spec["kind"] != "bis"
+
+
+def company_words(spec):
+    """The words of an event's company, which say nothing of the event."""
+    names = " ".join([spec["issuer"], spec["name"], *event_search.names(spec["issuer"], spec["name"])])
+    return terms_in(names + " " + names.replace("-", " "))
+
+
+def standing(spec, article):
+    """Whether a search result is certainly a page that is there every day, which no reader is asked about."""
+    try:
+        url = urlsplit(article.get("url") or "")
+        path = "" if url.hostname in (None, "news.google.com") else url.path
+    except ValueError:
+        path = ""
+    title, words = article["title"], feed_words(spec) | terms_in(spec["recipe"]["query"])
+    # A figure's own name is what the page about it is called.
+    figure = terms_in(rules.MACRO_TERMS.get(spec["kind"], ""))
+    own = words - company_words(spec) - event_search.GENERIC - figure
+    named = event_search.naming(((spec["issuer"], spec["name"]),)) if spec["issuer"] else None
+    return event_search.standing(
+        title,
+        article.get("publisher") or "",
+        path,
+        own=bool(own & terms_in(title)),
+        named=bool(named and named.search(title[: event_search.READ])),
+    )
+
+
+def early(spec, article):
+    """Whether an article was published before the figure an event waits for."""
+    due, at = clock_at(spec.get("target")), clock_at(article.get("published_at"))
+    return bool(spec["kind"] in rules.MACRO and due and at and at < due)
+
+
+def relevant(spec, article, searched=False):
+    """Whether an article may concern an event. Of what a search brought in, the words it was searched for
+    and the company's name count as well: the fast reader is asked once too often rather than not."""
     text = article.get("title", "") + " " + (article.get("summary") or "")[:400]
+    if searched and (
+        terms_in(text) & terms_in(spec["recipe"]["query"])
+        or (spec["issuer"] and event_search.naming(((spec["issuer"], spec.get("name") or ""),)).search(text))
+    ):
+        return True
     # A stock affected by a macro release cannot identify the release. Feed the fast reader
     # the subject of the event, not every story about each constituent.
     if spec["kind"] in rules.MACRO:
@@ -144,7 +197,7 @@ def relevant(spec, article):
         return bool(rules.BIS.search(text))
     if spec["issuer"] and spec["issuer"] in (article.get("symbols") or ()):
         return True
-    return bool(terms_in(text) & terms_in(spec["recipe"]["query"] + " " + spec["what"]))
+    return bool(terms_in(text) & feed_words(spec))
 
 
 def day_start(now):
@@ -308,27 +361,37 @@ class Discovery:
     def spec_for(self, symbol, point, aid, recipe=None):
         kind, issuer = rules.subject(point, symbol)
         company = self.store.watch(issuer) if issuer else None
-        cik = (company or {}).get("cik")
+        cik, name = (company or {}).get("cik"), (company or {}).get("name") or ""
+        feed_query = hint = ""
         if kind == "market":
             raise ValueError(wording.say("该节点已有行情或回执核对，仍按原计划处理。"))
         if recipe is None:
-            recipe = rules.recipe_for(point, symbol, bool(cik))
+            recipe = rules.recipe_for(point, symbol, bool(cik), name)
+            feed_query, hint = rules.feed_query(point, symbol, bool(cik)), rules.hinted(point)
         if recipe is None:
             raise ValueError(wording.say("暂时无法为这个节点匹配监测方式。"))
         if "quick" in recipe.methods and not recipe.query:
-            recipe = recipe.model_copy(update={"query": rules.query_for(point, kind, issuer)})
+            recipe = recipe.model_copy(
+                update={"query": rules.query_for(point, kind, issuer, name, listed=bool(cik))}
+            )
+            feed_query = rules.feed_query(point | {"discovery": ""}, symbol, bool(cik))
         spec = rules.make_terms(symbol, point, recipe, utcnow(), aid=aid)
         case = rules.CASE.search(checkpoints.subject(point) + " " + recipe.query)
-        # The installed public docket reader only supports the District of Rhode Island.
+        # The installed public docket reader only supports the District of Rhode Island. A hint whose words
+        # are not searched for may still say that it is there.
         if (
             case
             and case[0].startswith("1:")
             and re.search(
-                r"Rhode Island|罗[德得]岛|D\.R\.I\.", checkpoints.criteria(point) + " " + recipe.query, re.I
+                r"Rhode Island|罗[德得]岛|D\.R\.I\.",
+                f"{checkpoints.criteria(point)} {recipe.query} {hint}",
+                re.I,
             )
         ):
             spec["case"] = case[0].lower()
-        spec.update(cik=cik, name=(company or {}).get("name") or "")
+        spec.update(cik=cik, name=name)
+        if feed_query and feed_query != recipe.query:
+            spec["feed_query"] = feed_query
         return spec
 
     def preview(self, request: rules.MonitorRequest):
@@ -553,15 +616,24 @@ class Discovery:
                         or prior["expires_at"] <= iso(utcnow())
                     ):
                         continue
-                    spec = prior["spec"]
-                    company = companies.get(spec["issuer"]) or {}
-                    if (company.get("cik"), company.get("name") or "") == (spec.get("cik"), spec.get("name")):
+                    name = (companies.get(symbol) or {}).get("name") or ""
+                    if event_search.price_alone(point, symbol, name):
+                        self.store.monitor_status(key, prior["revision"], "ended")
                         continue
                 try:
                     spec = self.spec_for(symbol, point, aid)
                 except ValueError:
                     continue
                 if prior:
+                    before = prior["spec"]
+                    company = companies.get(before["issuer"]) or {}
+                    if (company.get("cik"), company.get("name") or "") == (
+                        before.get("cik"),
+                        before.get("name"),
+                    ):
+                        query = spec["recipe"]["query"]
+                        self.store.reword_monitor(prior, query, spec.get("feed_query") or query)
+                        continue
                     spec["expires_at"] = prior["expires_at"]
                 self.store.save_monitor(key, spec, prior["revision"] if prior else 0, automatic=True)
         for row in self.store.monitors(include_paused=True):
@@ -864,11 +936,13 @@ class Discovery:
     async def _screen_one(self, a, rows, source="news", key=""):
         """Sort one document for the events it may concern. What the fast reader is sure is unrelated is
         only counted. Where it is unsure or cannot answer, the event's own words in the title make it a
-        lead. It goes further than the page only where the reader said yes, or could not be asked about
-        a source that is followed for this event alone."""
-        listed, undated = source in LISTED, a.get("undated", False)
-        # A feed may bring what a search of the monitors came upon before it. That is no second finding.
-        same = (a["title"], a["published_at"]) if source == "news" else ("", "")
+        lead (for what a search brought in: ``_borne_out``). A search result that is certainly a page that is
+        there every day is set aside unasked. A lead goes further than the page only where the reader said
+        yes, or could not be asked about a source that is followed for this event alone."""
+        listed, undated, searched = source in LISTED, a.get("undated", False), source in SEARCHED
+        # A feed may bring what a search of the monitors came upon before it. That is no second finding,
+        # unless nothing came of a headline that the feed has more to say about.
+        same = (a["title"], a["published_at"], bool(a.get("summary"))) if source == "news" else ()
         async with self._screen:
             key = key or fingerprint([a.get("id"), a["title"]])
             targets = [
@@ -877,28 +951,27 @@ class Discovery:
                 if self._valid(r)
                 and (undated or (a.get("published_at") or "") > r["changed_at"])
                 and source in r["spec"]["recipe"]["methods"]
-                and (listed or relevant(r["spec"], a))
+                and (listed or relevant(r["spec"], a, searched))
                 and not self.store.observed(r, source, key, a.get("id"), *same)
             ]
             if not targets:
                 return
+            aside = {r["id"] for r in targets if searched and standing(r["spec"], a)}
             possible = [
                 r
                 for r in targets
-                if "quick" in r["spec"]["recipe"]["methods"] and self.methods(r["spec"])["quick"]
+                if r["id"] not in aside
+                and "quick" in r["spec"]["recipe"]["methods"]
+                and self.methods(r["spec"])["quick"]
             ]
             if not listed and noise_reason(a["title"]):
                 verdicts = {r["id"]: "no" for r in targets}
             else:
-                verdicts = await self._judge(a, possible)
+                verdicts = await self._judge(a, possible) | dict.fromkeys(aside, "no")
             found = []
             for row in targets:
                 spec = row["spec"]
-                words = (
-                    terms_in(spec["recipe"]["query"] + " " + spec["what"])
-                    - {spec["issuer"].lower()}
-                    - terms_in(spec["name"])
-                )
+                words = feed_words(spec) - {spec["issuer"].lower()} - terms_in(spec["name"])
                 direct = bool(words & terms_in(a["title"])) and (
                     source != "news"
                     or not spec["issuer"]
@@ -907,6 +980,8 @@ class Discovery:
                     or spec["kind"] == "bis"
                 )
                 verdict = verdicts.get(row["id"])
+                if searched:
+                    direct = self._borne_out(row, a, words)
                 lead = verdict == "yes" or (verdict != "no" and (direct or listed))
                 # An undated page may be an old one. Where a search came upon it, it goes no further. Of one
                 # the reader chose it is known that it changed, which is still no reason to move a plan.
@@ -920,6 +995,25 @@ class Discovery:
                 if source == "news":
                     self._health(row, "news", "ok")
             self._bring(a, source, key, found)
+
+    def _borne_out(self, row, a, words):
+        """Whether a search result has one of the event's ``words``, or of those it was searched for, in its
+        title. One that the results of any company have in theirs counts for a company's event only with the
+        company. A remark on the price is no sign of an event, nor is what came before a figure was out."""
+        spec, title = row["spec"], a["title"]
+        words = (words | terms_in(spec["recipe"]["query"])) - company_words(spec)
+        found = words & terms_in(title)
+        if not found or early(spec, a):
+            return False
+        company = self._named([row["symbol"], spec["issuer"]])
+        if event_search.price_remark(title, company, a.get("publisher") or ""):
+            return False
+        if not of_company(spec) or not found <= event_search.GENERIC:
+            return True
+        # A report may call it by a part of its registered name, as Costco.
+        opening = f"{title} {(a.get('summary') or '')[:200]}"
+        called = company_words(spec) - event_search.GENERIC - {spec["issuer"].lower()}
+        return bool(company.search(opening) or called & terms_in(opening.replace("-", " ")))
 
     def _limited(self, rows, method, message):
         """A source has reached a limit. The monitor's own status says so; it is no finding."""
@@ -1138,6 +1232,7 @@ class Discovery:
             docs = await self._inspect(leads.urls, rows, utcnow(), symbol=symbol, allow_undated=True)
             for d in docs:
                 await self._found(symbol, d, rows)
+            docs = [d for d in docs if not self._standing(self._article(d), rows)]
             for row in rows:
                 self._health(row, "deep", "ok")
             note = (
@@ -1177,13 +1272,18 @@ class Discovery:
 
     async def _found(self, symbol, d, rows):
         article, stored = self._article(d, [symbol]), []
-        if d.published:
+        if d.published and not self._standing(article, rows):
             article["id"], stored = self._file(article, "deep", d.key, [symbol])
         await self._screen_one(article, rows, "deep", d.key)
         if stored:
             self.app._news_arrived(stored)
         elif news_id := article.get("id"):
             self.app.plan_checks.brought_again(news_id, symbol)
+
+    @staticmethod
+    def _standing(article, rows):
+        """Whether a page the web check named is no report for any event. The newsroom is spared those."""
+        return bool(rows) and all(standing(row["spec"], article) for row in rows)
 
     def _scope(self, method, spec):
         if method == "search":
@@ -1201,14 +1301,13 @@ class Discovery:
         return spec["issuer"]
 
     def _named(self, symbols):
-        """Finds any of these companies in a text. A ticker can be an ordinary word, so it counts in
-        capitals alone."""
-        names = []
-        for symbol in filter(None, dict.fromkeys(symbols)):
-            names.append(re.escape(symbol))
-            if name := short_company_name((self.store.watch(symbol) or {}).get("name") or ""):
-                names.append(f"(?i:{re.escape(name)})")
-        return re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(names)})(?![A-Za-z0-9])")
+        """Finds any of these companies in a text."""
+        return event_search.naming(
+            tuple(
+                (symbol, (self.store.watch(symbol) or {}).get("name") or "")
+                for symbol in filter(None, dict.fromkeys(symbols))
+            )
+        )
 
     async def _inspect(self, links, rows, now, *, symbol="", allow_undated=False):
         """Refetch promoted pages independently. Never retain a SERP, snippet, or model assertion."""
@@ -1217,7 +1316,7 @@ class Discovery:
             # It will be filed under this stock, so it has to name the company or that of an event. Words
             # in common are enough only for a figure or a rule, which is no company's.
             named = self._named([symbol, *(spec["issuer"] for spec in specs)])
-            specs = [s for s in specs if not s["issuer"] or s["kind"] in rules.MACRO or s["kind"] == "bis"]
+            specs = [s for s in specs if not of_company(s)]
         docs = []
         for url in list(dict.fromkeys(safe_link(v) for v in links if safe_link(v)))[:3]:
             if urlsplit(url).hostname in {"www.sec.gov", "data.sec.gov", "sec.gov"}:
@@ -1235,7 +1334,7 @@ class Discovery:
                 or (page.published and not 0 <= (now - parse_iso(page.published)).total_seconds() <= 86400)
                 or not (
                     (named and named.search(opening))
-                    or any(relevant(spec, {"title": opening}) for spec in specs)
+                    or any(relevant(spec, {"title": opening}, searched=True) for spec in specs)
                 )
             ):
                 continue
@@ -1265,6 +1364,11 @@ class Discovery:
             if not self._valid(row) or not self.methods(spec)["search"]:
                 return []
             news = await self.app.rss.event_search(query)
+            news, further = news[:RESULTS], news[RESULTS:]
+            if further and (issuers := [r["spec"]["issuer"] for r in rows if of_company(r["spec"])]):
+                # A query for results brings back those of other companies, which come first as often as not.
+                company = self._named(issuers)
+                news += [r for r in further if company.search(r["title"])][:RESULTS]
             return [
                 Document(
                     "rss",

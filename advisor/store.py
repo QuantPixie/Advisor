@@ -5957,6 +5957,20 @@ class Store:
             == 1
         )
 
+    def reword_monitor(self, row: dict, query: str, feed_query: str) -> None:
+        """Give an automatic monitor a better query, and keep the words that feeds are held against. What
+        it has found is on file under its revision and read from ``changed_at`` on, so both stay as they
+        are."""
+        spec = row["spec"]
+        before = spec["recipe"]["query"]
+        if (before, spec.get("feed_query") or before) == (query, feed_query):
+            return
+        self.execute(
+            "UPDATE event_monitors SET spec=json_set(spec,'$.recipe.query',?,'$.feed_query',?) "
+            "WHERE id=? AND revision=? AND automatic=1 AND status='active'",
+            (query, feed_query, row["id"], row["revision"]),
+        )
+
     def monitor_status(self, ident: str, revision: int, status: str) -> bool:
         if status not in {"active", "paused", "ended"}:
             raise ValueError(status)
@@ -6022,15 +6036,24 @@ class Store:
         )
 
     def observed(
-        self, row: dict, source: str, key: str, news_id: int | None = None, title: str = "", at: str = ""
+        self,
+        row: dict,
+        source: str,
+        key: str,
+        news_id: int | None = None,
+        title: str = "",
+        at: str = "",
+        more: bool = False,
     ) -> bool:
         """Whether this finding is on file, or the news it was filed as when a search came upon it, or
-        one with this very headline and time."""
+        one with this very headline and time. ``more``: there is more to read than the headline now, so
+        one that nothing came of does not count."""
         return bool(
             self.one(
                 "SELECT 1 AS found FROM event_observations WHERE monitor_id=? AND revision=? "
-                "AND ((source=? AND doc_key=?) OR news_id=? OR (title=? AND published_at=?))",
-                (row["id"], row["revision"], source, key, news_id, title[:500], at),
+                "AND ((source=? AND doc_key=?) OR news_id=? "
+                "OR (title=? AND published_at=? AND (result!='' OR NOT ?)))",
+                (row["id"], row["revision"], source, key, news_id, title[:500], at, more),
             )
         )
 

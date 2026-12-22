@@ -292,7 +292,7 @@ class PlanEvent(BaseModel):
         None,
         description="若一份正式财报可判定且两日期有依据，写 10-Q|财期结束日|截止日（年报用10-K；日期"
         "YYYY-MM-DD）。临时报告写 8-K，SEC 民事诉讼公告写 SEC-LR，任一可证明写 8-K+SEC-LR，"
-        "否则 null。可在来源或 none 后附 ~监测方式|普通检索间隔秒|公开检索词。",
+        "否则 null。可在来源或 none 后附 ~监测方式|普通检索间隔秒|英文公开检索词。",
     )
     id: str = Field(description="本计划内的编号：e1、e2……")
     at: str | None = Field(

@@ -113,7 +113,7 @@ class Rss:
 
     async def event_search(self, query: str) -> list[dict]:
         """One public query through the same rate limiter as ordinary headline collection. ``key`` is
-        the title as the feed spells it."""
+        the title as the feed spells it. All results are given, in the order of the feed."""
         xml = await self._google_text(quote_plus(f"({query}) when:1d"))
         found = []
         for item in _parse_feed(xml, self.name):
@@ -132,7 +132,7 @@ class Rss:
                         "key": (item.findtext("title") or "").strip()[:320],
                     }
                 )
-        return found[:12]
+        return found
 
     async def google_news(
         self, symbol: str, company: str, since: datetime, days: int
