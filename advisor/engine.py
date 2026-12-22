@@ -62,6 +62,7 @@ from .decision_wire import model_id
 from .discussion import Discussion
 from .dossier import Dossier
 from .event_bundles import Bundles
+from .event_checks import PlanChecks, it_happened
 from .event_monitor import Discovery
 from .event_watch import SOURCE_JUDGES, EventWatcher
 from .intraday import Intraday, IntradayError
@@ -89,7 +90,7 @@ from .sources.rtpr import HEADLINE_FORM, WIRE_FORM, Rtpr
 from .sources.schwab_broker import SchwabBroker
 from .sources.sec import Sec
 from .sources.tradestation_broker import TradeStationBroker
-from .store import COMPARISON_FIELDS, Store, comparison_due, comparison_source
+from .store import COMPARISON_FIELDS, MONITORED, Store, comparison_due, comparison_source
 from .util import (
     MARKET_TZ,
     is_extended_hours,
@@ -207,7 +208,7 @@ JEV_USES: dict[str, dict[str, str]] = {
         "stage": "news",
         "task": "event_search",
         "name": "事件快筛",
-        "does": "发现可能相关的消息，唤醒查证和提醒，不判定结果",
+        "does": "判断新标题是否在讲监测的事件，相关的留作线索并唤醒查证，明显无关的只计数，不判定结果",
     },
     "event_source": {
         "kind": "trader",
@@ -282,6 +283,24 @@ def _holdability_said(holdability: dict[str, Any] | None) -> dict[str, Any] | No
 def _same_week(first: str, day: str) -> bool:
     """Whether two days (ISO dates) fall in one calendar week, as weekly bars are folded."""
     return date.fromisoformat(first).isocalendar()[:2] == date.fromisoformat(day).isocalendar()[:2]
+
+
+def _lines(*notes: str) -> str:
+    """Several notes as one, each line of them once."""
+    return "\n".join(dict.fromkeys(line for note in notes for line in note.splitlines() if line))
+
+
+def _told_once(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """News without what a monitor came upon under a headline that a feed, or another monitor, has too."""
+    told = {row["title"] for row in rows if row["source"] not in MONITORED}
+    kept = []
+    for row in rows:
+        if row["source"] in MONITORED:
+            if row["title"] in told:
+                continue
+            told.add(row["title"])
+        kept.append(row)
+    return kept
 
 
 class Hub:
@@ -426,6 +445,10 @@ class Engine:
         self.llm.team = lambda: self.settings["team"]  # what each role may do narrows its tasks
         self._queue: dict[str, dict[str, Any]] = {}
         self._running: dict[str, dict[str, Any]] = {}  # the analyses under way, each with the job it answers
+        # Analyses called for by what was held against a plan already, beside the queue (``follow_up``).
+        self._follow_ups: dict[str, dict[str, Any]] = {}
+        # The news being held against a plan ahead of the next analysis, by stock (``_ask_ahead``).
+        self._asking: dict[str, dict[str, Any]] = {}
         # Analyses are failing: the error, since when, how many in a row, and of which stocks.
         self._outage: dict[str, Any] | None = None
         self._retry_at = 0.0  # monotonic: while the channel is at fault, when what is owed is next tried
@@ -448,6 +471,7 @@ class Engine:
         self.event_watcher: EventWatcher | None = None
         self._budget_start: datetime | None = None
         self.discovery = Discovery(self)
+        self.plan_checks = PlanChecks(self)
         self.bundles: Bundles | None = None
         self._wakes = {
             name: asyncio.Event()
@@ -873,6 +897,7 @@ class Engine:
         )
         self.store.orphan_pending_discussion()
         self.store.orphan_pending_assistant()
+        self.plan_checks.resume()
         for name in POLLED_NEWS:
             self._spawn(self._forever(name, partial(self._poll_news_source, name)))
         for name, loop in (
@@ -1085,8 +1110,12 @@ class Engine:
         self.store.cache_drop(f"draft-review:{symbol}:")
         self.store.cache_drop(f"plan-check:{symbol}")
         self.store.purge_symbol_news(symbol)
-        if queued := self._queue.pop(symbol, None):
-            timing.record(self.store.close_queued_timing, queued["job_id"], "cancelled")
+        self.plan_checks.forget(symbol)
+        self._asking.pop(symbol, None)
+        self._running.get(symbol, {}).pop("read_along", None)
+        for waiting in (self._queue, self._follow_ups):
+            if queued := waiting.pop(symbol, None):
+                timing.record(self.store.close_queued_timing, queued["job_id"], "cancelled")
         self.store.log("watchlist", wording.say("移出自选：{symbol}", symbol=symbol))
 
     def comparison_changed(self, symbol: str) -> None:
@@ -1176,7 +1205,8 @@ class Engine:
             since=iso(utcnow() - timedelta(days=days)),
         )
         leads = {row["cluster_id"]: row for row in sorted(rows, key=lambda row: row["importance"])}
-        return [row["id"] for row in sorted(leads.values(), key=lambda row: -row["importance"])[:limit]]
+        stories = sorted(leads.values(), key=lambda row: -row["importance"])
+        return [row["id"] for row in _told_once(stories)[:limit]]
 
     def request_analysis(
         self,
@@ -1187,13 +1217,28 @@ class Engine:
         note: str = "",
         delay: float | None = None,
     ) -> None:
-        """Queue an analysis, or hand important news to the analysis already under way."""
+        """Queue an analysis, or hand important news to the analysis already under way.
+
+        An analysis that only the monitors' findings called for (``follow_up``) is handed no news. News
+        keeps the time it has when nobody looks for more, and is then held against the plan by itself.
+        What is revised during such a question comes back from there (``_ask_anew``).
+        """
         if news_ids is None:
             news_ids = (
                 self.material_news(symbol, limit=None) if trigger == "manual" else self.material_news(symbol)
             )
+        if trigger == "news" and news_ids and (asked := self._asking.get(symbol)):
+            news_ids = [news_id for news_id in news_ids if news_id not in asked["news_ids"]]
+            if not news_ids:
+                return
         running = self._running.get(symbol)
-        if trigger == "news" and news_ids and running is not None and self._queue.get(symbol) is not running:
+        if (
+            trigger == "news"
+            and news_ids
+            and running is not None
+            and "follow_up" not in running
+            and self._queue.get(symbol) is not running
+        ):
             incoming = running.setdefault("incoming_news", [])
             known = {*running["news_ids"], *incoming}
             if fresh := [news_id for news_id in dict.fromkeys(news_ids) if news_id not in known]:
@@ -1204,16 +1249,7 @@ class Engine:
         now = time.monotonic()
         job = self._queue.get(symbol)
         if job is None:
-            job = self._queue[symbol] = {
-                "job_id": uuid4().hex,
-                "queued_clock": now,
-                "trigger": trigger,
-                "news_ids": [],
-                "note": note,
-                "due": now + wait,
-                "uncapped": False,
-                "asked_at": timing.timestamp(),
-            }
+            job = self._queue[symbol] = self._new_job(trigger, note, now + wait)
         # Requests merge under the foremost trigger; one that may not be skipped keeps the merged job alive.
         job["uncapped"] = job["uncapped"] or trigger in UNCAPPED
         if trigger == "manual":
@@ -1240,14 +1276,65 @@ class Engine:
         if "owed" not in job:
             self.hub.publish("job", {"symbol": symbol, "state": "queued"})
 
+    @staticmethod
+    def _new_job(trigger: str, note: str, due: float) -> dict[str, Any]:
+        return {
+            "job_id": uuid4().hex,
+            "queued_clock": time.monotonic(),
+            "trigger": trigger,
+            "news_ids": [],
+            "note": note,
+            "due": due,
+            "uncapped": False,
+            "asked_at": timing.timestamp(),
+        }
+
+    def follow_up(
+        self, symbol: str, news_ids: list[int], *, note: str = "", uncapped: bool = False, delay: float = 0.0
+    ) -> None:
+        """Have the plan written anew for what was held against it already and calls for that.
+
+        It waits beside the queue, so that it neither holds up, hurries nor answers what came in by
+        itself. The next analysis of the stock that begins or asks for news reads it along
+        (``_read_along``). Where none is in the queue, it has one of its own.
+        """
+        now = time.monotonic()
+        job = self._follow_ups.get(symbol)
+        if job is None:
+            job = self._follow_ups[symbol] = self._new_job("news", "", now + delay) | {"follow_up": True}
+        job["news_ids"] = list(dict.fromkeys([*job["news_ids"], *news_ids]))
+        job["note"] = _lines(job["note"], note)
+        job["uncapped"] = job["uncapped"] or uncapped
+        if uncapped:  # the plan has moved on, or an order hangs on it: it waits for no retry
+            job.pop("owed", None)
+        if "owed" not in job:
+            job["due"] = min(job["due"], now + delay)
+        timing.record(
+            self.store.queue_timing,
+            job["job_id"],
+            symbol,
+            job["trigger"],
+            self.research.data_mode,
+            timing.version(),
+            job["asked_at"],
+            news_ids,
+        )
+        if state := self.job_state(symbol):
+            self.hub.publish("job", {"symbol": symbol, "state": state})
+
+    def _waiting(self) -> dict[str, dict[str, Any]]:
+        """The next analysis of each stock. One beside the queue gives way to one that is in it."""
+        return self._follow_ups | self._queue
+
     def job_state(self, symbol: str) -> str | None:
         """What is being done about a stock. An analysis that failed and waits to be tried again is
         not shown as under way: the page stays free for the reader to ask for one."""
+        waiting = self._queue.get(symbol) or self._follow_ups.get(symbol)
         return (
             "running"
             if symbol in self._running
             else "queued"
-            if symbol in self._queue and "owed" not in self._queue[symbol]
+            if waiting and "owed" not in waiting
             else "onboarding"
             if symbol in self._onboarding
             else None
@@ -1297,7 +1384,7 @@ class Engine:
         """
         return sum(
             1
-            for jobs in (self._running, self._queue)
+            for jobs in (self._running, self._queue, self._follow_ups)
             for job in jobs.values()
             if job.get("reserved") and not job["uncapped"]
         )
@@ -1318,16 +1405,16 @@ class Engine:
         that has not been tried at all before any that failed. A stock whose analysis keeps failing
         is out of the line while its own clock runs, and so never stands in front of the others.
         """
-        now = time.monotonic()
+        now, waiting = time.monotonic(), self._waiting()
         return sorted(
             (
                 symbol
-                for symbol, job in self._queue.items()
-                if symbol not in self._running and self._ready_at(job) <= now
+                for symbol, job in waiting.items()
+                if symbol not in self._running and symbol not in self._asking and self._ready_at(job) <= now
             ),
             key=lambda symbol: (
-                TRIGGER_PRIORITY.index(self._queue[symbol]["trigger"]),
-                self._queue[symbol].get("tried_at", 0.0),
+                TRIGGER_PRIORITY.index(waiting[symbol]["trigger"]),
+                waiting[symbol].get("tried_at", 0.0),
             ),
         )
 
@@ -1337,11 +1424,46 @@ class Engine:
 
     async def _analysis_cycle(self) -> float:
         if self.llm.ready:
+            for symbol in self._unasked():
+                job = self._asking[symbol] = self._queue.pop(symbol)
+                self._spawn(self._ask_ahead(symbol, job)).add_done_callback(partial(self._asked, symbol, job))
             for symbol in self._lined_up()[: max(0, self._at_once() - len(self._running))]:
-                job = self._running[symbol] = self._queue.pop(symbol)
+                place = self._queue if symbol in self._queue else self._follow_ups
+                job = self._running[symbol] = place.pop(symbol)
                 task = self._spawn(self._analyse(symbol, job))
                 task.add_done_callback(partial(self._cancelled_before_start, symbol, job))
         return 2.0
+
+    def _unasked(self) -> list[str]:
+        """The stocks with news whose time has come, while an analysis is under way that news had no part
+        in (``follow_up``)."""
+        now = time.monotonic()
+        return [
+            symbol
+            for symbol, job in self._queue.items()
+            if "follow_up" in self._running.get(symbol, ())
+            and symbol not in self._asking
+            and job["trigger"] == "news"
+            and "owed" not in job
+            and job["due"] <= now
+        ]
+
+    async def _ask_ahead(self, symbol: str, job: dict[str, Any]) -> None:
+        """Hold such news against the plan in force at once: what ends an order the reader confirmed does so
+        as if nobody had looked for more. Where it calls for an analysis, the one under way reads it."""
+        with timing.measure(self.store, job) as attempt:
+            attempt.state = "skipped"
+            with timing.stage("admission"):
+                called_for = await self._weigh_news(symbol, job)
+        if called_for and self._asking.get(symbol) is job:  # not where the stock was removed meanwhile
+            self.follow_up(symbol, job["news_ids"], note=job["note"], uncapped=job["uncapped"])
+            timing.record(
+                self.store.close_queued_timing, job["job_id"], "merged", self._follow_ups[symbol]["job_id"]
+            )
+
+    def _asked(self, symbol: str, job: dict[str, Any], _: asyncio.Task[Any]) -> None:
+        if self._asking.get(symbol) is job:
+            del self._asking[symbol]
 
     def _cancelled_before_start(self, symbol: str, job: dict[str, Any], task: asyncio.Task[Any]) -> None:
         # A coroutine cancelled before its first instruction never reaches its finally clause.
@@ -1358,29 +1480,58 @@ class Engine:
         Fresh news is first weighed against the plan in force (``Planner.weigh``): a story that bears
         on nothing is marked as weighed, with the reason, and goes no further; one that says how an
         awaited event turned out has already moved the plan on, and is analysed with that said. A
-        failure to weigh it settles nothing, and the news is analysed as it always was. Then the
-        day's ceiling applies.
+        failure to weigh it settles nothing, and the news is analysed as it always was. What waited
+        beside the queue has been weighed already (``follow_up``). Then the day's ceiling applies.
         """
-        if job["trigger"] == "news" and not await self._weigh_news(symbol, job):
+        if job["trigger"] == "news" and "follow_up" not in job and not await self._weigh_news(symbol, job):
             return False
+        # What a monitor filed has its own question, so an analysis called for by other things settles none.
+        rows = [
+            row
+            for row in self.store.news_by_ids(job["news_ids"])
+            if "follow_up" in job or row["source"] not in MONITORED
+        ]
         if not job["uncapped"] and not self._deep_budget_left():
             skipped = wording.say("{symbol}：已达到每日深度分析上限，本次跳过", symbol=symbol)
             self.store.log("analysis", skipped, "warning")
+            if job["trigger"] == "news":
+                unread = [row["id"] for row in rows if row["status"] != "analyzed"]
+                spent = wording.say("今天的深度分析次数已用完。")
+                self.plan_checks.settled(symbol, unread, "", spent, over=("checking", "rethink"))
             return False
+        # Asked for on other grounds, it reads what was found meanwhile all the same.
+        found = [row["id"] for row in rows]
+        self.plan_checks.settled(symbol, found, "rethink", job.get("note", ""), over=("checking",))
         return True
 
     async def _weigh_news(self, symbol: str, job: dict[str, Any]) -> bool:
-        """Filter retellings and apply the existing plan's news gate, without admitting another job."""
-        articles = self.store.news_by_ids(job["news_ids"])
-        leads = {article["cluster_id"]: self.store.story_lead(article["cluster_id"]) for article in articles}
+        """Filter retellings and apply the existing plan's news gate, without admitting another job. What a
+        monitor filed is no part of the question: an answer to it ends no order by itself
+        (``Planner.weigh``). Where the job has it, the analysis reads it. Nor is what a feed revises
+        meanwhile: that is asked about anew."""
+        rows = self.store.news_by_ids(job["news_ids"])
+        articles = [  # one that is on file without a story is a story of its own
+            row | {"cluster_id": row["cluster_id"] or row["id"]}
+            for row in rows
+            if row["source"] not in MONITORED
+        ]
+        if revised := [row for row in articles if row["status"] == "new"]:  # since the newsroom judged them
+            self._ask_anew(symbol, job, revised)
+            articles = [row for row in articles if row not in revised]
+            if not articles:
+                return job["uncapped"]
+        leads = {row["cluster_id"]: self.store.story_lead(row["cluster_id"]) for row in articles}
         omitted, continues = await SameStory(self.store, self.settings, self.jev).check(
-            symbol, [lead for lead in leads.values() if lead]
+            symbol, list(leads.values())
         )
         if continues:
             job["continues"] = continues
         if omitted:
-            dropped = {row["id"] for row in articles if row["cluster_id"] in omitted}
+            dropped = {
+                row["id"] for row in articles if row["cluster_id"] in omitted and self.store.as_read(row)
+            }
             job["news_ids"] = [news_id for news_id in job["news_ids"] if news_id not in dropped]
+            articles = [row for row in articles if row["id"] not in dropped]
             for cluster_id in omitted:
                 leads.pop(cluster_id, None)
             self.store.log(
@@ -1390,13 +1541,14 @@ class Engine:
                 ),
             )
             self.hub.publish("news", {"count": len(dropped)})
-            if not job["news_ids"]:
+            self.plan_checks.settled(symbol, list(dropped), "none", wording.say("是已处理消息的复述。"))
+            if not articles:
                 self._checked(symbol, len(dropped), wording.say("都是已处理消息的复述"))
                 return False
         if self.settings["analysis"]["weigh_news"]:
             try:
                 bearing = await self.planner.weigh(
-                    symbol, [lead for lead in leads.values() if lead], earlier_coverage=job.get("continues")
+                    symbol, list(leads.values()), earlier_coverage=job.get("continues")
                 )
             except Exception as error:
                 log.exception("weighing the news about %s against its plan failed", symbol)
@@ -1407,16 +1559,23 @@ class Engine:
                     ),
                 )
                 bearing = None
+            leads = {cluster: lead for cluster, lead in leads.items() if self.store.as_read(lead)}
+            answered = [row for row in articles if row["cluster_id"] in leads and self.store.as_read(row)]
+            news_ids = [row["id"] for row in answered]
+            self._ask_anew(symbol, job, [row for row in articles if row not in answered])
+            if articles and not answered and not bearing:
+                return job["uncapped"]
             if bearing and bearing["effect"] == "none":
-                self.store.weigh_news(job["news_ids"], bearing["reason"])
-                self._checked(symbol, len(job["news_ids"]), bearing["reason"])
+                self.store.weigh_news(news_ids, bearing["reason"])
+                self._checked(symbol, len(news_ids), bearing["reason"])
                 self.store.log(
                     "analysis",
                     wording.say(
                         "{symbol}：新消息不改变现有计划｜{reason}", symbol=symbol, reason=bearing["reason"]
                     ),
                 )
-                self.hub.publish("news", {"count": len(job["news_ids"])})
+                self.hub.publish("news", {"count": len(news_ids)})
+                self.plan_checks.settled(symbol, news_ids, "none", bearing["reason"])
                 hours = self.settings["tuning"]["stale_news_review_hours"]
                 latest = self.store.latest_advisory(symbol)
                 return bool(
@@ -1424,14 +1583,36 @@ class Engine:
                 )
             if bearing and bearing["effect"] == "outcome":
                 # The plan has moved on because of it: the analysis that follows is the plan's own business.
-                job["uncapped"] = True
-                job["note"] = wording.say(
-                    "计划里的“{what}”已有结果：{label}。{reason}",
-                    what=bearing["what"],
-                    label=bearing["label"],
-                    reason=bearing["reason"],
+                job["uncapped"], job["note"] = True, it_happened(bearing)
+                self.plan_checks.came_true(
+                    symbol, news_ids, bearing["what"], job["note"], alone=len(leads) == 1
                 )
+                return True
+            self.plan_checks.settled(symbol, news_ids, "rethink", bearing["reason"] if bearing else "")
         return True
+
+    def _ask_anew(self, symbol: str, job: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+        """A feed has revised these, or what stood for their story, so the answer is not about them.
+
+        A revision comes back once the newsroom has judged it (``_consider``). Where it did so during the
+        question, that was taken for news the job has. Its status is no help then: another stock that shares
+        the report may have had its answer since.
+        """
+        gone, again = {row["id"] for row in rows}, []
+        job["news_ids"] = [news_id for news_id in job["news_ids"] if news_id not in gone]
+        for row in rows:
+            now = self.store.news(row["id"])
+            unchanged = row["status"] != "new" and self.store.as_read(row)
+            if now and now["status"] != "new" and (unchanged or self.earns_analysis(now)):
+                again.append(row["id"])
+            self.plan_checks.asked_anew(symbol, row)
+        if not again or not self.store.watch(symbol):
+            return
+        running = self._running.get(symbol)
+        if running is None or "follow_up" in running or self._queue.get(symbol) is running:
+            self.request_analysis(symbol, trigger="news", news_ids=again)
+        else:
+            running.setdefault("incoming_news", []).extend(again)
 
     async def _take_news(self, symbol: str, job: dict[str, Any]) -> tuple[list[int], str]:
         incoming = job.get("incoming_news", [])
@@ -1439,7 +1620,10 @@ class Engine:
         while incoming:
             batch = incoming[:]
             covered = {row["cluster_id"] for row in self.store.news_by_ids(job["news_ids"])}
-            ids = [row["id"] for row in self.store.news_by_ids(batch) if row["cluster_id"] not in covered]
+            rows = self.store.news_by_ids(batch)
+            ids = [row["id"] for row in rows if row["cluster_id"] not in covered]
+            told = [row["id"] for row in rows if row["cluster_id"] in covered]  # it reads this story already
+            self.plan_checks.settled(symbol, told, "rethink", job["note"], over=("checking",))
             extra = {"news_ids": ids, "note": "", "uncapped": False}
             if ids and await self._weigh_news(symbol, extra):
                 added = extra["news_ids"]
@@ -1461,11 +1645,36 @@ class Engine:
                 )
                 self.hub.publish("job", {"symbol": symbol, "state": "running"})
             del incoming[: len(batch)]
-        return taken, "\n".join(notes)
+            # One that was judged anew during the question was taken for one of these.
+            revised = [row for row in rows if row["status"] == "new" or not self.store.as_read(row)]
+            self._ask_anew(symbol, extra, revised)
+        found, note = self._read_along(symbol, job)
+        return [*taken, *found], "\n".join(filter(None, (*notes, note)))
+
+    def _read_along(self, symbol: str, job: dict[str, Any]) -> tuple[list[int], str]:
+        """What waits beside the queue is read by the analysis that is under way for this stock."""
+        waiting = self._follow_ups.pop(symbol, None)
+        if waiting is None:
+            return [], ""
+        timing.record(self.store.close_queued_timing, waiting["job_id"], "merged", job["job_id"])
+        job["news_ids"] = list(dict.fromkeys([*job["news_ids"], *waiting["news_ids"]]))
+        job["note"] = _lines(job["note"], waiting["note"])
+        job.setdefault("read_along", []).append(waiting)
+        return waiting["news_ids"], waiting["note"]
+
+    def _requeued(self, symbol: str, job: dict[str, Any]) -> bool:
+        return self._queue.get(symbol) is job or self._follow_ups.get(symbol) is job
 
     def _return_news(self, symbol: str, job: dict[str, Any], *, saved: bool = False) -> None:
         incoming = job.pop("incoming_news", [])
         absorbed = job.pop("absorbed_news", [])
+        if saved:
+            self.plan_checks.written(symbol, job["news_ids"])
+        elif not self._requeued(symbol, job) and self.store.watch(symbol):
+            for waiting in job.pop("read_along", ()):
+                self.follow_up(
+                    symbol, waiting["news_ids"], note=waiting["note"], uncapped=waiting["uncapped"]
+                )
         if self._queue.get(symbol) is job:
             # An owed retry already owns the admitted news; unread arrivals still go through the gate.
             job["incoming_news"] = incoming
@@ -1516,8 +1725,10 @@ class Engine:
             return
         if not self.store.watch(symbol):
             return
-        asked_since = self._queue.pop(symbol, None)
-        self._queue[symbol] = job
+        # One beside the queue goes back there, and what came in by itself meanwhile keeps its own place.
+        place = self._follow_ups if "follow_up" in job else self._queue
+        asked_since = place.pop(symbol, None)
+        place[symbol] = job
         job["queued_clock"] = now
         if asked_since:  # asked for while it ran: one job, under the foremost trigger
             timing.record(self.store.close_queued_timing, asked_since["job_id"], "merged", job["job_id"])
@@ -1527,12 +1738,15 @@ class Engine:
                 job["uncapped"] = True
                 job.pop("owed")
                 job["due"] = asked_since["due"]
-            self.request_analysis(
-                symbol,
-                trigger=asked_since["trigger"],
-                news_ids=asked_since["news_ids"],
-                note=asked_since["note"],
-            )
+            if "follow_up" in job:
+                self.follow_up(symbol, asked_since["news_ids"], note=asked_since["note"])
+            else:
+                self.request_analysis(
+                    symbol,
+                    trigger=asked_since["trigger"],
+                    news_ids=asked_since["news_ids"],
+                    note=asked_since["note"],
+                )
         in_a_row = (
             outage["failures"] >= self.settings["tuning"]["outage_notice_failures"] and not outage["told"]
         )
@@ -1608,7 +1822,7 @@ class Engine:
             **{key: self._outage[key] for key in ("error", "since", "failures")},
             "hint": self._hint(self._outage["error"]),
             "retry_at": iso(utcnow() + timedelta(seconds=wait)),
-            "owed": [symbol for symbol, job in self._queue.items() if "owed" in job],
+            "owed": [symbol for symbol, job in self._waiting().items() if "owed" in job],
         }
 
     def queue(self) -> dict[str, Any]:
@@ -1625,7 +1839,7 @@ class Engine:
         """
         now, moment = time.monotonic(), utcnow()
         written, ceiling = self._written_today(), int(self.settings["analysis"]["daily_deep_limit"])
-        reserved = self._reserved_analyses()
+        reserved, waiting = self._reserved_analyses(), self._waiting()
 
         def shown(symbol: str, job: dict[str, Any], state: str, **more: Any) -> dict[str, Any]:
             return {
@@ -1641,14 +1855,14 @@ class Engine:
             }
 
         def queued(symbol: str, **more: Any) -> dict[str, Any]:
-            job = self._queue[symbol]
+            job = waiting[symbol]
             capped = written + reserved >= ceiling and not job["uncapped"] and "owed" not in job
             return shown(symbol, job, "waiting", capped=capped, **more)
 
         rows = []
         for symbol, job in self._running.items():
             told = self._progress[symbol].view() if symbol in self._progress else {}
-            again = self._queue.get(symbol)  # asked for once more while this one runs
+            again = waiting.get(symbol)  # asked for once more while this one runs
             rows.append(
                 shown(
                     symbol,
@@ -1665,9 +1879,9 @@ class Engine:
         for place, symbol in enumerate(ready):
             ahead = 0 if place < free else place + len(self._running)
             rows.append(queued(symbol, waits="turn" if self.llm.ready else "model", ahead=ahead))
-        later = [symbol for symbol in self._queue if symbol not in ready and symbol not in self._running]
-        for symbol in sorted(later, key=lambda symbol: self._ready_at(self._queue[symbol])):
-            job = self._queue[symbol]
+        later = [symbol for symbol in waiting if symbol not in ready and symbol not in self._running]
+        for symbol in sorted(later, key=lambda symbol: self._ready_at(waiting[symbol])):
+            job = waiting[symbol]
             its_own = "owed" not in job or job["due"] > self._retry_at
             waits = "settling" if "owed" not in job else "retry" if its_own else "channel"
             until = iso(moment + timedelta(seconds=max(self._ready_at(job) - now, 0.0)))
@@ -1675,7 +1889,7 @@ class Engine:
         rows += [
             {"symbol": symbol, "state": "onboarding", "trigger": wording.say(TRIGGERS["initial"])}
             for symbol in sorted(self._onboarding)
-            if symbol not in self._queue and symbol not in self._running
+            if symbol not in waiting and symbol not in self._running
         ]
         return {
             "rows": rows,
@@ -1711,6 +1925,7 @@ class Engine:
             # write the persisted count takes over with no intervening await.
             admitted = True
             job["reserved"] = not job["uncapped"]
+            self._read_along(symbol, job)
             self.hub.publish("job", {"symbol": symbol, "state": "running"})
             told = self._progress[symbol] = Progress(
                 lambda change: self.hub.publish("progress", {"symbol": symbol, **change})
@@ -1760,7 +1975,7 @@ class Engine:
             self.hub.publish("job", {"symbol": symbol, "state": "failed", "error": detail})
             if admitted and attempt.advisory_id is None and not isinstance(error, DraftRejected):
                 self._owe(symbol, job, str(error))
-                attempt.requeued = self._queue.get(symbol) is job
+                attempt.requeued = self._requeued(symbol, job)
                 if attempt.requeued and attempt.state != "timeout":
                     attempt.state = "retry"
             return
@@ -1786,7 +2001,7 @@ class Engine:
         general = bool(self._outage) and len(self._outage["stocks"]) > 1
         self._outage, self._retry_at = None, 0.0
         if general:  # the channel works again: what it kept waiting goes ahead, each on no clock but this
-            for owed in self._queue.values():
+            for owed in (*self._queue.values(), *self._follow_ups.values()):
                 if "owed" in owed:
                     owed["due"] = time.monotonic()
         self.store.log(
@@ -1939,14 +2154,28 @@ class Engine:
     # --- news loop --------------------------------------------------------------------
 
     def _consider(self, row: dict[str, Any]) -> None:
-        """Queue an analysis when a judged article is fresh, material and not yet covered."""
+        """Queue an analysis when a judged article is fresh, material and not yet covered. What only a
+        monitor came upon is held against the plan by itself (``event_checks.py``)."""
+        if row["source"] not in MONITORED:
+            for symbol in self.newsworthy(row):
+                self.request_analysis(symbol, trigger="news", news_ids=[row["id"]])
+        if row["status"] != "new":
+            self.plan_checks.judged(row)
+
+    def earns_analysis(self, row: dict[str, Any]) -> bool:
+        """Whether a judged article is fresh and material enough for a full analysis."""
         rules = self.settings["analysis"]
-        if row["status"] != "triaged" or (row["importance"] or 0) < rules["deep_threshold"]:
-            return
-        if row["published_at"] < iso(utcnow() - timedelta(hours=rules["fresh_hours"])):
-            return
-        if credibility.REHASH_FLAG in (row.get("flags") or []):
-            return
+        return (
+            row["status"] != "noise"
+            and (row["importance"] or 0) >= rules["deep_threshold"]
+            and row["published_at"] >= iso(utcnow() - timedelta(hours=rules["fresh_hours"]))
+            and credibility.REHASH_FLAG not in (row.get("flags") or [])
+        )
+
+    def newsworthy(self, row: dict[str, Any]) -> list[str]:
+        """The watched stocks a judged article of a feed is analysed for."""
+        if row["status"] != "triaged" or not self.earns_analysis(row):
+            return []
         # A story already analysed, or already weighed against the plan, is not news a second time.
         # Jev retellings are per stock even when one of the reports is already marked as weighed.
         restated = self.store.restated_story_symbols(row["cluster_id"])
@@ -1954,10 +2183,8 @@ class Engine:
             member["status"] == "analyzed" or (member["status"] == "weighed" and not restated)
             for member in self.store.cluster(row["cluster_id"])
         ):
-            return
-        for symbol in row["symbols"]:
-            if symbol not in restated and self.store.watch(symbol):
-                self.request_analysis(symbol, trigger="news", news_ids=[row["id"]])
+            return []
+        return [symbol for symbol in row["symbols"] if symbol not in restated and self.store.watch(symbol)]
 
     def _wake_triage(self) -> None:
         self._triage_due = 0.0
@@ -3284,15 +3511,13 @@ class Engine:
                 )
                 for row in advisories[:6]
             ]
-        news = sorted(
-            self.store.search_news(
-                since=last_at,
-                min_importance=self.settings["tuning"]["digest_min_importance"],
-                collapse=True,
-                limit=self.settings["tuning"]["digest_max_stories"],
-            ),
-            key=lambda row: -row["importance"],
-        )[:5]
+        stories = self.store.search_news(
+            since=last_at,
+            min_importance=self.settings["tuning"]["digest_min_importance"],
+            collapse=True,
+            limit=self.settings["tuning"]["digest_max_stories"],
+        )
+        news = _told_once(sorted(stories, key=lambda row: -row["importance"]))[:5]
         if news:
             # The one-line reading is the model's, in Chinese: a reader of another language gets the
             # article's own headline instead.
@@ -3534,7 +3759,9 @@ class Engine:
             "history": [self.advisory_card(row) for row in written[:20]],
             # The stock's news of the last weeks in figures: what a story is worth is the story's own to say.
             "news_flow": newsflow.summary(
-                self.store.search_news(symbol=symbol, since=since, include_noise=True, limit=1000),
+                _told_once(
+                    self.store.search_news(symbol=symbol, since=since, include_noise=True, limit=1000)
+                ),
                 [row for row in written if row["created_at"] >= since],
                 policy["newsflow_days"],
                 importance=policy["newsflow_material"],
@@ -3999,7 +4226,7 @@ class Engine:
             "errors": {**self.research.errors, **self.newsroom.source_errors, **self.connections.problems},
             "queue": [
                 {"symbol": symbol, "trigger": wording.say(TRIGGERS.get(job["trigger"], job["trigger"]))}
-                for symbol, job in self._queue.items()
+                for symbol, job in self._waiting().items()
             ],
             "running": sorted(self._running),
             "last_poll": self._last_poll,

@@ -103,6 +103,13 @@ def is_502(article: dict) -> bool:
     )
 
 
+def says_no_more(article: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Whether everything an article says is in this other one as well, under the same headline."""
+    return article["title"] == other["title"] and all(
+        not article.get(text) or article[text] == other.get(text) for text in ("summary", "content")
+    )
+
+
 def protected(article: dict[str, Any]) -> bool:
     """Do not let a retraction, a lifecycle change or mixed coverage inherit a headline's verdict."""
     text = " ".join(article.get(k) or "" for k in ("title", "summary", "content"))

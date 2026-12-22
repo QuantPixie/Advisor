@@ -43,10 +43,12 @@ PRICES: dict[str, Rates] = {
     "gpt-6-astra": Rates(10, 50, 1, 12.5),
     "gpt-6-luna": Rates(0.1, 0.5, 0.01, 0.125),
     # Anthropic (https://platform.claude.com/docs/en/about-claude/pricing); 5-minute cache writes
+    "claude-opus-5-6": Rates(4, 20, 0.2, 5),
     "claude-opus-5-5": Rates(4, 20, 0.2, 5),
     "claude-opus-5": Rates(5, 25, 0.5, 6.25),
     "claude-fable-5-2": Rates(8, 40, 0.2, 10),
     "claude-fable-5-1": Rates(10, 50, 0.25, 12.5),
+    "claude-sonnet-5-6": Rates(2, 10, 0.1, 2.5),
     "claude-sonnet-5-5": Rates(2, 10, 0.1, 2.5),
     "claude-haiku-5-5": Rates(0.1, 0.5, 0.01, 0.125),
     # Google (https://ai.google.dev/gemini-api/docs/pricing); caching is implicit
@@ -64,6 +66,7 @@ FAST: dict[str, float] = dict.fromkeys(
         "gpt-6-sol",
         "gpt-6-astra",
         "gpt-6-luna",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "claude-opus-5",
         "claude-fable-5-2",

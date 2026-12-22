@@ -266,6 +266,11 @@ def window(point: dict, kind: str) -> str:
         return ""
 
 
+def release_at(point: dict, symbol: str) -> str:
+    """When an event of a plan should come out, where its plan says so to the minute."""
+    return window(point, subject(point, symbol)[0])
+
+
 def make_terms(symbol, point, recipe: Recipe, now, *, aid=0):
     kind, issuer = subject(point, symbol)
     fact = key_for(point, kind, issuer)

@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from . import roles, wording
+from . import event_view, roles, wording
 from .analyst import TRIGGERS as ANALYSIS_TRIGGERS
 from .event_watch import SOURCE_JUDGES
 from .util import iso, utcnow
@@ -111,10 +111,10 @@ TRIGGERS: tuple[Trigger, ...] = (
     Trigger("scheduled", "定期复评", "planner", "没有新消息时重新审视计划", "不会下单"),
     Trigger(
         "event_monitor",
-        "事件监测发现新线索",
+        "事件监测有新发现",
         "researcher",
-        "检查来源和时间，必要时联网查证",
-        "只提醒，不会下单",
+        "核对来源和时间，再对照计划或送去核对原文。股票自身异动或停牌时联网查证一次",
+        "不会下单：监测的发现不会触发任何预授权",
     ),
     Trigger("anomaly", "行情异动", "planner", "重新研判", "不会下单"),
     Trigger(
@@ -216,6 +216,7 @@ AREA_ROLE = {
     "intraday": "trader",
     "early": "trader",
     "decision_replay": "researcher",
+    "event_monitor": "researcher",
 }
 
 # The three ways the reader's orders can be carried out, from the most hands-on, and the switches of
@@ -352,9 +353,10 @@ async def view(engine: Engine) -> dict[str, Any]:
         },
     }
     team_settings = engine.settings["team"]
+    events = event_view.figures(engine)
     shown = []
     for key, role in ROLES.items():
-        row = _role(key) | status[key]
+        row = _role(key) | status[key] | events.get(key, {"figures": [], "detail": ""})
         row["models"] = [
             {field: models[task][field] for field in ("task", "label", "model", "effort", "problem")}
             for task in role.tasks

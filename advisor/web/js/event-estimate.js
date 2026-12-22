@@ -5,7 +5,7 @@ import { html, t } from "./i18n.js";
 export const METHODS = {
   news: t("已接新闻"), quick: t("快模筛选"), sec: t("SEC 文件"), exhibit: t("SEC 附件"),
   ir: t("公司官网"), agency: t("官方公报"), court: t("法院目录"), page: t("网页变化"),
-  move: t("量价异动"), halt: t("交易暂停"), search: t("轮询检索"), deep: t("订阅查证"),
+  move: t("量价异动"), halt: t("交易暂停"), search: t("轮询检索"), deep: t("联网查证", "event monitoring"),
 };
 const HEALTH = { ok: t("正常"), limited: t("受限"), error: t("暂时失败") };
 export const usd = (n) => "$" + Number(n || 0).toLocaleString("en-US", {
@@ -57,10 +57,10 @@ export function EventEstimate({ estimate: e, recipe, limit, health, compact = fa
       </div>
       <div class="stack tight small muted">
         ${quick && html`<span>${t`${e.decision_model} · 预计每天 ${e.per_day} 条，每条约 1,000 输入词元。`}</span>`}
-        ${search && html`<span>${e.search_route === "brave" ? "Brave Search" : t("Google 新闻")}
-          · ${t`约 ${search.calls} 次/天，每轮加查另计 ${usd(e.burst_usd)}。`}</span>`}
+        ${search && html`<span>${e.search_route === "brave" ? "Brave Search" : t("Google 新闻")} · ${
+          t`约 ${search.calls} 次/天，每轮加查另计 ${usd(e.burst_usd)}。`}</span>`}
         ${active.some((m) => m.key === "move") && e.quote_poll_seconds && html`<span>${t`量价异动使用已有行情，非推送报价约每 ${duration(e.quote_poll_seconds)} 刷新。缺少连续报价时可能漏报。`}</span>`}
-        ${active.some((m) => m.key === "deep") && html`<span>订阅查证由新线索唤醒，全部事件合计每天最多 12 次。</span>`}
+        ${active.some((m) => m.key === "deep") && html`<span>报价证实异动后，每只股票每次异动只联网查证一次。每天合计最多 12 次，每只股票通常最多 2 次。</span>`}
         <span>新闻耗时从服务收到消息起算，其他来源从公开可见时估算。轮询、收录和排队可能增加等待时间，快筛耗时另加。</span>
         <span>同一材料和查询可共用，实际费用按请求计。额度不足时继续监听免费来源。</span>
       </div>

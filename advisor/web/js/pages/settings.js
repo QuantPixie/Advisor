@@ -615,7 +615,7 @@ function Broker({ settings, onSaved, status, reloadStatus, session }) {
 function EventSettings({ settings, onSaved }) {
   const events = useSection(settings, "events", onSaved, { changedOnly: true });
   const cap = events.draft.daily_cents;
-  return html`<${Card} title="事件监测" icon="eye" sub="共享预算按美东自然日重置。线索只发提醒，订单在个股计划中另行确认。"
+  return html`<${Card} title="事件监测" icon="eye" sub="共享预算按美东自然日重置。线索留在事件页，订单在个股计划中另行确认。"
     actions=${html`<a href="#/events" class="btn small">查看监测</a>`}>
     <div class="stack">
       <${Toggle} form=${events} name="enabled" label="启用事件监测"

@@ -42,6 +42,10 @@ gets a model of its own - models stay per task - and never a say over orders: th
 and the reader's confirmation (invariant 1). The assistant cannot propose a role's switches: they are
 not in `preferences.CATALOGUE`.
 
+The Team page also shows each role's event figures for the day, built by `event_view.py`: monitors,
+findings, web checks and source problems for the researcher, event conclusions and plans moved on for the
+plan specialist, signed disclosure authorizations for the trader, and open decisions for the reader.
+
 ## Invariants
 
 Before editing, read the applicable sections below and the linked rules for every area you touch.
@@ -59,7 +63,7 @@ For example, a new option order touches the desk, providers, plans, options and 
 | --- | --- |
 | `trading.py`, broker writes, order receipts, `intraday*.py`, `portfolio*.py`, corresponding API routes or dialogs | [Orders and trading authority · 1](agent-guide/orders.md) |
 | `analytics/`, `analyst.py`, `sources/`, `pagereader.py` | [Guardrails and data access · 2–3](agent-guide/evidence.md) |
-| `engine.py`, `newsroom.py`, filings, triggers, event matching and analysis admission | [Events and analysis · 4](agent-guide/events.md) |
+| `engine.py`, `newsroom.py`, `event_*.py`, filings, triggers, event matching and analysis admission | [Events and analysis · 4](agent-guide/events.md) |
 | `store.py`, `settings.py`, `dossier.py`, `access.py`, data directory or authentication | [State and credentials · 5–9](agent-guide/state.md) |
 | `llm.py`, `jev.py`, calibration, model providers, roles or harnesses | [Model tasks and OpenCodex · 10–11](agent-guide/models.md) and [team](#the-team) |
 | `planner.py`, `analytics/plan.py`, event judgments, plan UI and reminders | [Plans · 12](agent-guide/plans.md) and [orders · 1](agent-guide/orders.md) |
@@ -102,6 +106,8 @@ For example, a new option order touches the desk, providers, plans, options and 
    interpretation alone cannot trigger an advance order. Preserve admission slots, retry accounting
    and cleanup across failures and New York midnight. Track triage failure and recovery
    independently of analysis. Missing results do not establish that a story was immaterial.
+   Event monitoring observes and wakes a check. It never sends or ends an order, and it alerts
+   the reader only where there is something for them to decide.
 5. **One process, one SQLite file.** Keep work local to the service. Protect the data directory,
    database and side files as secrets. Back up committed state with SQLite's online backup API.
    Refuse a newer schema. Restore only into isolation. Never revive saved consent or replay

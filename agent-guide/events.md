@@ -113,8 +113,66 @@
    orders, never conditional lines. The reader sees every conflicting authorization before signing.
    Recheck the exact set and revoke it in the same transaction that creates the replacement. Never
    supersede an order already in flight or change a broker order in this path.
-   Event Sniper discovery (`event_monitor.py`) may observe public leads, share work, and
-   alert. Only the reader enables the budget, and `event_meter.py` reserves the shared cost
+   Event Sniper discovery (`event_monitor.py`) may observe public leads and share work.
+   Require fresh quotes or a confirming trade before recording a price move (`event_moves.py`).
+   Keep market-wide moves out of individual stock research. Filter headlines per event only,
+   leaving newsroom processing intact.
+
+   Only a confirmed finding goes further: a clear fast-screen yes or, with the screen unavailable, an
+   event term in the title from a source followed for that event. Uncertain findings and pages without
+   a verified publication time stay on the page. For a plan event, `event_checks.py` (`PlanChecks`)
+   holds the filed finding against the plan in force through `Planner.weigh`: no change, the next step
+   or a new analysis. The same goes for an important page that a web check of a move brought in, though
+   it is about none of the plan's events. What a feed brought and the newsroom finds important has that
+   question in its own analysis and is only brought forward. With no answer, what is important is
+   analysed and the rest stays on the page. For an event settled by an original document, a finding
+   only wakes that review early and is never evidence. Where an event of the plan has a
+   pre-authorized order or a signed watch, monitoring never moves the plan early.
+
+   A finding alone never ends an order the reader confirmed. Where following it would, the plan is
+   analysed again first, whatever the day's ceiling (`uncapped`). The rule goes by who brought the
+   article (`store.MONITORED`). What a feed brings is ordinary news, a filing the newsroom collects
+   included, whether or not a monitor found it too. It is triaged and weighed by its own words, without
+   anything that only a monitor filed, and may move the plan at once. A scheduled question is answered
+   without what only a monitor filed when an order hangs on it.
+
+   What a monitor files is always an article and a story of its own, told by its own headline, since a
+   similar headline may belong to a preview. No feed joins or revises it, and it never counts as read
+   for a feed or for another stock. Lists for the reader's digest and for an analysis have such a
+   headline once (`engine._told_once`). Findings for different events are asked about apart.
+
+   An analysis that findings call for waits beside the queue (`Engine.follow_up`), where it neither holds
+   up, hurries nor answers what a feed brings. The next analysis of the stock that begins or asks for
+   news reads it along (`_read_along`), and gives it back if it is lost (`_return_news`). News that comes
+   in while an analysis of the findings alone is under way keeps its usual wait and then has a question
+   of its own (`_ask_ahead`). Whether such an analysis is still to be written is on file, so a restart
+   asks for it again: with the finding (`event_observations.owed`) or, for a page about none of the
+   plan's events, with its answer for each stock (`page_answers`).
+
+   An answer is about the plan and the words it was asked about. `Planner.weigh` asks again where a new
+   plan has been written meanwhile, and leaves out what a feed has revised (`Store.as_read`). A revised
+   report leaves its story, is judged anew by the newsroom and only then has a question of its own.
+   Reports whose story it spoke for in the question are asked about again (`Engine._ask_anew`). After an
+   await, see that the stock is still watched. The number of a deleted article is given to no other while
+   the service runs. After a restart it may be, so what is kept for later is known by its uid.
+
+   Monitoring code (`event_monitor.py`, `event_checks.py`, `event_view.py`) must not import `Desk`,
+   send an order or change a plan directly. `event_view.py` only builds data for the Event Sniper and
+   Team pages. Never call `raise_alert` for a finding that needs no decision from the reader. Monitoring
+   may alert for the first confirmed development of a monitor the reader added, and once per halt of a
+   stock with a working or pre-authorized order. A signed watch reports a source outage once, after 10
+   minutes, or 2 minutes within 10 minutes of the scheduled release, and never its recovery. A review
+   short of evidence alerts once, after every automatic check has ended with the plan still waiting.
+   Moves, leads, limits and source failures stay on the page. Order and authorization alerts are
+   unchanged.
+
+   A web check (`event_search`) runs once for a stock's own move or a halt, never for a market-wide
+   move, a volume spike, a headline or a move no quote confirms. The day has 12 calls, 2 per stock.
+   While an event with a signed watch or due that day needs them, 4 of the 12 are held for such events,
+   which the per-stock limit does not bind. A fallback attempt counts as a call. Always record the
+   outcome beside the move or halt.
+
+   Only the reader enables the budget, and `event_meter.py` reserves the shared cost
    before a paid request. A discovery recipe cannot settle a plan, sign a grant or reach the
    desk. Role permissions, pauses and the global switches always apply. Keep the first version
    of a report distinct from corrections and from any copy of the same wire.

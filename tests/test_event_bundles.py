@@ -6,6 +6,7 @@ import json
 from copy import deepcopy
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -13,12 +14,14 @@ from test_event_disclosures import BEYOND, ITEM
 from test_event_watch import reading
 from test_service import NO_ANSWER, a_live_plan, asking, engine  # noqa: F401
 
+from advisor import event_watch
 from advisor.api import create_app
 from advisor.event_bundles import Corroboration, group_risk
 from advisor.event_meter import Meter
 from advisor.event_policy import BUNDLE, IR, PAIR
 from advisor.event_sources import Document, candidates, independent, media_documents
 from advisor.event_watch import CriteriaDraft, EventJudgment, EventReview
+from advisor.sources import SourceError
 from advisor.sources.sec import Sec
 from advisor.util import iso, market_day, utcnow
 
@@ -309,6 +312,28 @@ async def test_only_verified_current_evidence_can_reach_the_desk(engine, monkeyp
                 assert final["status"] == "void"
             if scenario in ("forged", "syndicated", "stale", "single"):
                 assert "event_review" not in calls
+
+
+async def test_a_silent_source_is_told_once_it_lasts_and_unreadable_evidence_at_once(engine, monkeypatch):  # noqa: F811
+    app, broker, advice, _ = await desk_fixture(engine, monkeypatch, "primary")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://advisor.test") as c:
+        assert (await c.post("/api/login", json={"password": "correct horse"})).is_success
+        arm = await sign(c, engine, advice["id"], IR)
+    b, told, clock = engine.bundles, [], utcnow()
+    monkeypatch.setattr(event_watch, "utcnow", lambda: clock)
+    b.outage = AsyncMock(side_effect=lambda watch: told.append(watch["id"]))
+    found = AsyncMock(side_effect=SourceError("example", "no answer"))
+    monkeypatch.setattr(b.sources, "evidence", found)
+    start = clock
+    for minutes, times in ((0, 0), (9, 0), (10, 1), (30, 1)):
+        clock = start + timedelta(minutes=minutes)
+        await b._poll(b._group(arm), [arm])
+        assert told == [arm["id"]] * times, minutes
+    # It answers again, with something that cannot be read through and is not read a second time.
+    found.side_effect, found.return_value = None, [SimpleNamespace()]
+    for _ in range(2):
+        await b._poll(b._group(arm), [arm])
+    assert told == [arm["id"]] * 2 and not broker.sent
 
 
 @pytest.mark.parametrize("failure", ["unknown", "awaiting_approval", "failed"])

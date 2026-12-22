@@ -186,6 +186,67 @@ def review_response(outcome: dict) -> str:
     return re.sub(r"(?:由读者)?(?:人工|手动)(?=核对|复核|核实|查证|核查)", "", text)
 
 
+# An outcome after which the plan goes on as it was, in the words the writer of plans is given for it.
+AS_PLANNED = re.compile(r"\s*(?:按原计划继续|carry on as planned)", re.I)
+CLAUSES = re.compile(r"[，,。；;：:！!\n]|\.(?!\d)|但|不过|同时|\b(?:but|then|and)\b", re.I)
+# What one does about a position, and what one has of it: the holding and its orders.
+_DEED = (
+    r"(?:买(?!入?条件|[点方家])入?|卖(?!出?条件|[点方家压])出?|[加减清平补建开移转换]仓|加[码注]|(?:平|减|砍|清|处理)掉|清[空光]|"
+    r"减持|增持|减半|出售|抛|离场|[进入]场|退出|了结|套现|落袋|兑现(?=一|部分|利润|收益|浮盈)|撤(?![证诉])|取消|作废|"
+    r"调整|(?<!整)改(?![善用期革组])|对冲(?!基金)|做空(?!机构|报告|者)|追[涨高买]|抄底|接回|止盈|止损|行权|"
+    r"(?<!客户)下单|(?:确认|核对|检查)(?:所有|全部)?订单|换成|锁定(?!期)|不再?(?:持有|保留)|只(?:保?留|持有)|"
+    r"(?:[减砍降留]|(?<!超)出)掉?(?:一半|[一二三四五六七八九两]成)|[减砍留]\s*\d+(?:\.\d+)?\s*(?:%|％|[成股手张])|"
+    r"控制在|[升降调减加增压][至到]|[上下]移|"
+    r"\b(?:buy|sell|trim|cut|reduce|add|close|exit|cancel|hedge|raise|lower|move|roll|take|switch|unwind|"
+    r"liquidate|tighten|halve)\b)"
+)
+_THING = (
+    r"(?:仓位|底仓|持仓|头寸|敞口|保证金|\d+\s*股|期权|认沽|认购|限价单|挂单|(?:剩余|剩下|未成交|原有|全部)的?委托|[加减]仓单|"
+    r"买卖单|买单|卖单|止盈单?|止损单?|触价|"
+    r"\b(?:positions?|shares|stake|(?:(?:buy|sell|limit|stop) )?orders?|stops?|targets?|puts?|calls?|"
+    r"options?)\b)"
+)
+DEEDS, THINGS = re.compile(_DEED, re.I), re.compile(_THING, re.I)
+# Left undone, or done by others. The second asks for something once it says "then" or "at once".
+UNDONE = re.compile(
+    r"(?:不|别|勿|无需|无须|没有?|未)(?:[要必用需能会宜应该再另外新增追加续开挂下]|急[着于]|主动|自动|继续|提前|"
+    r"单独|立即|立刻|马上|赶紧|尽快)*"
+    rf"{_DEED}(?:或?{_DEED}|[或、和及]?{_THING})*|"
+    r"^\s*不因(?!.*(?:则|就|便|而是|直接|立即|马上)).*|"
+    r"被(?:强制)?(?:出售|卖出|抛售|平仓)|"
+    rf"\b(?:not|never|don't|no need to|without)\s+(?:(?:to|yet|any|further|more)\s+)*{_DEED}(?:\s+{_THING})?",
+    re.I,
+)
+KEPT = re.compile(
+    r"不变|不动|保留|保持|持有|照挂|照常|照旧|挂着|留着|拿着|维持|兜底|托底|作为|按原|仍在|仍是|(?<!无)有效(?![跌突站])|"
+    r"\b(?:keep|hold|leave|unchanged|stays?|remains?|still|in place)\b",
+    re.I,
+)
+# Whoever writes this wants something done, whatever it is.
+URGED = re.compile(
+    r"必须|务必|记得|立即|立刻|马上|赶紧|尽快|把(?!握|关)|(?<![申邀聘提])请[你您先在于核确]|^\s*请(?!求)|"
+    r"\b(?:must|immediately|at once|right away|make sure|submit|please)\b",
+    re.I,
+)
+
+
+def _asks(clause: str) -> bool:
+    """Whether a part of what follows an outcome reads like a thing to do. Whatever it says of the
+    position or its orders does, unless they are said to stay as they are."""
+    left = UNDONE.sub("", clause)
+    if KEPT.search(left):
+        left = THINGS.sub("", left)
+    return bool(DEEDS.search(left) or THINGS.search(left) or URGED.search(left))
+
+
+def goes_on(outcome: dict) -> bool:
+    """Whether this outcome asks nothing of the reader. The words for it may be followed by a reminder
+    of what stays as it is, or of what does not count."""
+    text = re.sub(r"\[[^\]]*\]", "", outcome.get("then") or "")
+    said = AS_PLANNED.match(text)
+    return not text.strip() or bool(said and not any(map(_asks, CLAUSES.split(text[said.end() :]))))
+
+
 def _hundred(raw: list[float]) -> list[int]:
     """Whole percentages in the proportions of ``raw`` that add up to exactly 100."""
     if not raw:

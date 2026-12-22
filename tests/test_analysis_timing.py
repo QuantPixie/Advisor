@@ -18,7 +18,7 @@ async def dispatch(engine):
 
 async def test_failed_model_and_successful_retry_keep_one_jobs_history(engine, monkeypatch):
     engine.store.add_watch("NVDA", "Nvidia", None)
-    news = engine.store.add_news(article("measured", "PRIVATE headline and filing details"))
+    news = engine.store.add_news(article("measured", "PRIVATE headline and filing details", status="triaged"))
     engine.request_analysis("NVDA", trigger="news", news_ids=[news], note="PRIVATE portfolio", delay=0)
     job = engine._queue["NVDA"]
     job["queued_clock"] -= 4

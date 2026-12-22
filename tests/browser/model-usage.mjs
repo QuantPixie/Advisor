@@ -29,9 +29,10 @@ const taskLabel = { zh: "研判", en: "Analysis" };
 const model = "combo/gpt-6.3-astra";
 const alternate = "combo/compact";
 const standby = "combo/claude-opus-5-5";
+const direct = "anthropic/claude-opus-5-5";
 const task = "analysis";
 const settings = { llm: { tasks: { [task]: { model, effort: "none" } },
-  fallbacks: { [task]: "" },
+  fallbacks: { [task]: "@auto" }, fallback_efforts: { [task]: "" },
   advisors: { enabled: true, models: [], effort: "none" }, concurrency: 3 },
   analysis: { web_research: true } };
 
@@ -86,7 +87,8 @@ try {
       if (path === "/api/settings" && req.method() === "PUT") {
         const patch = req.postDataJSON();
         assert.deepEqual(patch.llm.tasks[task], { model: alternate, effort: "low" });
-        assert.equal(patch.llm.fallbacks[task], standby);
+        assert.equal(patch.llm.fallbacks[task], settingsReads === 1 ? standby : "@auto");
+        assert.equal(patch.llm.fallback_efforts[task], settingsReads === 1 ? "high" : "");
         saved = patch;
         return route.fulfill({ json: saved });
       }
@@ -106,10 +108,14 @@ try {
         opencodex: { models: [
           { id: alternate, efforts: ["low"], providers: ["openai"] },
           { id: model, efforts: ["low", "high"], providers: ["openai"] },
+          { id: direct, efforts: ["low", "max"], providers: ["anthropic"] },
+          { id: "combo/mixed", efforts: ["high"], providers: ["anthropic", "openai"] },
           { id: standby, efforts: ["low", "high"], providers: ["anthropic"] },
         ], mode: "shared" },
         plan: [{ task, label: taskLabel[language], has_effort: true, model: saved.llm.tasks[task].model,
-          backup_model: saved.llm.fallbacks[task],
+          backup_automatic: true, backup_candidates: { anthropic: direct },
+          backup_model: saved.llm.fallbacks[task] === "@auto" ? direct : saved.llm.fallbacks[task],
+          backup_effort: saved.llm.fallback_efforts[task] || "low",
           suggested: { model, effort: "high" }, verbosity: "medium",
           ...(saved.llm.tasks[task].model === model ? { effort: "high", fallback: "effort", efforts: ["low", "high"] }
             : { effort: "low", efforts: ["low", "medium"] }) }],
@@ -144,12 +150,26 @@ try {
     const advisorEffort = page.getByRole("combobox", { name: /顾问的推理强度|advisors' effort/i });
     assert.equal(await advisorEffort.inputValue(), "none");
     assert.equal(await advisorEffort.locator("option[value=none]").isDisabled(), false);
-    const efforts = taskCell.getByRole("combobox", { name: /推理强度|effort for/i });
+    const efforts = taskCell.locator("td:not(.task-model) select");
     assert.equal(await efforts.locator("option[value=none]").isDisabled(), true);
     const modelInput = taskCell.locator(".task-model input");
-    const backup = taskCell.locator(".task-backup select");
-    assert.deepEqual(await backup.locator("option").evaluateAll((opts) => opts.map(o => o.value)), ["", standby]);
+    const backup = taskCell.getByRole("combobox", { name: /备用模型|Fallback model for/i });
+    const backupEffort = taskCell.getByRole("combobox", { name: /备用推理强度|Fallback effort for/i });
+    assert.equal(await backup.inputValue(), "@auto");
+    assert.ok((await taskCell.innerText()).includes(direct));
+    assert.equal(await backupEffort.inputValue(), "");
+    assert.deepEqual(await backupEffort.locator("option").evaluateAll((opts) => opts.map(o => o.value)), ["", "low", "max"]);
+    await backupEffort.selectOption("max");
+    assert.deepEqual(await backup.locator("option").evaluateAll((opts) => opts.map(o => o.value)), ["@auto", "", direct, standby]);
     await backup.selectOption(standby);
+    assert.equal(await backupEffort.inputValue(), "");
+    await backupEffort.selectOption("high");
+    await backup.selectOption("");
+    assert.equal(await backupEffort.count(), 0);
+    await backup.selectOption(standby);
+    assert.equal(await backupEffort.inputValue(), "");
+    await backupEffort.selectOption("high");
+    assert.equal(await modelInput.inputValue(), model);
     await modelInput.fill(alternate);
     assert.equal(await efforts.locator("option[value=none]").isDisabled(), true);
     assert.deepEqual(await efforts.locator("option:not(:disabled)").evaluateAll((options) => options.map(o => o.value)),
@@ -167,6 +187,15 @@ try {
     assert.equal(settingsReads, 2);
     assert.equal(await efforts.inputValue(), "low");
     assert.equal(await backup.inputValue(), standby);
+    assert.equal(await backupEffort.inputValue(), "high");
+    await backup.selectOption("@auto");
+    assert.equal(await backupEffort.inputValue(), "");
+    await page.getByRole("button", { name: /^(保存|Save)$/ }).click();
+    await taskCell.getByText(/当前备用：|Assigned fallback:/).waitFor();
+    assert.equal(settingsReads, 3);
+    assert.equal(await backup.inputValue(), "@auto");
+    assert.equal(await modelInput.inputValue(), alternate);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await section("metrics");
     await page.getByRole("button", { name: /用量与花费|Usage and cost/i }).click();
     assert.match(await page.locator(".usage-table tr").filter({ hasText: "old-model" }).innerText(), /\b321\b/);

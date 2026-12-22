@@ -4,6 +4,8 @@ Languages: [English](sources.md) | [中文](zh/sources.md)　·　[Back to the R
 
 [Event Sniper](event-sniper.md) combines existing news, quotes, official publications, public page changes, Google News and optional Brave Search. Configure its shared budget under **Settings → Event monitoring**. Search results can prompt investigation only.
 
+Monitoring findings saved to the news library are labelled as company websites, agency bulletins (including court documents) or public web pages. Agency bulletins rank with regulatory disclosures, and company websites count as the company's own statements. Public pages are graded by publisher. Where only a domain name is known, it has to be the publisher's own, and any other page is listed as an unknown source. If a news feed brings the same report, both copies are kept and judged separately, and an analysis lists the headline once.
+
 Connect your providers in **Settings → Markets & news**. One primary source supplies the latest price, plan checks and eligible order checks.
 Choose one source each for daily history, intraday history, live charts, options research and movers, or turn any of them off.
 News and earnings calendars accept multiple selections. **Settings → Brokerage account** connects a single account. You can use the data without a broker.

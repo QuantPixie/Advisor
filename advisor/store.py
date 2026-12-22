@@ -545,6 +545,13 @@ CREATE TABLE IF NOT EXISTS event_observations (
     UNIQUE(monitor_id, revision, source, doc_key)
 );
 CREATE INDEX IF NOT EXISTS idx_observation_at ON event_observations(at);
+-- What a page the monitors brought in came to for the plan of a stock, where it is about none of its events.
+-- What was found for an event keeps the same with the finding.
+CREATE TABLE IF NOT EXISTS page_answers (
+    symbol TEXT NOT NULL, news_id INTEGER NOT NULL REFERENCES news (id) ON DELETE CASCADE,
+    result TEXT NOT NULL, note TEXT NOT NULL, settled_at TEXT NOT NULL, owed INTEGER NOT NULL,
+    PRIMARY KEY (symbol, news_id)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS event_costs (
     receipt TEXT PRIMARY KEY, day TEXT NOT NULL, monitor_id TEXT NOT NULL, category TEXT NOT NULL,
     source TEXT NOT NULL, at TEXT NOT NULL, reserved INTEGER NOT NULL,
@@ -826,6 +833,15 @@ ADDED_COLUMNS = (
     # only one there was. And which one gave each recorded answer, so a week's tally is per model.
     ("event_watches", "decision_model", "TEXT NOT NULL DEFAULT ''"),
     ("jev_decisions", "model", "TEXT NOT NULL DEFAULT ''"),
+    # The news a finding was filed as, and what became of it against the plan (``event_checks.py``).
+    ("event_observations", "news_id", "INTEGER"),
+    ("event_observations", "result", "TEXT NOT NULL DEFAULT ''"),
+    ("event_observations", "note", "TEXT NOT NULL DEFAULT ''"),
+    ("event_observations", "settled_at", "TEXT"),
+    ("event_observations", "what", "TEXT NOT NULL DEFAULT ''"),  # the event's name as it then was
+    # Whether the analysis it called for is still to be written: 1, or 2 where the day's ceiling is not to
+    # stop that.
+    ("event_observations", "owed", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 COMPARISON_FIELDS = ("peers", "sector_etf", "theme_etf")
@@ -844,6 +860,26 @@ def comparison_due(watch: dict[str, Any], field: str, since: str) -> bool:
     source = comparison_source(watch, field)
     open_ = not source or (source == "agent" and entry.get("outcome") == "partial")
     return open_ and entry.get("at", "") < since
+
+
+# What a finding came to for the plan, from the least to the most. An answer stands until a later
+# telling of the story comes to as much. That the reader was told, or that the event's own reader has
+# it, is none of these and stands for good.
+CAME_TO = ("", "checking", "none", "rethink", "outcome")
+# What the event monitors file for the newsroom goes under these names, and no news feed has one of them.
+# Each such article is a story of its own. What a feed brings is judged as if it were not there, also where
+# that is the same report, and no feed ever revises it: its uid begins with the name.
+MONITORED = ("web", "ir", "agency")
+# A finding that was filed as any of these articles (``Store._filed``). The key of an SEC filing or its
+# exhibit begins with the number the newsroom collects the filing under.
+OF_ARTICLES = (
+    "(news_id IN (SELECT value FROM json_each(?)) OR (source IN ('sec','exhibit') "
+    "AND 'sec:'||substr(doc_key,1,20) IN (SELECT value FROM json_each(?))))"
+)
+
+
+def _listed(value: Any) -> list[Any]:
+    return json.loads(value) if isinstance(value, str) else list(value)
 
 
 def _decode(row: sqlite3.Row) -> dict[str, Any]:
@@ -995,6 +1031,7 @@ class Store:
         self._plan_stamps: dict[str, int] = {}  # symbol -> how often what its plan reads as was written
         self._standing_written = 0  # how often an order confirmed in advance was put on file or taken off
         self._model_calls_written = 0
+        self._last_news_id = 0  # the highest there was when articles were last deleted
         self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         try:
@@ -2178,14 +2215,14 @@ class Store:
             # presenting a historic article as breaking news or reopening a settled decision.
             return
         if current["source"] != "sec":
-            # A revised head is a new story. Keep the former retellings together under their
-            # own oldest member so a prior decision cannot cover the revision or vice versa.
-            if current["cluster_id"] == current["id"]:
-                self.execute(
-                    "UPDATE news SET cluster_id=(SELECT MIN(id) FROM news WHERE cluster_id=? AND id!=?) "
-                    "WHERE cluster_id=? AND id!=?",
-                    (current["id"],) * 4,
-                )
+            # It is told anew, as a story of its own. Where a story had its number, the others keep that
+            # story under the number of the next, so that no earlier decision covers the revision or the
+            # other way round.
+            self.execute(
+                "UPDATE news SET cluster_id=(SELECT min(id) FROM news WHERE cluster_id=? AND id!=?) "
+                "WHERE cluster_id=? AND id!=?",
+                (current["id"],) * 4,
+            )
             self.execute(
                 "UPDATE news SET status='new', summary_zh='', importance=NULL, sentiment=NULL, "
                 "event_type='', flags='[]', plan_note='', cluster_id=id, "
@@ -2224,13 +2261,16 @@ class Store:
         cutoff = iso(parse_iso(as_of) if isinstance(as_of, str) else as_of or utcnow())
         return self._facts(symbol, cutoff, max(0, limit))
 
-    def news_facts(self, symbol: str, news_ids: list[int], *, revisions: bool = False) -> list[dict]:
-        """Look through the complete company archive even when the triggering article is old."""
+    def news_facts(
+        self, symbol: str, news_ids: list[int], *, revisions: bool = False, monitored: bool = True
+    ) -> list[dict]:
+        """Look through the complete company archive even when the triggering article is old.
+        ``monitored``: whether what only a monitor brought in is part of that history."""
         if not news_ids:
             return []
-        return self._facts(symbol, iso(utcnow()), -1, news_ids, revisions)
+        return self._facts(symbol, iso(utcnow()), -1, news_ids, revisions, monitored)
 
-    def _facts(self, symbol, cutoff, limit, news_ids=None, revisions=True):
+    def _facts(self, symbol, cutoff, limit, news_ids=None, revisions=True, monitored=True):
         restrict = " AND s.news_id IN (SELECT value FROM json_each(?))" if news_ids else ""
         latest = (
             ""
@@ -2281,6 +2321,8 @@ class Store:
                 " FROM advisories a, json_each(a.news_ids) j WHERE a.symbol=? AND a.created_at<=?",
                 (symbol, cutoff),
             )
+        if not monitored:
+            rows = [row for row in rows if row["source"] not in MONITORED]
         uses: dict[int, list[int]] = {}
         latest_by_id: dict[int, int] = {}
         for row in rows:
@@ -2305,15 +2347,19 @@ class Store:
         return facts[:limit] if limit >= 0 else facts
 
     def add_news(self, item: dict[str, Any]) -> int | None:
-        """Store a normalized article and its symbols. Return the id only on first insertion."""
+        """Store a normalized article and its symbols. Return the id only on first insertion. The number of an
+        article that was deleted is not given to another: a question or an analysis under way may still
+        know the first by it."""
         with self.transaction():
             received = iso(utcnow())
+            spent = self._last_news_id
             cursor = self._conn.execute(
-                "INSERT OR IGNORE INTO news (uid, source, publisher, tier, title, summary, content, url, "
+                "INSERT OR IGNORE INTO news (id, uid, source, publisher, tier, title, summary, content, url, "
                 "published_at, fetched_at, symbols, cluster_id, status, importance, sentiment, event_type, "
                 "summary_zh, flags, pending_since) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
+                    max(spent, self.scalar("SELECT max(id) FROM news") or 0) + 1 if spent else None,
                     item["uid"],
                     item["source"],
                     item.get("publisher", ""),
@@ -2442,18 +2488,22 @@ class Store:
                 self.on_triage_reopened()
 
     def cluster_candidates(self, symbol: str, since: str) -> list[dict[str, Any]]:
+        """What a new article may be another telling of. Nothing a monitor brought in is among it."""
         return self.query(
             "SELECT n.id, n.title, n.publisher, n.cluster_id, n.published_at FROM news n "
-            "JOIN news_symbols s ON s.news_id = n.id WHERE s.symbol = ? AND n.published_at >= ?",
+            "JOIN news_symbols s ON s.news_id = n.id WHERE s.symbol = ? AND n.published_at >= ? "
+            f"AND n.source NOT IN {MONITORED}",
             (symbol, since),
         )
 
     def earlier_headline(self, row: dict, before: str) -> dict | None:
-        """Only supply prior evidence. A recurring headline does not prove a repeated event."""
+        """Only supply prior evidence. A recurring headline does not prove a repeated event. Nothing a
+        monitor brought in is handed on with other news."""
         return self.one(
             "SELECT n.published_at, substr(n.summary,1,400) AS summary, substr(n.content,1,400) AS excerpt "
             "FROM news n INDEXED BY news_by_title JOIN news_symbols s ON s.news_id=n.id "
             "WHERE n.title=? COLLATE NOCASE AND n.published_at<? AND s.symbol=? "
+            f"AND n.source NOT IN {MONITORED} "
             "AND (n.summary!='' OR n.content!='') ORDER BY n.published_at DESC LIMIT 1",
             (row["title"], before, row["symbols"][0]),
         )
@@ -2580,11 +2630,13 @@ class Store:
             self.execute(f"UPDATE news SET status = ? WHERE id IN ({marks})", (status, *news_ids))
 
     def weigh_news(self, news_ids: list[int], note: str) -> None:
-        """Mark stories as weighed against the plan and found not to bear on it, with the reason why."""
+        """Mark stories as weighed against the plan and found not to bear on it, with the reason why. One the
+        newsroom has yet to judge, or to judge anew, is left to it."""
         if news_ids:
             marks = ",".join("?" * len(news_ids))
             self.execute(
-                f"UPDATE news SET status = 'weighed', plan_note = ? WHERE id IN ({marks})",
+                "UPDATE news SET status = 'weighed', plan_note = ? "
+                f"WHERE id IN ({marks}) AND status != 'new'",
                 (note[:300], *news_ids),
             )
 
@@ -2596,16 +2648,41 @@ class Store:
     def news(self, news_id: int) -> dict[str, Any] | None:
         return self.one("SELECT * FROM news WHERE id = ?", (news_id,))
 
+    def news_of(self, uid: str) -> dict[str, Any] | None:
+        return self.one("SELECT * FROM news WHERE uid = ?", (uid,))
+
+    def as_read(self, article: dict[str, Any]) -> bool:
+        """Whether an article still says on file what it did when it was read from there."""
+        now, said = self.news(article["id"]), ("title", "summary", "content", "summary_zh")
+        return bool(now) and all(now[part] == article[part] for part in said)
+
     def news_by_ids(self, news_ids: list[int]) -> list[dict[str, Any]]:
         if not news_ids:
             return []
         marks = ",".join("?" * len(news_ids))
         return self.query(f"SELECT * FROM news WHERE id IN ({marks}) ORDER BY published_at DESC", news_ids)
 
+    def told_before(self, symbol: str, article: dict[str, Any], since: str) -> list[dict[str, Any]]:
+        """Other articles on this stock under the very headline of this one: of the same time or the same
+        story, or found by a monitor ``since``. Whether they say as much is for the caller to see."""
+        return self.query(
+            "SELECT n.* FROM news n JOIN news_symbols s ON s.news_id = n.id AND s.symbol = ? "
+            f"WHERE n.title = ? AND n.id != ? AND (n.published_at = ? OR n.cluster_id = ? "
+            f"OR (n.source IN {MONITORED} AND n.published_at >= ?)) ORDER BY n.id",
+            (
+                symbol,
+                article["title"],
+                article["id"],
+                article["published_at"],
+                article["cluster_id"] or article["id"],
+                since,
+            ),
+        )
+
     def story_lead(self, cluster_id: int) -> dict[str, Any] | None:
         """The most credible, most detailed telling of a story."""
         return self.one(
-            "SELECT * FROM news WHERE cluster_id = ? ORDER BY tier, length(content) DESC, "
+            "SELECT * FROM news WHERE COALESCE(cluster_id, id) = ? ORDER BY tier, length(content) DESC, "
             "length(summary) DESC, published_at, id LIMIT 1",
             (cluster_id,),
         )
@@ -2613,7 +2690,7 @@ class Store:
     def handled_stories(
         self, symbol: str, since: str, until: str, plan_at: str, limit: int
     ) -> list[dict[str, Any]]:
-        """One representative per recently handled root story for this stock."""
+        """One representative per recently handled root story for this stock, of those the feeds brought."""
         return self.query(
             "WITH handled AS ("
             " SELECT n.id, n.cluster_id, n.title, n.publisher, n.published_at, n.status, n.plan_note,"
@@ -2621,7 +2698,7 @@ class Store:
             " ROW_NUMBER() OVER (PARTITION BY n.cluster_id ORDER BY n.tier,"
             " length(n.content) DESC, length(n.summary) DESC, n.published_at, n.id) AS story_rank"
             " FROM news_symbols s JOIN news n ON n.id = s.news_id"
-            " WHERE s.symbol = ? AND n.published_at BETWEEN ? AND ?"
+            f" WHERE s.symbol = ? AND n.published_at BETWEEN ? AND ? AND n.source NOT IN {MONITORED}"
             " AND (n.status = 'analyzed' OR (n.status = 'weighed' AND n.published_at >= ?))"
             " AND NOT EXISTS (SELECT 1 FROM news member JOIN story_links l ON l.news_id = member.id"
             " WHERE member.cluster_id = n.cluster_id AND l.symbol = s.symbol"
@@ -2705,11 +2782,13 @@ class Store:
         since: str = "",
         until: str = "",
         include_noise: bool = False,
+        monitored: bool = True,
     ) -> tuple[str, list[Any]]:
         """``FROM news n ... WHERE ...`` for the articles a filter asks for, and its parameters.
 
         ``text`` is looked for in the title, either summary and the publisher's name; ``publisher``
-        in the publisher's name alone; ``source`` is the feed an article came through.
+        in the publisher's name alone; ``source`` is the feed an article came through; ``monitored``
+        says whether what only a monitor brought in is among them.
         """
         clauses, params = ["1 = 1"], []
         join = ""
@@ -2742,6 +2821,8 @@ class Store:
             params.append(until)
         if not include_noise:
             clauses.append("n.status != 'noise'")
+        if not monitored:
+            clauses.append(f"n.source NOT IN {MONITORED}")
         return f"FROM news n {join} WHERE {' AND '.join(clauses)}", params
 
     def checkpoint_news(self, symbol: str, since: str, until: str) -> list[dict]:
@@ -2857,13 +2938,23 @@ class Store:
         )
 
     def purge_symbol_news(self, symbol: str) -> None:
-        """Drop articles that only concerned a symbol the user stopped watching."""
-        self.execute(
-            "DELETE FROM news WHERE id IN (SELECT news_id FROM news_symbols WHERE symbol = ?) "
-            "AND json_array_length(symbols) = 1",
-            (symbol,),
+        """Drop articles that only concerned a symbol the user stopped watching. After a restart the number of
+        one that is gone may be given to another article, so no finding goes on pointing at it."""
+        gone = (
+            "SELECT id FROM news WHERE id IN (SELECT news_id FROM news_symbols WHERE symbol = ?) "
+            "AND json_array_length(symbols) = 1"
         )
-        self.execute("DELETE FROM news_symbols WHERE symbol = ?", (symbol,))
+        with self.transaction():
+            self._last_news_id = max(self._last_news_id, self.scalar("SELECT max(id) FROM news") or 0)
+            self.execute(f"UPDATE event_observations SET news_id = NULL WHERE news_id IN ({gone})", (symbol,))
+            self.execute(
+                "UPDATE event_observations SET owed = 0 WHERE owed > 0 AND monitor_id IN "
+                "(SELECT id FROM event_monitors WHERE symbol = ?)",
+                (symbol,),
+            )
+            self.execute("DELETE FROM page_answers WHERE symbol = ?", (symbol,))
+            self.execute(f"DELETE FROM news WHERE id IN ({gone})", (symbol,))
+            self.execute("DELETE FROM news_symbols WHERE symbol = ?", (symbol,))
 
     # --- queued analysis timings -------------------------------------------------------
 
@@ -4568,9 +4659,9 @@ class Store:
             ).rowcount
         )
 
-    def fail_review(self, row: dict, now: datetime, again: datetime | None) -> None:
+    def fail_review(self, row: dict, now: datetime, again: datetime | None) -> bool:
         """Only the holder of the active lease can fail a reading. Notification errors cannot undo it."""
-        self.execute(
+        failed = self.execute(
             "UPDATE checkpoint_reviews SET checked_at=?,status=?,next_check=?,failures=failures+1 "
             "WHERE advisory_id=? AND step_id=? AND status='reading' AND next_check=?",
             (
@@ -4583,6 +4674,7 @@ class Store:
             ),
         )
         self._plan_written(row["symbol"])
+        return failed.rowcount == 1
 
     def record_review(
         self,
@@ -4659,6 +4751,13 @@ class Store:
                 "('firing','unknown','awaiting_approval')) LIMIT 1",
                 (advisory_id, step_id, step_id, iso(utcnow())),
             )
+        )
+
+    def armed_orders(self, symbol: str) -> int:
+        """How many orders confirmed in advance for this stock are in service."""
+        return self.scalar(
+            "SELECT count(*) FROM standing_orders WHERE symbol=? AND status='armed' AND expires_at>?",
+            (symbol, iso(utcnow())),
         )
 
     def plan_states(self, advisory_id: int) -> dict[str, dict[str, Any]]:
@@ -5794,13 +5893,16 @@ class Store:
         *,
         published_at: str | None = None,
         url: str = "",
+        news_id: int | None = None,
+        result: str = "",
     ) -> bool:
         now = iso(utcnow())
         return (
             self.execute(
                 "INSERT OR IGNORE INTO event_observations(monitor_id,revision,source,doc_key,at,published_at,"
-                "title,url,state) SELECT id,revision,?,?,?,?,?,?,? FROM event_monitors WHERE id=? "
-                "AND revision=? AND status='active' AND expires_at>?",
+                "title,url,state,news_id,result,what) SELECT id,revision,?,?,?,?,?,?,?,?,?,"
+                "coalesce(json_extract(spec,'$.what'),'') FROM event_monitors "
+                "WHERE id=? AND revision=? AND status='active' AND expires_at>?",
                 (
                     source,
                     key,
@@ -5809,6 +5911,8 @@ class Store:
                     title[:500],
                     url[:1024],
                     state,
+                    news_id,
+                    result,
                     row["id"],
                     row["revision"],
                     now,
@@ -5820,9 +5924,252 @@ class Store:
     def observations(self, row: dict, limit=5) -> list[dict]:
         return self.query(
             "SELECT source,at,published_at,title,url,state FROM event_observations WHERE monitor_id=? "
-            "AND revision=? ORDER BY id DESC LIMIT ?",
+            "AND revision=? AND state='lead' ORDER BY id DESC LIMIT ?",
             (row["id"], row["revision"], limit),
         )
+
+    def observed(
+        self, row: dict, source: str, key: str, news_id: int | None = None, title: str = "", at: str = ""
+    ) -> bool:
+        """Whether this finding is on file, or the news it was filed as when a search came upon it, or
+        one with this very headline and time."""
+        return bool(
+            self.one(
+                "SELECT 1 AS found FROM event_observations WHERE monitor_id=? AND revision=? "
+                "AND ((source=? AND doc_key=?) OR news_id=? OR (title=? AND published_at=?))",
+                (row["id"], row["revision"], source, key, news_id, title[:500], at),
+            )
+        )
+
+    def seen_event(self, symbol: str, source: str, key: str) -> bool:
+        """Whether any monitor of this stock, a former plan's included, has a finding on file whose
+        key begins like this."""
+        return bool(
+            self.scalar(
+                "SELECT 1 FROM event_observations WHERE source=? AND substr(doc_key,1,?)=? AND monitor_id IN "
+                "(SELECT id FROM event_monitors WHERE symbol=?) LIMIT 1",
+                (source, len(key), key, symbol),
+            )
+        )
+
+    def still_followed(
+        self, symbol: str, news_id: int, automatic: bool, result: str = "checking"
+    ) -> frozenset[str]:
+        """The monitors that found this article, with this result so far: they still wait for what it means
+        for the plan, unless another is asked for. Those stopped since are left out. ``automatic``: whether
+        the monitors the reader did not add themselves are on."""
+        rows = self.query(
+            f"SELECT DISTINCT monitor_id FROM event_observations WHERE result=? AND {OF_ARTICLES} "
+            "AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=? AND status!='paused' "
+            "AND (? OR NOT automatic))",
+            (result, *self._filed([news_id]), symbol, automatic),
+        )
+        return frozenset(row["monitor_id"] for row in rows)
+
+    def reopen_finding(self, news_id: int) -> list[str]:
+        """What was found and got no answer waits for one again. The stocks it was found for."""
+        self.execute(
+            "UPDATE event_observations SET result='checking' WHERE news_id=? AND state='lead' "
+            "AND result='' AND settled_at IS NOT NULL",
+            (news_id,),
+        )
+        rows = self.query(
+            "SELECT DISTINCT m.symbol FROM event_observations o JOIN event_monitors m ON m.id=o.monitor_id "
+            "WHERE o.news_id=? AND o.result='checking'",
+            (news_id,),
+        )
+        return [row["symbol"] for row in rows]
+
+    def handed_on(self, symbol: str, news_id: int) -> bool:
+        """Whether this article was found for an event of this stock, whatever that came to since, or has an
+        answer of its own for it."""
+        found = self.one(
+            "SELECT 1 AS found FROM event_observations WHERE state='lead' "
+            f"AND (result!='' OR settled_at IS NOT NULL) AND {OF_ARTICLES} "
+            "AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?) LIMIT 1",
+            (*self._filed([news_id]), symbol),
+        )
+        return bool(
+            found or self.one("SELECT 1 FROM page_answers WHERE symbol=? AND news_id=?", (symbol, news_id))
+        )
+
+    def unread_pages(self, since: str) -> list[dict[str, Any]]:
+        """What the monitors filed and the newsroom has judged. One on several stocks may have been read for
+        some of them only."""
+        return self.query(
+            f"SELECT * FROM news WHERE source IN {MONITORED} AND published_at>=? "
+            "AND status IN ('triaged','weighed','analyzed')",
+            (since,),
+        )
+
+    def pages_owed(self, since: str) -> list[dict[str, Any]]:
+        """The pages that called for an analysis, by stock, where it is still to be written."""
+        return self.query(
+            "SELECT a.* FROM page_answers a JOIN news n ON n.id=a.news_id "
+            "WHERE a.owed>0 AND n.published_at>=? ORDER BY a.settled_at",
+            (since,),
+        )
+
+    def told_of(self, row: dict) -> bool:
+        """Whether the reader has been told that a topic of their own came true."""
+        return bool(
+            self.one(
+                "SELECT 1 AS found FROM event_observations WHERE monitor_id=? AND revision=? "
+                "AND result='told'",
+                (row["id"], row["revision"]),
+            )
+        )
+
+    def settle_finding(
+        self,
+        symbol: str,
+        news_ids: list[int],
+        result: str,
+        note: str = "",
+        *,
+        over: tuple[str, ...] = (),
+        event: str = "",
+        uncapped: bool = False,
+    ) -> int:
+        """What these articles meant for one stock's plan, kept with every finding filed as one of them.
+        ``over``: the results this one may replace, where those are not simply the lesser ones.
+        ``event``: only what was found for the event of this name. ``uncapped``: the analysis it calls for
+        is written whatever the day's ceiling, as it always is once the plan has moved on."""
+        if not over:
+            rank = CAME_TO.index(result) if result in CAME_TO else 0
+            over = CAME_TO[: max(rank, CAME_TO.index("checking")) + 1]
+        owed = 2 if result == "outcome" or (result == "rethink" and uncapped) else int(result == "rethink")
+        answer = result, note[:500], iso(utcnow()), owed
+        with self.transaction():
+            kept = self.execute(
+                "UPDATE event_observations SET result=?, note=?, settled_at=?, owed=? WHERE state='lead' "
+                f"AND result IN (SELECT value FROM json_each(?)) AND {OF_ARTICLES} "
+                "AND ? IN ('', what) AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?)",
+                (*answer, json.dumps(over), *self._filed(news_ids), event, symbol),
+            ).rowcount
+            self._settle_pages(symbol, news_ids, answer, over)
+        return kept
+
+    def _settle_pages(self, symbol: str, news_ids: list[int], answer: tuple, over: tuple[str, ...]) -> None:
+        """The same for the pages among them that were found for no event of this stock. One nobody has
+        given an answer on has none here."""
+        ids = json.dumps(news_ids)
+        self.execute(
+            "UPDATE page_answers SET result=?, note=?, settled_at=?, owed=? WHERE symbol=? "
+            "AND news_id IN (SELECT value FROM json_each(?)) AND result IN (SELECT value FROM json_each(?))",
+            (*answer, symbol, ids, json.dumps(over)),
+        )
+        if answer[0]:
+            self.execute(
+                "INSERT OR IGNORE INTO page_answers (symbol, news_id, result, note, settled_at, owed) "
+                f"SELECT ?, id, ?, ?, ?, ? FROM news WHERE source IN {MONITORED} "
+                "AND id IN (SELECT value FROM json_each(?)) AND id NOT IN (SELECT news_id "
+                "FROM event_observations WHERE state='lead' AND news_id IS NOT NULL "
+                "AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?))",
+                (symbol, *answer, ids, symbol),
+            )
+
+    def findings_read(self, symbol: str, news_ids: list[int]) -> None:
+        """An analysis of this stock that read these articles, and so their stories, has been written."""
+        stories = self.query(
+            "SELECT id FROM news WHERE COALESCE(cluster_id, id) IN (SELECT COALESCE(cluster_id, id) "
+            "FROM news WHERE id IN (SELECT value FROM json_each(?)))",
+            (json.dumps(news_ids),),
+        )
+        ids = [row["id"] for row in stories]
+        with self.transaction():
+            self.execute(
+                f"UPDATE event_observations SET owed=0 WHERE owed>0 AND {OF_ARTICLES} "
+                "AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?)",
+                (*self._filed(ids), symbol),
+            )
+            self.execute(
+                "UPDATE page_answers SET owed=0 WHERE owed>0 AND symbol=? "
+                "AND news_id IN (SELECT value FROM json_each(?))",
+                (symbol, json.dumps(ids)),
+            )
+            # A page it read before anybody had asked about it has been answered with that.
+            self._settle_pages(symbol, ids, ("rethink", "", iso(utcnow()), 0), ())
+
+    def _filed(self, news_ids: list[int]) -> tuple[str, str]:
+        """These articles, by id and by the name each is collected under."""
+        ids = json.dumps(news_ids)
+        rows = self.query("SELECT uid FROM news WHERE id IN (SELECT value FROM json_each(?))", (ids,))
+        return ids, json.dumps([row["uid"] for row in rows])
+
+    def forgo_checks(self, before: str, note: str) -> int:
+        """Findings that have waited since before this for an answer nobody is going to give."""
+        return self.execute(
+            "UPDATE event_observations SET result='', note=?, settled_at=? WHERE result='checking' AND at<?",
+            (note, iso(utcnow()), before),
+        ).rowcount
+
+    def forgo_lookups(self, note: str) -> None:
+        """At start-up no web check is under way: those that were have ended without an answer."""
+        self.execute(
+            "UPDATE event_observations SET result='', note=?, settled_at=? WHERE result='looking'",
+            (note, iso(utcnow())),
+        )
+
+    def settle_move(self, symbol: str, source: str, key: str, note: str) -> None:
+        """The web check a move or a halt called for is over."""
+        self.execute(
+            "UPDATE event_observations SET result='', note=?, settled_at=? WHERE source=? AND doc_key=? "
+            "AND result='looking' AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?)",
+            (note[:500], iso(utcnow()), source, key, symbol),
+        )
+
+    def finding_result(self, symbol: str, news_ids: list[int]) -> dict | None:
+        """What any of these articles already meant for this stock's plan."""
+        answered = "result IN ('none','outcome','rethink')"
+        return self.one(
+            f"SELECT result, note, settled_at FROM event_observations WHERE {answered} "
+            f"AND {OF_ARTICLES} AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=? "
+            "AND status='active') UNION ALL SELECT result, note, settled_at FROM page_answers "
+            f"WHERE {answered} AND symbol=? AND news_id IN (SELECT value FROM json_each(?)) "
+            "ORDER BY settled_at DESC LIMIT 1",
+            (*self._filed(news_ids), symbol, symbol, json.dumps(news_ids)),
+        )
+
+    def findings(self, since: str, limit: int = 600) -> list[dict]:
+        """What was found for the monitors, newest first, each with the news it was filed as."""
+        return self.query(
+            "SELECT o.id, o.source, o.doc_key, o.at, o.published_at, o.title, o.url, o.result, o.note, "
+            "o.settled_at, o.owed, m.symbol, m.advisory_id, m.event_id, m.status, "
+            "coalesce(nullif(o.what,''), json_extract(m.spec,'$.what')) AS what, "
+            "n.id AS news_id, n.cluster_id, n.title AS headline, n.publisher, n.source AS desk "
+            "FROM event_observations o "
+            "JOIN event_monitors m ON m.id=o.monitor_id "
+            "LEFT JOIN news n ON n.id=coalesce(o.news_id, "
+            "CASE WHEN o.source IN ('sec','exhibit') THEN "
+            "(SELECT id FROM news WHERE uid='sec:'||substr(o.doc_key,1,20)) END) "
+            "WHERE o.state='lead' AND o.at>=? ORDER BY o.id DESC LIMIT ?",
+            (since, limit),
+        )
+
+    def filtered_findings(self, since: str, limit: int = 200) -> list[dict]:
+        """Headlines set aside as unrelated. One that several events turned down is listed once."""
+        rows = self.query(
+            "SELECT max(o.id) AS id, max(o.at) AS at, max(o.published_at) AS published_at, o.title, "
+            "max(o.url) AS url, max(o.source) AS source, json_group_array(DISTINCT m.symbol) AS symbols, "
+            "json_group_array(DISTINCT coalesce(nullif(o.what,''), json_extract(m.spec,'$.what'))) AS events "
+            "FROM event_observations o JOIN event_monitors m ON m.id=o.monitor_id WHERE o.at>=? "
+            "GROUP BY o.title HAVING sum(o.state='filtered')>0 AND sum(o.state='lead')=0 "
+            "ORDER BY id DESC LIMIT ?",
+            (since, limit),
+        )
+        for row in rows:
+            row["symbols"] = [s for s in _listed(row["symbols"]) if s]
+            row["events"] = _listed(row["events"])
+        return rows
+
+    def filtered_headlines(self, since: str) -> int:
+        """Headlines set aside as unrelated. One that several events turned down counts once."""
+        return self.one(
+            "SELECT count(*) AS n FROM (SELECT title FROM event_observations WHERE at>=? "
+            "GROUP BY title HAVING sum(state='filtered')>0 AND sum(state='lead')=0)",
+            (since,),
+        )["n"]
 
     def reserve_event(
         self,
@@ -5837,9 +6184,12 @@ class Store:
         individual: int,
         ceiling: int,
         max_calls: int = 0,
+        symbol: str = "",
+        stock_calls: int = 0,
     ) -> bool:
         """All amounts are nanodollars. A missing final receipt holds the entire reservation."""
-        if any(type(v) is not int or v < 0 for v in (amount, total, individual, ceiling, max_calls)):
+        numbers = (amount, total, individual, ceiling, max_calls, stock_calls)
+        if any(type(v) is not int or v < 0 for v in numbers):
             return False
         with self._durable_watch():
             # A single guarded statement also serializes concurrent writers across connections.
@@ -5851,8 +6201,11 @@ class Store:
                     "coalesce(sum(coalesce(charged,reserved)),0) total, "
                     "coalesce(sum(coalesce(charged,reserved)) FILTER (WHERE monitor_id=?),0) individual, "
                     "coalesce(sum(coalesce(charged,reserved)) FILTER (WHERE category=?),0) used, "
-                    "count(*) FILTER (WHERE source=?) calls FROM event_costs WHERE day=?) "
-                    "WHERE total+?<=? AND individual+?<=? AND used+?<=? AND (?=0 OR calls<?)",
+                    "count(*) FILTER (WHERE source=?) calls, count(*) FILTER (WHERE source=? AND "
+                    "monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?)) here "
+                    "FROM event_costs WHERE day=?) "
+                    "WHERE total+?<=? AND individual+?<=? AND used+?<=? AND (?=0 OR calls<?) "
+                    "AND (?=0 OR here<?)",
                     (
                         receipt,
                         day,
@@ -5864,6 +6217,8 @@ class Store:
                         ident,
                         category,
                         source,
+                        source,
+                        symbol,
                         day,
                         amount,
                         total,
@@ -5873,10 +6228,22 @@ class Store:
                         ceiling,
                         max_calls,
                         max_calls,
+                        stock_calls,
+                        stock_calls,
                     ),
                 ).rowcount
                 == 1
             )
+
+    def event_calls(self, day: str, source: str, symbol: str) -> int:
+        return self.scalar(
+            "SELECT count(*) FROM event_costs WHERE day=? AND source=? AND monitor_id IN "
+            "(SELECT id FROM event_monitors WHERE symbol=?)",
+            (day, source, symbol),
+        )
+
+    def event_receipt(self, receipt: str) -> bool:
+        return bool(self.one("SELECT 1 AS found FROM event_costs WHERE receipt=?", (receipt,)))
 
     def settle_event(self, receipt: str, amount: int, tokens: int | None = None) -> bool:
         if type(amount) is not int or amount < 0:
@@ -5902,6 +6269,11 @@ class Store:
     def cleanup_events(self, before: str) -> None:
         with self.transaction():
             self.execute("DELETE FROM event_observations WHERE at<?", (before,))
+            # Set-aside headlines are kept only while a search can return them again.
+            self.execute(
+                "DELETE FROM event_observations WHERE state='filtered' AND at<?",
+                (iso(utcnow() - timedelta(days=3)),),
+            )
             self.execute("DELETE FROM event_costs WHERE at<?", (before,))
             self.execute("DELETE FROM event_monitors WHERE expires_at<?", (before,))
 

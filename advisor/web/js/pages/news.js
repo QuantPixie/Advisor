@@ -11,7 +11,7 @@ import { Card, Chip, Drawer, Empty, Icon, Meter, ReadError, Segmented, StanceBad
 const PAGE = 50;
 const STATUS_NOTE = { new: t("等待初筛"), archived: t("历史存档，未评级"), noise: t("已过滤"), weighed: t("对照过计划：不影响"), analyzed: t("已研判") };
 const TIER_ICON = { 1: "shield", 2: "check", 3: "doc", 4: "info" };
-const SOURCE_LABEL = { alpaca: "Alpaca / Benzinga", moomoo: t("moomoo 个股新闻"), google_news: t("Google 新闻"), sec: t("SEC 公告"), rtpr: t("RTPR 新闻稿") };
+const SOURCE_LABEL = { alpaca: "Alpaca / Benzinga", moomoo: t("moomoo 个股新闻"), google_news: t("Google 新闻"), sec: t("SEC 公告"), rtpr: t("RTPR 新闻稿"), ir: t("公司官网"), agency: t("官方公报"), web: t("公开网页") };
 const headline = (item) => item.title || (item.source === "rtpr" ? t("RTPR 新闻稿 · 暂无标题") : "");
 /** What a source of stored news is called: one of those above, or a market source by its name. */
 const sourceLabel = (source, meta) => SOURCE_LABEL[source] || (meta.providers?.[source] ? t`${meta.providers[source].label} 个股新闻` : source);

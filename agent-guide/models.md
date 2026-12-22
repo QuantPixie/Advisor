@@ -97,14 +97,21 @@
     subscription to an API that is paid for by use is opencodex's to do, in a combo the reader sets
     up there: this service reads what is arranged (`ocx combo list --json`: how each provider is
     billed, what each combo goes through) and never writes it. A choice made for the reader
-    (`llm.on_offer`) never falls on a model opencodex does not count as covered by a subscription
-    while a covered one is on offer, and never on a combo for its name; a combo that is tried in order
-    stands in for the model it begins with (`llm.chained`), and the Models page says where each
-    task's calls go and which part may be charged for. Preserve a manual route and the requested tier
+    (`llm.on_offer`) prefers direct OpenAI and Anthropic subscriptions and excludes combos and
+    known metered routes. Keep the heads of ordered combos for manual choices, capability checks
+    and excluding a writer from its advisors. The Models page says where each task's calls go
+    and which part may be charged for. Preserve a manual route and the requested tier
     on the wire. Use `model_options.family` only for matching, model capability checks and excluding
     the judging model from its own advisors. Keep the effective effort and requested verbosity on the
     Models page. The request receipt decides which model and tier actually served the call.
-    A standard task may have one explicit fallback (`llm.fallbacks`). Check all combo legs for
+    A standard task can have one fallback (`llm.fallbacks`) and its own `llm.fallback_efforts`.
+    An empty fallback explicitly disables switching. The automatic option (`llm.AUTO_BACKUP`)
+    only accepts verified standard-tier subscriptions from another provider. Keep the default list
+    in `AUTO_BACKUP_TASKS` clear of gate, checkpoints, disclosure judgments, corroboration, intraday
+    and calibration. Only the public lead search in `event_meter.Meter` may retry a transient error.
+    Count both attempts against the daily limit and keep every signed evidence check on its bound model.
+    Leave the effort blank to follow task defaults on automatic backups and the primary step's
+    effort on a named backup. Check all combo legs for
     disjoint providers at save and at execution. Retry only the failed model step, once in sequence
     (`OpencodexBackend._attempt`), preserving the prompt, evidence, permissions and the actual writer
     for pinned repairs. Never reroute a cancellation, a policy refusal, a decision model, or an order.

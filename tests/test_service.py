@@ -40,7 +40,7 @@ from advisor.schemas import Consolidation
 from advisor.sources import Http, SourceError
 from advisor.sources.alpaca import Alpaca
 from advisor.sources.demo import DemoMarket
-from advisor.store import SCHEMA_VERSION, Store
+from advisor.store import MONITORED, SCHEMA_VERSION, Store
 from advisor.trading import Desk, TradingRefused, committed_to_sell
 from advisor.util import MARKET_TZ, cents, iso, market_day, parse_iso, utcnow
 
@@ -1184,24 +1184,31 @@ async def test_a_reworded_headline_can_inherit_only_the_same_facts(engine):
         assert second["status"] == "new" and second["cluster_id"] != first["cluster_id"]
 
 
-async def test_an_old_matching_title_supplies_evidence_without_deciding_novelty(engine):
+@pytest.mark.parametrize("found_by", ["", *MONITORED])
+async def test_an_old_matching_title_supplies_evidence_without_deciding_novelty(engine, found_by):
     desk = engine.newsroom
     title = "Quillwave updates quarterly shipment figures"
-    older = article(
-        "old",
+    now = article(
+        "current",
         title,
         symbols=["ZXQQ"],
-        summary="Orders are expected.",
-        published_at=iso(utcnow() - timedelta(days=10)),
+        summary="Orders are confirmed.",
+        published_at=iso(utcnow()),
     )
+    older = now | {
+        "uid": "old",
+        "source": found_by or now["source"],
+        "summary": "Orders are expected.",
+        "published_at": iso(utcnow() - timedelta(days=10)),
+    }
     desk._store_articles([older])
-    [current] = desk._store_articles(
-        [older | {"uid": "current", "summary": "Orders are confirmed.", "published_at": iso(utcnow())}]
-    )
+    [current] = desk._store_articles([now])
     assert current["status"] == "new" and current["id"] == current["cluster_id"]
     [saved] = await desk.triage()
     assert saved["status"] == "triaged"
-    assert all(text in engine.llm.prompts[-1] for text in (older["summary"], current["summary"]))
+    assert current["summary"] in engine.llm.prompts[-1]
+    # Nothing a monitor came upon is handed on with what the feeds bring.
+    assert (older["summary"] in engine.llm.prompts[-1]) == (not found_by)
 
 
 async def test_bad_triage_numbers_pause_by_version_survive_restart_and_can_be_retried(engine, monkeypatch):
@@ -6583,7 +6590,9 @@ def test_nothing_that_runs_in_the_background_can_place_an_order():
         "call_source",
         "sources/stockanalysis",
     )
-    for module in (*watchers, "planner", "uses", "connections", *intraday, *talkers, *reviews):
+    events = ("event_monitor", "event_checks", "event_view", "event_moves", "event_meter", "event_sources")
+    others = ("planner", "uses", "connections")
+    for module in (*watchers, *others, *intraday, *talkers, *reviews, *events):
         source = (package / f"{module}.py").read_text()
         for forbidden in (
             "submit_order",

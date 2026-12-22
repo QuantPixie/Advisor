@@ -164,48 +164,95 @@ function Advisors({ form, savedModels, counsel, catalog, prompt }) {
   </div>`;
 }
 
-function BackupModel({ row, form, catalog, primary }) {
-  const value = form.draft.fallbacks?.[row.task] || "";
-  const selected = catalog.find((model) => model.id === value);
+const AUTO_BACKUP = "@auto";
+
+function backupFor(row, catalog, primary, value, current) {
+  if (value !== AUTO_BACKUP) return value;
+  if (current) return row.backup_model;
+  const providers = catalog.find((model) => model.id === primary)?.providers || [];
+  const other = providers.includes("openai") ? "anthropic" : "openai";
+  return providers.length && !providers.includes(other) ? row.backup_candidates?.[other] : "";
+}
+
+function BackupModel({ row, form, catalog, primary, saved }) {
+  const { task } = row;
+  const value = form.draft.fallbacks[task] || "";
+  const automatic = value === AUTO_BACKUP;
+  const effort = form.draft.fallback_efforts?.[task] || "";
+  const samePrimary = form.draft.tasks[task].model === saved.tasks[task]?.model;
+  const current = samePrimary && value === saved.fallbacks[task];
+  const name = backupFor(row, catalog, primary, value, current);
+  const selected = catalog.find((model) => model.id === name);
   const main = catalog.find((model) => model.id === primary);
-  const eligible = (model) => main?.providers?.length && model.providers?.length &&
-    !model.providers.some((id) => main.providers.includes(id));
-  const choices = catalog.filter(eligible);
-  const current = primary === row.model && value === row.backup_model;
-  const problem = current && row.backup_problem || (value && !choices.includes(selected)
-    ? t("请从另一家提供商选择备用模型") : "");
+  const choices = catalog.filter((model) => main?.providers?.length && model.providers?.length &&
+    (task !== "event_search" || model.standard_subscription && main.standard_subscription) &&
+    !model.providers.some((id) => main.providers.includes(id)));
+  const invalid = value && !automatic && !choices.includes(selected);
+  const problem = current && row.backup_problem || (invalid ? t("请从另一家提供商选择备用模型") : "");
   const hint = routing(selected);
+  const allowed = selected?.efforts ?? [];
+  const setEffort = (next) => form.set("fallback_efforts")({ ...form.draft.fallback_efforts, [task]: next });
+  const change = (event) => {
+    const next = event.target.value;
+    form.set("fallbacks")({ ...form.draft.fallbacks, [task]: next });
+    const target = backupFor(row, catalog, primary, next, samePrimary && next === saved.fallbacks[task]);
+    if (effort && !modelEfforts(catalog, target)?.includes(effort)) setEffort("");
+  };
   return html`<div class="task-backup">
     <label><span class="small">备用模型</span>
-      <select class="select" aria-label=${t`${row.label}的备用模型`} value=${value}
-        onChange=${(event) => form.set("fallbacks")({ ...form.draft.fallbacks, [row.task]: event.target.value })}>
+      <select class="select" aria-label=${t`${row.label}的备用模型`} value=${value} onChange=${change}>
+        ${row.backup_automatic && html`<option value=${AUTO_BACKUP}>自动选用另一家的订阅</option>`}
         <option value="">不启用</option>
-        ${value && !choices.includes(selected) && html`<option disabled value=${value}>${value}</option>`}
+        ${invalid && html`<option disabled value=${value}>${value}</option>`}
         ${choices.map((model) => html`<option key=${model.id} value=${model.id}>${model.id}</option>`)}
       </select>
     </label>
-    ${problem ? html`<div class="small down">${problem}</div>` : html`
-      ${hint && html`<div class="small muted">${hint}</div>`}
-      ${current && row.backup_effort && row.effort !== row.backup_effort && html`
-        <div class="small muted">${t`备用推理强度：${TASK_EFFORT_LABEL[row.backup_effort] || row.backup_effort}`}</div>`}
-    `}
+    ${problem && html`<div class="small down">${problem}</div>`}
+    ${automatic && !problem && html`<div class="small muted">${!current ? t("保存后更新自动分配")
+      : name ? t`当前备用：${name}` : t("另一家暂无可用订阅，本任务不会重试")}</div>`}
+    ${hint && html`<div class="small muted">${hint}</div>`}
+    ${value && form.draft.fallback_efforts && row.has_effort && (allowed.length || effort) ? html`
+      <label><span class="small">备用推理强度</span>
+        <select class="select" aria-label=${t`${row.label}的备用推理强度`} value=${effort}
+          onChange=${(event) => setEffort(event.target.value)}>
+          <option value="">${automatic ? t("自动（按任务推荐）") : t("自动（沿用主模型当次强度）")}</option>
+          ${effort && !allowed.includes(effort) && html`<option disabled value=${effort}>
+            ${t`当前线路不支持 ${TASK_EFFORT_LABEL[effort] || effort}`}</option>`}
+          ${allowed.map((item) => html`<option value=${item}>${TASK_EFFORT_LABEL[item] || item}</option>`)}
+        </select>
+      </label>` : null}
+    ${current && row.backup_effort && html`
+      <div class="small muted">${t`当前备用强度：${TASK_EFFORT_LABEL[row.backup_effort] || row.backup_effort}`}</div>`}
   </div>`;
 }
 
-function TaskTable({ form, savedTasks, plan, catalog, results, testing, probing, saving, onTest, told, decisions }) {
-  const choose = (task, key) => (event) =>
-    form.set("tasks")({ ...form.draft.tasks, [task]: { ...form.draft.tasks[task], [key]: event.target.value } });
+function TaskTable({ form, saved, plan, catalog, results, testing, probing, saving, onTest, told, decisions }) {
+  const choose = (row, key) => (event) => {
+    const { task } = row;
+    const value = event.target.value;
+    const { tasks, fallbacks, fallback_efforts } = form.draft;
+    form.set("tasks")({ ...tasks, [task]: { ...tasks[task], [key]: value } });
+    // Leave a partially typed primary alone until it resolves to a catalogue entry.
+    if (key !== "model" || fallbacks?.[task] !== AUTO_BACKUP || !fallback_efforts?.[task]) return;
+    const primary = value || row.suggested.model;
+    if (!catalog.some((model) => model.id === primary)) return;
+    const current = value === saved.tasks[task]?.model && saved.fallbacks[task] === AUTO_BACKUP;
+    const name = backupFor(row, catalog, primary, AUTO_BACKUP, current);
+    if (!modelEfforts(catalog, name)?.includes(fallback_efforts[task])) {
+      form.set("fallback_efforts")({ ...fallback_efforts, [task]: "" });
+    }
+  };
   const speedTasks = new Set(decisions?.uses.filter((row) => row.kind === "speed" && row.mode === "on").map((row) => row.task));
   const decisionChip = (task) => speedTasks.has(task) && html` <${Chip} icon="bolt" outline>先问决策模型<//>`;
   // What the reader should know about the model a task is on (the one typed in, or the one chosen for
   // them): where its calls go, or that a chain of their own begins with it and is not being used.
   const route = (name) => {
     const chain = catalog.find((model) => model.strategy === "failover" && model.route[0]?.id === name);
-    return routing(catalog.find((model) => model.id === name)) || (chain ? t`额度用尽后没有后备；可改用组合 ${chain.id}` : "");
+    return routing(catalog.find((model) => model.id === name)) || (chain ? t`若要在主线路内切换模型，可改用组合 ${chain.id}` : "");
   };
   const assignment = (row) => {
     const draft = form.draft.tasks[row.task];
-    const sameModel = draft.model === savedTasks[row.task]?.model;
+    const sameModel = draft.model === saved.tasks[row.task]?.model;
     const primary = sameModel ? row.model || row.suggested.model : draft.model || row.suggested.model;
     const hint = route(primary);
     const allowed = sameModel ? row.efforts ?? DEFAULT_EFFORTS
@@ -214,7 +261,7 @@ function TaskTable({ form, savedTasks, plan, catalog, results, testing, probing,
   };
   return html`<div class="table-wrap task-table tasks"><table class="data" role="table">
     <thead role="rowgroup"><tr role="row">
-      <th role="columnheader">任务</th><th role="columnheader">主模型</th><th role="columnheader">推理强度</th>
+      <th role="columnheader">任务</th><th role="columnheader">主模型</th><th role="columnheader">主模型推理强度</th>
       <th role="columnheader">提示词</th><th role="columnheader">启动以来</th><th role="columnheader">测试</th>
     </tr></thead>
     <tbody role="rowgroup">${plan.map((row) => {
@@ -232,16 +279,16 @@ function TaskTable({ form, savedTasks, plan, catalog, results, testing, probing,
         <div class="small muted">${row.purpose}</div></td>
       <td role="cell" class="task-model" data-label=${t("主模型")}><input class="input" list="opencodex-models" spellcheck=${false} autocomplete="off" aria-label=${t`${row.label}的模型`}
         value=${draft.model} placeholder=${row.suggested.model ? t`自动：${row.suggested.model}` : t("自动")}
-        onInput=${choose(row.task, "model")} />
+        onInput=${choose(row, "model")} />
         ${row.model && html`<div class="small muted task-assignment">${t`当前分配：${row.model}`}</div>`}
         ${row.fallback && html`<div class="small down">${t`回退原因：${FALLBACK_REASON[row.fallback] || row.fallback}`}</div>`}
         ${hint && html`<div class="small muted">${hint}</div>`}
         ${row.problem && html`<div class="small down">${row.problem}</div>`}
-        ${form.draft.fallbacks && html`<${BackupModel} row=${row} form=${form} catalog=${catalog} primary=${primary} />`}</td>
-      <td role="cell" data-label="推理强度"><div class="stack tight">
+        ${row.task !== "event_corroboration" && form.draft.fallbacks && html`<${BackupModel} saved=${saved} row=${row} form=${form} catalog=${catalog} primary=${primary} />`}</td>
+      <td role="cell" data-label="主模型推理强度"><div class="stack tight">
         ${row.has_effort ? html`<select class="select" aria-label=${t`${row.label}的推理强度`}
-          value=${draft.effort} onChange=${choose(row.task, "effort")}>
-          <option value="">自动：${TASK_EFFORT_LABEL[row.suggested.effort] || t("默认")}</option>
+          value=${draft.effort} onChange=${choose(row, "effort")}>
+          <option value="">${draft.model ? t("自动") : t`自动：${TASK_EFFORT_LABEL[row.suggested.effort] || t("默认")}`}</option>
           ${draft.effort && !allowed.includes(draft.effort) && html`<option disabled value=${draft.effort}>
             ${t`当前线路不支持 ${TASK_EFFORT_LABEL[draft.effort] || draft.effort}`}</option>`}
           ${allowed.map((value) => html`<option value=${value}>${TASK_EFFORT_LABEL[value] || value}</option>`)}</select>` : "—"}
@@ -264,7 +311,8 @@ function TaskTable({ form, savedTasks, plan, catalog, results, testing, probing,
 function TaskSettings({ settings, models, prompts, onPrompt, onChanged }) {
   const { channel, plan, opencodex, advisors } = models;
   const values = () => ({
-    tasks: settings.llm.tasks, fallbacks: settings.llm.fallbacks, advisors: settings.llm.advisors, concurrency: settings.llm.concurrency,
+    tasks: settings.llm.tasks, fallbacks: settings.llm.fallbacks, fallback_efforts: settings.llm.fallback_efforts,
+    advisors: settings.llm.advisors, concurrency: settings.llm.concurrency,
     web_research: settings.analysis.web_research,
   });
   const [draft, setDraft] = useState(values);
@@ -312,8 +360,8 @@ function TaskSettings({ settings, models, prompts, onPrompt, onChanged }) {
           hint="分析前先让模型上网核实消息、补充背景" /></div>
       </div>
       <div class="small muted">模型可从清单中选，也可直接填写。逐项测试会先保存当前配置，再调用模型，可能消耗额度或产生费用。</div>
-      <div class="small muted">主模型按所选组合的规则切换线路。执行失败后，才会向另一家提供商的备用模型重试一次。两边的组合都可能按量计费。</div>
-      <${TaskTable} form=${form} savedTasks=${settings.llm.tasks} plan=${plan} catalog=${opencodex.models} decisions=${models.jev}
+      <div class="small muted">支持自动备用的任务默认使用另一家已确认的订阅。主模型执行失败且允许重试时，系统会把同样的材料发给另一家提供商，只重试失败的步骤一次。你可以关闭备用或手选型号。手选线路和组合可能按量计费。</div>
+      <${TaskTable} form=${form} saved=${settings.llm} plan=${plan} catalog=${opencodex.models} decisions=${models.jev}
         results=${results} testing=${testing} probing=${probing} saving=${saving} onTest=${save} told=${told} />
       <${Advisors} form=${form} savedModels=${settings.llm.advisors.models || []}
         counsel=${advisors} catalog=${opencodex.models} prompt=${told("advisor")} />

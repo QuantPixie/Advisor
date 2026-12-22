@@ -7,8 +7,10 @@ import hashlib
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from html import unescape
 from itertools import combinations
 from time import monotonic
+from typing import NamedTuple
 from urllib.parse import urljoin, urlsplit
 
 from . import fact_history
@@ -27,6 +29,28 @@ STAMP = re.compile(
     r"""(?:["']datePublished["']\s*:\s*|property=["']article:published_time["']\s+content=)["']([^"']+)""",
     re.I,
 )
+META_TITLE = re.compile(r"""<meta\b[^>]*\bproperty=["']og:title["'][^>]*>""", re.I)
+CONTENT = re.compile(r"""\bcontent=(["'])(.*?)\1""", re.I | re.S)
+PAGE_TITLE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.I | re.S)
+PASSAGE = 400
+# Whose page it is, by its address alone. Any other site is named by its address and stays unranked.
+SITES = {
+    "reuters.com": "Reuters",
+    "bloomberg.com": "Bloomberg",
+    "wsj.com": "Wall Street Journal",
+    "ft.com": "Financial Times",
+    "cnbc.com": "CNBC",
+    "apnews.com": "AP News",
+    "barrons.com": "Barron's",
+    "marketwatch.com": "MarketWatch",
+    "nytimes.com": "New York Times",
+    "washingtonpost.com": "Washington Post",
+    "axios.com": "Axios",
+    "nikkei.com": "Nikkei",
+    "prnewswire.com": "PR Newswire",
+    "businesswire.com": "Business Wire",
+    "globenewswire.com": "GlobeNewswire",
+}
 GROUPS = {
     "Reuters": "Reuters",
     "路透社": "Reuters",
@@ -93,6 +117,9 @@ class Document:
     text: str = ""
     received: str = ""
     feed: str = ""
+    # For a finding on its way to the newsroom. No signature covers these.
+    publisher: str = ""
+    summary: str = ""
 
     def manifest(self):
         return {
@@ -105,6 +132,39 @@ class Document:
             "feed": self.feed,
             "sha256": hashlib.sha256(self.text.encode()).hexdigest(),
         }
+
+
+class Reading(NamedTuple):
+    """What a finding needs of a public page. The page itself is kept nowhere."""
+
+    title: str
+    published: str
+    summary: str
+    text: str
+    ambiguous: bool  # more than one time is printed on it
+
+
+def reading(raw) -> Reading:
+    page = publications.public_text(raw)
+    tag = META_TITLE.search(raw.text)
+    named = CONTENT.search(tag[0]) if tag else None
+    heading = PAGE_TITLE.search(raw.text)
+    title = " ".join(unescape(named[2] if named else heading[1] if heading else "").split())
+    text = " ".join(page.text.split())
+    start = re.search(re.escape(title), text, re.I) if title else None
+    times = {iso(at) for value in STAMP.findall(raw.text) if (at := clock_at(value))}
+    return Reading(
+        title[:300] or text[:160],
+        next(iter(times)) if len(times) == 1 else "",
+        text[start.end() if start else 0 :].strip()[:PASSAGE],
+        text,
+        len(times) > 1,
+    )
+
+
+def site(url) -> str:
+    host = (urlsplit(url).hostname or "").removeprefix("www.")
+    return next((name for at, name in SITES.items() if host == at or host.endswith("." + at)), host)
 
 
 def media_group(article, issuer, name):
@@ -276,9 +336,19 @@ class Sources:
             return halts((await self._page(HALTS)).text)
         if method == "page":
             url = spec["recipe"]["url"]
-            page = publications.public_text(await self._page(url))
+            raw = await self._page(url)
+            page, read = publications.public_text(raw), reading(raw)
             return [
-                Document("page", urlsplit(url).hostname, fingerprint(page.text), page.text[:160], url, "")
+                Document(
+                    "page",
+                    urlsplit(url).hostname,
+                    fingerprint(page.text),
+                    read.title,
+                    url,
+                    "",
+                    publisher=site(url),
+                    summary=read.summary,
+                )
             ]
         if method == "court":
             case = spec.get("case")
@@ -349,10 +419,11 @@ class Sources:
                         Document(
                             "exhibit",
                             spec["issuer"],
-                            fingerprint(d["url"]),
+                            f"{row['accessionNumber']}:{fingerprint(d['url'])[:12]}",
                             d["kind"] + " · " + d["text"][:140],
                             d["url"],
                             iso(at),
+                            summary=" ".join(d["text"].split())[:PASSAGE],
                         )
                     )
             # The filing index can trail the body. Give it time before checking again.

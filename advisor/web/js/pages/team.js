@@ -107,10 +107,19 @@ function Permissions({ role, onChanged }) {
   </div>`;
 }
 
+function RoleFigures({ role: { figures = [], detail } }) {
+  if (!figures.length && !detail) return null;
+  return html`<span class="team-figures">
+    ${figures.map(({ label, value }) => html`<span key=${label}><span>${label}</span><b>${value}</b></span>`)}
+    ${detail && html`<span class="muted">${detail}</span>`}
+  </span>`;
+}
+
 function RoleCard({ role, activity, decisionNames, onPrompt, onChanged }) {
   return html`<${Card} title=${role.name} icon=${ROLE_ICON[role.key]} fold=${`team-role-${role.key}`}
-    summary=${role.note} sub=${role.duty}>
+    class=${`team-role team-${role.key}`} summary=${html`${role.note}<${RoleFigures} role=${role} />`} sub=${role.duty}>
     <div class="row small" style="gap:6px; margin-bottom: 10px"><span class=${`dot ${role.ready ? "live" : "warn"}`}></span>${role.note}</div>
+    <${RoleFigures} role=${role} />
     <dl class="event-facts team-facts">
       <dt>能读</dt><dd>${role.reads}</dd>
       <dt>产出</dt><dd>${role.produces}</dd>
@@ -174,7 +183,7 @@ export function TeamPage() {
   const { data, error, reload } = useAsync(() => api.get("/team"), []);
   const [reading, setReading] = useState("");  // the role prompt open in the drawer
   const prompts = useAsync(() => (reading ? api.get("/prompts") : Promise.resolve(null)), [reading]);
-  useLive(["plan", "activity", "settings", "job", "orders", "intraday"], reload, 1500);
+  useLive(["plan", "activity", "settings", "job", "orders", "intraday", "event_monitor"], reload, 1500);
   if (error && !data) return html`<${Empty} icon="alert" title=${error.message}><button class="btn" onClick=${reload}>重试</button><//>`;
   if (!data) return html`<div class="empty"><span class="spinner"></span></div>`;
   const decisionNames = Object.fromEntries((data.decisions?.uses || []).map((row) => [row.use, row.name]));
@@ -186,7 +195,7 @@ export function TeamPage() {
     <${ReadError} error=${error} retry=${reload} />
     <${Desk} desk=${data.desk} />
     <${Tiers} tiers=${data.tiers} />
-    <div class="grid halves">${data.roles.map((role) => html`<${RoleCard} key=${role.key} role=${role}
+    <div class="grid halves team-roles">${data.roles.map((role) => html`<${RoleCard} key=${role.key} role=${role}
       activity=${data.activity[role.key] || []} decisionNames=${decisionNames} onPrompt=${setReading} onChanged=${reload} />`)}</div>
     <${ModelWorkflow} decisions=${data.decisions} roles=${data.roles} />
     <${Triggers} triggers=${data.triggers} />

@@ -42,7 +42,6 @@ from advisor.llm import (
     _Narrator,
     _run,
     allocate,
-    chained,
     choice_problem,
     on_offer,
     strongest,
@@ -586,32 +585,31 @@ def test_tasks_are_allocated_across_the_models_on_offer():
         "anthropic/claude-fable-5-2", "cursor/gemini-4-carbon", "cursor/claude-opus-5-5",
     ]  # fmt: skip
     assert allocate(offered) == {
-        "comparison": "gpt-6.2-sol",
-        "triage": "gpt-6.2-sol",
+        "comparison": "gpt-6.3-astra",
+        "triage": "gpt-6.3-astra",
         "analysis": "gpt-6.3-astra",
         "review": "gpt-6.3-astra",
-        "research": "gpt-6.2-sol",  # looking things up is many quick turns, unlike the judgment
-        "reading": "gpt-6.2-sol",  # fetched pages are read by a helper model
-        "compaction": "gpt-6.1-terra",
-        "discussion": "gpt-6.2-sol",  # a conversation the reader is waiting on
-        "checkpoint": "gpt-6.2-sol",
-        "checkpoint_fast": "gpt-6.2-sol",
-        "checkpoint_source": "gpt-6.2-sol",
-        "draft_check": "anthropic/claude-opus-5-5",
-        "event_search": "gpt-6.2-sol",
+        "research": "gpt-6.3-astra",
+        "reading": "gpt-6.3-astra",
+        "compaction": "gpt-6.3-astra",
+        "discussion": "gpt-6.3-astra",
+        "checkpoint": "gpt-6.3-astra",
+        "checkpoint_fast": "gpt-6.3-astra",
+        "checkpoint_source": "gpt-6.3-astra",
+        "draft_check": "gpt-6.3-astra",
+        "event_search": "gpt-6.3-astra",
         "event_corroboration": "gpt-6.3-astra",
-        "event_review": "anthropic/claude-opus-5-5",
-        "event_criteria": "anthropic/claude-opus-5-5",
-        "event_judge": "gpt-6.2-sol",  # its yes or no may send a signed order: not the cheapest model's job
-        "gate": "gpt-6.2-sol",  # what it waves through is never analysed: not the cheapest model's job
-        "allocation": "gpt-6.2-sol",
-        "brief": "gpt-6.2-sol",  # the reader is waiting, and it only words what the plan says
-        "assistant": "anthropic/claude-fable-5-2",  # it decides for itself what to look up, and when to stop
+        "event_review": "gpt-6.3-astra",
+        "event_criteria": "gpt-6.3-astra",
+        "event_judge": "gpt-6.3-astra",  # its yes or no may send a signed order: not the cheapest model's job
+        "gate": "gpt-6.3-astra",
+        "allocation": "gpt-6.3-astra",
+        "brief": "gpt-6.3-astra",
+        "assistant": "gpt-6.3-astra",
     }
     assert allocate(["gpt-5.6-luna", "gpt-6-luna"])["triage"] == "gpt-6-luna"  # the newest of a family
-    assert allocate(["combo/claude-opus-5-5--fast", "combo/gpt-6.2-sol--fast"])["comparison"] == (
-        "combo/gpt-6.2-sol--fast"
-    )
+    assert allocate(["combo/claude-opus-5-5--fast", "combo/gpt-6.2-sol--fast"]) == {}
+    assert allocate(["jev-auto", "anthropic-apikey/claude-opus-5-6"]) == {}
     assert set(allocate(["some-local-model"]).values()) == {"some-local-model"}  # whatever there is
     assert allocate(["cursor/kimi-k3", "x--fast"])["analysis"] == "cursor/kimi-k3" and allocate([]) == {}
 
@@ -719,7 +717,7 @@ async def test_the_opencodex_channel_follows_settings_and_falls_back_to_its_own_
     assert await backend.recommend("analysis") == ("anthropic/claude-opus-5-5", "high")
 
 
-async def test_nothing_billed_by_use_is_chosen_for_the_reader_and_their_own_chain_stands_in(
+async def test_automatic_models_use_direct_subscriptions_even_when_a_chain_has_the_same_head(
     tmp_path, monkeypatch
 ):
     served = [
@@ -760,6 +758,7 @@ async def test_nothing_billed_by_use_is_chosen_for_the_reader_and_their_own_chai
         "id": "gpt-6.2-sol",
         "provider": "openai",
         "context_window": 872000,
+        "subscription": True,
         "metered": False,
     }
     assert by["combo/opus"]["route"] == [
@@ -790,9 +789,8 @@ async def test_nothing_billed_by_use_is_chosen_for_the_reader_and_their_own_chai
     plan = allocate(covered)
     # Neither the cheaper model nor the newer one is chosen for the reader: both are billed by use.
     assert plan["triage"] == plan["review"] == "gpt-6.2-sol"
-    assert chained(plan["analysis"], heads) == "combo/opus"
-    assert chained(plan["review"], heads) == "gpt-6.2-sol"
-    assert on_offer(catalogue(served[-2:], arranged))[0] == [row["id"] for row in served[-2:]]  # all there is
+    assert plan["analysis"] == "anthropic/claude-opus-5-5"
+    assert on_offer(catalogue(served[-2:], arranged))[0] == []  # paid routes require an explicit choice
 
     class Proxy:
         async def ensure(self) -> str:
@@ -811,7 +809,7 @@ async def test_nothing_billed_by_use_is_chosen_for_the_reader_and_their_own_chai
     monkeypatch.setattr(llm_module.shutil, "which", lambda name: f"/usr/bin/{name}")
     counsel = {"enabled": True, "models": [], "effort": "high"}
     backend = OpencodexBackend(Proxy(), {}, tmp_path / "profile", counsel, harness="claude")  # type: ignore[arg-type]
-    assert await backend.recommend("analysis") == ("combo/opus", "high")
+    assert await backend.recommend("analysis") == ("anthropic/claude-opus-5-5", "high")
     assert await backend.recommend("triage") == ("gpt-6.2-sol", "medium")
     assert (await backend.counsel())["suggested"] == ["anthropic/claude-fable-5-2", "gpt-6.2-astra"]
     # An advisor is consulted on the model itself, never on a chain: opencodex follows one chain within
