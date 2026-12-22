@@ -6043,16 +6043,19 @@ class Store:
         news_id: int | None = None,
         title: str = "",
         at: str = "",
+        more: bool = False,
     ) -> bool:
         """Whether this finding is on file, or the news it was filed as when a search came upon it, or
-        one with this very headline and time. Of those a search came upon only one that led to something
-        counts: a feed knows what company it is about and may have more than a headline to read."""
+        one with this very headline and time. One that nothing came of does not count if a search had it,
+        which does not know what company it is about, or if a feed had the headline alone and there is
+        ``more`` to read now."""
         return bool(
             self.one(
-                "SELECT 1 AS found FROM event_observations WHERE monitor_id=? AND revision=? "
+                "SELECT 1 AS found FROM event_observations o WHERE monitor_id=? AND revision=? "
                 "AND ((source=? AND doc_key=?) OR news_id=? "
-                "OR (title=? AND published_at=? AND (result!='' OR source='news')))",
-                (row["id"], row["revision"], source, key, news_id, title[:500], at),
+                "OR (title=? AND published_at=? AND (result!='' OR (source NOT IN ('search','deep') "
+                "AND NOT (? AND EXISTS (SELECT 1 FROM news WHERE id=o.news_id AND summary=''))))))",
+                (row["id"], row["revision"], source, key, news_id, title[:500], at, more),
             )
         )
 

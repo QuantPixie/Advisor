@@ -942,7 +942,7 @@ class Discovery:
         listed, undated, searched = source in LISTED, a.get("undated", False), source in SEARCHED
         # A feed may bring what another feed had, or a search of the monitors came upon before it. That is
         # no second finding.
-        same = (a["title"], a["published_at"]) if source == "news" else ()
+        same = (a["title"], a["published_at"], bool(a.get("summary"))) if source == "news" else ()
         async with self._screen:
             key = key or fingerprint([a.get("id"), a["title"]])
             targets = [

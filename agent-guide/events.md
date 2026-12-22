@@ -143,8 +143,9 @@
    that is a remark on the price from end to end (`price_remark`) and an article from before a figure was
    due (`early`) are no leads. Do not guess from the wording of a headline that it is a preview or an
    opinion: rules for that lost real reports. A search has headlines only. Where nothing came of one, the
-   same article is asked about once more when a feed brings it (`Store.observed`). What several feeds
-   bring is asked about once.
+   same article is asked about once more when a feed brings it (`Store.observed`), and so is one that a
+   feed had as a bare headline when another has more of it to read. Otherwise what several feeds bring is
+   asked about once.
 
    `Store.reword_monitor` changes the query of an automatic monitor in place. Never raise `revision` or
    move `changed_at` for that: findings are told apart by the revision, and old articles would come back

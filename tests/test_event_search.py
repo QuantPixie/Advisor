@@ -5,7 +5,7 @@ from datetime import timedelta
 from email.utils import format_datetime
 
 import pytest
-from test_event_findings import a_followed_plan
+from test_event_findings import a_followed_plan, brings
 from test_event_monitor import (  # noqa: F401
     active,
     add,
@@ -19,7 +19,7 @@ from test_event_monitor import (  # noqa: F401
 from test_service import asking, engine  # noqa: F401
 
 from advisor import event_policy as policy
-from advisor import event_search, event_view
+from advisor import event_search
 from advisor.sources.rss import Rss
 from advisor.util import iso, utcnow
 
@@ -826,7 +826,15 @@ async def test_what_a_search_found_first_is_asked_about_once(active, reader):  #
     assert asked == [doc.title] and len(filed(d)) == 1
 
 
+async def fed(d, doc, number, summary):
+    """The article on its way in from one more feed."""
+    brings(d, f"feed:{number}", doc.title, at=doc.published, summary=summary)
+    d._news_active += 1
+    await d._drain()
+
+
 @pytest.mark.parametrize("first", ["no", "unclear", "yes", ""])
+@pytest.mark.parametrize("source", ["search", "deep"])
 @pytest.mark.parametrize(
     "title", ["Nvidia GPU deliveries to start next month", "Nvidia to ship Blackwell processors next month"]
 )
@@ -835,32 +843,78 @@ async def test_a_headline_that_nothing_came_of_is_asked_about_once_more_when_fee
     reader,  # noqa: F811
     told,  # noqa: F811
     first,
+    source,
     title,
 ):
     d = active
     rows = await followed(d, NAMED["NVDA"], symbol="NVDA", what="英伟达芯片供应", query="NVDA GPU supply")
     d.app.settings.update({"events": {"paid": bool(first)}})  # or it cannot be asked at first
     doc, asked = headline(title), reader(first or "no")
-    await d._report("search", rows, [doc], 900)
+    if source == "search":
+        await d._report(source, rows, [doc], 900)
+    else:
+        await d._found("NVDA", doc, rows)
     assert len(asked) == bool(first) and len(told) == (first == "yes")
     d.app.settings.update({"events": {"paid": True}})
     reader("yes")
     for n, summary in enumerate(["", "Supply for Microsoft is confirmed.", "Supply is confirmed."]):
-        await d._screen_one(d._article(doc, ["NVDA"]) | {"summary": summary}, rows, "news", f"feed {n}")
+        await fed(d, doc, n, summary)
+        assert len(asked) == bool(first) + (first != "yes")
+    await settle()
+    assert len(told) == 1
+
+
+@pytest.mark.parametrize(
+    ("summaries", "questions"),
+    [
+        (["Supply is confirmed."] * 4, 1),
+        ([""] * 4, 1),
+        (["Supply is confirmed.", "", "Supply is confirmed."], 1),
+        (["", "", "Supply is confirmed.", "", "Supply is confirmed."], 2),  # more than a headline to read
+    ],
+)
+async def test_what_several_feeds_bring_is_asked_about_once(active, reader, told, summaries, questions):  # noqa: F811
+    d = active
+    await followed(d, NAMED["NVDA"], symbol="NVDA", what="英伟达芯片供应", query="NVDA GPU supply")
+    asked, doc = reader("no"), headline("Nvidia to ship Blackwell processors next month")
+    for n, summary in enumerate(summaries):
+        await fed(d, doc, n, summary)
+    assert len(asked) == questions and not told
+
+
+@pytest.mark.parametrize("first", ["", "no", "unclear", "yes"])
+async def test_a_bare_headline_is_asked_about_again_when_there_is_more_to_read(active, reader, told, first):  # noqa: F811
+    d = active
+    await followed(d, NAMED["NVDA"], symbol="NVDA", what="英伟达芯片供应", query="NVDA GPU supply")
+    d.app.settings.update({"events": {"paid": bool(first)}})  # or it cannot be asked at first
+    asked, doc = reader(first or "no"), headline("Nvidia to ship Blackwell processors next month")
+    await fed(d, doc, 0, "")
+    assert len(asked) == bool(first)
+    d.app.settings.update({"events": {"paid": True}})
+    reader("yes")
+    for n in (1, 2):
+        await fed(d, doc, n, "Supply is confirmed.")
     await settle()
     assert len(asked) == bool(first) + (first != "yes") and len(told) == 1
-    # It is one finding on the page, whichever source had it first.
-    assert len(event_view.findings(d.app, utcnow())) == 1
 
 
-async def test_what_several_feeds_bring_is_asked_about_once(active, reader, told):  # noqa: F811
+async def test_what_the_company_published_is_asked_about_once(active, reader, told, monkeypatch):  # noqa: F811
     d = active
-    rows = await followed(d, NAMED["NVDA"], symbol="NVDA", what="英伟达芯片供应", query="NVDA GPU supply")
+    d.store.add_watch("NVDA", NAMED["NVDA"], None)
+    add(d, symbol="NVDA", what="英伟达芯片供应", query="NVDA GPU supply", methods=["ir", "news", "quick"])
+    since_an_hour(d)
+    d._reload(utcnow().timestamp())
+
+    async def read(method, doc):
+        return doc
+
+    monkeypatch.setattr(d, "_read", read)
     asked = reader("no")
-    article = d._article(headline("Nvidia to ship Blackwell processors"), ["NVDA"])
-    for n in range(4):
-        await d._screen_one(article | {"summary": "Supply is confirmed."}, rows, "news", f"feed {n}")
-    assert len(asked) == 1 and not told
+    doc = replace(headline("Nvidia to ship Blackwell processors next month"), origin="NVDA")
+    await d._report("ir", list(d._rows.values()), [doc], 900)
+    for n, summary in enumerate(["", "Supply is confirmed."]):
+        await fed(d, doc, n, summary)
+    assert asked == [doc.title] and not told
 
 
 async def test_results_further_down_that_name_the_company_are_read_as_well(active, monkeypatch):  # noqa: F811
