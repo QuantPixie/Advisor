@@ -1086,6 +1086,12 @@ class Engine:
         watch = self.store.watch(symbol)
         if watch is None:
             return
+
+        def judged(batch: list[dict[str, Any]]) -> None:  # the news of the other stocks among it
+            for row in batch:
+                if others := [name for name in row["symbols"] if name not in self._onboarding]:
+                    self._consider(row | {"symbols": others})
+
         self._onboarding.add(symbol)
         try:
             await self.research.warm([symbol])
@@ -1094,7 +1100,7 @@ class Engine:
             await self.newsroom.collect([watch], since=since)
             self.hub.publish("news", {"symbol": symbol})
             for _ in range(self.settings["tuning"]["triage_rounds"]):
-                if not await self.newsroom.triage():
+                if not await self.newsroom.triage(on_judged=judged):
                     break
         finally:
             self._onboarding.discard(symbol)

@@ -106,6 +106,7 @@ CAME_TO = {  # what a story on several stocks came to for one of them (``store.S
     "called": "要重新研判，研判还没写出来",
     "read": "已有研判读过它",
 }
+CLOSED_BEFORE = "旧版已处理，没有记下对这只股票的结论"  # by an earlier release, for all its stocks alike
 ROBINHOOD = "rh_"  # prefix of the tools passed on from Robinhood, once the reader has signed in there
 
 
@@ -1278,17 +1279,23 @@ class Assistant:
             raise Unanswerable("新闻库里没有这个 id 的新闻：id 取自 news 的结果")
         signals = told["signals"]
         judged = [self._store.advisory(card["id"]) for card in told["advisories"]]
+        said = told["answers"] if len(told["symbols"]) > 1 else []
+        unknown = [of for of in said if of["state"] == "left" and not of["note"]]
         each = [
-            {"symbol": of["symbol"], "status": CAME_TO[of["state"]], "why": of["note"] or None}
-            for of in told["answers"]
-            if len(told["symbols"]) > 1
+            {
+                "symbol": of["symbol"],
+                "status": CLOSED_BEFORE if of in unknown else CAME_TO[of["state"]],
+                "why": of["note"] or None,
+            }
+            for of in said
         ]
         return {key: told[key] for key in (*NEWS_SHOWN, "url")} | {
             "source_grade": TIER_LABELS.get(told["tier"]),
             "facts": told.get("facts", []),
             "status": NEWS_STATUS.get(told["status"], told["status"]),
             "flags": told["flags"] or None,
-            **({"for_each_stock": each} if each else {"left_alone_because": told["plan_note"] or None}),
+            **({"for_each_stock": each} if each else {}),
+            **({} if each and not unknown else {"left_alone_because": told["plan_note"] or None}),
             "summary": told["summary_zh"] or told["summary"],
             "text": (told["content"] or told["summary"])[:STORY_CHARS] or None,
             "also_told_by": [

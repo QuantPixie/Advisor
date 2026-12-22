@@ -6114,6 +6114,21 @@ class Store:
             (since,),
         )
 
+    def ask_again(self, since: str) -> None:
+        """At start-up: where a feed's article called for an analysis that was never written, and something
+        came after that answer, the question is open again. A newer plan is not the one it was about. A
+        later telling that left the plan alone has the last word, except on how an event turned out."""
+        self.execute(
+            "UPDATE page_answers AS a SET result='checking', note='', owed=0 WHERE owed>0 AND EXISTS "
+            f"(SELECT 1 FROM news n WHERE n.id=a.news_id AND n.source NOT IN {MONITORED} "
+            "AND n.published_at>=? AND (EXISTS "
+            "(SELECT 1 FROM advisories p WHERE p.symbol=a.symbol AND p.created_at>a.settled_at) "
+            "OR (a.owed=1 AND EXISTS (SELECT 1 FROM news m JOIN page_answers b ON b.news_id=m.id "
+            "WHERE m.cluster_id=n.cluster_id AND b.symbol=a.symbol AND b.result='none' "
+            "AND b.settled_at>=a.settled_at))))",
+            (since,),
+        )
+
     def await_answers(self, symbol: str, news_ids: list[int]) -> None:
         """What a feed brought is to be held against this stock's plan. An answer it has already stays."""
         self.execute(
@@ -6221,7 +6236,7 @@ class Store:
             # Whatever else was said of them, or nobody had asked about yet, has been answered with that.
             read = ("rethink", "", iso(utcnow()), 0)
             self._settle_pages(symbol, ids, read, ("", "checking", "none"))
-            self._answer(symbol, news_ids, read, f"n.source NOT IN {MONITORED}")
+            self._answer(symbol, ids, read, f"n.source NOT IN {MONITORED}")
 
     def _filed(self, news_ids: list[int]) -> tuple[str, str]:
         """These articles, by id and by the name each is collected under."""

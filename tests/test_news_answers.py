@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -134,6 +135,35 @@ async def test_a_restart_loses_neither_a_question_nor_an_analysis_that_news_call
         assert came_to(desk, told) == {"AMD": "left"}
 
 
+@pytest.mark.parametrize("since", ["a newer plan", "a retelling", "an earlier telling", "other news"])
+@pytest.mark.parametrize("called_by", ["rethink", "outcome"])
+async def test_an_analysis_that_was_lost_is_asked_about_again_where_something_came_after(
+    desk, called_by, since
+):
+    """A new plan can end an order on file, so a restart does not write one that nobody may need any more."""
+    told = await arrives(desk, "NVDA", "AMD")
+    del desk._queue["NVDA"]
+    page = filed_before(desk.store, "web:1", "triaged", "NVDA", source="web")  # by a monitor
+    desk.store.settle_finding("NVDA", [told["id"], page], called_by, AGAIN["reason"])
+    assert await answers(desk, "AMD", AGAIN)
+    if since == "a newer plan":
+        later = iso(utcnow() + timedelta(seconds=2))
+        desk.store.execute("UPDATE advisories SET created_at=? WHERE symbol='NVDA'", (later,))
+    else:
+        title = "Nvidia opens a design centre in Munich" if since == "other news" else TITLE
+        await arrives(desk, "NVDA", uid="gnews:2", title=title, publisher="AP")
+        assert not await answers(desk, "NVDA", NOTHING)
+    if since == "an earlier telling":
+        desk.store.execute("UPDATE page_answers SET settled_at='2026-01-01' WHERE result='none'")
+    restarted(desk)
+    # The answer about how an event turned out outlasts a report that says nothing of it.
+    state = {"a newer plan": "waiting", "a retelling": "left" if called_by == "rethink" else "called"}
+    assert came_to(desk, told) == {"NVDA": state.get(since, "called"), "AMD": "called"}
+    assert set(desk._queue) == ({"NVDA"} if since == "a newer plan" else set())
+    assert set(desk._follow_ups) == {"AMD"} | ({"NVDA"} if state.get(since, "called") == "called" else set())
+    assert came_to(desk, {"id": page}) == {"NVDA": "called"}  # no news of a feed, so it has no such question
+
+
 async def test_what_the_daily_limit_leaves_out_is_skipped_for_that_stock_until_it_is_asked_again(desk):
     before = await arrives(desk, "NVDA", uid="gnews:0", title="Nvidia opens a design centre in Munich")
     desk._queue.clear()
@@ -179,6 +209,30 @@ async def test_an_analysis_asked_for_otherwise_answers_what_it_has_read(desk):
     }
     restarted(desk)
     assert not desk._waiting()
+
+
+async def test_a_telling_that_an_analysis_read_stays_news_to_a_stock_linked_to_it_later(desk):
+    """An analysis reads a story by its best telling, which need not be the one it was called for."""
+    told = await arrives(desk, "NVDA")
+    desk.plan_checks.written("NVDA", [told["id"]])
+    retold = await arrives(desk, "NVDA", uid="gnews:2", publisher="AP")
+    assert retold["cluster_id"] == told["cluster_id"] and not came_to(desk, retold, "AMD")
+    desk.plan_checks.written("NVDA", [told["id"]])
+    desk.store.execute("UPDATE news SET status='analyzed'")
+    desk._onboarding.add("AMD")
+    await arrives(desk, "AMD", uid="gnews:2", publisher="AP")
+    desk._onboarding.clear()
+    restarted(desk)
+    assert came_to(desk, retold) == {"NVDA": "read"}
+    assert desk.newsworthy(desk.store.news(retold["id"])) == ["AMD"]
+
+
+async def test_news_of_the_others_that_is_judged_while_a_stock_is_added_has_its_question(desk):
+    desk.store.add_watch("INTC", "Intel Corp", None)
+    told = await arrives(desk, "NVDA", "INTC", judged=False)
+    await desk._onboard("INTC")
+    assert came_to(desk, told) == {"NVDA": "waiting"}  # its first analysis reads what there is by itself
+    assert desk._queue["NVDA"]["news_ids"] == [told["id"]] and desk._queue["INTC"]["trigger"] == "initial"
 
 
 async def test_of_several_answers_the_one_that_goes_furthest_is_told(desk):
@@ -312,3 +366,19 @@ async def test_the_assistant_is_told_what_an_article_came_to_for_each_stock(desk
         {"symbol": "NVDA", "status": "等着对照计划", "why": None},
     ]
     assert "left_alone_because" not in story
+
+    shared = filed_before(desk.store, "shared", "weighed", "NVDA", "AMD")
+    restarted(desk)
+    desk.store.settle_finding("NVDA", [shared], "rethink", "许可范围和计划假设不同。")
+    story = await Assistant.story(tools, None, shared)
+    assert story["for_each_stock"] == [
+        {"symbol": "AMD", "status": "旧版已处理，没有记下对这只股票的结论", "why": None},
+        {"symbol": "NVDA", "status": "要重新研判，研判还没写出来", "why": "许可范围和计划假设不同。"},
+    ]
+    assert story["left_alone_because"] == "只是预告。"  # which of them that was about is not known
+
+    alone = filed_before(desk.store, "alone", "weighed", "NVDA")
+    desk.store.await_answers("NVDA", [alone])
+    desk.store.settle_finding("NVDA", [alone], "none", "只是预告。")
+    story = await Assistant.story(tools, None, alone)
+    assert "for_each_stock" not in story and story["left_alone_because"] == "只是预告。"

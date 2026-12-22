@@ -127,6 +127,7 @@ class PlanChecks:
                     self.expected("sec:" + found["doc_key"][:20], symbol)
             elif found["owed"] and row and self._followed(symbol, row, result):
                 self._call(symbol, [row["id"]], found["note"], uncapped=found["owed"] > 1)
+        self.store.ask_again(iso(now - fresh))  # an analysis nobody may need any more can end an order
         for page in self.store.pages_owed(iso(now - fresh)):
             if page["source"] not in MONITORED or self.app.discovery.active:
                 self._call(page["symbol"], [page["news_id"]], page["note"], uncapped=page["owed"] > 1)

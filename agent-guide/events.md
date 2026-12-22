@@ -156,6 +156,8 @@
    file, so a restart asks for it again (`PlanChecks.resume`): with the finding
    (`event_observations.owed`) or, for what a feed brought and for a page about none of the plan's
    events, with its answer for each stock. A question that was still waiting is asked again as well.
+   Where a newer plan or a later telling came after the answer about a feed's article, that article has
+   its question again before any analysis (`Store.ask_again`), since a new plan can end an order on file.
 
    An answer is about the plan and the words it was asked about. `Planner.weigh` asks again where a new
    plan has been written meanwhile, and leaves out what a feed has revised (`Store.as_read`). A revised
