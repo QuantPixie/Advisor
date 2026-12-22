@@ -49,7 +49,9 @@
     scheduled follow-ups separate from actionable approvals. Confirming a recommendation
     rechecks the plan, evidence fingerprint, versions and grants and only updates the plan.
     Never infer a missed outcome from an expired check. Repeated price questions use the
-    matching session, clock and predicate in `analytics/market_checks.py`. `plan_facts.py` checks
+    matching session, clock and predicate in `analytics/market_checks.py`. A price in words those
+    rules do not know is watched by nobody, since no report is searched for one either: compare any
+    change of them with the plans on file. `plan_facts.py` checks
     additional required facts against the active plan and original account. A holding, an unrelated
     order at the same price and an after-hours print cannot prove the required fill or regular open.
     A review relative to earnings starts on a verified release, then uses the first eligible

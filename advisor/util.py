@@ -15,6 +15,7 @@ from . import wording
 MARKET_TZ = ZoneInfo("America/New_York")
 MARKET_OPEN = time(9, 30)
 MARKET_CLOSE = time(16, 0)
+EARLY_CLOSE = time(13, 0)
 EXTENDED_OPEN = time(4, 0)  # stocks trade before the session from here ...
 EXTENDED_CLOSE = time(20, 0)  # ... and after it until here
 
@@ -41,6 +42,15 @@ def is_market_open(moment: datetime | None = None) -> bool:
     """Regular session only. Exchange holidays are not modelled; they just look quiet."""
     local = (moment or utcnow()).astimezone(MARKET_TZ)
     return local.weekday() < 5 and MARKET_OPEN <= local.time() < MARKET_CLOSE
+
+
+def closes_early(day: date) -> bool:
+    """Whether by the calendar the regular session ends at one o'clock: on the day after Thanksgiving,
+    and on the day before Independence Day or Christmas from Monday to Thursday. Such a Friday is the
+    holiday itself. Whether an order can go is for the broker's own clock to say."""
+    if (day.month, day.day) in ((7, 3), (12, 24)):
+        return day.weekday() < 4
+    return day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29
 
 
 def session_over(moment: datetime | None = None) -> bool:

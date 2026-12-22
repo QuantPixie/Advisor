@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -18,7 +18,7 @@ from advisor.engine import Engine
 from advisor.llm import TASKS
 from advisor.sources import SourceError
 from advisor.store import Store
-from advisor.util import MARKET_TZ, iso
+from advisor.util import MARKET_TZ, closes_early, iso
 
 DUE = datetime(2031, 1, 3, 15, 30, tzinfo=MARKET_TZ)
 PRIOR = DUE - timedelta(days=1)
@@ -2002,17 +2002,29 @@ async def test_recurring_intraday_indicator_cannot_use_a_pre_activation_trade(ap
     app.llm.structured.assert_not_called()
 
 
-def test_timed_entry_zone_checks_both_edges_and_disabling_outcomes():
-    common = "第一档仍有效，未触发暂停买入；首次在美东15:30看到TEST报价不高于55美元时，报价"
+def entry_zone(
+    look="首次在美东15:30看到TEST报价不高于55美元时，报价",
+    below="严格低于51美元。",
+    inside="大于或等于51美元且小于或等于55美元。",
+    guard="第一档仍有效，未触发暂停买入；",
+    **kwargs,
+):
+    """A zone a plan prices once a day. What both outcomes say may be given for each of them."""
+    looks, guards = ((said, said) if isinstance(said, str) else said for said in (look, guard))
     point = price_question(
         what="第一档买入区间到达",
         question="首次进入55美元以下时，报价是否不低于51美元？",
         when="从下一交易日起，每个交易日美东15:30人工核价，且未触发e2.a时。",
         outcomes=[
-            {"key": "a", "evidence": common + "严格低于51美元。"},
-            {"key": "b", "evidence": common + "大于或等于51美元且小于或等于55美元。"},
+            {"key": "a", "label": "跌穿", "evidence": guards[0] + looks[0] + below, "then": "放弃这一档"},
+            {"key": "b", "label": "进入", "evidence": guards[1] + looks[1] + inside, "then": "买入这一档"},
         ],
     )
+    return point | kwargs
+
+
+def test_timed_entry_zone_checks_both_edges_and_disabling_outcomes():
+    point = entry_zone()
     rule = market_checks.recurring(point, "TEST")
     assert rule and not market_checks.recurring(point, "OTHER")
     assert rule.outcome(point, 50.99) == "a"
@@ -2024,8 +2036,279 @@ def test_timed_entry_zone_checks_both_edges_and_disabling_outcomes():
     assert rule.valid(table, {}, {})
     assert not rule.valid(table, {"c2": {"verdict": {"answer": "a"}}}, {})
     assert not rule.valid(table, {}, {"c2": {"status": "reading"}})
-    point["outcomes"][1]["evidence"] = common + "大于或等于51美元且小于或等于56美元。"
+
+
+DAILY = "每个正常交易日美东15:30核价，"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        {
+            "when": "从下一正常交易日起，每个正常交易日美东15:30由系统核价；仅在第一档仍有效且未触发e2.a时，"
+            "首次报价不高于55美元才判定，高于55美元继续等待。",
+            "look": "首次在正常交易日美东15:30看到TEST报价不高于55美元时，报价",
+        },
+        {
+            "when": "下一个美股交易日起，每个美股正常交易日美东时间15：30核价，e2.a未触发时有效。",
+            "look": "首次在常规交易日美东时间15：30看到报价小于或等于55美元时，报价",
+            "below": "低于51美元",
+            "inside": "不低于51美元且不高于55美元",
+        },
+        {
+            "what": "第一档买点到达",
+            "question": "报价是否进入51—55美元区间？",
+            "when": "次日起，每日美东15:30核对TEST报价一次，低于51美元则放弃，除非e2.a已触发。",
+            "look": "首次在美东15:30看到TEST报价≤55美元时，报价",
+            "below": "<51美元",
+            "inside": "≥51美元且≤55美元",
+        },
+        {
+            "when": f"自下个交易日开始，{DAILY}不要求第二档已经成交，若e2.a已触发则停止。",
+            "look": "首次在美东15:30看到TEST价格低于或等于55美元时，价格",
+            "inside": "高于或等于51美元且低于或等于55美元",
+        },
+        {
+            "what": "TEST第一档加仓区间到达",
+            "question": "报价是否落在51至55美元之间？",
+            "when": "从下一交易日起，每天美东15:30复核报价，直到e2.a触发，无论第二档是否成交。",
+            "look": "美东15:30首次看到TEST不超过55美元时，现价",
+            "inside": "达到或高于51美元且达到或低于55美元",
+        },
+        {
+            "what": "第一档",
+            "question": "首次触及55美元时，报价是否已跌破51美元？",
+            "when": "从下一交易日起，每个交易日美东15:30检查一次，55美元或以下才判定，"
+            "高于55美元则不判定，继续等待，e2.a触发前有效。",
+        },
+        {"when": "从下一交易日起，每个交易日美东15:30核价，未到价不判定，在e2.a未触发前有效。"},
+        {"when": "从下一交易日起，每个交易日美东15:30核价，e2.a触发则失效。"},
+    ],
+)
+def test_a_timed_entry_zone_is_the_same_in_other_words(words):
+    rule = market_checks.recurring(entry_zone(**words), "TEST")
+    assert rule == market_checks.recurring(entry_zone(), "TEST")
+    assert (rule.value, rule.through, rule.clock, rule.unless) == (51, 55, "15:30", ("c2.a",))
+    assert rule.next_session
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "未触发e2.a/e3.b",
+        "没有触发e2.a，或e3.b",
+        "未发生e2.a以及e3.b",
+        "e2.a、e3.b均尚未触发",
+        "e2.a与e3.b未被触发",
+        "未触发e2.a（暂停买入）或e3.b（止盈）",
+        "未触发暂停买入（e2.a）或止盈（e3.b）",
+        "未触发e2.a、也未触发e3.b",
+        "e2.a或e3.b任一触发后停止核价",
+        "未触发e2.a、e3.b中任一项",
+        "除非e2.a或e3.b已触发，否则继续",
+    ],
+)
+def test_a_timed_entry_zone_ends_with_every_outcome_its_plan_names(said):
+    assert market_checks.recurring(entry_zone(when=f"{DAILY}{said}。"), "TEST").unless == ("c2.a", "c3.b")
+    guard = "第一档仍有效，未触发e4.a；"
+    assert market_checks.recurring(entry_zone(when=f"{DAILY}{said}。", guard=guard), "TEST").unless == (
+        "c2.a",
+        "c3.b",
+        "c4.a",
+    )
+
+
+def test_a_timed_entry_zone_starts_when_its_plan_says():
+    for when in ("", "从今日起，", "未到价则下一正常交易日继续，"):
+        rule = market_checks.recurring(entry_zone(when=f"{when}{DAILY}且未触发e2.a时。"), "TEST")
+        assert rule and not rule.next_session
+    clock = "首次在美东9:45看到TEST报价不高于55美元时，报价"
+    early = entry_zone(when="每个交易日美东9:45核价，且未触发e2.a时。", look=clock)
+    assert market_checks.recurring(early, "TEST").clock == "09:45"
+
+
+def test_a_timed_entry_zone_may_name_its_company():
+    point = entry_zone(look="首次在美东15:30看到英伟达报价不高于55美元时，报价")
+    assert market_checks.recurring(point, "NVDA") == market_checks.recurring(entry_zone(), "TEST")
     assert not market_checks.recurring(point, "TEST")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        *(
+            {"when": f"{DAILY}{more}，且未触发e2.a时。"}
+            for more in (
+                "成交后停止",
+                "连续两个交易日不高于55美元才判定",
+                "仅周五判定",
+                "仅当大盘高于200日均线",
+                "仅当成交量放大",
+                "仅在财报公布后判定",
+                "至2031年1月10日止",
+                "e3触发后才开始",
+                "E3.a触发后才开始",
+                "e3.a触发后才开始",
+                "e3.a未触发时不核价",
+                "若未触发e3.a则暂停核价",
+                "第二档成交之后才开始",
+                "仅在第二档到达时",
+                "读者确认启用后才开始",
+                "核对OTHER报价",
+                "首次报价不高于54美元才判定",
+                "仅在高于55美元时核价",
+                "仅在低于51美元时判定",
+                "不高于55美元时继续等待",
+                "首次核价未到价则放弃这一档",
+                "第一档买入后才核价",
+                "仅在第一档买入的前提下",
+                "仅在首次核价时判定",
+                "首次到价，复核一次才判定",
+                "仅当日有效",
+                "仅在人工判断有效时",
+                "仅在当日首次到价时",
+                "e3.a触发则核价",
+                "未触发止盈或长期全退（e3.a）时",
+            )
+        ),
+        *(
+            {"when": f"{DAILY}{more}。"}
+            for more in (
+                "直到e2.a触发才核价",
+                "直到e2.a触发，才判定",
+                "除非e2.a已触发才判定",
+                "除非e2.a已触发，继续等待",
+                "除非e2.a已触发，否则不判定",
+                "除非e2.a已触发，否则就不判定",
+                "除非e2.a已触发；否则就继续等待",
+                "直到e2.a触发，则核价",
+                "直到e2.a触发时核价",
+                "e2.a触发前继续等待",
+                "e2.a未确认前继续等待",
+                "e2.a触发后停止等待",
+                "未触发e2.a则放弃",
+            )
+        ),
+        *(
+            {"when": f"{start}，{DAILY}且未触发e2.a时。"}
+            for start in (
+                "从2031年2月3日起",
+                "从下周一起",
+                "从第二个正常交易日起",
+                "从首次进入区间的次日起",
+                "从到价的下一交易日起",
+                "从到价当日起",
+                "首次到价，从下一交易日起",
+                "如果首次进入区间，从当日起",
+                "本交易日不核价",
+            )
+        ),
+        {"when": f"{DAILY}并非未触发e2.a时。"},
+        {"when": "美东15:30核价一次，且未触发e2.a时。"},
+        {"when": "下一交易日美东15:30核价一次，且未触发e2.a时。"},
+        {"when": "每个正常交易日15:30核价，且未触发e2.a时。"},
+        {"when": "每个正常交易日美东15:30和10:30核价，且未触发e2.a时。"},
+        {"when": f"{DAILY}高于55美元继续等待。"},
+        {"when": f"{DAILY}仅在第一档仍有效时。", "guard": ""},
+        {"when": f"{DAILY}且没有触发暂停买入时。", "guard": ""},
+        *(
+            {
+                "when": f"每个正常交易日美东{clock}核价，且未触发e2.a时。",
+                "look": f"首次在美东{clock}看到TEST报价不高于55美元时，报价",
+            }
+            for clock in ("9:15", "16:30")
+        ),
+        {
+            "what": "第一档买入区间到达，除非e2.a已触发",
+            "question": "否则就不判定。首次进入55美元以下时，报价是否不低于51美元？",
+            "when": f"{DAILY}以报价为准。",
+        },
+        {"question": "报价是否在买入区间？"},
+        {"question": "首次进入55美元以下时，报价是否仍在区间？"},
+        {"below": "低于或等于51美元。"},
+        {
+            "question": "首次进入55美元以下时，报价是否不低于56美元？",
+            "below": "严格低于56美元。",
+            "inside": "大于或等于56美元且小于或等于55美元。",
+        },
+        {"inside": "大于51美元且小于或等于55美元。"},
+        {"inside": "大于或等于51美元且小于或等于56美元。"},
+        {"inside": "大于或等于52美元且小于或等于55美元。"},
+        {"inside": "大于或等于51美元或小于或等于55美元。"},
+        {"look": "首次在美东15:30看到TEST报价低于55美元时，报价"},
+        {"look": "首次在美东10:30看到TEST报价不高于55美元时，报价"},
+        {"look": "再次在美东15:30看到TEST报价不高于55美元时，报价"},
+        {"look": "首次在连续两个交易日美东15:30看到TEST报价不高于55美元时，报价"},
+        {"look": "首次在美东15:30看到OTHER报价不高于55美元时，报价"},
+        *(
+            {"look": [f"首次在美东15:30看到TEST报价不高于{top}美元时，报价" for top in tops]}
+            for tops in ((54, 55), (55, 54))
+        ),
+        {"guard": "第一档仍有效，已触发暂停买入；"},
+        {"guard": "第一档仍有效，未触发暂停买入，且财报已公布；"},
+        {"guard": "第一档仍有效，未触发暂停买入或e3；"},
+        {"guard": "第一档仍有效，未触发e3；"},
+        {"guard": "第一档仍有效，未触发暂停买入、首次止盈或长期全退；"},
+        {"guard": "第一档仍有效，未触发暂停买入/首次止盈；"},
+        *(
+            {"guard": f"第一档仍有效，未触发暂停买入{more}；"}
+            for more in (
+                "并处于均线上方",
+                "但处于均线上方",
+                "同时站上均线",
+                "而站上均线",
+                "处于200日均线上方",
+                "的情况下财报已公布",
+            )
+        ),
+        {"guard": "第二档仍有效，未触发暂停买入；"},
+        {"guard": "财报已经公布；"},
+        {"guard": ["第一档仍有效，未触发暂停买入；", "第一档仍有效，未触发长期全退；"]},
+    ],
+)
+def test_any_other_condition_of_a_timed_entry_zone_is_not_left_out(words):
+    assert not market_checks.recurring(entry_zone(**words), "TEST")
+
+
+async def test_a_buy_zone_of_ordinary_trading_days_is_priced_at_its_minute(app, monkeypatch):
+    day = "正常交易日"
+    point = entry_zone(
+        guard="",
+        when=f"从下一{day}起，每个{day}美东15:30由系统核价，高于55美元继续等待。",
+        look=f"首次在{day}美东15:30看到TEST报价不高于55美元时，报价",
+    )
+    aid = save(app, point)
+    monkeypatch.setattr(app.research.market, "execution_quotes", True, raising=False)
+    current = app.planner._current("TEST")
+    shown = app.planner.view("TEST", None)["graph"]["events"][0]
+    assert shown["recurring"] == "每个交易日 15:30 ET 核价"
+    app.reviews.observe_quote(*current, {"as_of": iso(PRIOR), "price": 53}, PRIOR)  # the day it was written
+    app.reviews.observe_quote(*current, {"as_of": iso(DUE), "price": 55.01}, DUE)
+    assert not app.store.event_reviews(aid)
+    app.reviews.observe_quote(*current, {"as_of": iso(DUE), "price": 55}, DUE)
+    await asyncio.gather(*list(app._tasks))
+    app.planner._tell.assert_awaited_once()
+    assert app.store.event_reviews(aid)["c1"]["review"]["verdict"]["answer"] == "b"
+    assert not app.store.plan_states(aid)  # it is for the reader to approve
+    app.llm.structured.assert_not_called()
+
+
+def test_what_trades_after_an_early_close_is_no_price_of_the_session():
+    days = [date(2024, 1, 1) + timedelta(days=n) for n in range(6 * 365)]
+    assert " ".join(f"{day:%Y-%m-%d}" for day in days if closes_early(day)) == (
+        "2024-07-03 2024-11-29 2024-12-24 2025-07-03 2025-11-28 2025-12-24 2026-11-27 2026-12-24 "
+        "2027-11-26 2028-07-03 2028-11-24 2029-07-03 2029-11-23 2029-12-24"
+    )
+    rule = market_checks.recurring(entry_zone(), "TEST")
+    christmas_eve = datetime(2031, 12, 24, 15, 30, tzinfo=MARKET_TZ)
+    for moment, counts in ((christmas_eve, False), (christmas_eve - timedelta(days=1), True)):
+        assert rule.accepts({"as_of": iso(moment)}, moment, iso(PRIOR)) is counts
+    touch = market_checks.Rule("≥", 80, "touch")
+    for moment, counts in (
+        (christmas_eve.replace(hour=12), True),
+        (christmas_eve.replace(hour=13, minute=0), False),
+    ):
+        assert touch.accepts({"as_of": iso(moment)}, moment, iso(PRIOR)) is counts
 
 
 async def test_a_clear_manual_indicator_becomes_a_proposal_after_a_failed_initial_check(app, monkeypatch):
