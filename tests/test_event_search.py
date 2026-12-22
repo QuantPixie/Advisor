@@ -413,6 +413,7 @@ def test_a_docket_is_not_taken_for_a_name_or_out_of_a_private_text():
         "Nvidia merger cost 131.50",
         "Nvidia merger USD 8500 investment",
         "NVDA cost basis 131.50",
+        "NVDA cost  basis 131.50",
         "NVDA average cost of eighty",
         "NVDA avg cost of eighty",
         "NVDA avg. cost of eighty",
@@ -423,6 +424,7 @@ def test_a_docket_is_not_taken_for_a_name_or_out_of_a_private_text():
         "Nvidia login BlueHeron",
         "Nvidia user ID GreenBrook",
         "Nvidia broker ID GreenBrook",
+        "Nvidia broker ABC123456",
         "Nvidia AB12CD34XY",
     ],
 )
@@ -447,7 +449,11 @@ def test_accounts_and_costs_are_not_searched_for(query):
         "SPY holdings earnings",
         "COST 2026 membership renewal",
         "FDA K231234 clearance",
+        "NCT04280705 trial results",
+        "FDA BLA761234 approval",
         "Nvidia Q4FY27 results",
+        "Freeport copper mine strike",
+        "Rhode Island 1:26-cv-12345 Our Lady injunction",
     ],
 )
 def test_public_numbers_and_words_can_be_searched_for(query):
@@ -820,36 +826,41 @@ async def test_what_a_search_found_first_is_asked_about_once(active, reader):  #
     assert asked == [doc.title] and len(filed(d)) == 1
 
 
+@pytest.mark.parametrize("first", ["no", "unclear", "yes", ""])
 @pytest.mark.parametrize(
-    ("first", "summary", "asked_again"),
-    [
-        ("no", "Nvidia confirms GPU supply for Microsoft from next month.", True),
-        ("unclear", "Nvidia confirms GPU supply for Microsoft from next month.", True),
-        ("unclear", "", False),  # the same question once more
-        ("yes", "Nvidia confirms GPU supply for Microsoft from next month.", False),
-    ],
+    "title", ["Nvidia GPU deliveries to start next month", "Nvidia to ship Blackwell processors next month"]
 )
-async def test_a_feed_that_says_more_than_a_headline_is_asked_about(
+async def test_a_headline_that_nothing_came_of_is_asked_about_once_more_when_feeds_bring_it(
     active,  # noqa: F811
     reader,  # noqa: F811
     told,  # noqa: F811
     first,
-    summary,
-    asked_again,
+    title,
 ):
     d = active
     rows = await followed(d, NAMED["NVDA"], symbol="NVDA", what="英伟达芯片供应", query="NVDA GPU supply")
-    doc = headline("Nvidia GPU deliveries to start next month")
-    asked = reader(first)
+    d.app.settings.update({"events": {"paid": bool(first)}})  # or it cannot be asked at first
+    doc, asked = headline(title), reader(first or "no")
     await d._report("search", rows, [doc], 900)
-    assert asked == [doc.title] and len(told) == (first == "yes")
+    assert len(asked) == bool(first) and len(told) == (first == "yes")
+    d.app.settings.update({"events": {"paid": True}})
     reader("yes")
-    article = d._article(doc, ["NVDA"]) | {"summary": summary}
-    await d._screen_one(article, rows, "news", "feed")
+    for n, summary in enumerate(["", "Supply for Microsoft is confirmed.", "Supply is confirmed."]):
+        await d._screen_one(d._article(doc, ["NVDA"]) | {"summary": summary}, rows, "news", f"feed {n}")
     await settle()
-    assert len(asked) == 1 + asked_again and len(told) == (first == "yes" or asked_again)
+    assert len(asked) == bool(first) + (first != "yes") and len(told) == 1
     # It is one finding on the page, whichever source had it first.
-    assert len(event_view.findings(d.app, utcnow())) == (first != "no" or asked_again)
+    assert len(event_view.findings(d.app, utcnow())) == 1
+
+
+async def test_what_several_feeds_bring_is_asked_about_once(active, reader, told):  # noqa: F811
+    d = active
+    rows = await followed(d, NAMED["NVDA"], symbol="NVDA", what="英伟达芯片供应", query="NVDA GPU supply")
+    asked = reader("no")
+    article = d._article(headline("Nvidia to ship Blackwell processors"), ["NVDA"])
+    for n in range(4):
+        await d._screen_one(article | {"summary": "Supply is confirmed."}, rows, "news", f"feed {n}")
+    assert len(asked) == 1 and not told
 
 
 async def test_results_further_down_that_name_the_company_are_read_as_well(active, monkeypatch):  # noqa: F811

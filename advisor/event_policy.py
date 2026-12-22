@@ -80,12 +80,14 @@ PRIVATE = re.compile(
     re.I,
 )
 # What a plan may say of its reader besides. No word of such a text is searched for, nor a query of the plan
-# writer's that has any of it. A year after COST is none, nor is the number the FDA gives a device. What the
-# reader types is not held to this: a lawsuit can be about a cost basis.
+# writer's that has any of it. A year after COST is none, nor is the number of a device, a drug or a trial.
+# "Our" and "mine" say nothing: a hospital and a pit are called that. What the reader types is not held to
+# any of this: a lawsuit can be about a cost basis.
 PERSONAL = re.compile(
     r"我的|我们的|本人|户头|登录名|用户名|"
-    r"\b(?:my|mine|our|login|(?:user|broker).?(?:id|name)|acct|shs|cost.basis|average.cost|avg\.?.cost|"
-    r"qty\d*|entry.price|(?![kp]\d{6}\b)[a-z]{1,2}\d{6,}[a-z]?|[a-z]+\d{2,}[a-z]+\d+[a-z]*)\b|"
+    r"\b(?:my|login|(?:user|broker).?(?:id|name)|acct|shs|cost.basis|average.cost|avg\.?.cost|"
+    r"qty\d*|entry.price|(?![kp]\d{6}\b|(?:nct|a?nda|bla|den)\d{6})[a-z]{1,4}\d{6,}[a-z]?|"
+    r"[a-z]+\d{2,}[a-z]+\d+[a-z]*)\b|"
     r"\b(?:cost|usd)\W*(?!20\d\d(?!\d|[.,]\d))\d|\d\W*(?:usd|dollars?)\b",
     re.I,
 )
@@ -96,6 +98,7 @@ SEARCH_TERM = re.compile(r"[\w .,:，：、。+%/()（）\-\"'’]{1,180}")
 
 def personal(text: str) -> bool:
     """Whether a text of a plan says anything of its reader."""
+    text = " ".join(text.split())
     return bool(PRIVATE.search(text) or PERSONAL.search(text))
 
 
