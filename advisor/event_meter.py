@@ -6,7 +6,9 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import NamedTuple
 from uuid import uuid4
 
 import httpx
@@ -32,6 +34,10 @@ WEB_URL = "https://api.search.brave.com/res/v1/web/search"
 # Signed judgments are bound to one native subscription. Only public lead discovery can switch.
 SUBSCRIPTION = "gpt-6.3-astra"
 SEARCH_LIMIT = 12
+# Of those, what stays for the events a disclosure watch is signed for or that are due today, while
+# there are any. No other stock takes more than its share.
+SEARCH_HELD = 4
+SEARCH_PER_STOCK = 2
 MAX_OUTPUT = 4096
 BUNDLE_INSTRUCTION = (
     "For event_bundle require an affirmative, directly reported current fact. No silence, speculation, "
@@ -98,14 +104,23 @@ def model_binding(app, *, media=False):
     }
 
 
+class Allowance(NamedTuple):
+    """How many web checks a day may have been spent before this one, in all and on one stock."""
+
+    max_calls: int = SEARCH_LIMIT
+    symbol: str = ""
+    stock_calls: int = 0
+
+
 class Meter:
-    def __init__(self, app, ident: str, limit: int, valid):
+    def __init__(self, app, ident: str, limit: int, valid, allowance: Callable[[], Allowance] = Allowance):
         self.app = app
         self.ident = ident
         self.limit = limit
         self.valid = valid
+        self.allowance = allowance
 
-    def reserve(self, category, source, amount, *, receipt="", max_calls=0):
+    def reserve(self, category, source, amount, *, receipt="", max_calls=0, symbol="", stock_calls=0):
         rules = self.app.settings["events"]
         cap = rules["daily_cents"]
         if (
@@ -128,22 +143,37 @@ class Meter:
             individual=self.limit * CENT,
             ceiling=cap * CENT * BUDGETS[category] // 100,
             max_calls=max_calls,
+            symbol=symbol,
+            stock_calls=stock_calls,
         ):
-            raise self._refused(key, category, source, amount, cap, max_calls)
+            raise self._refused(key, category, source, amount, cap, max_calls, symbol, stock_calls)
         return key
 
-    def _refused(self, key, category, source, amount, cap, max_calls):
+    def _refused(self, key, category, source, amount, cap, max_calls, symbol, stock_calls):
         """Which limit the request ran into. Read after the refusal, and for its wording alone."""
         if self.app.store.event_receipt(key):
             return Repeated(wording.say("同一次查询已经发出，等它的结果。"))
-        spent = self.app.store.event_spending(str(market_day()))
+        day = str(market_day())
+        spent = self.app.store.event_spending(day)
+        calls = sum(r["calls"] for r in spent if r["source"] == source)
 
         def used(field, value):
             return amount + sum(r["spent"] + r["held"] for r in spent if r[field] == value)
 
         ceiling = cap * CENT * BUDGETS[category] // 100
-        if max_calls and sum(r["calls"] for r in spent if r["source"] == source) >= max_calls:
-            reason = wording.say("今天的 {n} 次订阅查证已用完，美东零点恢复。免费来源照常监测。", n=max_calls)
+        if source == "event_search" and max_calls and max_calls <= calls < SEARCH_LIMIT:
+            reason = wording.say(
+                "今天剩下的 {n} 次联网查证留给已签授权和当天公布的事件。免费来源照常监测。",
+                n=SEARCH_LIMIT - calls,
+            )
+        elif max_calls and calls >= max_calls:
+            reason = wording.say("今天的 {n} 次联网查证已用完，美东零点恢复。免费来源照常监测。", n=max_calls)
+        elif stock_calls and self.app.store.event_calls(day, source, symbol) >= stock_calls:
+            reason = wording.say(
+                "{symbol} 今天的 {n} 次联网查证已用完，美东零点恢复。免费来源照常监测。",
+                symbol=symbol,
+                n=stock_calls,
+            )
         elif amount + sum(r["spent"] + r["held"] for r in spent) > cap * CENT:
             reason = wording.say(
                 "今天的监测预算 {usd} 美元已用完，美东零点恢复。免费来源照常监测。", usd=f"{cap / 100:.2f}"
@@ -347,8 +377,10 @@ class Meter:
                     and roles.may_search(settings["team"], task)
                 ):
                     raise Unavailable(wording.say("未启用订阅联网查证。"))
-                held = self.reserve(
-                    "burst" if search else "verify", task, 0, max_calls=SEARCH_LIMIT if search else 100
+                held = (
+                    self.reserve("burst", task, 0, **self.allowance()._asdict())
+                    if search
+                    else self.reserve("verify", task, 0, max_calls=100)
                 )
                 res = await client.post(base + "/v1/responses", headers=headers, json=request)
                 if res.status_code in (429, 502, 503, 504, 529):

@@ -29,6 +29,7 @@ from . import (
     community,
     decision_wire,
     event_policy,
+    event_view,
     intraday_portfolio,
     portfolio,
     portfolio_rules,
@@ -1101,7 +1102,11 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     @router.get("/event-monitors")
     async def event_monitors(symbol: str = "") -> dict:
-        return engine.discovery.summary(symbol.strip().upper())
+        return event_view.view(engine, symbol.strip().upper())
+
+    @router.get("/event-monitors/filtered")
+    async def filtered_headlines() -> dict:
+        return {"items": event_view.filtered(engine)}
 
     @router.post("/event-monitors/preview")
     async def preview_monitor(body: MonitorRequest) -> dict:
@@ -3009,6 +3014,14 @@ def create_app(config: Config | None = None) -> FastAPI:
                 ),
             )
 
+    def source_due(arm: dict[str, Any]) -> str:
+        """When the event of a signed watch should come out, as the plan it was signed for has it."""
+        current = engine.planner._current(arm["symbol"])
+        if current is None or current[0]["id"] != arm["advisory_id"]:
+            return ""
+        point = next((p for p in current[1]["checkpoints"] if p["id"] == arm["event_id"]), None)
+        return event_policy.release_at(point, arm["symbol"]) if point else ""
+
     def source_shadow(arm: dict[str, Any], receipt: dict[str, Any]) -> None:
         """What a second reader made of a watched text: kept beside the finding, never acted on."""
         if engine.store.record_watch_shadow(arm["id"], receipt):
@@ -3027,6 +3040,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         on_shadow=source_shadow,
         wire=engine.wire_source,
         history=engine.store.wire_headlines,
+        due=source_due,
     )
 
     desk.portfolios = portfolio.Board(engine.store, engine.config.data_dir, utcnow(), clock=utcnow)

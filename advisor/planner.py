@@ -119,6 +119,10 @@ def _awaiting(plan: dict[str, Any], states: dict[str, dict[str, Any]]) -> list[d
     ]
 
 
+# How often news is held against the plan where its text, or the plan, was replaced during each question.
+ASKED_AGAIN = 3
+OUTDATED: dict[str, Any] = {}  # such an answer, told by identity
+
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 WEEKDAY_NAMES = dict(zip(WEEKDAYS, "一二三四五六日", strict=True))
 # A day as the reader meets it, on the Settings page and on a proposal's card; said where it is shown.
@@ -1460,6 +1464,15 @@ class Planner:
         self._publish("plan", {"symbol": symbol})
         return changes
 
+    def _change(self, advisory: dict[str, Any], ref: str) -> dict[str, list[dict[str, Any]]]:
+        """The steps an outcome on record brings into the plan and those it withdraws."""
+        written = advisory["analysis"]["plan"]
+        occurred = plan_rules.happened(written, self._store.plan_states(advisory["id"]))
+        if ref not in occurred:
+            return {"adds": [], "drops": []}
+        before = plan_rules.table(written, [done for done in occurred if done != ref])
+        return plan_rules.moves(before, plan_rules.table(written, occurred))
+
     def _enact(self, advisory: dict[str, Any], ref: str, sent: bool = False) -> list[str]:
         """An outcome is on record: bring the plan to the steps the analyst wrote for it.
 
@@ -1470,12 +1483,8 @@ class Planner:
         withdraws is void, since that step can no longer come due. Returns what changed, in lines
         for the reader.
         """
-        written, symbol, now = advisory["analysis"]["plan"], advisory["symbol"], iso(utcnow())
-        occurred = plan_rules.happened(written, self._store.plan_states(advisory["id"]))
-        if ref not in occurred:
-            return []
-        before = plan_rules.table(written, [done for done in occurred if done != ref])
-        change = plan_rules.moves(before, plan_rules.table(written, occurred))
+        symbol, now = advisory["symbol"], iso(utcnow())
+        change = self._change(advisory, ref)
         lines: list[str] = []
         flat = self._flat(advisory)
         for step in change["adds"]:
@@ -1506,21 +1515,27 @@ class Planner:
                 lines.append(wording.say("现在就该处理：{step}", step=step_said))
             else:
                 lines.append(wording.say("现在生效：{step}", step=step_said))
+        self._void_withdrawn(advisory, change["drops"])
         dropped = [step for step in change["drops"] if step["kind"] != "checkpoint"]
         for step in dropped:
-            self._store.end_standing(
-                symbol,
-                "void",
-                wording.say("按计划，这一步在这个结果之后撤下"),
-                advisory_id=advisory["id"],
-                step_id=step["id"],
-            )
             lines.append(wording.say("按计划撤下：{step}", step=plan_rules.describe(step)))
         if dropped:
             lines.append(
                 wording.say("撤下的步骤如果已经在券商挂了单，请到看板或券商把它撤掉：系统不会替你撤单。")
             )
         return lines
+
+    def _void_withdrawn(self, advisory: dict[str, Any], steps: list[dict[str, Any]]) -> int:
+        """Take what was confirmed in advance for steps an outcome withdraws out of service. How many
+        orders that ended: one already on its way, or of unknown fate, is not among them."""
+        said = wording.say("按计划，这一步在这个结果之后撤下")
+        return sum(
+            self._store.end_standing(
+                advisory["symbol"], "void", said, advisory_id=advisory["id"], step_id=step["id"]
+            )
+            for step in steps
+            if step["kind"] != "checkpoint"
+        )
 
     def expedite_coverage(self) -> tuple[int, int]:
         """Count current plans and those for which the standard gate must decide."""
@@ -1632,12 +1647,44 @@ class Planner:
         return None
 
     async def weigh(
-        self, symbol: str, news: list[dict[str, Any]], *, earlier_coverage: list[dict[str, str]] | None = None
+        self,
+        symbol: str,
+        news: list[dict[str, Any]],
+        *,
+        earlier_coverage: list[dict[str, str]] | None = None,
+        lead: Callable[[], bool] | None = None,
     ) -> dict[str, Any] | None:
         """News may leave the plan alone, resolve an awaited event, or warrant a full review.
 
-        No plan or no answer leaves the news to the usual full analysis.
+        No plan or no answer leaves the news to the usual full analysis. An answer about a plan that has
+        been replaced meanwhile is none, and the question is put again. So is one about a text that a feed
+        has revised: the rest is asked about again without it. The newsroom judges a revision anew, and it
+        has a question of its own after that.
+
+        ``lead``: a monitor came upon it, and it is held against the plan ahead of any analysis
+        (``event_checks.py``). An outcome read off it does not move the plan where that would end an
+        order the reader confirmed: the plan is analysed again first, whatever the day's ceiling
+        (``uncapped``). Of other news it does, so nothing a monitor brought in is shown with that. An
+        event the reader of original documents takes over is ``sent`` to it. Asked again once the
+        answer is there, ``lead`` says whether anybody still wants to know: where nobody does, nothing
+        moves.
         """
+        for _ in range(ASKED_AGAIN):
+            answer = await self._weigh(symbol, news, earlier_coverage, lead)
+            if answer is not OUTDATED:
+                return answer
+            kept = [article for article in news if self._store.as_read(article)]
+            if len(kept) < len(news):  # what was said of earlier coverage may have been said of the others
+                news, earlier_coverage = kept, None
+        return None
+
+    async def _weigh(
+        self,
+        symbol: str,
+        news: list[dict[str, Any]],
+        earlier_coverage: list[dict[str, str]] | None,
+        lead: Callable[[], bool] | None,
+    ) -> dict[str, Any] | None:
         current = self._current(symbol)
         if current is None or not news or not self._llm.ready:
             if current is None and news:
@@ -1646,7 +1693,7 @@ class Planner:
         advisory, plan = current
         written, states = advisory["analysis"]["plan"], self._store.plan_states(advisory["id"])
         awaited = _awaiting(plan, states)
-        if self._jev is not None and self._jev.mode("expedite") != "off":
+        if not lead and self._jev is not None and self._jev.mode("expedite") != "off":
             if reason := await self._jev_review(symbol, news, advisory, awaited):
                 self._store.log("analysis", reason)
                 return {"effect": "rethink", "event": "", "outcome": "", "reason": reason}
@@ -1669,6 +1716,7 @@ class Planner:
                 self.reviews and self.reviews.owns(advisory, checkpoint, states.get(checkpoint["id"]) or {})
             )
         ]
+        asked, monitored = [article["id"] for article in news], lead is not None
         # The plan first and this moment's readings after it: one story after another is weighed
         # against the same plan, and what those calls begin with alike a model's cache can reuse.
         material = {
@@ -1695,14 +1743,12 @@ class Planner:
                 for article in news
             ],
             "observations": fact_history.material(
-                self._store.news_facts(symbol, [article["id"] for article in news])[:12]
+                self._store.news_facts(symbol, asked, monitored=monitored)[:12]
             ),
             "seen_since_the_plan": [
                 {"day": row["published_at"][:10], "headline": row["summary_zh"] or row["title"]}
-                for row in self._store.search_news(
-                    symbol=symbol, min_importance=40, limit=15, since=advisory["created_at"]
-                )
-                if row["id"] not in {article["id"] for article in news}
+                for row in self._heard(symbol, advisory["created_at"], 15, monitored=monitored)
+                if row["id"] not in asked
             ],
         }
         if earlier_coverage:
@@ -1721,6 +1767,10 @@ class Planner:
                 "warning",
             )
             return None
+        if (lead and not lead()) or not self._store.watch(symbol):
+            return None
+        if self._outdated(advisory, news):
+            return OUTDATED
         weighed = bearing.model_dump()
         if weighed["effect"] != "outcome":
             return weighed
@@ -1745,9 +1795,46 @@ class Planner:
             # settle: have the story looked at properly.
             return weighed | {"effect": "rethink"}
         if self.reviews and self.reviews.lead(advisory, event, news):
-            return weighed | {"effect": "rethink"}
+            return weighed | {"effect": "sent" if lead else "rethink"}
+        said = {"what": event["what"], "label": plan_rules.outcome_named(outcome)}
+        if lead and self._would_end_orders(advisory, event["id"], outcome["key"]):
+            reason = wording.say(
+                "“{what}”可能已有结果：{label}。照此会停掉你已预授权的订单，所以先重新研判。{reason}",
+                **said,
+                reason=weighed["reason"],
+            )
+            return weighed | {"effect": "rethink", "reason": reason, "uncapped": True}
         await self._read_off_the_news(advisory, event, outcome, weighed["reason"])
-        return weighed | {"what": event["what"], "label": plan_rules.outcome_named(outcome)}
+        return weighed | said
+
+    def _outdated(self, advisory: dict[str, Any], news: list[dict[str, Any]]) -> bool:
+        """Whether a new plan has been written since a question was put, or what it said of this news is
+        no longer what is on file: a feed may revise an article at any time."""
+        latest = self._store.latest_advisory(advisory["symbol"])
+        if latest is not None and latest["id"] != advisory["id"]:
+            return True
+        return not all(self._store.as_read(article) for article in news)
+
+    def _heard(self, symbol: str, since: str, limit: int, *, monitored: bool) -> list[dict[str, Any]]:
+        """The newest news of some weight. ``monitored``: with what only a monitor brought in. That is
+        left out wherever the answer may send or end an order the reader confirmed on its own terms."""
+        return self._store.search_news(
+            symbol=symbol, min_importance=40, limit=limit, since=since, monitored=monitored
+        )
+
+    def _would_end_orders(self, advisory: dict[str, Any], event_id: str, outcome: str) -> bool:
+        """Whether an order the reader confirmed hangs on this event, or on a step this outcome of it
+        would withdraw."""
+        aid, written = advisory["id"], advisory["analysis"]["plan"]
+        occurred = plan_rules.happened(written, self._store.plan_states(aid))
+        after = plan_rules.table(written, [*occurred, f"{event_id}.{outcome}"])
+        drops = plan_rules.moves(plan_rules.table(written, occurred), after)["drops"]
+        steps = [event_id, *(step["id"] for step in drops)]
+        return any(
+            self._store.review_has_order(aid, name)
+            for step in steps
+            for name in (step, f"{plan_rules.OPTION_STEP}{step}")
+        )
 
     async def _read_off_the_news(
         self, advisory: dict[str, Any], event: dict[str, Any], outcome: dict[str, Any], reason: str
@@ -1776,24 +1863,55 @@ class Planner:
             advisory_id=advisory["id"],
             step_id=event["id"],
         )
-        follows = self._enact(advisory, f"{event['id']}.{outcome['key']}")
+        ref = f"{event['id']}.{outcome['key']}"
+        change = self._change(advisory, ref)
+        ended = self._void_withdrawn(advisory, change["drops"])
+        # What is left of these has gone out already, and what became of it is not known yet.
+        unsettled = sum(self._store.review_has_order(advisory["id"], step["id"]) for step in change["drops"])
+        follows = self._enact(advisory, ref)
         self._publish("plan", {"symbol": symbol})
+        title = wording.say(
+            "{symbol}｜{what}：新消息显示结果是“{outcome}”",
+            symbol=symbol,
+            what=event["what"],
+            outcome=plan_rules.outcome_named(outcome),
+        )
+        if (
+            not unsent
+            and plan_rules.goes_on(outcome)
+            and all(step["kind"] == "checkpoint" for step in (*change["adds"], *change["drops"]))
+        ):
+            # The plan goes on as it was, at most with another event to wait for. The reader has
+            # nothing to do: it is on the record, on the plan and on the events page.
+            self._store.log("plan", f"{title}｜{reason}")
+            return
         await self._tell(
             symbol,
             advisory,
-            level="urgent" if unsent else "plan",
+            level="urgent" if unsent or ended or unsettled else "plan",
             plan_step=event["id"],
             prompt=bool(follows or unsent),
-            title=wording.say(
-                "{symbol}｜{what}：新消息显示结果是“{outcome}”",
-                symbol=symbol,
-                what=event["what"],
-                outcome=plan_rules.outcome_named(outcome),
-            ),
+            title=title,
             lines=[
                 wording.say("依据（模型读新闻）：{reason}", reason=reason),
                 wording.say("按计划：{then}", then=outcome["then"] or wording.say("按原计划继续")),
                 *follows,
+                *(
+                    [wording.say("撤下的步骤里，你预授权的订单已作废（{count} 笔）。", count=ended)]
+                    if ended
+                    else []
+                ),
+                *(
+                    [
+                        wording.say(
+                            "撤下的步骤里还有 {count} 笔订单已经发出、没有最终结果，请到看板核对，"
+                            "不再需要的请自己撤单。",
+                            count=unsettled,
+                        )
+                    ]
+                    if unsettled
+                    else []
+                ),
                 *(
                     [
                         wording.say(
@@ -4941,6 +5059,7 @@ class Planner:
             }
         since = advisory["created_at"]
         reports = self._store.checkpoint_news(symbol, since, iso(utcnow())) if quick else []
+        ordered = not quick and self._store.review_has_order(advisory["id"], checkpoint["id"])
         versions = {str(r["id"]): r["version"] for r in reports if r["version"]}
         material = {
             "symbol": symbol,
@@ -4980,7 +5099,7 @@ class Planner:
             if quick
             else [
                 {"day": row["published_at"][:10], "headline": row["summary_zh"] or row["title"]}
-                for row in self._store.search_news(symbol=symbol, min_importance=40, limit=10, since=since)
+                for row in self._heard(symbol, since, 10, monitored=not ordered)
             ],
         }
         try:

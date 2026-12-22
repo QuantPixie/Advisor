@@ -10,7 +10,7 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from itertools import product
 from time import monotonic
@@ -1046,6 +1046,40 @@ def event_checks(checks):
 SOURCES = {"sec_filing": SecFilingSource, "sec_event": SecEventSource}
 
 
+class Outages:
+    """How long each source has given no answer. A signed watch is worth a word only once that has
+    lasted: most failures are over in seconds, and a recovery leaves the reader nothing to do."""
+
+    LASTING = timedelta(minutes=10)
+    NEAR = timedelta(minutes=2)  # around the minute the event is due
+
+    def __init__(self, due: Callable[[dict], str] = lambda arm: "") -> None:
+        self._due = due  # when the event of a watch whose own terms do not say so should come out
+        self._since: dict[tuple, datetime] = {}
+        self._told: set[tuple] = set()
+
+    def keep(self, groups) -> None:
+        for group in [g for g in self._since if g not in groups]:
+            self.over(group)
+
+    def over(self, group: tuple) -> None:
+        self._since.pop(group, None)
+        self._told = {row for row in self._told if row[0] != group}
+
+    def failed(self, group: tuple, arms: list[dict]) -> list[dict]:
+        """The watches whose reader has to hear of it now, each once in an outage."""
+        now = utcnow()
+        lasted = now - self._since.setdefault(group, now)
+        late = []
+        for arm in arms:
+            target = clock_at((arm.get("spec") or {}).get("target") or self._due(arm))
+            near = bool(target) and abs(target - now) <= self.LASTING
+            if lasted >= (self.NEAR if near else self.LASTING) and (group, arm["id"]) not in self._told:
+                self._told.add((group, arm["id"]))
+                late.append(arm)
+        return late
+
+
 class EventWatcher:
     def __init__(
         self,
@@ -1060,6 +1094,7 @@ class EventWatcher:
         on_outage: Callable[[dict], Awaitable[None]] | None = None,
         wire: Callable[[], Any] = lambda: None,
         history: Callable[[str], list[dict]] = lambda symbol: [],
+        due: Callable[[dict], str] = lambda arm: "",
     ):
         self.sources = {key: adapter(sec) for key, adapter in SOURCES.items()}
         self.sources[HEADLINE_SOURCE] = WireSource(wire, history)
@@ -1075,7 +1110,7 @@ class EventWatcher:
         self._reading: set[asyncio.Task] = set()
         self._next: dict[tuple[str, str], float] = {}
         self._evaluating: set[tuple] = set()
-        self._unavailable: set[tuple[str, str]] = set()
+        self._outages = Outages(due)
         self.on_outage = on_outage
         self._closed = False
 
@@ -1105,7 +1140,7 @@ class EventWatcher:
         self._baselines = {k: v for k, v in self._baselines.items() if k in active}
         self._seen = {k: v for k, v in self._seen.items() if v > now}
         self._next = {k: v for k, v in self._next.items() if k in groups}
-        self._unavailable.intersection_update(groups)
+        self._outages.keep(groups)
         next_check = 60.0
         for group, arms in groups.items():
             previous = self._polls.get(group)
@@ -1135,13 +1170,11 @@ class EventWatcher:
             log.warning(
                 "SEC event poll for %s failed (%s); backing off %ss", group, type(error).__name__, delay
             )
-            if group not in self._unavailable and self.on_outage:
-                self._unavailable.add(group)
-                for arm in arms:
-                    if eligible(arm, utcnow()):
-                        self._spawn(self.on_outage(arm))
+            if self.on_outage:
+                for arm in self._outages.failed(group, [r for r in arms if eligible(r, utcnow())]):
+                    self._spawn(self.on_outage(arm))
             return
-        self._unavailable.discard(group)
+        self._outages.over(group)
         now = utcnow()
         for arm in arms:
             if not eligible(arm, now):

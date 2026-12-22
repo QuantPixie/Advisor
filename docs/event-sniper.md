@@ -2,21 +2,53 @@
 
 [中文](zh/event-sniper.md) · [Dashboard](dashboard.md) · [Order authorization](orders.md#event-sniper)
 
-**Start with monitoring to follow an event.** Try asking the assistant, “Watch the next US CPI release. Use the official bulletin and fast news screening, check the web if prices jump and cap this monitor at 30 cents a day.” The proposal shows the available sources, estimated delays, costs and duration. Apply the proposal to start. A temporary monitor can follow a public event without a ticker.
+**Start with monitoring to follow an event.** Try asking the assistant, “Watch the next US CPI release. Use the official bulletin and fast news screening, check the web if a stock jumps and cap this monitor at 30 cents a day.” The proposal shows the available sources, estimated delays, costs and duration. Apply the proposal to start. A temporary monitor can follow a public event without a ticker.
 
 ## Getting started
 
 1. Open **Settings → Event monitoring**. The main switch starts off. With automatic tracking on, the planner can combine sources for pending events of current plans within the budget. Existing market checks and order receipts keep their own rules. Apply any separate proposal from the assistant to start or change a monitor.
 2. Open **Event Sniper** to see the shared budget, plan events and temporary monitors. You can also start from a pending event on a stock. Adjust the methods, public query, interval, move thresholds, days and individual cap. Review the estimate and unavailable sources before saving. The search service receives the public query. Keep account details, order terms and secrets out of it.
-3. Expand a row to inspect the latest results, next scheduled read and recent leads. Pause and resume individual monitors here. Automatic tracking respects pauses. Replacing a plan, resolving an event or reaching expiry ends the associated coverage. A temporary monitor runs independently for 1–120 days, with a 14-day default.
+3. Four tiles sit at the top. **Watching** counts events, stocks and signed authorizations. **Found today** adds how many findings were checked against plans. **Today's spend** shows web checks used and reserved, and opens the budget details. **Sources** shows whether every source is healthy. Below them come **Recent findings** and the list of monitors under **Watching**. When something needs your decision, it is listed ahead of both. Expand a monitor for its latest results and next scheduled read, or to pause and resume it. Automatic tracking respects pauses. Replacing a plan, resolving an event or reaching expiry ends the associated coverage. A temporary monitor runs independently for 1–120 days, with a 14-day default.
 
-**When will you hear from a monitor?** A regular alert goes out when a company, agency, court or exchange publishes a new original, a page you chose changes, or fast screening finds a clear development for a temporary monitor you added. Each stock gets at most one such alert every ten minutes. Price and volume moves, ordinary news leads, limits and source failures stay on the Event Sniper page. Order and authorization notices continue as usual.
+Recent findings go back seven days. Reports of the same story are merged, and each shows where it stands, such as **Checking the plan**, **Plan unchanged**, **Plan advanced**, **Reassessing the plan**, **Web checks in progress** or **Sent for source review**. A source that has been down for two minutes is listed under **Sources**, with the stocks affected, the start time, the next retry and the sources used instead.
 
-When enabled, fast screening checks candidate headlines from news feeds and Google News searches against each event separately. Clearly unrelated or repeated headlines only count toward the filtered total. Daily cleanup removes filtered records older than three days. If the model is unsure or unavailable, only titles with event-specific terms can become leads. An explicit “unclear” answer starts no further research. The newsroom continues to process reports as usual.
+When enabled, fast screening checks candidate headlines from news feeds and Google News searches against each event separately. Clearly unrelated or repeated headlines count as **filtered out**. Open the count to see today's. Daily cleanup removes records older than three days. If the model is unsure or unavailable, only titles with event-specific terms can become leads. The newsroom continues to process reports as usual.
 
-![Sources and estimated costs for an example in the demo account](images/events-en.png)
+## What happens to a finding
 
-[See the cost preview on a phone](images/events-phone-en.png)
+Only a finding confirmed to concern the event goes further. Fast screening can confirm it with a clear “yes”. If screening is unavailable, a title with event-specific terms also counts when it comes from a source followed for that event (a company site, an agency bulletin or a page you chose). Uncertain findings and pages without a verifiable publication time stay on the Event Sniper page.
+
+| Event | After confirmation |
+| --- | --- |
+| An event in a plan | The finding enters the news library and a small model checks it against the current plan. The answer is no change, move to the next step or reanalyze, shown beside the finding. Important news from your own feeds goes straight to the usual analysis |
+| An event checked against original documents, such as earnings, economic data or court filings | The check of the original starts early. The finding is not evidence and does not settle the outcome |
+| A monitor you added yourself | You are alerted once, at the first confirmed development. Later reports stay on the Event Sniper page. A relevant change on the page you chose for it counts even without a publication time |
+
+If the small model gives no answer, an important finding has the plan analyzed again. Any other stays on the page as a lead and leaves the plan as it is.
+
+If a publisher revises a report while it is being checked, the answer does not count for the new text. The new text is judged again and has a check of its own.
+
+**Can a finding affect orders I have authorized?** A finding alone never ends an order you confirmed.
+
+- For an event with a pre-authorized order or a signed disclosure authorization, findings are only recorded. The event is judged on its original conditions when due. For a pre-authorized order, that judgment leaves out news that only the monitors found.
+- When another event in the plan has one, ordinary findings are likewise only recorded, and only important ones are checked against the plan. If following a finding would end an order you pre-authorized, the plan is analyzed again first, outside the daily analysis limit.
+- News from your own feeds, SEC filings included, always keeps its existing rule and can move the plan at once, whether or not monitoring found the same report. You are alerted immediately if that voids a pre-authorization. If a feed brings important news about the stock while a finding has the plan being analyzed again, that news is checked against the plan by itself after its usual wait (3 minutes by default), without waiting for the analysis to finish.
+
+## When you are alerted
+
+Nothing is sent unless there is something for you to decide. Monitoring and document reviews alert you only in these cases.
+
+- A monitor you added has its first confirmed development. The per-stock cooldown does not apply. Quiet hours and mutes do.
+- Trading halts in a stock where you have an open or pre-authorized order, once per halt. The price may gap when trading resumes, so change or cancel the order first if needed.
+- The plan moves to its next step and the actions change, or a pre-authorization is voided as a result. If the plan simply continues and only a pending event is affected, this goes in the record and the plan.
+- A review of the original document reaches a result. If evidence is insufficient, you get one alert after all automatic checks have ended and only if the plan still needs the answer. It asks you to fill it in on the plan chart.
+- A source needed by a signed disclosure authorization has been unreadable for 10 minutes, or for 2 minutes when the scheduled release is within 10 minutes. You get one alert per outage and none on recovery.
+
+Orders and pre-authorizations that are sent, fail or are voided still alert you at once. Price and volume moves, news leads, limits reached and source problems appear only on the Event Sniper page and in the figures on the [Team page](team.md).
+
+![The Event Sniper page, with made-up stocks, findings and amounts](images/events-en.png)
+
+[See the cost preview on a phone while adjusting a monitor](images/events-phone-en.png)
 
 ## Timing and daily cost
 
@@ -35,22 +67,25 @@ The table gives approximate scheduling and processing times for one topic on a w
 | Price and volume moves | About 2–10 seconds after a usable window forms | Allow up to 120 more seconds for the next trade if quotes are inconclusive | $0 plus any research |
 | Google News | Every 30 minutes by default, normally at least 15 minutes apart | Every minute near publication, extra checks on a lead | $0 |
 | Optional Brave Search | Every 30 minutes by default plus about 2–10 seconds to process | Every 10–15 seconds near publication, up to four additional checks on a lead | About $0.24 normally, $0.48 at 15 minutes, up to $0.02 extra per burst |
-| Subscription research | Allow 30–120 seconds after a lead | Up to 12 sessions per day across all events, with link checks | Uses existing subscription quota |
+| Web checks | Allow 30–120 seconds after a stock's own move or a halt, plus any queue | 12 per day in all, normally up to 2 per stock | Uses existing subscription quota |
 
-A scheduled release speeds up checks for ten minutes on either side. A review time cannot establish publication. A lead can start extra searches at 0, 30, 90 and 180 seconds with a ten-minute cooldown, subject to shared rate limits and budget. Indexing delays, sparse quotes, undated pages, paywalls and secondhand reports can all hide an event. A search with no findings cannot rule it out.
+A scheduled release speeds up checks for ten minutes on either side. A review time cannot establish publication. A lead can start extra news searches at 0, 30, 90 and 180 seconds with a ten-minute cooldown, subject to shared rate limits and budget. Indexing delays, sparse quotes, undated pages, paywalls and secondhand reports can all hide an event. A search with no findings cannot rule it out.
 
 **How are moves checked?** Default thresholds are 1.5% in one minute, 3% in five minutes or four times normal volume for the time of day. Higher volatility can raise price thresholds. The monitor keeps the last trade each second and uses the median of the last three trades in the five minutes before the window starts. After more than 315 seconds without a trade in regular hours, the first trade back is compared with prices before the pause.
 
-Both bid and ask must reach the threshold in the same direction to confirm a move. If both fall short, the trade is discarded. If quotes are missing or inconclusive, the next trade must retain at least 75% of the move within 120 seconds and still meet the threshold. A stock move in line with the market is recorded without further research. Missing comparisons are flagged. A daily move large enough to suggest a split or reverse split suspends the volume check.
+Both bid and ask must reach the threshold in the same direction to confirm a move. If both fall short, the trade is discarded. If quotes are missing or inconclusive, the next trade must retain at least 75% of the move within 120 seconds and still meet the threshold. A stock move in line with the market is recorded without a web check. Missing comparisons are flagged. A daily move large enough to suggest a split or reverse split suspends the volume check.
+
+**When does a web check run?** Once when a stock moves on its own or is halted, to look for what was just published behind the change. Moves in line with the market, volume spikes and news leads do not start it. Neither does a move seen only in trades and not confirmed by quotes. A check gives up its place if earlier ones have not finished within 10 minutes. Pages found are read again by the system. Those with a publication time enter the news library. Important ones are also checked against the stock's plan, even when they concern none of its events. The result is noted beside the move or halt, including when nothing is found or a limit is reached.
 
 ## Spending controls
 
-- Paid calls and subscription research each have a switch, both off initially. All new monitoring shares a $0–5 limit per New York calendar day. Screening gets 10%, regular search 40%, extra searches 30% and evidence checks for new signed events 20%. At $5 the limits are $0.50, $2, $1.50 and $1 respectively. Pools cannot borrow from one another. A monitor defaults to $0.60 per day within these limits.
+- Paid calls and web checks each have a switch, both off initially. All new monitoring shares a $0–5 limit per New York calendar day. Screening gets 10%, regular search 40%, extra searches 30% and evidence checks for new signed events 20%. At $5 the limits are $0.50, $2, $1.50 and $1 respectively. Pools cannot borrow from one another. A monitor defaults to $0.60 per day within these limits.
 - Shared requests count once. Fast screening uses the last seven days of first-version news volume, or 160 reports a day without a sample. The illustration uses [Liquid's d1.3-ultra input price](https://www.liquid.ai/pricing). With `ADVISOR_BRAVE_API_KEY` or a key saved in Settings, search reserves [Brave Search's listed price](https://api-dashboard.search.brave.com/app/plans?tab=normal) of $0.005 per request before credits. Without a key, Google News can run when enabled.
 - The local ledger reserves before sending and releases any difference on receipt. Timeouts and missing or uncertain usage keep the reservation, including across restarts. The dashboard separates estimated charges, outstanding reservations, remaining budget and the regular forecast. Existing subscriptions, ordinary research and previous authorizations are outside this incremental budget. The provider's invoice determines actual charges.
-- A monitor's status identifies which daily limit it reached, whether the 12 subscription checks, the overall budget, its own cap or the category allowance. Limits reset at midnight in New York. Free sources keep running. Duplicate requests share the original reservation and do not trigger a limit notice on their own.
-- Subscription checks require a verifiable direct OpenCodex subscription. They stop if that route is unavailable. They cannot fall back to a metered model. Web checks use public HTTPS pages. The monitor does not archive search result lists or links guessed by a model.
-- For public search only, a timeout, overload or connection failure can send the same query to the other subscription once. Both attempts count toward the 12-session daily limit and share a 100-second deadline. Only links supported by a completed search are kept. Set a separate fallback effort or turn off the retry in Models. Checks of signed evidence stay on the model you confirmed.
+- Web checks are limited to 12 a day and 2 per stock. When an event has a signed disclosure authorization or is due that day, 4 of the 12 are held for such events, and the per-stock limit does not apply to them.
+- A monitor's status identifies which daily limit it reached, whether web checks, the overall budget, its own cap or the category allowance. Limits reset at midnight in New York. Free sources keep running. Duplicate requests share the original reservation and do not trigger a limit notice on their own.
+- Web checks require a verifiable direct OpenCodex subscription. They stop if that route is unavailable and cannot fall back to a metered model. They use public HTTPS pages. The monitor does not archive search result lists or links guessed by a model.
+- After a timeout, overload or connection failure, a web check can send the same query to the other subscription once. Both attempts count toward the limits and share a 100-second deadline. Only links supported by a completed search are kept. Set a separate fallback effort or turn off the retry in Models. Checks of signed evidence stay on the model you confirmed.
 
 ## When orders are possible
 

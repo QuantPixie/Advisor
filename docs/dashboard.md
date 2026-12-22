@@ -2,7 +2,7 @@
 
 Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to the README](../README.md)
 
-**[Event Sniper](event-sniper.md)** shows pending plan events, temporary monitors and today's budget. Expand a row to check timing, cost and recent leads. Adjust or pause it there. Orders still require separate approval on the stock's plan.
+**[Event Sniper](event-sniper.md)** opens with the events being watched, today's findings, today's spend and the state of the sources. Below are any decisions for you, findings from the last seven days with their effect on the plan, and every monitor. Expand a monitor to check timing and cost, adjust it or pause it. Open today's spend for the budget details. Orders still require separate approval on the stock's plan.
 
 **AI stock picks.** From the overview, compare the watchlist and, when available, the most active stocks, gainers and losers. The model can return up to three names. An unwatched stock stays a research idea until you add it. Open an existing plan to try the suggested size.
 

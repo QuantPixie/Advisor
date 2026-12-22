@@ -29,6 +29,7 @@ LIFETIME = timedelta(hours=72)
 MAX_READINGS = 6
 POLL = timedelta(minutes=10)
 DISCOVER = timedelta(minutes=10)
+NUDGE = timedelta(minutes=1)
 FIRST_JUDGMENT_SECONDS = 20
 
 
@@ -176,6 +177,7 @@ class Reviews:
         self._fast: set[tuple[int, str]] = set()
         self._slow_sources: dict[tuple[int, str], datetime] = {}
         self._incoming: set[str] = set()
+        self._nudged: dict[str, datetime] = {}
         self._finding: set[str] = set()
         self._listings: dict[tuple[int, str], dict] = {}
         self._discovery_slots = asyncio.Semaphore(4)
@@ -199,6 +201,20 @@ class Reviews:
             ):
                 self._incoming.update(article.get("symbols") or ())
         if self._incoming:
+            self.app._wakes["checkpoint_review"].set()
+
+    def nudge(self, issuer: str, *, court: bool = False) -> None:
+        """A monitor came upon something about an event read here: look for the original now. It is no
+        evidence and settles nothing. A court's index is searched as a whole, a company's or an
+        agency's release by its name, and neither more than once a minute."""
+        key, now = f"court:{issuer}" if court else issuer, utcnow()
+        if key in self._nudged and now - self._nudged[key] < NUDGE:
+            return
+        self._nudged[key] = now
+        if court:
+            self.changed()
+        else:
+            self._incoming.add(issuer)
             self.app._wakes["checkpoint_review"].set()
 
     async def _on_publication(self, issuer: str, interests: list[tuple]) -> None:
@@ -964,7 +980,8 @@ class Reviews:
                 again = now + timedelta(seconds=5)
             if again > parse_iso(row["review_at"]) + LIFETIME or row["failures"] >= 7:
                 again = None
-            self.store.fail_review(row, now, again)
+            if self.store.fail_review(row, now, again) and not again:
+                self._gave_up(row)
             self.store.log(
                 "plan",
                 wording.say(
@@ -1379,7 +1396,8 @@ class Reviews:
                 self.store.record_review(row, at, status="superseded")
                 return False
             if at > due + LIFETIME:
-                self.store.record_review(row, at, status="expired")
+                if self.store.record_review(row, at, status="expired"):
+                    self._gave_up(row)
                 return False
             if not self.enabled(point) or sources != self.reader.revision():
                 self.store.record_review(row, at, status="paused", again=at + POLL)
@@ -1414,7 +1432,11 @@ class Reviews:
         fingerprint = bundle.fingerprint()
         again = next_read(due, now)
         if row["fingerprint"] == fingerprint and row["review"]:
-            self.store.record_review(row, now, status="waiting_evidence" if again else "expired", again=again)
+            saved = self.store.record_review(
+                row, now, status="waiting_evidence" if again else "expired", again=again
+            )
+            if saved and not again:
+                self._gave_up(row)
             return
         if first_reading(row):
             try:
@@ -1486,57 +1508,76 @@ class Reviews:
             self.app.position_reviews.prepare_context(row["symbol"])
             self.app.position_reviews.follow(row["symbol"])
         self.planner._publish("plan", {"symbol": row["symbol"]})
-        if not row["review"] or outcome or (row["review"] or {}).get("gaps") != bundle.gaps:
-            actionable = bool(
-                active
-                and outcome
-                and not apply
-                and unresolved(state)
-                and self._safe(advisory, point, answer, approving=True)
-            )
-            label = plan.outcome_named(outcome) if outcome else wording.say("证据不足")
-            lines = [verdict["reasoning"]]
-            if bundle.closing_stop and active:
-                lines.append(closing_stop.describe(bundle.closing_stop))
-            if third_party and not third_party["clipped"]:
-                lines.append(
-                    wording.say(
-                        "已核对主场 {count} 轮问答，采用 Stock Analysis 刊载的 Quartr 第三方实录。",
-                        count=third_party["qa_rounds"],
-                    )
-                )
-            if outcome and active:
-                lines.append(
-                    wording.say(
-                        "按计划：{then}", then=plan.review_response(outcome) or wording.say("按原计划继续")
-                    )
-                )
-                lines.extend(follows)
-            if bundle.gaps and not outcome:
-                lines.extend(g for g in bundle.gaps[:4] if g not in verdict["reasoning"])
-            if not active:
-                lines.append(wording.say("原计划已经更新，这次只记录复核结果。"))
-            elif actionable:
-                lines.append(wording.say("你可以按建议更新计划，或维持原计划。"))
-            elif outcome and not apply:
-                lines.append(wording.say("仅供复核，计划分支和原有授权保持不变。"))
-            if not outcome:
-                lines.append(wording.say("暂不切换计划分支，等关键证据齐备。"))
-                if again:
-                    lines.append(wording.say("系统会继续查证，下次检查在 {at}。", at=iso(again)))
-            lines.append(wording.say("这次复核不会提交订单。"))
-            self.app._spawn(
-                self.planner._tell(
-                    row["symbol"],
-                    advisory,
-                    title=wording.say(
-                        "{symbol}｜复核{what}，{conclusion}",
-                        symbol=row["symbol"],
-                        what=point["what"],
-                        conclusion=label,
-                    ),
-                    lines=lines,
-                    plan_step=step if active else None,
-                    prompt=actionable or bool(follows),
+        if not outcome:
+            # Looked for again: nothing for the reader to decide yet, and the plan page says what is
+            # awaited. Once nobody looks any more, what is left is theirs.
+            if not again:
+                self._gave_up({**row, "review": receipt})
+            return
+        actionable = bool(
+            active and not apply and unresolved(state) and self._safe(advisory, point, answer, approving=True)
+        )
+        lines = [verdict["reasoning"]]
+        if bundle.closing_stop and active:
+            lines.append(closing_stop.describe(bundle.closing_stop))
+        if third_party and not third_party["clipped"]:
+            lines.append(
+                wording.say(
+                    "已核对主场 {count} 轮问答，采用 Stock Analysis 刊载的 Quartr 第三方实录。",
+                    count=third_party["qa_rounds"],
                 )
             )
+        if active:
+            lines.append(
+                wording.say(
+                    "按计划：{then}", then=plan.review_response(outcome) or wording.say("按原计划继续")
+                )
+            )
+            lines.extend(follows)
+        if not active:
+            lines.append(wording.say("原计划已经更新，这次只记录复核结果。"))
+        elif actionable:
+            lines.append(wording.say("你可以按建议更新计划，或维持原计划。"))
+        elif not apply:
+            lines.append(wording.say("仅供复核，计划分支和原有授权保持不变。"))
+        self._say(
+            row, advisory, point, plan.outcome_named(outcome), lines, active, actionable or bool(follows)
+        )
+
+    def _gave_up(self, row: dict) -> None:
+        """Nobody looks any further, whether for want of evidence, of time or of an answer from the
+        sources. The reader hears of it if the plan in force still waits for this event."""
+        old = self.store.advisory(row["advisory_id"])
+        original = next(p for p in plan.events(old["analysis"]["plan"]) if p["id"] == row["step_id"])
+        advisory, point = self._bind(row, old, original)
+        state = self.store.plan_states(advisory["id"]).get(point["id"]) or {}
+        if not unresolved(state) or not self._current(advisory, point):
+            return
+        receipt = row["review"] or {}
+        verdict, gaps = receipt.get("verdict") or {}, receipt.get("gaps") or []
+        reasoning = verdict.get("reasoning") or ""
+        lines = [
+            *([reasoning] if reasoning else []),
+            *(gap for gap in gaps[:4] if gap not in reasoning),
+            wording.say("自动查证已结束，计划保持原样。如果你知道实际结果，在计划图上点这件事填写。"),
+        ]
+        self._say(row, advisory, point, wording.say("证据不足"), lines, True, False)
+
+    def _say(
+        self, row: dict, advisory: dict, point: dict, said: str, lines: list[str], active: bool, prompt: bool
+    ) -> None:
+        self.app._spawn(
+            self.planner._tell(
+                row["symbol"],
+                advisory,
+                title=wording.say(
+                    "{symbol}｜复核{what}，{conclusion}",
+                    symbol=row["symbol"],
+                    what=point["what"],
+                    conclusion=said,
+                ),
+                lines=[*lines, wording.say("这次复核不会提交订单。")],
+                plan_step=point["id"] if active else None,
+                prompt=prompt,
+            )
+        )

@@ -6209,7 +6209,9 @@ def test_nothing_that_runs_in_the_background_can_place_an_order():
         "call_source",
         "sources/stockanalysis",
     )
-    for module in (*watchers, "planner", "uses", "connections", *intraday, *talkers, *reviews):
+    events = ("event_monitor", "event_checks", "event_view", "event_moves", "event_meter", "event_sources")
+    others = ("planner", "uses", "connections")
+    for module in (*watchers, *others, *intraday, *talkers, *reviews, *events):
         source = (package / f"{module}.py").read_text()
         for forbidden in (
             "submit_order",

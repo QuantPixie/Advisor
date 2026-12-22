@@ -53,6 +53,15 @@ def _published(item: ElementTree.Element) -> datetime | None:
         return None
 
 
+def _headline(item: ElementTree.Element) -> tuple[str, str]:
+    """(title, publisher). Google ends every title with the publisher's name."""
+    title = (item.findtext("title") or "").strip()
+    publisher = (item.findtext("source") or "").strip()
+    if publisher and title.endswith(f" - {publisher}"):
+        title = title[: -len(publisher) - 3].strip()
+    return title, publisher
+
+
 def _retry_after(value: str) -> float:
     """An HTTP Retry-After can be a delay in seconds or an absolute date."""
     if (delay := finite(value)) is not None:
@@ -103,17 +112,26 @@ class Rss:
             raise SourceError(GOOGLE_NEWS, "HTTP 429", 429)
 
     async def event_search(self, query: str) -> list[dict]:
-        """One public query through the same rate limiter as ordinary headline collection."""
+        """One public query through the same rate limiter as ordinary headline collection. ``key`` is
+        the title as the feed spells it."""
         xml = await self._google_text(quote_plus(f"({query}) when:1d"))
         found = []
         for item in _parse_feed(xml, self.name):
-            title = (item.findtext("title") or "").strip()
+            title, publisher = _headline(item)
             stamp = _published(item)
             if title and stamp and stamp.tzinfo:
                 url = (item.findtext("link") or "").partition("?")[0]
                 if not re.fullmatch(r"https://news\.google\.com/rss/articles/[0-9a-zA-Z_-]{8,900}", url):
                     url = ""
-                found.append(dict(title=title[:320], published_at=iso(stamp), url=url))
+                found.append(
+                    {
+                        "title": title[:320],
+                        "publisher": publisher,
+                        "published_at": iso(stamp),
+                        "url": url,
+                        "key": (item.findtext("title") or "").strip()[:320],
+                    }
+                )
         return found[:12]
 
     async def google_news(
@@ -125,12 +143,10 @@ class Rss:
         xml_text = await self._google_text(query)
         articles = []
         for item in _parse_feed(xml_text, GOOGLE_NEWS):
-            published, title = _published(item), (item.findtext("title") or "").strip()
-            publisher = (item.findtext("source") or "").strip()
+            published = _published(item)
+            title, publisher = _headline(item)
             if published is None or published < since or not title:
                 continue
-            if publisher and title.endswith(f" - {publisher}"):
-                title = title[: -len(publisher) - 3].strip()
             guid = item.findtext("guid") or item.findtext("link") or title
             articles.append(
                 {

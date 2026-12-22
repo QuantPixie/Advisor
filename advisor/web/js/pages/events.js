@@ -1,10 +1,11 @@
 // Discovery is advisory. Only the stock's separate order dialog accepts a signature.
 import { api } from "../api.js";
 import { EventEstimate, METHODS, publicLink, usd } from "../event-estimate.js";
-import { ago, dateTime, integer } from "../format.js";
+import { ago, dateTime, integer, plain } from "../format.js";
 import { html, t } from "../i18n.js";
+import { cardLink, itemKey } from "../long-actions.js";
 import { useEffect, useRef, useState } from "../lib.js";
-import { Card, Chip, Empty, Icon, Meter, Modal, toast, useAsync, useLive } from "../ui.js";
+import { Card, Chip, Empty, Icon, Meter, Modal, ReadError, toast, useAsync, useLive } from "../ui.js";
 
 const POOLS = { screen: t("新闻快筛"), poll: t("定期检索"), burst: t("突发加查"), verify: t("签署取证") };
 const SETTINGS = "#/settings?group=events";
@@ -49,6 +50,7 @@ function Signal({ item }) {
     <div class="row wrap small muted"><b>${METHODS[item.source] || item.source}</b>
       <time dateTime=${item.at}>${dateTime(item.at)}</time>
       ${item.published_at && html`<span>${t`来源发布时间 ${dateTime(item.published_at)}`}</span>`}</div>
+    ${item.symbols && html`<div class="small"><b>${item.symbols.join(", ") || t("跨市场")}</b> · ${item.events.join(" / ")}</div>`}
     ${link ? html`<a href=${link} target="_blank" rel="noopener noreferrer">${item.title} <${Icon} name="external" size=${12} /></a>`
       : html`<span>${item.title}</span>`}
   </li>`;
@@ -210,17 +212,228 @@ function EditRecipe({ initial, data, close, saved }) {
         ${error && html`<div role="alert" class="note">${error}</div>`}
       </div>
       ${!data.enabled && html`<a href=${SETTINGS}>先在设置中启用事件监测</a>`}
-      <div class="row between wrap"><span class="muted small">查到可靠消息时提醒，不会确认或撤销订单。</span>
+      <div class="row between wrap"><span class="muted small">${plan ? t("有结果且需要你处理时才提醒。") : t("确认事件发生时提醒一次。")}</span>
         <button class="btn primary" type="submit" disabled=${busy || !data.enabled || !preview || !activeMethods(preview).length}>
           ${data.demo ? t("保存演示监测") : t("保存并启用")}</button></div>
     </form>
   <//>`;
 }
 
+// Older dashboards still have the monitor rows, but no daily readings.
+function dashboard(data) {
+  if (data.overview) return data;
+  const rows = data.items.filter((item) => data.enabled && !paused(item, data));
+  return { ...data, decisions: [], findings: [], overview: {
+    events: rows.length, stocks: new Set(rows.map((row) => row.spec.symbol).filter(Boolean)).size,
+    signed: rows.filter((row) => row.watch_id).length, found: null, checked: null, faults: [], lookups: null,
+  } };
+}
+
+function affected(faults, symbol) {
+  return faults.some((fault) => symbol ? fault.symbols.includes(symbol) : fault.market);
+}
+
+function Fault({ fault }) {
+  const names = fault.market ? [...fault.symbols, t("跨市场")] : fault.symbols;
+  const name = METHODS[fault.source], source = /^[A-Za-z]/.test(name) ? " " + name : name;
+  const others = fault.others.map((key) => METHODS[key]).join(" / ");
+  const problem = fault.source === "halt" && !fault.symbols.length ? t("交易所停牌名单读不到")
+    : names.length ? t`${names.join(", ")} 的${source}读不到` : t`暂时读不到${source}`;
+  return html`<div class=${`event-fault row wrap${fault.signed ? " event-signed-fault" : ""}`}>
+    ${fault.signed && html`<b>涉及已签授权</b>`}
+    <span>${others ? t`${problem}，改用${others}` : t`${problem}，暂无其他来源`}</span>
+    ${fault.since && html`<time dateTime=${fault.since}>${t`自 ${dateTime(fault.since)} 起`}</time>`}
+    ${fault.next && html`<time dateTime=${fault.next}>${t`${dateTime(fault.next)} 再试`}</time>`}
+  </div>`;
+}
+
+function Overview({ data }) {
+  const [open, setOpen] = useState(false);
+  const { events, stocks, signed, found, checked, lookups, faults } = data.overview;
+  const watching = data.enabled && data.active && events > 0, used = data.spent + data.held;
+  const status = !data.items.length ? "—" : !watching ? t("未开启") : found == null ? "—" :
+    faults.length ? t`${integer(faults.length)} 个异常` : t("正常");
+  return html`<div class="card flush event-overview">
+    <div><span>正在盯</span><strong>${t`${integer(events)} 件事`}</strong>
+      <span>${t`${integer(stocks)} 只股票，${integer(signed)} 件已签授权`}</span></div>
+    <div><span>今日发现</span><strong>${found == null ? "—" : t`${integer(found)} 条`}</strong>
+      ${checked != null && html`<span>${t`${integer(checked)} 条已对照计划`}</span>`}</div>
+    <button type="button" class="event-spend" aria-expanded=${open} onClick=${() => setOpen(!open)}>
+      <span>今日花费 <${Icon} name="chevron" rotate=${open ? 90 : 0} size=${12} /></span>
+      <strong>${used > 0 && used < 0.01 ? "< $0.01" : usd(used)} <small>/ ${usd(data.limit)}</small></strong>
+      ${lookups && html`<span>${lookups.reserved
+        ? t`联网查证 ${integer(lookups.used)}/${integer(lookups.limit)}，为已排期事件留 ${integer(lookups.reserved)} 次`
+        : t`联网查证 ${integer(lookups.used)}/${integer(lookups.limit)}`}</span>`}
+    </button>
+    <div class="event-sources"><span>来源状态</span>
+      <strong>${status}</strong>
+    </div>
+    ${watching && faults.length > 0 && html`<div class="event-faults">
+      ${faults.map((fault) => html`<${Fault} key=${fault.source} fault=${fault} />`)}
+    </div>`}
+  </div>
+  ${open && html`<${Budget} data=${data} />`}`;
+}
+
+function Decisions({ items }) {
+  if (!items.length) return null;
+  return html`<${Card} flush class="event-decisions" title=${t`等你决定 ${integer(items.length)} 件`}>
+    ${items.map((item) => html`<div key=${`${item.symbol}-${item.step}`} class="event-line row between wrap">
+      <div class="stack tight">
+        <b>${item.symbol} · ${item.label}</b>
+        ${item.advice && html`<span>${item.advice}</span>`}
+        ${item.due && html`<time class="small muted" dateTime=${item.due}>${t`到期时间 ${dateTime(item.due)}`}</time>`}
+      </div>
+      <a class="btn primary" href=${`#/stock/${item.symbol}?act=1`}
+        onClick=${cardLink({ symbol: item.symbol, focus: itemKey(item.kind, item.step) })}>核对操作</a>
+    </div>`)}
+  <//>`;
+}
+
+const STATES = {
+  checking: t("正在核对计划"), outcome: t("计划已进入下一步"), rethink: t("重新研判计划"),
+  none: t("不改变计划"), looking: t("联网查证中"), sent: t("已送交原文核对"),
+};
+
+function checkedAfter(seconds) {
+  if (seconds <= 90) return t`${integer(seconds)} 秒后完成核对`;
+  const amount = plain(seconds / (seconds < 3600 ? 60 : 3600), 1).replace(/\.0$/, "");
+  return seconds < 3600 ? t`${amount} 分钟后完成核对` : t`${amount} 小时后完成核对`;
+}
+
+function Finding({ item }) {
+  const link = publicLink(item.url);
+  return html`<article class="event-line event-finding stack tight">
+    <div class="row wrap"><b>${item.symbol || t("跨市场")}</b><span>${item.what}</span>
+      ${STATES[item.state] && html`<${Chip} outline>${STATES[item.state]}<//>`}
+    </div>
+    <div class="small muted">
+      <time dateTime=${item.at}>${t`发现于 ${dateTime(item.at)}`}</time>
+      ${item.published_at && html`<time dateTime=${item.published_at}>${" · "}${t`来源发布时间 ${dateTime(item.published_at)}`}</time>`}
+      ${" · "}${METHODS[item.source] || item.source}${item.title && " · "}
+      ${link && item.title ? html`<a href=${link} target="_blank" rel="noopener noreferrer">${item.title} <${Icon} name="external" size=${12} /></a>` : item.title}
+    </div>
+    ${(item.note || item.events > 1 || item.seconds != null) && html`<div class="row wrap small muted">
+      ${item.events > 1 && html`<span>${t`合并 ${integer(item.events)} 件相关事件`}</span>`}
+      ${item.seconds != null && html`<span>${checkedAfter(item.seconds)}</span>`}
+      ${item.note}
+    </div>`}
+  </article>`;
+}
+
+function Filtered({ close, total }) {
+  const { data, error, reload } = useAsync(() => api.get(PATH + "/filtered"), []);
+  return html`<${Modal} title="今天筛掉的标题" onClose=${close}>
+    <${ReadError} error=${error} retry=${reload} />
+    ${!error && !data && html`<span class="spinner"></span>`}
+    ${data && data.items.length > 0 && data.items.length < total &&
+      html`<span class="small muted">${t`只列最近 ${integer(data.items.length)} 条`}</span>`}
+    ${data && (!data.items.length ? t("今天没有筛掉的标题。") : html`<ol class="event-signals">
+      ${data.items.map((item) => html`<${Signal} key=${item.id} item=${item} />`)}
+    </ol>`)}
+  <//>`;
+}
+
+function Findings({ data: { findings, filtered } }) {
+  const [more, setMore] = useState(false), [show, setShow] = useState(false);
+  return html`<${Card} flush title="最近发现" class="event-findings"
+    actions=${filtered > 0 && html`<button class="btn small" onClick=${() => setShow(true)}>${t`已筛掉 ${integer(filtered)} 条`}</button>`}>
+    ${findings.length ? findings.slice(0, more ? findings.length : 6).map((item) => html`<${Finding} key=${item.id} item=${item} />`)
+      : html`<div class="event-line muted">暂无新发现。</div>`}
+    ${findings.length > 6 && html`<button class="event-more event-line" aria-expanded=${more} onClick=${() => setMore(!more)}>
+      ${more ? t("收起") : t`其余 ${integer(findings.length - 6)} 条`}</button>`}
+  <//>
+  ${show && html`<${Filtered} total=${filtered} close=${() => setShow(false)} />`}`;
+}
+
+function byStock(rows, data) {
+  const now = Date.now(), groups = new Map();
+  for (const row of rows) {
+    const { symbol, target } = row.spec;
+    if (!groups.has(symbol)) groups.set(symbol, { symbol, rows: [], signed: 0, fault: false, next: Infinity, last: "" });
+    const group = groups.get(symbol);
+    group.rows.push(row);
+    if (row.watch_id) group.signed++;
+    if (affected(data.overview.faults, symbol)) group.fault = true;
+    if (!paused(row, data)) {
+      const time = Date.parse(target);
+      if (time >= now && time - now <= 36 * 3600000) group.next = Math.min(group.next, time);
+    }
+    for (const reading of Object.values(row.health || {})) {
+      if (reading.at > group.last) group.last = reading.at;
+    }
+  }
+  return [...groups.values()].sort((a, b) => a.next - b.next || b.signed - a.signed || b.fault - a.fault ||
+    Number(!a.symbol) - Number(!b.symbol) || a.symbol.localeCompare(b.symbol));
+}
+
+function StockGroup({ group, data, edit, reload, focus, open, toggle }) {
+  const { symbol, rows, signed, next, fault, last } = group;
+  const box = useRef(null);
+  useEffect(() => {
+    if (focus) {
+      box.current.scrollIntoView({ block: "start" });
+    }
+  }, [focus]);
+  return html`<details class="event-group" ref=${box} open=${open} onToggle=${(e) => toggle(symbol, e.currentTarget.open)}>
+    <summary class="event-line"><span class="row wrap">
+      <b>${symbol || t("跨市场")}</b> <span>${t`${integer(rows.length)} 件`}</span>
+      ${Number.isFinite(next) && html`<${Chip} outline>${t`预计公布 ${dateTime(next)}`}<//>`}
+      ${signed > 0 && html`<${Chip} outline>${t`${integer(signed)} 件已签授权`}<//>`}
+      ${fault && html`<${Chip} outline>来源异常<//>`}
+      ${rows.every((row) => paused(row, data)) ? html`<span class="small muted">已暂停</span>`
+        : last && !fault && !signed && !Number.isFinite(next) && html`<span class="small muted">${t`最近检查 ${ago(last)}`}</span>`}
+    </span><${Icon} name="chevron" size=${14} /></summary>
+    ${rows.map((item) => html`<${MonitorRow} key=${item.id} item=${item} data=${data} onEdit=${edit} reload=${reload} />`)}
+  </details>`;
+}
+
+function Watching({ data, edit, reload, loading, symbol }) {
+  const [filter, setFilter] = useState("all"), [text, setText] = useState(symbol);
+  const [controls, setControls] = useState(!!symbol), [more, setMore] = useState(false);
+  const [expanded, setExpanded] = useState(() => new Set(symbol ? [symbol] : []));
+  const toggle = (key, open) => setExpanded((previous) => {
+    if (previous.has(key) === open) return previous;
+    const next = new Set(previous);
+    if (open) next.add(key);
+    else next.delete(key);
+    return next;
+  });
+  const query = text.trim().toLowerCase();
+  const matched = data.items.filter(({ spec }) => symbol && text === symbol ? spec.symbol === symbol :
+    [spec.symbol || t("跨市场"), spec.what, spec.recipe.query].join(" ").toLowerCase().includes(query));
+  const groups = { all: matched, live: matched.filter((i) => data.active && !paused(i, data) && activeMethods(i).length),
+    paused: matched.filter((i) => paused(i, data)), issues: matched.filter((i) => issues(i) ||
+      affected(data.overview.faults, i.spec.symbol)) };
+  const labels = { all: t("全部"), live: t("监测中"), paused: t("已暂停"), issues: t("部分受限") };
+  const stocks = byStock(groups[filter], data);
+  const visible = (group, index) => index < 3 || expanded.has(group.symbol);
+  const rest = stocks.filter((group, index) => !visible(group, index));
+  const remaining = rest.reduce((total, group) => total + group.rows.length, 0);
+  const active = !!query || filter !== "all";
+  return html`<${Card} flush title="正在盯" class="event-watching" actions=${html`<div class="row">
+    <button class="btn small" aria-expanded=${controls} onClick=${() => setControls(!controls)}>
+      ${active ? t("已筛选") : t("搜索和筛选")}</button>
+    <button class="btn small" onClick=${reload} disabled=${loading}><${Icon} name="refresh" size=${14} />刷新</button>
+  </div>`}>
+    ${controls && html`<div class="event-controls event-line">
+      <input class="input" type="search" placeholder="股票或事件" aria-label="搜索监测" value=${text} onInput=${(e) => setText(e.target.value)} />
+      <div class="row wrap">${Object.entries(labels).map(([k, name]) => html`<button key=${k} aria-pressed=${filter === k}
+        class="btn small" onClick=${() => setFilter(k)}>${name} ${integer(groups[k].length)}</button>`)}</div>
+    </div>`}
+    ${!stocks.length && html`<${Empty} icon="eye" title=${t("没有符合条件的监测")}>
+      <div>可以新增临时关注，或从个股计划选择待定事件。</div><//>`}
+    ${(more || active ? stocks : stocks.filter(visible)).map((group) => html`<${StockGroup} key=${group.symbol}
+      group=${group} open=${expanded.has(group.symbol)} toggle=${toggle} data=${data} edit=${edit} reload=${reload} focus=${!!symbol && symbol === group.symbol && text === symbol} />`)}
+    ${!active && rest.length > 0 && html`<button class="event-more event-line" aria-expanded=${more} onClick=${() => setMore(!more)}>
+      ${more ? t("收起") : rest.some((group) => !group.symbol) ? t`其余 ${integer(rest.length)} 组，${integer(remaining)} 件`
+        : t`其余 ${integer(rest.length)} 只股票，${integer(remaining)} 件`}</button>`}
+  <//>`;
+}
+
 export function EventsPage({ params = {} }) {
-  const state = useAsync(() => api.get(PATH), []);
-  const [editing, edit] = useState(null), [filter, setFilter] = useState("all");
-  const [text, setText] = useState(params.symbol || "");
+  const state = useAsync(() => api.get(PATH).then(dashboard), []);
+  const [editing, edit] = useState(null);
   const [problem, setProblem] = useState("");
   const data = state.data;
   useLive(["event_monitor", "plan", "settings", "reconnected"], state.reload, 650);
@@ -229,7 +442,6 @@ export function EventsPage({ params = {} }) {
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    setText(params.symbol || "");
     setProblem("");
     if (!params.advisory || !params.event || !params.symbol) return;
     let alive = true;
@@ -243,34 +455,21 @@ export function EventsPage({ params = {} }) {
   };
   if (!data) return state.error ? html`<${Empty} title=${state.error.message}><button class="btn" onClick=${state.reload}>重试</button><//>`
     : html`<div class="empty"><span class="spinner"></span></div>`;
-  const matched = data.items.filter((i) => (i.spec.symbol + " " + i.spec.what + " " + i.spec.recipe.query).toLowerCase().includes(text.trim().toLowerCase()));
-  const groups = { all: matched, live: matched.filter((i) => data.active && !paused(i, data) && activeMethods(i).length),
-    paused: matched.filter((i) => paused(i, data)), issues: matched.filter((i) => issues(i)) };
-  const labels = { all: t("全部"), live: t("监测中"), paused: t("已暂停"), issues: t("部分受限") };
-  const rows = [...groups[filter]].sort((a, b) => Number(paused(a, data)) - Number(paused(b, data)) ||
-    Number(b.estimate.hot) - Number(a.estimate.hot) || (b.observations[0]?.at || "").localeCompare(a.observations[0]?.at || "") ||
-    a.spec.symbol.localeCompare(b.spec.symbol));
   return html`<div class="events-page">
     <div class="page-head"><h1 class="page-title">事件狙击</h1>
-      <button class="btn primary" onClick=${() => edit({})}><${Icon} name="plus" size=${15} />临时关注</button></div>
+      <button class="btn" onClick=${() => edit({})}><${Icon} name="plus" size=${15} />临时关注</button></div>
     <div class="stack loose">
       ${(problem || state.error) && html`<div class="note" role="alert">${problem || state.error.message}</div>`}
       ${(!data.enabled || data.demo) && html`<div class="note"><${Icon} name="info" /><div>
         ${data.demo ? t("演示数据仅用于预览，不会联网或产生费用。") : t("事件监测已关闭。可以先预览方式和预计费用。")}
         <a href=${SETTINGS}>监测设置</a></div></div>`}
-      <${Budget} data=${data} />
-      <${Card} title="跟踪的事件" icon="eye" sub="线索留在本页。公司或官方有新原文、你添加的关注有新消息时才提醒。授权、订单和回执在各股票的计划中管理。"
-        actions=${html`<button class="btn small" onClick=${state.reload} disabled=${state.loading}><${Icon} name="refresh" size=${14} />刷新</button>`}>
-        <div class="event-controls">
-          <div class="row wrap">${Object.entries(labels).map(([k, name]) => html`<button key=${k} aria-pressed=${filter === k}
-            class="btn small" onClick=${() => setFilter(k)}>${name} ${groups[k].length}</button>`)}</div>
-          ${data.filtered > 0 && html`<span class="small muted">${t`今天滤掉 ${integer(data.filtered)} 条无关标题`}</span>`}
-          <input class="input" type="search" placeholder="股票或事件" aria-label="搜索监测" value=${text} onInput=${(e) => setText(e.target.value)} />
-        </div>
-        ${rows.length ? rows.map((item) => html`<${MonitorRow} key=${item.id} item=${item} data=${data} onEdit=${edit} reload=${state.reload} />`)
-          : html`<${Empty} icon="eye" title=${t("没有符合条件的监测")}>
-            <div>可以新增临时关注，或从个股计划选择待定事件。</div><//>`}
-      <//>
+      <${Overview} data=${data} />
+      <${Decisions} items=${data.decisions} />
+      <div class="event-columns">
+        <${Findings} data=${data} />
+        <${Watching} key=${params.symbol} symbol=${(params.symbol || "").toUpperCase()} data=${data}
+          edit=${edit} reload=${state.reload} loading=${state.loading} />
+      </div>
     </div>
     ${editing && html`<${EditRecipe} initial=${editing} data=${data} close=${close} saved=${() => { close(); state.reload(); }} />`}
   </div>`;

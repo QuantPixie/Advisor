@@ -2,7 +2,7 @@
 
 Languages: [English](models.md) | [中文](zh/models.md)　·　[Back to the README](../README.md)
 
-[Event Sniper](event-sniper.md) adds fast screening (`event_match`) and subscription research (`event_search`) for the researcher. At 80% probability and 75% confidence or higher, a “yes” adds a lead and a “no” filters the headline for that event. Screening leaves newsroom coverage and plan decisions unchanged. With the extra media switch and a signed grant, the trader checks two independent reports (`event_corroboration`) before both readings of each original. New channels require a verified direct subscription for standard-model tasks.
+[Event Sniper](event-sniper.md) adds fast screening (`event_match`) and web checks (`event_search`) for the researcher. At 80% probability and 75% confidence or higher, a “yes” adds a lead and a “no” filters the headline for that event. Screening leaves newsroom coverage and plan decisions unchanged. News against the plan (`gate`) then decides whether a finding confirmed for a plan event affects the plan. With the extra media switch and a signed grant, the trader checks two independent reports (`event_corroboration`) before both readings of each original. New channels require a verified direct subscription for standard-model tasks.
 
 The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. GPT-6.3 Astra Fast uses the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for Astra. News calibration and intraday backtests keep separate records.
 
@@ -261,12 +261,12 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Peer comparison | Find listed peers, industry and theme ETFs | Astra 6.3, medium |
 | Background tidying | Merge and trim the background notes | Astra 6.3, low |
 | Discussion | Explain a passage you marked, answer a question, weigh your view | Opus 5.6, medium |
-| Event search | Find public sources for a monitored event when subscription research is enabled | Astra 6.3, low |
+| Event web checks | Find what was just published behind a stock's own move or a halt | Astra 6.3, low |
 | Independent reporting | Check whether two reports independently establish the same event | Astra 6.3, high, bound to the authorization |
 | Fast checkpoint | Read fresh evidence for an unsigned event on a separate queue | Astra 6.3, low |
 | Find the main earnings call transcript | Look for original sources on the issuer's website on a separate background queue. No verdict | Astra 6.3, low |
 | Checkpoint | Assess an event with advance confirmation or investigate an unresolved first reading | Astra 6.3, medium |
-| News against the plan | Decide whether a story settles an event or calls for fresh analysis | Astra 6.3, medium |
+| News against the plan | Decide whether a story or a monitoring finding settles an event or calls for fresh analysis | Astra 6.3, medium |
 | Brief | Summarize the plan and the latest news when you act | Opus 5.6, medium |
 | Allocation | Compare candidates within position and risk limits | Astra 6.3, medium |
 | Global assistant | Look up evidence and answer questions across the dashboard | Opus 5.6, high |
@@ -413,7 +413,7 @@ OpenAI or Anthropic subscription qualifies as an automatic fallback. Without one
 provider, that step has no automatic retry.
 
 Automatic fallback is on by default for triage, peer comparison, analysis, scheduled review, web
-research, page reading, public event search, background tidying, discussion, draft checks, briefs,
+research, page reading, event web checks, background tidying, discussion, draft checks, briefs,
 allocation and the assistant. News checks against a plan, all three checkpoint tasks, disclosure
 checklists and judgments, and checks of independent reporting start without a fallback.
 Signed evidence bundles keep the exact models confirmed at rehearsal. Intraday and historical
