@@ -6,10 +6,15 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from advisor import backup
+from advisor.config import Config
+from advisor.engine import Engine
 from advisor.store import Store
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="requires Unix permissions")
@@ -99,6 +104,49 @@ def test_rehearsal_refuses_corruption_and_staleness(tmp_path):
     snapshot.write_bytes(b"corrupt")
     assert "checksum" in cli("drill", vault, success=False)
     assert list(vault.iterdir()) == [snapshot]
+
+
+async def test_the_service_says_once_when_the_daily_snapshots_stop_arriving(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADVISOR_BACKUP_DIR", "")
+    assert Config.from_env().backup_dir is None
+    monkeypatch.setenv("ADVISOR_BACKUP_DIR", " ~/copies ")
+    assert Config.from_env().backup_dir == Path.home() / "copies"
+
+    vault = tmp_path / "vault"
+    engine = Engine(Config("127.0.0.1", 0, tmp_path, "", "http://advisor.test", demo=True))
+
+    def arrive(hours_ago):
+        begun = (datetime.now(UTC) - timedelta(hours=hours_ago)).strftime(backup.STAMP)
+        snapshot = vault / f"advisor-{begun}-{'0' * 64}.sqlite3"
+        snapshot.touch()
+        return snapshot
+
+    async def told():
+        before = engine.store.scalar("SELECT COUNT(*) FROM alerts")
+        assert await engine._backup_cycle() == 3600
+        return [row["body"] for row in engine.store.query("SELECT body FROM alerts ORDER BY id")][before:]
+
+    try:
+        assert await told() == []  # nothing to watch until a directory is named
+        engine.config = replace(engine.config, backup_dir=vault)
+        [missing] = await told()  # not mounted, or never written to
+        assert "找不到" in missing and await told() == []
+        vault.mkdir()
+        arrive(35)
+        assert await told() == []  # last night's failed, and today's is not half a day late yet
+        for snapshot in vault.iterdir():
+            snapshot.unlink()
+        arrive(37)
+        [late] = await told()
+        assert "此后没有新的" in late and await told() == []
+        fresh = arrive(1)
+        assert await told() == []
+        fresh.unlink()
+        assert await told() == []  # the same interruption as before
+        engine.store.execute("UPDATE cache SET fetched_at = fetched_at - ?", (8 * 86400,))
+        assert await told() == [late]  # and nobody has seen to it for a week
+    finally:
+        await engine.stop()
 
 
 def test_failed_verification_never_publishes(tmp_path):

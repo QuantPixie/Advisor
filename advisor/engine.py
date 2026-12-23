@@ -32,8 +32,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import brief as quick_read
 from . import (
+    backup,
     closing_stop,
     comparison,
     decision_cutoffs,
@@ -45,6 +45,7 @@ from . import (
     tuning,
     wording,
 )
+from . import brief as quick_read
 from . import team as roles
 from .analyst import TRIGGERS, Analyst
 from .analytics import cite, credibility, newsflow, track
@@ -128,6 +129,7 @@ CONSULTED_DAYS = 30  # how far back the Models page counts the analyses that ask
 SERVED_LOOKS = (5.0, 60.0)
 JEV_DAYS = 7
 TITLE_CHANGE = 44  # how much of what a new plan changed goes in the title of its alert, in characters
+BACKUP_REMINDER = 7 * 86400.0  # a daily snapshot that stays missing is told of again this much later
 DECISION_BENCHMARK = json.loads(
     (Path(__file__).parent / "decision_benchmark.json").read_text(encoding="utf-8")
 )
@@ -483,6 +485,7 @@ class Engine:
                 "analysis",
                 "digest",
                 "model_budget",
+                "backup",
                 "plan",
                 "checkpoint_review",
                 "position_review",
@@ -909,6 +912,7 @@ class Engine:
             ("analysis", self._analysis_cycle),
             ("digest", self._digest_cycle),
             ("model_budget", self._model_budget_cycle),
+            ("backup", self._backup_cycle),
             ("plan", self._plan_cycle),
             ("early", self._early_cycle),
             ("comparison", self._comparison_cycle),
@@ -3458,6 +3462,32 @@ class Engine:
                 }
                 if alert_id := self.store.budget_alert(day, notice):
                     await self._deliver_alert(alert_id=alert_id, symbol="", advisory_id=None, **notice)
+
+    async def _backup_cycle(self) -> float:
+        """Say when the daily snapshots stop arriving.
+
+        Whatever makes them runs apart from the service, so its failures, and its never being
+        started, would otherwise be found out the day a copy is needed.
+        """
+        if directory := self.config.backup_dir:
+            last = await asyncio.to_thread(backup.newest, directory)
+            name = last[0].name if last else ""
+            if (not last or not backup.current(last[1])) and (
+                self.store.cache_get("backup:late", BACKUP_REMINDER) != name
+            ):
+                self.store.cache_put("backup:late", name)
+                if last:
+                    when = last[1].astimezone(ZoneInfo(self.settings["alerts"]["timezone"]))
+                    body = wording.say(
+                        "最近一份备份于 {when}，此后没有新的。请检查定时任务、备份目录的权限和剩余空间。",
+                        when=f"{when:%Y-%m-%d %H:%M}",
+                    )
+                else:
+                    body = wording.say(
+                        "备份目录里找不到可用的快照。请检查目录是否已挂载、定时任务是否已启用。"
+                    )
+                await self.raise_alert(level="notice", title=wording.say("数据库每日备份中断"), body=body)
+        return 3600.0
 
     async def _digest_cycle(self) -> float:
         rules = self.settings["alerts"]

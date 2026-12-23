@@ -32,6 +32,7 @@ class Config:
     password: str
     public_url: str
     demo: bool
+    backup_dir: Path | None = None  # where the daily snapshots arrive, watched for the day they stop
 
     @property
     def hosts(self) -> tuple[str, ...]:
@@ -54,6 +55,7 @@ class Config:
         port = int(os.environ.get("ADVISOR_PORT", "8600") or 8600)
         data_dir = Path(os.environ.get("ADVISOR_DATA_DIR", "") or PROJECT_ROOT / "data")
         public_url = os.environ.get("ADVISOR_PUBLIC_URL", "").strip().rstrip("/")
+        backup_dir = os.environ.get("ADVISOR_BACKUP_DIR", "").strip()
         config = cls(
             host=host,
             port=port,
@@ -61,6 +63,7 @@ class Config:
             password=os.environ.get("ADVISOR_PASSWORD", "").strip(),
             public_url=public_url,
             demo=os.environ.get("ADVISOR_DEMO", "0").strip().lower() in {"1", "true", "yes"},
+            backup_dir=Path(backup_dir).expanduser() if backup_dir else None,
         )
         # Alert links point at the first address listed: put the one other devices can reach first.
         return config if public_url else replace(config, public_url=_origin(config.hosts[0], port))
