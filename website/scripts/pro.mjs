@@ -29,13 +29,17 @@ function brokers({ t, icon }) {
   const open = steps.filter(([key]) => traded.some((row) => !row.steps[key]))
     .map(([, en, zh]) => t(en.toLowerCase(), zh)).join(t(" and ", "和"));
   return [t(
-    `${rows.length} brokers can be connected. We use ${names(traded)} every day with a live account, and every step${open && ` except ${open}`} is on record there. Quotes and news have come in from ${names(quoted)} on a real account, with no orders tried yet. The table is written from those records.`,
-    `可以接入 ${rows.length} 家券商。我们每天都在用 ${names(traded)} 实盘，${open && `除了${open}，`}每一步都有记录。在 ${names(quoted)} 用真实账号读过行情和新闻，还没有试过下单。下表由这些记录直接生成。`,
+    `${rows.length} brokers can be connected. We use ${names(traded)} every day with a live account, and every step${open && ` except ${open}`} is on record there. Quotes and news have come in from ${names(quoted)} on a real account, with no order on record yet. The table is written from those records.`,
+    `可以接入 ${rows.length} 家券商。我们每天都在用 ${names(traded)} 实盘，${open && `除了${open}，`}每一步都有记录。在 ${names(quoted)} 用真实账号读过行情和新闻，下单还没有记录。下表由这些记录直接生成。`,
   ), "connecting", `<div class="trials" tabindex="0" role="region" aria-label="${t("Broker trials", "券商实测")}"><table><thead><tr><th scope="col">${t("Broker", "券商")}</th>${steps.map(([, en, zh]) => `<th scope="col">${t(en, zh)}</th>`).join("")}</tr></thead>
       <tbody>${rows.map((row) => `<tr><th scope="row">${escapeText(row.name)}</th>${steps.map(([key]) => cell(row.steps[key])).join("")}</tr>`).join("")}</tbody></table></div>
       <p class="note">${t(
         "Live results come from everyday use of our own accounts, as Advisor recorded it. Each cell gives the last day on record, in UTC. A quote from moomoo was read on 1 December 2026, and its news has come in every day since.",
         "实盘结果来自我们自己账户的日常使用，依据 Advisor 留下的记录。每格写的是最近一次的日期，按 UTC 计。moomoo 的报价在 2026 年 12 月 1 日读到过，新闻从那天起每天都在接收。",
+      )}</p>
+      <p class="note">${t(
+        "The live Alpaca account has been used for more than these steps. Between 7 and 22 December 2026 Advisor sent orders confirmed in advance by itself, and they were filled in full. Among them were buys before the open, sales at a target and an option order. Buys with a stop attached were accepted on 1 December.",
+        "Alpaca 实盘用过的不止这些步骤。2026 年 12 月 7 日至 22 日，Advisor 多次自动发出预授权单，都已全部成交，其中有盘前买单、到目标价的卖单和期权单。12 月 1 日，券商接受了附带止损的买单。",
       )}</p>
       <p class="note">${t(
         "A target and stop paired as one order has only been tried in an Alpaca paper account. On 1 and 2 December 2026 it was placed for one share, read back, repriced and cancelled. When the target filled, the broker cancelled the stop. A triggered stop was not seen.",

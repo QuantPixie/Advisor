@@ -162,7 +162,9 @@ Each cell shows the latest recorded result for that step, with its date, environ
 - **Replace, cancel and fill.** The broker accepted a new price, confirmed a cancellation and reported an order filled in full.
 - **Reconnect.** After restarts, Advisor still read an order placed earlier, and the broker cancelled it under its original ID.
 
-No partial fill has come up yet. No account or order has been tried at moomoo.
+The live Alpaca account has been used for more than these steps. Between 7 and 22 December 2026 Advisor sent orders confirmed in advance by itself, and the broker filled them in full. Among them were buys before the open, sales at a target and an option order. Buys with a stop attached were accepted on 1 December.
+
+No partial fill is on record yet, nor is any account reading or order at moomoo.
 
 Stand-ins and public demos do not count. The read-only check at Robinhood kept no date, and its record ID was added later. Two earlier checks in an Alpaca paper account have no record ID and are left out of the table. On December 1–2 a target and stop paired as one order (OCO) was tried with one NVDA share. It was placed, read back, repriced and cancelled, and when the target filled during the session the broker cancelled the stop. A triggered stop was not seen. On December 3–4 only time in force was checked.
 
