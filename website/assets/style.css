@@ -368,10 +368,10 @@ body:has(dialog[open]) { overflow: hidden; }
 .facts dd { color: var(--ink); line-height: 1.6; }
 .trials { border: 1px solid var(--line); border-radius: 1rem; }
 .trials table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 56rem; font-size: var(--tiny); }
-.trials :is(th, td) { padding: 0.75rem 0.875rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.trials :is(th, td) { padding: 0.75rem 0.5625rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .trials tr:last-child > * { border-bottom: 0; }
-.trials thead th { color: var(--quiet); font-weight: 500; background: var(--surface); }
-.trials tr > :first-child { position: sticky; left: 0; background: var(--surface); border-right: 1px solid var(--line); }
+.trials thead th { color: var(--quiet); font-weight: 500; background: var(--surface); white-space: normal; vertical-align: bottom; }
+.trials tr > :first-child { padding-left: 0.875rem; position: sticky; left: 0; background: var(--surface); border-right: 1px solid var(--line); }
 .trials td b { color: var(--highlight); }
 .trials small { display: block; color: var(--quiet); line-height: 1.45; }
 .untested { color: var(--quiet); }

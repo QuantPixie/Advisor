@@ -1,0 +1,8 @@
+{
+  "id": "moomoo-20261222",
+  "date": "2026-12-22",
+  "environment": "live",
+  "broker": "moomoo",
+  "source": "limits.md",
+  "steps": {"data": {"status": "passed"}}
+}

@@ -483,7 +483,7 @@
       ],
       [
         "Brokers",
-        "Earlier we tried a holding’s target and stop as a paired order in an Alpaca paper account, quotes and news from moomoo, and sign-in and account selection at Robinhood. The other brokers were mainly checked against documentation and simulated answers. This check only read data and placed no orders."
+        "We use Alpaca every day with a live account. Orders there have been placed, looked up, repriced, cancelled and filled. A holding’s target and stop as a paired order was tried in a paper account. From moomoo we have read a quote with a real account, and its news has come in every day since 1 December. We signed in at Robinhood and selected the account. The other brokers were mainly checked against documentation and simulated answers. The checks on this page only read data and placed no orders."
       ],
       [
         "A working combination",
@@ -517,7 +517,7 @@
           "Yes",
           "Yes",
           "Yes",
-          "A holding’s paired order was placed, repriced, filled and cancelled in a paper account"
+          "In daily use with a live account, where orders have been placed, looked up, repriced, cancelled and filled. A holding’s paired order was tried in a paper account"
         ],
         [
           "moomoo",
@@ -529,7 +529,7 @@
           "Yes",
           "No",
           "No",
-          "Quotes and news tried with a real account. Orders not tried"
+          "A quote was read with a real account, and news has come in every day since 1 December 2026. Orders not tried"
         ],
         [
           "Robinhood",
