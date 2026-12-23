@@ -8,10 +8,10 @@ import { Cited } from "./cite.js";
 import { ago, dateTime, integer, plain, price as money, usd } from "./format.js";
 import { html, t } from "./i18n.js";
 import { useEffect, useMemo, useRef, useState } from "./lib.js";
-import { kept as leftForLater, openLongCard } from "./long-actions.js";
+import { itemKey, kept as leftForLater, openLongCard } from "./long-actions.js";
 import { Overlays } from "./overlays.js";
 import { AfterEvent, overBudget } from "./risk.js";
-import { atOnce, choiceOf, eventStands, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
+import { asksNow, atOnce, choiceOf, eventStands, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Account, Confirm, Notes, Prepared, PreparedStanding, SIDE, StandingConfirm, StandingRow, TYPE, useAuthorise, useSubmit } from "./ticket.js";
 import { Chip, Icon, Modal, toast, useLive } from "./ui.js";
 import { OptionOrder, prepareTogether, Slip, TogetherConfirm, topicAsks, topicBrief, topicOf, topics, unarranged, WaysWindow } from "./ways.js";
@@ -837,12 +837,14 @@ export function LiveInstructions({ plan, text }) {
   if (!olderCheck(text) || !checks.length && !events.length) return html`<${Cited} text=${text} />`;
   const sale = checks.find((line) => line.result?.phase === "ready");
   const event = events.find((row) => row.proposed_outcome);
+  const asked = events.find(asksNow);
   const action = event?.outcomes.find((o) => o.key === event.proposed_outcome);
   const watched = checks.map((line) => `${line.kind === "review_up" ? "≥" : "≤"} ${money(line.price)}`).join(" · ");
   const reading = events.find((row) => row.review?.next_check || row.followup?.next || row.review?.status === "reading");
   return html`<div class="stack tight">
     ${action ? html`<b>${event.what} · ${action.label}</b>
       <div><${Cited} text=${action.review_response || action.then || t("按原计划继续")} /></div>`
+    : asked ? html`<b>${asked.what} · ${eventWhen(asked)}</b>`
     : sale ? html`<b>${sale.result.advice}</b>` : html`
       ${reading && html`<div>${reading.what} · ${eventWhen(reading)}</div>`}
       ${watched && html`<div>${t`自动核对价位 · ${watched}`}</div>`}
@@ -914,7 +916,7 @@ export function EventDecision({ event, plan, symbol, onAnswered }) {
 }
 
 /** The allocation shown here is calculated from live totals. The browser never sends a quantity. */
-export function PositionCheck({ symbol, plan, line, trading, onChanged, compact = false }) {
+export function PositionCheck({ symbol, plan, line, trading, onChanged, onDraft, compact = false }) {
   const count = (n) => Number(n).toLocaleString("en-US", { maximumFractionDigits: 6 });
   const [prepared, setPrepared] = useState(null);
   const [busy, setBusy] = useState("");
@@ -978,6 +980,9 @@ export function PositionCheck({ symbol, plan, line, trading, onChanged, compact 
         <${Icon} name="refresh" size=${13} />${busy === "refresh" ? t("核对中") : t("重新核对")}</button>
       ${ready && html`<button data-try type="button" class="ticket-link" disabled=${!!busy} onClick=${() => act("skip")}>跳过本档</button>`}
     </div>`}
+    ${onDraft && r.phase === "observed" && line.kind === "review_down" && r.sellable >= 1 && html`<div class="review-action">
+      <button data-try type="button" class="btn small" onClick=${onDraft}><${Icon} name="doc" size=${13} />拟一张卖出单</button>
+      <span class="small muted">股数由你填写，核对后提交。</span></div>`}
     <details class="ticket-basis"><summary>核对明细</summary>
       <div>${t`触发价 ${money(r.trigger_price)} · ${dateTime(r.trigger_at)}`}</div>
       ${r.price != null && html`<div>${t`核对时报价 ${money(r.price)}`} ${r.as_of && dateTime(r.as_of)}</div>`}
@@ -1065,7 +1070,8 @@ export function ReviewInfo({ event }) {
     reading: t("正在核对原文"), retry: t("稍后重试"), waiting_evidence: t("等待补充材料"),
     paused: t("复核已暂停"), failed: t("复核未完成，暂缓操作"),
     complete: t("已复核"), expired: t("复核窗口已结束"), superseded: t("已停止复核"),
-  }[row?.status] || event.recurring || (event.due ? t("已安排复核") : t("等待正式披露"));
+  }[row?.status] || (asksNow(event) ? eventWhen(event) : event.recurring) || (event.due ? t("已安排复核") : t("等待正式披露"));
+  const said = event.asks && !event.verdict?.answer && event.verdict?.reasoning;  // the price that came, or their last answer
   const scheduled = ["waiting_evidence", "paused", "retry"].includes(row?.status);
   const when = scheduled ? row.next_check : row?.checked_at;
   const conclusive = row?.status === "complete" && (event.proposed_outcome || outcome?.happened);
@@ -1076,6 +1082,7 @@ export function ReviewInfo({ event }) {
       <span class="muted">${row?.issuer || event.issuer} ${row?.fiscal_period || report?.fiscal_period || event.fiscal_period || ""}</span>
       ${when && html`<span class="muted">${scheduled ? t("下次检查") : ""} ${reviewTime(when)}</span>`}
     </div>
+    ${said && html`<div>${said}</div>`}
     ${event.observation && !row && html`<div>${event.observation.detail} <span class="muted">${reviewTime(event.observation.at)}</span></div>`}
     ${report?.verdict && html`<div>${report.verdict.reasoning}</div>`}
     <${ClosingStop} row=${row} />
@@ -1126,12 +1133,12 @@ export function ReviewInfo({ event }) {
       ${report.gaps?.map((gap) => html`<div class="muted">${gap}</div>`)}
     </details>`}
     ${!event.proposed_outcome && html`<span class="muted">${scheduled && row.next_check
-      ? t("系统会继续查证，暂时无需操作。") : t("这次复核不会提交订单。")}</span>`}
+      ? t("系统会继续查证，暂时无需操作。") : event.asks ? t("到价只提醒你决定，系统不会替你下单。") : t("这次复核不会提交订单。")}</span>`}
   </div>`;
 }
 
 /** The server binds a cross-stock event to the named issuer, never to the affected stock's filing. */
-export const announceable = (event) => Boolean(event.awaited && !event.unwatched && !event.by_indicator && !event.advisory && !event.verdict?.answer && !event.verdict?.held &&
+export const announceable = (event) => Boolean(event.awaited && !event.asks && !event.unwatched && !event.by_indicator && !event.advisory && !event.verdict?.answer && !event.verdict?.held &&
   event.outcomes.length >= 2 && event.outcomes.length <= 3 &&
   event.outcomes.every((row) => ["a", "b", "c"].includes(row.key) && row.label?.trim() && (row.evidence || row.then)?.trim()) &&
   !["due", "done", "skipped"].includes(event.status));
@@ -1188,12 +1195,14 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
         ${!outcome.happened && html`<div class="small muted">结果出现之后，它们会出现在图上“现在”的下面，每一条都是一张可以直接提交的单。</div>`}</div>`}
       ${outcome.drops.length > 0 && html`<div><div class="label small">这个结果出现后撤下</div>
         <ul class="plan-outcome">${outcome.drops.map((line) => html`<li key=${line}>${line}</li>`)}</ul></div>`}
-      ${quiet && (outcome.open || outcome.happened) && html`<div class="small muted">这个结果不需要动作：按原来的计划继续。</div>`}
-      ${outcome.happened && verdict && html`<div class="small" style="color: var(--ink-2)"><b>已经发生</b>（${verdict.by}的判断）${verdict.reasoning || ""}</div>`}
+      ${quiet && !outcome.sells && (outcome.open || outcome.happened) && html`<div class="small muted">这个结果不需要动作：按原来的计划继续。</div>`}
+      ${outcome.happened && verdict && html`<div class="small" style="color: var(--ink-2)">${event.asks ? html`<b>你已选定</b>` : html`<b>已经发生</b>（${verdict.by}的判断）`}${verdict.reasoning || ""}</div>`}
+      ${outcome.happened && outcome.exit && html`<div><button type="button" class="btn primary small"
+        onClick=${() => openLongCard({ symbol, planId: plan.advisory_id, focus: itemKey("exit", event.id) })}>核对卖出单</button></div>`}
       ${!outcome.open && !outcome.happened && html`<div class="small muted">这条路已经走不到了。</div>`}
       <div class="row wrap">
         ${event.awaited && !outcome.happened && html`<button data-try type="button" class="btn small" disabled=${busy} onClick=${() => say(outcome.key)}>
-          <${Icon} name="check" size=${13} />${event.evidence_review || event.followup ? t("手动更正为此结果") : t("结果就是这个")}</button>`}
+          <${Icon} name="check" size=${13} />${event.asks ? t("选定这个结果") : event.evidence_review || event.followup ? t("手动更正为此结果") : t("结果就是这个")}</button>`}
         ${draftOnAnnouncement}
         ${outcome.happened && html`<button data-try type="button" class="btn small" disabled=${busy} onClick=${() => say(null)}>撤回这个结果</button>`}
       </div>

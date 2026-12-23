@@ -121,7 +121,7 @@ def decisions(app: Engine) -> list[dict[str, Any]]:
                 "step": item["step"],
                 "kind": item["kind"],
                 "label": item["label"],
-                "advice": item.get("advice") or "",
+                "advice": item.get("advice") or item.get("reading") or "",
                 "due": item["due"],
             }
         )

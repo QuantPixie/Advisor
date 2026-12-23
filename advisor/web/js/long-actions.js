@@ -37,8 +37,9 @@ export const cardLink = (detail) => (event) => {
   openLongCard(detail);
 };
 
-/** What an item of the card is called: a step by its id, an event by its id, a choice of way by its topic. */
-export const itemKey = (kind, id) => `${kind === "checkpoint" || kind === "event" ? "e" : kind === "way" ? "w" : "s"}:${id}`;
+/** What an item of the card is called: a step by its id, an event by its id, a choice of way by its topic,
+ * and the sale an answer calls for by the event it answers. */
+export const itemKey = (kind, id) => `${kind === "checkpoint" || kind === "event" ? "e" : kind === "way" ? "w" : kind === "exit" ? "x" : "s"}:${id}`;
 
 const KEPT = "qp.long.kept";
 let visit = null;

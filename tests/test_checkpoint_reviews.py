@@ -1969,13 +1969,14 @@ async def test_compound_close_with_payroll_must_read_the_document_before_any_pro
 def test_no_price_only_answer_for_a_compound_or_other_company_question():
     for extra in (
         {"issuer": "OTHER"},
-        {"when": "首笔买入成交后"},
         {"question": "收盘低于80美元且非农就业下降？"},
         {"when": "公告后核对"},
         {"when": "每日上午开盘价确认"},
         {"at": "2031-01-05"},
     ):
         assert not market_checks.recurring(price_question(**extra), "TEST")
+    # A price of shares yet to be bought answers nothing. It only brings the reader the question.
+    assert market_checks.recurring(price_question(when="首笔买入成交后"), "TEST").asks
     point = price_question()
     point["outcomes"].insert(1, {"key": "c", "evidence": "正式收盘价高于80美元且低于90美元。"})
     rule = market_checks.recurring(point, "TEST")

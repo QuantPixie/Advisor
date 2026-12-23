@@ -497,7 +497,7 @@ class Planner:
                 ),
                 None,
             )
-            observed = self.reviews.facts.state(advisory["id"], sid) if self.reviews and not review else None
+            observed = self.reviews.observed(advisory, point) if self.reviews and not review else None
             follow = verdict.get("followup") or {}
             status, proposed = self._decision(advisory, point, state, review)
             selected = proposed or (state.get("verdict") or {}).get("answer")
@@ -548,7 +548,7 @@ class Planner:
                     "then": plan_rules.review_response(outcome) if proposed else outcome.get("then"),
                 }
             )
-        for line in position_checks.levels(advisory, table):
+        for line in self.review_lines(advisory, table):
             shown = position_reviews.shown(line, states.get(line["id"], {}))
             result = shown["result"] or {}
             levels.append(
@@ -560,6 +560,31 @@ class Planner:
                 }
             )
         return {"events": events, "position_checks": levels}
+
+    def review_lines(self, advisory: dict[str, Any], table: dict[str, Any]) -> list[dict[str, Any]]:
+        """The prices to look at the holding again, less those an event of the plan asks about: a
+        price is brought to the reader once, with the choice it is for."""
+        lines = position_checks.levels(advisory, table)
+        if not self.reviews or all(line["sell_pct"] for line in lines):
+            return lines
+        put = {point["id"] for point in table["checkpoints"]} | {
+            step
+            for step, state in self._store.plan_states(advisory["id"]).items()
+            if (state.get("verdict") or {}).get("answer")
+        }
+        asked = {
+            (rule.value, rule.basis, rule.op in ("≥", ">"))
+            for point in plan_rules.events(advisory["analysis"]["plan"])
+            if point["id"] in put
+            and (rule := self.reviews.asks.rule(advisory, point))
+            and not rule.clock
+            and self.reviews.priced(rule)
+        }
+        return [
+            line
+            for line in lines
+            if line["sell_pct"] or (line["price"], line["basis"], line["kind"] == "review_up") not in asked
+        ]
 
     def set_multiplier(
         self, watch: dict[str, Any], advisory_id: int, multiplier: int, lots: int = 0, target_shares: int = 0
@@ -854,6 +879,11 @@ class Planner:
         )
         sellable = min(held, free) if free is not None else held - committed - calls
         pending = self.settling(symbol, held)
+        puts = sum(
+            max(opt["contracts"], 0)
+            for opt in self._research.option_holdings.get(symbol, ())
+            if opt["kind"] == "put" and opt["expiry"] >= market_day().isoformat()
+        )
 
         def shown(
             step: dict[str, Any],
@@ -1053,6 +1083,10 @@ class Planner:
             status, proposal = decisions.get(checkpoint["id"], (_reader_status(checkpoint, state), None))
             issuer = (review or {}).get("issuer") or timing_rules.issuer(checkpoint, symbol)
             sourced = self.source_watched(advisory["id"], checkpoint["id"])
+            asks = bool(self.reviews and self.reviews.asks.rule(advisory, checkpoint))
+            if asks:
+                free = sellable - (pending["shares"] if pending else 0) if holding == "held" else 0.0
+                self.reviews.asks.arrange(symbol, outcomes, state, quote, free, puts)
             events.append(
                 {key: checkpoint[key] for key in ("id", "at", "when", "what", "question", "after")}
                 | {
@@ -1063,7 +1097,9 @@ class Planner:
                     "cross_issuer": issuer != symbol,
                     "proposed_outcome": proposal,
                     "recurring": repeat.label() if repeat else None,
-                    "observation": self.reviews.facts.state(advisory["id"], checkpoint["id"])
+                    # Its price only brings the reader the question (``price_asks``).
+                    "asks": asks,
+                    "observation": self.reviews.observed(advisory, checkpoint)
                     if researching and not review
                     else None,
                     "followup": None if review else (state.get("verdict") or {}).get("followup"),
@@ -1136,7 +1172,7 @@ class Planner:
             "graph": {"happened": occurred, "events": events, "previews": previews},
             "price_checks": [
                 position_reviews.shown(line, states.get(line["id"], {}))
-                for line in position_checks.levels(advisory, plan)
+                for line in self.review_lines(advisory, plan)
             ],
             # Puts past the bell of their last day that nothing has accounted for: their shares are
             # nobody's to sell until that is known (``settling``). None where there are none.
@@ -1462,11 +1498,25 @@ class Planner:
         advisory, now = current[0], iso(utcnow())  # type: ignore[index]
         if outcome is not None and outcome not in {row["key"] for row in event["outcomes"]}:
             raise ValueError(wording.say("这件事没有这样一个结果"))
+        asks = self.reviews.asks if self.reviews and self.reviews.asks.rule(advisory, event) else None
+        state = self._store.plan_states(advisory["id"]).get(event_id) or {}
+        asked = (state.get("verdict") or {}).get("asked") if asks else None
+        kept: dict[str, Any] | None = None
         self._store.void_event_watches(
             symbol, advisory_id=advisory["id"], event_id=event_id, reason=wording.say("这一步已由你处理")
         )
         changes = []
-        if outcome is None:
+        if asks and outcome is None:
+            # Their answer taken back: the question is open again, or its price is watched as before.
+            self._store.mark_step(advisory["id"], symbol, event_id, **asks.reopened(advisory, event, state))
+        elif asks and (
+            kept := asks.keep(
+                advisory, event, next(o for o in event["outcomes"] if o["key"] == outcome), state, utcnow()
+            )
+        ):
+            self._store.mark_step(advisory["id"], symbol, event_id, **kept)
+            changes = [wording.say("计划不变。") + kept["verdict"]["kept"]["again"]]
+        elif outcome is None:
             # Taken back by the reader: it waits for them now, and the clock does not judge it again.
             held = {"answer": "", "by": "你", "reasoning": "", "rethink": False, "held": True}
             self._store.mark_step(
@@ -1476,6 +1526,8 @@ class Planner:
             verdict = {"answer": outcome, "by": "你", "reasoning": "", "rethink": False}
             if recommendation:
                 verdict["recommendation"] = recommendation
+            if asked:
+                verdict["asked"] = asked
             self._store.mark_step(
                 advisory["id"],
                 symbol,
@@ -1486,6 +1538,7 @@ class Planner:
                 settled_at=now,
                 verdict=verdict,
             )
+        if outcome is not None:
             # Said by hand: nothing confirmed in advance for this event may now be sent automatically.
             self._store.end_standing(
                 symbol,
@@ -1494,7 +1547,8 @@ class Planner:
                 advisory_id=advisory["id"],
                 step_id=event_id,
             )
-            changes = self._enact(advisory, f"{event_id}.{outcome}")
+            if not kept:
+                changes = self._enact(advisory, f"{event_id}.{outcome}")
         self._publish("plan", {"symbol": symbol})
         return changes
 
@@ -2852,7 +2906,7 @@ class Planner:
             advisory, plan = current
             states = self._store.plan_states(advisory["id"])
             reviews = self.reviews.visible(advisory) if self.reviews else {}
-            for line in position_checks.levels(advisory, plan):
+            for line in self.review_lines(advisory, plan):
                 row = position_reviews.shown(line, states.get(line["id"], {}))
                 phase = (row["result"] or {}).get("phase")
                 if phase == "ready":
@@ -2932,6 +2986,9 @@ class Planner:
                 if status == "due" or (status == "waiting" and due is not None and due <= horizon):
                     label = plan_rules.describe(step)
                     advice = ""
+                    asked = (state.get("verdict") or {}).get("asked") if status == "due" else None
+                    if asked:
+                        label = wording.say("{what} · 到价了，等你决定", what=step["what"])
                     if proposal:
                         chosen = next(o for o in step["outcomes"] if o["key"] == proposal)
                         name = plan_rules.outcome_named(chosen)
@@ -2948,9 +3005,46 @@ class Planner:
                             "label": label,
                             "due": iso(due) if due else None,
                             **({"advice": advice} if proposal else {}),
+                            **({"reading": state["verdict"]["reasoning"]} if asked else {}),
                         }
                     )
         return sorted(items, key=lambda item: (item["status"] != "due", item["due"] or ""))
+
+    def unsent(self) -> list[dict[str, Any]]:
+        """The sales the reader decided on when a price asked them, and has not sent yet: each as the
+        action card offers it, in the form of ``pending``. That page is where they put one off."""
+        items: list[dict[str, Any]] = []
+        for watch in self._store.watchlist():
+            current = self._current(watch["symbol"]) if self.reviews else None
+            if current is None:
+                continue
+            advisory, _ = current
+            states = self._store.plan_states(advisory["id"])
+            if not any(
+                ((states.get(point["id"]) or {}).get("verdict") or {}).get("answer")
+                and self.reviews.asks.rule(advisory, point)
+                for point in plan_rules.events(advisory["analysis"]["plan"])
+            ):
+                continue
+            view = self.view(watch["symbol"], self._research.position(watch, None))
+            items += [
+                {
+                    "symbol": watch["symbol"],
+                    "step": event["id"],
+                    "kind": "exit",
+                    "status": "due",
+                    "label": wording.say(
+                        "{what} · 已选定“{outcome}”，卖出单还没有提交",
+                        what=event["what"],
+                        outcome=plan_rules.outcome_named(outcome),
+                    ),
+                    "due": (states.get(event["id"]) or {}).get("settled_at"),
+                }
+                for event in view["graph"]["events"]
+                for outcome in event["outcomes"]
+                if outcome["happened"] and outcome.get("exit")
+            ]
+        return items
 
     def briefing(self, limit: int = 8) -> list[str]:
         """The plans in a few lines for a digest: what waits for the reader, what is coming up, and
@@ -3659,7 +3753,11 @@ class Planner:
         forgotten and the next price starts its crossing afresh - a price heard hours or a broken
         connection after the last one settles nothing by itself.
         """
-        stamp = (self._store.plan_stamp(symbol), self._research.data_mode, self._protected(symbol))
+        # Without shares a price that asks what to do with them asks nothing (``price_asks``).
+        holding = self._research.broker is None or bool(
+            (self._research.holdings.get(symbol) or {}).get("shares")
+        )
+        stamp = (self._store.plan_stamp(symbol), self._research.data_mode, self._protected(symbol), holding)
         stream = getattr(self._research.market, "streaming", None) or {}
         # The stream's state last changed then; today; within the regular session or around it.
         session = self._research.pricing_session
@@ -3676,6 +3774,7 @@ class Planner:
                 for step in (self._waiting(*current) if current else ())
                 if plan_rules.reached(step, price=step.get("price"), session_closed=False)
             ]
+            states = self._store.plan_states(advisory_id) if current else {}
             if current and self.reviews:
                 steps += [
                     {
@@ -3686,17 +3785,21 @@ class Planner:
                     }
                     for point, rule in self.reviews.market_questions(*current, "touch")
                     if not rule.clock
+                    and not (
+                        rule.asks
+                        and (
+                            (rule.requires == "held" and not holding)
+                            or not self.reviews.asks.listens(
+                                rule, states.get(point["id"]) or {}, hearing[1].isoformat()
+                            )
+                        )
+                    )
                 ]
-            if current and self.position_reviews and (reviews := position_checks.levels(*current)):
-                states = self._store.plan_states(advisory_id)
+            if current and self.position_reviews:
                 steps += [
                     line
-                    for line in reviews
-                    if line["basis"] == "touch"
-                    and (
-                        line["id"] not in states
-                        or (states[line["id"]].get("verdict") or {}).get("phase") in ("retreated", "closed")
-                    )
+                    for line in self.review_lines(*current)
+                    if line["basis"] == "touch" and position_reviews.waits(states.get(line["id"]) or {})
                 ]
             # A crossing under way is of a line where it was: one whose price has moved starts afresh.
             was = {step["id"]: step["price"] for step in kept.steps} if kept else {}

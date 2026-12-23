@@ -9,7 +9,7 @@ import { html, t } from "./i18n.js";
 import { useEffect, useRef, useState } from "./lib.js";
 import { useTicks } from "./live.js";
 import { Act, Advance, ClosingStop, EventDecision, PositionCheck, ReviewInfo, ReviewInventory, SettlementCheck, announceable, looseLines, planSteps, restingFor, restsAsSale, standingOpen } from "./plan.js";
-import { choiceOf, EVENT_STATE, eventState, eventWhen, inOrder, lineState, lineWhen, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
+import { asksNow, choiceOf, EVENT_STATE, eventState, eventWhen, inOrder, lineState, lineWhen, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Confirm, StandingRow, WorkingOrders, OrderTicket, orderFromDraft, prepareChange } from "./ticket.js";
 import { Chip, Delta, Icon, Modal, Snapshot, SyncNotice, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
 import { OptionOrder, prepareTogether, TogetherConfirm, topicAsks, topics, unarranged, WaysWindow } from "./ways.js";
@@ -62,12 +62,17 @@ export function agenda(plan, working, trading, watched = new Set()) {
   if (plan.settling && !plan.settlement_tracking) items.push({ key: "settlement", kind: "settlement", group: "now", label: t("看跌期权交割待核实") });
   for (const event of events.filter((row) => eventState(row) === "due")) {
     items.push({ key: itemKey("event", event.id), group: "now", kind: "answer", event,
-      label: event.proposed_outcome ? t`审批建议 · ${event.what}` : t`核对结果 · ${event.what}` });
+      label: event.proposed_outcome ? t`审批建议 · ${event.what}` : asksNow(event) ? t`到价决定 · ${event.what}` : t`核对结果 · ${event.what}` });
   }
   for (const step of plan.price_checks || []) {
     if (step.result?.phase === "ready") items.push({ key: itemKey("position", step.id), group: "now", kind: "position", step, label: step.label });
   }
   for (const step of steps.filter((row) => row.status === "due")) items.push({ key: itemKey(step.kind, step.id), group: "now", kind: "step", step, label: says(step) });
+  // A sale the reader's own answer calls for, until one has been sent.
+  for (const event of events) {
+    const outcome = event.outcomes.find((row) => row.happened && row.exit);
+    if (outcome) items.push({ key: itemKey("exit", event.id), group: "arrange", kind: "exit", event, outcome, label: t`按你的决定卖出 · ${event.what}` });
+  }
   for (const choice of topics(plan).filter((row) => row.asked.length > 0)) {
     items.push({ key: itemKey("way", choice.topic), group: "arrange", kind: "way", topic: choice.topic, count: choice.asked.length, label: topicAsks(choice.topic) });
   }
@@ -118,7 +123,7 @@ function nextFor(items, outcome) {
     const match = items.find((item) => item.step?.id === step.id);
     if (match) return match.key;
   }
-  return null;
+  return items.find((item) => item.kind === "exit" && item.outcome.ref === outcome.ref)?.key ?? null;
 }
 
 /**
@@ -196,8 +201,8 @@ function Expected({ symbol, plan, items, onOpen, onAnswered }) {
           <b>${outcome.label}</b>${outcome.probability != null ? html`<span class="muted">${outcome.probability}%</span>` : ""}
           <span><${Cited} text=${(event.evidence_review && outcome.review_response) || outcome.then || t("按原计划继续")} /></span></li>`)}</ul>
         ${mine && html`<div><button type="button" class="ticket-link" onClick=${() => onOpen(mine.key)}>
-          ${event.proposed_outcome ? t("查看建议") : mine.kind === "answer" ? t("选定结果") : t("提前安排这件事")}<${Icon} name="chevron" size=${12} rotate=${90} /></button></div>`}
-        ${!mine && event.awaited && html`<details class="ticket-basis"><summary>更正或补充结果</summary>
+          ${event.proposed_outcome ? t("查看建议") : asksNow(event) ? t("去决定") : mine.kind === "answer" ? t("选定结果") : t("提前安排这件事")}<${Icon} name="chevron" size=${12} rotate=${90} /></button></div>`}
+        ${!mine && event.awaited && html`<details class="ticket-basis"><summary>${event.asks ? t("提前决定") : t("更正或补充结果")}</summary>
           <${Answer} symbol=${symbol} plan=${plan} event=${event} onAnswered=${onAnswered} /></details>`}
       </div>`;
     })}
@@ -226,6 +231,24 @@ function Answer({ symbol, plan, event, onAnswered, override = false }) {
       setBusy(false);
     }
   };
+  if (event.asks) return html`<div class="stack tight">
+    <b><${Cited} text=${event.question} /></b>
+    ${asksNow(event) && html`<div class="small">${event.verdict?.reasoning}</div><${ReviewInventory} plan=${plan} />`}
+    ${event.outcomes.filter((o) => o.open).map((o) => html`<div class="long-choice" key=${o.ref}>
+      <div class="grow">
+        <b>${o.label}</b>
+        <div class="small"><${Cited} text=${o.review_response || o.then || t("按原计划继续")} /></div>
+        ${o.exit && html`<div class="small muted">${o.exit.shares
+          ? t`选定后带出卖出单：限价 ${money(o.exit.limit_price)}，${integer(o.exit.shares)} 股，由你核对后提交。`
+          : t("选定后带出卖出单，股数由你填写，核对后提交。")}</div>`}
+      </div>
+      <button data-try type="button" class="btn" disabled=${busy} onClick=${() => say(o)}>${t`选定 · ${o.label}`}</button>
+    </div>`)}
+    <div class="small muted">选定后只更新计划。卖出和撤单都要你另行确认。</div>
+    <details class="ticket-basis"><summary>计划写的判断条件</summary>
+      ${event.when && html`<div>${event.when}</div>`}
+      ${event.outcomes.filter((o) => o.evidence).map((o) => html`<div key=${o.ref}><b>${o.label}</b> · <${Cited} text=${o.evidence} /></div>`)}</details>
+  </div>`;
   return html`<div class="stack tight">
     <b><${Cited} text=${event.question} /></b>
     ${event.verdict?.reasoning && html`<div class="small"><${Cited} text=${event.verdict.reasoning} /></div>`}
@@ -285,11 +308,31 @@ function Ahead({ symbol, plan, item, trading, watches, onChanged, onSkip, onAnsw
   </div>`;
 }
 
+/** The sale the reader's answer calls for. It is theirs to check, change and confirm like any other. */
+function Exit({ item, buys, onDraft, onOrders, onSkip }) {
+  const { exit } = item.outcome;
+  return html`<div class="stack tight">
+    <b>${exit.shares ? t`限价 ${money(exit.limit_price)} 卖出 ${integer(exit.shares)} 股` : t("计划没有写明卖出多少股，由你在拟单里填写。")}</b>
+    ${exit.basis.map((line) => html`<div class="small" key=${line}>${line}</div>`)}
+    <div class="row wrap">
+      <button data-try type="button" class="btn primary small" onClick=${onDraft}>核对卖出单</button>
+      <button data-try type="button" class="ticket-link" onClick=${onSkip}>暂不卖出</button>
+    </div>
+    ${buys > 0 && html`<div class="small">${t`券商还有 ${buys} 笔买单没有成交，更新计划不会撤单。`}
+      <button type="button" class="ticket-link" onClick=${onOrders}>去撤单</button></div>`}
+  </div>`;
+}
+
+/** A sale to draft where the plan does not say how much: at the bid of the moment, the shares left to the reader. */
+const saleAtMarket = ({ quote, market }) => ({ side: "sell", type: "limit", limit_price: quote?.bid ?? quote?.price ?? market?.price ?? null,
+  stop_price: null, shares: null, take_profit: null, stop_loss: null, time_in_force: "day",
+  basis: [t("限价取当前买一价，避免成交价滑出预期。")], warnings: [t("计划没有写明卖出多少股，请自行填写。")] });
+
 /** The full ticket, still over the reminder. An independent order cannot settle a different step. */
 function ManualTicket({ symbol, data, step, onClose, onChanged }) {
   const [order, edit] = useState(() => orderFromDraft(step.order));
   const submitted = async (placed) => {
-    if (placed.status !== "awaiting_approval" && order.side === step.order.side && !restsAsSale(step)) {
+    if (step.id && placed.status !== "awaiting_approval" && order.side === step.order.side && !restsAsSale(step)) {
       await api.post(`/stocks/${symbol}/plan/steps/${step.id}`, { status: "done", advisory_id: data.plan.advisory_id }).catch(failed(t("没有记上")));
     }
     onClose();
@@ -304,8 +347,9 @@ function ManualTicket({ symbol, data, step, onClose, onChanged }) {
 
 /** One thing to do, folded to a line or open with what does it. */
 function Item({ item, open, onToggle, children }) {
-  const state = item.group === "now" ? ["due", item.event?.proposed_outcome || item.kind === "position" ? t("待批准")
-    : item.kind === "answer" ? t("等结果") : item.step?.price == null ? t("该处理了") : t("到价了")]
+  const state = item.kind === "exit" ? ["due", t("待下单")]
+    : item.group === "now" ? ["due", item.event?.proposed_outcome || item.kind === "position" ? t("待批准")
+    : item.kind === "answer" ? (asksNow(item.event) ? t("待你决定") : t("等结果")) : item.step?.price == null ? t("该处理了") : t("到价了")]
     : item.group === "ahead" ? ["", t("可提前安排")]
     : ["loose", t("待你决定")];
   return html`<div class=${`long-item${open ? " open" : ""}`} data-item=${item.key}>
@@ -337,6 +381,8 @@ function DecisionBasis({ step, plan, advisory, working, trading }) {
   </div>`;
 }
 
+const settled = (event, outcome) => (event.asks ? t`已选定 · ${outcome.label}` : t`已确认结果 · ${outcome.label}`);
+
 /** One current decision, followed by the rest of the plan. The selection stays put on live updates. */
 function Decisions({ symbol, data, orders, watches, alert, specific, focus, stale, answer, changed, onClose }) {
   const { plan, trading } = data;
@@ -363,8 +409,8 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
   const [latest, setLatest] = useState(() => {
     if (!answer || stale) return null;
     const event = plan?.graph?.events.find((row) => row.id === answer.event);
-    const outcome = event?.outcomes.find((row) => row.happened && row.key === answer.key);
-    return outcome ? { outcome, word: t`已确认结果 · ${outcome.label}`, changes: answer.changes } : null;
+    const outcome = event?.outcomes.find((row) => (row.happened || event.asks) && row.key === answer.key);
+    return outcome ? { outcome, word: settled(event, outcome), changes: answer.changes } : null;
   });
   const [deciding, setDeciding] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -395,7 +441,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
     setOpen(null);
     changed();
   };
-  const answered = (event, outcome, changes) => completed(outcome ? t`已确认结果 · ${outcome.label}` : t("已维持原计划。"), { event, outcome, changes });
+  const answered = (event, outcome, changes) => completed(outcome ? settled(event, outcome) : t("已维持原计划。"), { event, outcome, changes });
   const finished = (result) => {
     if (!result?.status) return changed();
     const receipt = { skipped: t("已否决这一步"), done: t("已记为自行处理"), armed: t("已预授权"),
@@ -428,6 +474,8 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
     : item.kind === "position" ? html`<${PositionCheck} symbol=${symbol} line=${item.step} plan=${plan} trading=${trading} onChanged=${finished} />`
     : item.kind === "event" ? html`<${Ahead} symbol=${symbol} plan=${plan} item=${item} trading=${trading} watches=${watches}
         onChanged=${finished} onAnswered=${answered} onSkip=${() => leave(item)} />`
+    : item.kind === "exit" ? html`<${Exit} item=${item} buys=${working.filter((order) => order.side === "buy").length}
+        onDraft=${() => setDraft({ order: item.outcome.exit })} onOrders=${toOrders} onSkip=${() => leave(item)} />`
     : item.kind === "settlement" ? html`<${SettlementCheck} symbol=${symbol} plan=${plan} onChanged=${changed} />`
     : item.kind === "way" ? html`<div class="stack tight">
         <div class="small">${t`${item.count} 步可选正股或期权。先比较订单、成本和风险。`}</div>
@@ -476,7 +524,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
             ${reading.outcomes.some((o) => o.happened) && html`<${ReviewInventory} plan=${plan} />`}</div>`}
           ${plan?.settlement_tracking && html`<${SettlementCheck} symbol=${symbol} plan=${plan} onChanged=${changed} />`}
           ${position && !latest && !targetFor(plan, items, related) && html`<${PositionCheck} symbol=${symbol} line=${position}
-            plan=${plan} trading=${trading} onChanged=${finished} />`}
+            plan=${plan} trading=${trading} onChanged=${finished} onDraft=${() => setDraft({ order: saleAtMarket(data) })} />`}
           ${specific && related && !reading && !position && !latest && !pending.length && related !== "settlement" && !targetFor(plan, items, related) && (hidden
             ? html`<div class="row between wrap small">${hidden.label}<button data-try type="button" class="btn small" onClick=${() => leave(hidden, false)}>重新安排</button></div>`
             : html`<div class="small muted">这条提醒对应的步骤目前没有待确认的操作。</div>`)}

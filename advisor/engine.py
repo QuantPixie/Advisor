@@ -3733,7 +3733,7 @@ class Engine:
             },
             "watchlist": rows,
             "advisories": [self.advisory_card(row) for row in self.store.advisories(limit=12)],
-            "plan": pending,
+            "plan": self.planner.unsent() + pending,
             "review_progress": progress,
             "arrangements": self.planner.arrangements(),
             # The lines of the plans that nothing stands ready for: no order resting, none confirmed.

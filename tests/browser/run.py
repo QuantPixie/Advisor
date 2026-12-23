@@ -22,6 +22,7 @@ FIXTURES = {
     "event-monitors": "long_card_demo",
     "live-sync": "long_card_demo",
     "long-card": "long_card_demo",
+    "price-asks": "long_card_demo",
 }
 
 

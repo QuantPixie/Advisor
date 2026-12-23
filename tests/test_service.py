@@ -6592,6 +6592,8 @@ def test_nothing_that_runs_in_the_background_can_place_an_order():
         "checkpoint_evidence",
         "closing_stop",
         "plan_facts",
+        "price_asks",
+        "position_reviews",
         "call_source",
         "sources/stockanalysis",
     )

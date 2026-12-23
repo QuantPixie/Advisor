@@ -32,6 +32,9 @@ export function eventState(event) {
   return event.outcomes.some((outcome) => outcome.open) ? "later" : "closed";
 }
 
+/** A price the plan leaves to the reader has come, and they have not said yet what follows. */
+export const asksNow = (event) => Boolean(event.asks && event.awaited && event.status === "due");
+
 export const EVENT_STATE = { resolved: t("已有结果"), due: t("待决定"), awaited: t("跟踪中"), later: t("还没轮到"), closed: t("不会发生了") };
 /** Where an event stands, as a node says it: a price nothing here is sure to check is not being followed. */
 export const eventStands = (event) => (event.unwatched ? t("不自动核价") : EVENT_STATE[eventState(event)]);
@@ -50,6 +53,7 @@ export const UNWATCHED = t("系统不会按行情核对这个价格条件，到�
 /** When an event's outcome will be known, as a node says it. */
 export function eventWhen(event) {
   if (event.proposed_outcome) return t("核对完成，待批准");
+  if (asksNow(event)) return t("已到价，等你决定");
   if (event.followup) return event.followup.next ? t`下次检查 ${reviewTime(event.followup.next)}` : t("暂缓操作");
   if (event.evidence_review && event.awaited) {
     if (event.review?.status === "reading") return t("正在核对原文");
@@ -193,7 +197,8 @@ export const choiceOf = (plan, step) => ((plan.ways?.asked || []).includes(step.
 /** What an outcome calls for, in a few words for its node. */
 export function outcomeCalls(outcome) {
   if (outcome.acts.length) return t`立刻${outcome.acts.map(stepDoes).join(t("；"))}`;
-  const changes = [outcome.lines.length && t`新增 ${outcome.lines.length} 条价位线`, outcome.drops.length && t`撤下 ${outcome.drops.length} 步`].filter(Boolean);
+  const sale = outcome.sells && (outcome.exit?.shares ? t`由你卖出 ${integer(outcome.exit.shares)} 股` : t("由你卖出"));
+  const changes = [sale, outcome.lines.length && t`新增 ${outcome.lines.length} 条价位线`, outcome.drops.length && t`撤下 ${outcome.drops.length} 步`].filter(Boolean);
   return changes.join(" · ") || t("不需要动作");
 }
 
@@ -263,7 +268,7 @@ export function PlanGraph({ plan, now, resting, loose, picked, onPick, detail = 
           <span class=${`pg-state ${event.unwatched ? "loose" : state}`}>${eventStands(event)}${folded ? t` · ${event.outcomes.length} 种结果，点开看` : ""}</span>
         </button></div>
       ${opened(event.id)}
-      ${!folded && !event.by_indicator && event.outcomes.length > 1 && html`<div class="pg-order">${t("按顺序核对各项证据。前面的条件尚无定论时，暂不采用后面的结果。")}</div>`}
+      ${!folded && !event.by_indicator && !event.asks && event.outcomes.length > 1 && html`<div class="pg-order">${t("按顺序核对各项证据。前面的条件尚无定论时，暂不采用后面的结果。")}</div>`}
       ${!folded && html`<div class="pg-outcomes">${event.outcomes.map((outcome) => outcomeNode(event, outcome))}</div>`}
     </li>`;
   };

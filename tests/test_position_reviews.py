@@ -512,6 +512,42 @@ async def test_closing_only_uses_reported_regular_close(engine):
     assert not engine.planner.pending()
 
 
+async def test_a_level_that_warns_of_the_holding_is_put_to_the_reader_with_the_plans_reason(engine):
+    warned = DOWN | {"basis": "touch", "why": "跌破前低后重估持仓[d:position]"}
+    broker, _, _, aid = await start(engine, normal([UP, warned]), price=79)
+    row = result(engine, aid, "v2")
+    assert row["phase"] == "observed"
+    [alert] = engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v2'")
+    assert "80 美元" in alert["body"] and "由你决定" in alert["body"]
+    assert "计划写的是：跌破前低后重估持仓" in alert["body"] and "[d:" not in alert["body"]
+    assert not broker.sent
+    # A level above only looks at the split, and says so without asking for anything.
+    shown = position_reviews.shown(normal([UP | {"sell_pct": 0}, DOWN])["price_checks"][0], {})
+    assert shown["result"] is None and shown["sell_pct"] == 0
+
+
+async def test_a_level_reached_without_shares_waits_again_once_some_are_bought(engine):
+    warned = DOWN | {"basis": "touch"}
+    broker, _, _, aid = await start(engine, normal([warned]), shares=0.0, price=79)
+    assert result(engine, aid)["phase"] == "flat"
+    assert not engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v1'")
+
+    async def quoted(price, shares):
+        broker.last_trade, broker.shares["NVDA"] = price, shares
+        await engine.research.refresh_portfolio()
+        await engine.research.refresh_quotes(["NVDA"])
+        await engine.planner._price_steps("NVDA", True, False, None)
+        await drain(engine)
+        return (engine.store.plan_states(aid).get("v1") or {}).get("verdict")
+
+    assert (await quoted(79, 0.0))["phase"] == "flat"
+    assert (await quoted(79, 10.0))["phase"] == "flat"  # bought under it: it has yet to be reached again
+    assert (await quoted(85, 0.0))["phase"] == "flat"
+    assert await quoted(85, 10.0) is None
+    assert (await quoted(79, 10.0))["phase"] == "observed"
+    assert len(engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v1'")) == 1
+
+
 async def test_positions_are_rechecked_not_served_from_cache(engine, monkeypatch):
     broker = Broker()
     broker.working = [{"id": "1", "side": "sell", "shares": 90, "status": "new", "symbol": "NVDA"}]

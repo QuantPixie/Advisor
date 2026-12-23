@@ -212,7 +212,7 @@ DEEDS, THINGS = re.compile(_DEED, re.I), re.compile(_THING, re.I)
 # Left undone, or done by others. The second asks for something once it says "then" or "at once".
 UNDONE = re.compile(
     r"(?:不|别|勿|无需|无须|没有?|未)(?:[要必用需能会宜应该再另外新增追加续开挂下]|急[着于]|主动|自动|继续|提前|"
-    r"单独|立即|立刻|马上|赶紧|尽快)*"
+    r"单独|立即|立刻|马上|赶紧|尽快|发出|下达)*"
     rf"{_DEED}(?:或?{_DEED}|[或、和及]?{_THING})*|"
     r"^\s*不因(?!.*(?:则|就|便|而是|直接|立即|马上)).*|"
     r"被(?:强制)?(?:出售|卖出|抛售|平仓)|"
@@ -247,6 +247,24 @@ def goes_on(outcome: dict) -> bool:
     text = re.sub(r"\[[^\]]*\]", "", outcome.get("then") or "")
     said = AS_PLANNED.match(text)
     return not text.strip() or bool(said and not any(map(_asks, CLAUSES.split(text[said.end() :]))))
+
+
+# What the reader may say of a price they were asked about (``market_checks``), in the plan's words:
+# that they want to be asked again when it comes again, or that with this answer it is over.
+_LOOK = r"(?:复核|核[对实查价]|询问|提醒|跟踪|监测|观察|检查|判断|等待)"
+AGAIN = re.compile(rf"(?:再次?|重新|继续|下次|后续|下一?个?交易日).*{_LOOK}")
+OVER = re.compile(rf"(?:不再|不必|不用|无需|无须|停止|结束|取消).*{_LOOK}")
+
+
+def comes_back(outcome: dict) -> bool:
+    """Whether a price the reader was asked about is watched again after this answer: the answer says
+    so, its name says that they leave things as they are, or it has them do nothing."""
+    name = outcome["label"]
+    clauses = [name, *CLAUSES.split(re.sub(r"\[[^\]]*\]", "", outcome.get("then") or ""))]
+    if any(map(OVER.search, clauses)):
+        return False
+    left_alone = bool(UNDONE.search(name) or KEPT.search(name)) and not _asks(name)
+    return left_alone or any(map(AGAIN.search, clauses)) or not any(map(_asks, clauses))
 
 
 def _hundred(raw: list[float]) -> list[int]:
@@ -882,6 +900,7 @@ def outline(
     events = []
     for checkpoint in map(_event, plan.get("checkpoints") or []):
         state = states.get(checkpoint["id"]) or {}
+        kept = (state.get("verdict") or {}).get("kept")  # a price they were asked about, watched again
         events.append(
             {key: checkpoint[key] for key in ("id", "at", "when", "what", "question", "after")}
             | {k: checkpoint[k] for k in ("review_at", "issuer", "fiscal_period") if checkpoint.get(k)}
@@ -894,6 +913,7 @@ def outline(
                 "status": state.get("status", "waiting"),
                 "outcome": (state.get("verdict") or {}).get("answer"),
             }
+            | ({"last_answer": {k: kept[k] for k in ("day", "outcome")}} if kept else {})
         )
     return {
         "summary": plain(plan["summary"]),
