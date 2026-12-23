@@ -1511,6 +1511,8 @@
   "已接入 Robinhood：助理可以查询它的行情和你的账户": "Robinhood connected: the assistant can look up its prices and your account",
   "已断开 Robinhood": "Robinhood disconnected",
   "需要登录": "Please sign in",
+  "请先设置访问密码，再填写令牌名称（最多 48 个字符）。": "Set a password and enter a token name of up to 48 characters.",
+  "最多保留 20 枚只读令牌，请先吊销不用的令牌。": "You can keep up to 20 read-only tokens. Revoke one first.",
   "请把这段话讲明白。": "Please explain this passage.",
   "不认识的讨论方式": "Unknown kind of discussion",
   "请先写下你想说的话": "Write what you want to say first",

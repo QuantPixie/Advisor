@@ -81,6 +81,7 @@ ADVISOR_DEMO=1 uv run advisor
 | [从消息到计划](docs/zh/workflow.md) | 从采集、查证到规则复核和操作计划 |
 | [日内交易台（Beta）](docs/zh/intraday.md) | 助理拟订、步骤编排、回测与用量、逐笔确认、后台预授权和复盘 |
 | [看板](docs/zh/dashboard.md) | 概览、个股页、走势图、提醒和设置 |
+| [只读接口](docs/zh/interfaces.md) | 创建和吊销令牌，读取研判、计划和提醒的摘要 |
 | [按用途选择数据源](docs/zh/sources.md) | 行情、图表推送、期权链、新闻、财报和券商功能对照 |
 | [行情与券商](docs/zh/connecting.md) | 行情源、券商、凭证与访问方式 |
 | [投资团队](docs/zh/team.md) | 调研、计划、助理，以及谁能执行 |

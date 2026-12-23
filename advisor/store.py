@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS settings (
     value   TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS reader_tokens (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, digest TEXT UNIQUE NOT NULL,
+    created_at TEXT NOT NULL, last_used_at TEXT, binding TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS dashboard_sessions (
     digest TEXT PRIMARY KEY,
     expires_at REAL NOT NULL
@@ -935,6 +940,8 @@ def isolate_recovery(path: Path) -> None:
         db.execute("PRAGMA trusted_schema=OFF")
         _version(db)
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "reader_tokens" in tables:
+            db.execute("DELETE FROM reader_tokens")
         if (
             "dashboard_sessions" in tables
             and db.execute("SELECT 1 FROM dashboard_sessions LIMIT 1").fetchone()
@@ -1912,6 +1919,42 @@ class Store:
 
     def clear_dashboard_sessions(self) -> None:
         self.execute("DELETE FROM dashboard_sessions")
+        self.execute("DELETE FROM reader_tokens")
+
+    def reader_binding(self) -> str:
+        return self.scalar("SELECT binding FROM reader_tokens LIMIT 1") or ""
+
+    def retire_reader_tokens(self, binding: str) -> None:
+        self.execute("DELETE FROM reader_tokens WHERE binding != ?", (binding,))
+
+    def reader_tokens(self) -> list[dict[str, Any]]:
+        return self.query("SELECT id,name,created_at,last_used_at FROM reader_tokens ORDER BY rowid DESC")
+
+    def add_reader_token(self, ident: str, name: str, digest: str, binding: str) -> None:
+        self.execute(
+            "INSERT INTO reader_tokens VALUES (?,?,?,?,NULL,?)", (ident, name, digest, iso(utcnow()), binding)
+        )
+
+    def revoke_reader_token(self, ident: str) -> None:
+        self.execute("DELETE FROM reader_tokens WHERE id=?", (ident,))
+
+    def use_reader_token(self, digest: str) -> bool:
+        return bool(
+            self.execute(
+                "UPDATE reader_tokens SET last_used_at=? WHERE digest=?", (iso(utcnow()), digest)
+            ).rowcount
+        )
+
+    def reader_feed(self, kind: str, limit: int) -> list[dict[str, Any]]:
+        # No text written by a reader, model, broker or publisher crosses this boundary.
+        queries = {
+            "advisories": "SELECT id,symbol,created_at,stance,conviction,importance FROM advisories",
+            "plans": "SELECT id,symbol,created_at,split_at IS NOT NULL AS suspended,"
+            "(SELECT COUNT(*) FROM plan_steps WHERE advisory_id=a.id AND status='due') AS due_steps "
+            "FROM advisories a WHERE id=(SELECT MAX(id) FROM advisories WHERE symbol=a.symbol)",
+            "alerts": "SELECT id,symbol,created_at,level,advisory_id FROM alerts",
+        }
+        return self.query(queries[kind] + " ORDER BY id DESC LIMIT ?", (min(100, max(1, limit)),))
 
     def cache_get(self, key: str, max_age_seconds: float | None = None) -> Any | None:
         row = self.one("SELECT value, fetched_at FROM cache WHERE key = ?", (key,))

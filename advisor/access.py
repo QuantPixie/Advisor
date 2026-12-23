@@ -36,6 +36,16 @@ class Gate:
         self._fixed = fixed_password
         self._saved: dict[str, str] = store.load_settings().get(SECTION) or {}
         self._failures: dict[str, deque[float]] = defaultdict(deque)
+        self._reads: dict[str, deque[float]] = {}
+        # A fixed password can change between launches, without going through set_password.
+        # Reuse the salt only for the current generation of tokens.
+        previous = store.reader_binding()
+        self._binding = "local"
+        if self._fixed:
+            salt = bytes.fromhex(previous[:32]) if ":" in previous else secrets.token_bytes(16)
+            self._binding = salt.hex() + ":" + _digest(self._fixed, salt)
+        if previous:
+            store.retire_reader_tokens(self._binding if self.required else "disabled")
 
     @property
     def required(self) -> bool:
@@ -114,3 +124,30 @@ class Gate:
             self._store.save_settings(SECTION, saved)
             self._store.clear_dashboard_sessions()
         self._saved = saved
+        self._reads.clear()
+
+    def create_reader_token(self, name: str) -> str:
+        if not self.required or not name.strip() or len(name) > 48 or "qp_read_" in name:
+            raise ValueError(wording.say("请先设置访问密码，再填写令牌名称（最多 48 个字符）。"))
+        if len(self._store.reader_tokens()) >= 20:
+            raise ValueError(wording.say("最多保留 20 枚只读令牌，请先吊销不用的令牌。"))
+        token = "qp_read_" + secrets.token_urlsafe(32)
+        self._store.add_reader_token(secrets.token_hex(12), name.strip(), self._sign(token), self._binding)
+        return token
+
+    def read_allowed(self, token: str) -> bool:
+        if not self.required or not token.startswith("qp_read_") or len(token) != 51:
+            return False
+        now = time.monotonic()
+        digest = self._sign(token)
+        self._reads = {k: v for k, v in self._reads.items() if v and now - v[-1] < 60}
+        recent = self._reads.get(digest, deque())
+        while recent and now - recent[0] >= 60:
+            recent.popleft()
+        if len(recent) >= 60:
+            raise TooManyAttempts
+        if not self._store.use_reader_token(digest):
+            return False
+        recent.append(now)
+        self._reads[digest] = recent
+        return True

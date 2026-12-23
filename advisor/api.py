@@ -563,6 +563,22 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     # --- session ------------------------------------------------------------------------
 
+    @router.get("/reader-tokens")
+    async def tokens() -> list[dict[str, Any]]:
+        return engine.store.reader_tokens()
+
+    @router.post("/reader-tokens")
+    async def issue_reader_token(body: dict[str, str]) -> dict[str, str]:
+        try:
+            return {"token": gate.create_reader_token(body.get("name", ""))}
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+
+    @router.delete("/reader-tokens/{ident}")
+    async def revoke_reader_token(ident: str) -> dict[str, bool]:
+        engine.store.revoke_reader_token(ident)
+        return {"ok": True}
+
     @router.get("/session")
     async def session(request: Request, response: Response) -> dict[str, Any]:
         # The language goes out before anybody has signed in: the sign-in page is written in it too.
@@ -3377,7 +3393,38 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def require_session(request: Request, call_next: Any) -> Any:
-        path = request.url.path
+        path = request.scope["path"]
+        headers = {"Cache-Control": "no-store"}
+        auth = request.headers.getlist("authorization")
+        # Dispatch separately. A reader token must never fall through to cookie authentication,
+        # even for a public route or a browser that happens to have a valid session too.
+        if path.startswith("/api/open/"):
+            kind = path.removeprefix("/api/open/v1/")
+            if request.method != "GET" or kind not in {"advisories", "plans", "alerts"}:
+                return Response(status_code=403, headers=headers)
+            scheme, _, token = (auth[0] if len(auth) == 1 else "").partition(" ")
+            try:
+                if scheme.lower() != "bearer" or not gate.read_allowed(token):
+                    return Response(status_code=401, headers=headers)
+            except TooManyAttempts:
+                return Response(status_code=429, headers=headers)
+            params = request.query_params
+            limit = params.get("limit", "20")
+            if (
+                set(params) - {"limit"}
+                or not limit.isascii()
+                or not limit.isdecimal()
+                or len(limit) > 3
+                or not 1 <= int(limit) <= 100
+            ):
+                return Response(status_code=400, headers=headers)
+            rows = engine.store.reader_feed(kind, int(limit))
+            return JSONResponse(rows, headers=headers)
+        if any("qp_read_" in value for value in auth):
+            return Response(status_code=403, headers=headers)
+        private = path.startswith("/api/reader-tokens")
+        if private and not gate.required:
+            return JSONResponse({"detail": wording.say("需要登录")}, status_code=403, headers=headers)
         if path.startswith("/api/") and path not in OPEN_PATHS:
             if not gate.valid(request.cookies.get(SESSION_COOKIE)):
                 return JSONResponse({"detail": wording.say("需要登录")}, status_code=401)
@@ -3395,7 +3442,10 @@ def create_app(config: Config | None = None) -> FastAPI:
                         status_code=403,
                     )
         try:
-            return await call_next(request)
+            response = await call_next(request)
+            if private:
+                response.headers["Cache-Control"] = "no-store"
+            return response
         except Exception as error:
             route = request.scope.get("route")
             if isinstance(route, APIRoute):

@@ -765,6 +765,52 @@ function Plan({ settings, onSaved }) {
 }
 
 /** The dashboard's password, and the switch that lets a confirmed ticket reach the broker. */
+function ReaderTokens() {
+  const { data, error, reload } = useAsync(() => api.get("/reader-tokens"), []);
+  const [name, setName] = useState("");
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const change = async (id) => {
+    setBusy(true);
+    try {
+      if (id) {
+        await api.del(`/reader-tokens/${id}`);
+        setToken("");
+      } else {
+        const result = await api.post("/reader-tokens", { name: name.trim() });
+        setToken(result.token);
+        setName("");
+      }
+      reload();
+    } catch (problem) {
+      toast({ title: problem.message, icon: "alert", tone: "serious" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return html`<div class="stack">
+    <strong>只读令牌</strong>
+    <div class="small muted">让自己的程序读取研判、计划和提醒的摘要。修改或取消访问密码后，所有令牌都会失效。</div>
+    ${error && html`<div role="alert">${error.message}</div>`}
+    ${token ? html`<div class="stack tight">
+      <label>令牌只显示这一次，请复制并妥善保存。
+        <input class="input" readonly value=${token} onFocus=${(event) => event.target.select()} />
+      </label>
+      <button class="btn" onClick=${() => setToken("")}>已保存，隐藏令牌</button>
+    </div>` : html`<div class="row wrap">
+      <input class="input" style="flex:1 1 12rem;min-width:0" maxlength="48" placeholder="令牌名称" aria-label="令牌名称"
+        value=${name} onInput=${(event) => setName(event.target.value)} />
+      <button class="btn" disabled=${busy || !name.trim()} onClick=${() => change()}>创建只读令牌</button>
+    </div>`}
+    ${(data || []).map((row) => html`<div key=${row.id} class="row wrap">
+      <div style="flex:1 1 12rem;overflow-wrap:anywhere"><strong>${row.name}</strong>
+        <div class="small muted">${t`创建于 ${dateTime(row.created_at)}`} · ${row.last_used_at ? t`上次使用于 ${dateTime(row.last_used_at)}` : t("尚未使用")}</div>
+      </div>
+      <button class="btn" disabled=${busy} onClick=${() => change(row.id)}>吊销令牌</button>
+    </div>`)}
+  </div>`;
+}
+
 function Access({ settings, onSaved, status, session, onSessionChanged }) {
   const meta = useMeta();
   const trading = useSection(settings, "trading", onSaved);
@@ -792,6 +838,7 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
   const held = meta.providers[settings.broker.provider];
   const owned = held?.broker.fields.find((field) => field.kind !== "text");  // what only the account's owner could type
   const needsProof = !locked && Boolean(owned && settings.broker[owned.key]);
+  const [tokenGeneration, setTokenGeneration] = useState(0);
   const changePassword = async (password) => {
     setBusy(true);
     try {
@@ -801,6 +848,7 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
       setCurrent("");
       setNext("");
       await onSessionChanged();
+      setTokenGeneration((n) => n + 1);
       onSaved(await api.get("/settings"));
     } catch (error) {
       toast({ title: error.message, icon: "alert", tone: "serious" });
@@ -829,6 +877,8 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
         </div>`}
       <hr class="divider" style="margin: 0" />
       <div class="stack">
+        ${locked ? html`<${ReaderTokens} key=${tokenGeneration} />` : html`<div class="small muted">设置访问密码后才能创建只读令牌。</div>`}
+        <hr class="divider" />
         <div><div style="font-weight: 650">从看板提交订单</div>
           <div class="small muted" style="margin-top: 2px">拟单需你确认后才会提交。预授权订单按约定条件自动提交。更换账户后，下单开关自动关闭。</div></div>
         <div class="form-grid">
