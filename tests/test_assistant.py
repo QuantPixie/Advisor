@@ -614,7 +614,8 @@ async def test_a_setting_is_named_as_the_page_names_it_and_changes_only_when_the
     assert engine.settings["alerts"]["min_importance"] == 70
     models = dict(engine.settings["llm"])
     assert engine.settings["alerts"]["daily_model_budget_usd"] == 0
-    assert "继续运行" in reminder["about"]
+    assert "可在模型页设置暂停" in reminder["about"]
+    assert not engine.settings["alerts"]["pause_routine"]
     await engine.assistant.apply(reminder["id"])
     assert engine.settings["alerts"]["daily_model_budget_usd"] == 5.25
     assert engine.settings["llm"] == models
