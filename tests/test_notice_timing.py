@@ -17,6 +17,7 @@ def test_first_publication_and_receipt_survive_restart_and_unknowns_never_become
     monkeypatch.setattr("advisor.store.utcnow", lambda: clock)
     path = tmp_path / "isolated.sqlite3"
     store = Store(path)
+    store.add_watch("ABC", "Example", None)
     clock += timedelta(seconds=12)
     uid = "sec:private-accession"
     ident = store.add_news(
@@ -137,3 +138,34 @@ def test_sec_normalized_time_never_implies_a_measured_delay_for_an_unzoned_accep
     store.add_news(article)
     [group] = store.notice_report(MONDAY)["weeks"]
     assert group["group"] == "unknown" and group["discovery"]["n"] == 0
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_watchlist_backfill_cannot_raise_current_latency(tmp_path, monkeypatch, listed):
+    clock = MONDAY
+    monkeypatch.setattr("advisor.store.utcnow", lambda: clock)
+    store = Store(tmp_path / "local.sqlite3")
+    try:
+        store.add_watch("OLD", "Old", None)
+        clock += timedelta(days=5)
+        if listed:
+            store.add_watch("NEW", "New", None)
+        for symbol, age in (("NEW", 172800), ("OLD", 12)):
+            store.add_news(
+                dict(
+                    uid="sec:" + symbol,
+                    source="sec",
+                    published_at=iso(clock - timedelta(seconds=age)),
+                    title="Filing",
+                    symbols=[symbol],
+                )
+            )
+        rows = store.notice_report(clock)["weeks"]
+        assert sum(r["count"] for r in rows if r["group"] == "current") == 1
+        current = next(r for r in rows if r["group"] == "current")
+        assert current["discovery"] == dict(n=1, median=12, p95=12)
+        backlog = next(r for r in rows if r["group"] == "backlog")
+        assert backlog["discovery"] == dict(n=1, median=172800, p95=172800)
+        assert backlog["missing_added"] == int(not listed)
+    finally:
+        store.close()

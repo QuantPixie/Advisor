@@ -585,7 +585,9 @@ class Bundles:
             for doc in docs:
                 at = clock_at(doc.published)
                 if not at or any(clock_at(a["armed_at"]) < at <= detected for a in arms):
-                    self.store.notice_seen(BUNDLE, doc.key, doc.published, iso(detected))
+                    self.store.notice_seen(
+                        BUNDLE, doc.key, doc.published, iso(detected), symbols=[arm["symbol"] for arm in arms]
+                    )
             # No replay of an event missed during downtime. Each arm has its own signed window.
             docs = [d for d in docs if (at := clock_at(d.published)) and at > self._started]
             batches = {}

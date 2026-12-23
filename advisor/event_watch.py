@@ -1172,6 +1172,7 @@ class EventWatcher:
                 receipt.get("published_at"),
                 receipt.get("received_at") or receipt.get("detected_at"),
                 judged,
+                symbols=[arm.get("symbol")],
             )
         except Exception:
             log.warning("Notice timing unavailable")

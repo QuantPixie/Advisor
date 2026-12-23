@@ -68,11 +68,13 @@ def weekly(rows, now):
             published = None
         read = timestamp(row["judged_at"])
         bucket = ("backlog" if row["backlog"] else "current") if published else "unknown"
-        groups[monday(found), row["source"], session(published), bucket].append((published, found, read))
+        groups[monday(found), row["source"], session(published), bucket].append(
+            (published, found, read, row.get("missing_added", 0))
+        )
     result = []
     for (week, source, period, bucket), items in sorted(groups.items(), reverse=True):
-        detected = [(f - p).total_seconds() for p, f, _ in items if p]
-        judged = [(r - p).total_seconds() for p, f, r in items if p and r and f <= r <= now]
+        detected = [(f - p).total_seconds() for p, f, _, _ in items if p]
+        judged = [(r - p).total_seconds() for p, f, r, _ in items if p and r and f <= r <= now]
         result.append(
             dict(
                 start=week.isoformat(),
@@ -81,6 +83,7 @@ def weekly(rows, now):
                 session=period,
                 group=bucket,
                 count=len(items),
+                missing_added=sum(item[3] for item in items),
                 discovery=distribution(detected),
                 reading=distribution(judged),
             )

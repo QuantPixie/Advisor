@@ -1441,8 +1441,9 @@ class Discovery:
     async def _sort(self, method, d, rows):
         """One new entry of a source, and the monitors it is new to."""
         detected = iso(utcnow())
+        watched = [row.get("symbol") for row in rows]
         if method != "agency" or d.source in rules.MACRO.values():
-            self.store.notice_seen(method, d.key, d.published, detected)
+            self.store.notice_seen(method, d.key, d.published, detected, symbols=watched)
         if method == "halt":
             self._halted(d, rows)
         elif method == "sec":
@@ -1459,7 +1460,7 @@ class Discovery:
             if method in ("ir", "agency"):
                 d = await self._read(method, d)
                 if method == "agency":
-                    self.store.notice_seen(method, d.key, d.published, detected)
+                    self.store.notice_seen(method, d.key, d.published, detected, symbols=watched)
             symbols = [d.origin] if method == "ir" else []
             await self._screen_one(self._article(d, symbols), rows, method, d.key)
 

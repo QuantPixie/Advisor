@@ -452,7 +452,8 @@ function NoticeTiming({ report }) {
       ${!rows.length && html`<div>本机还没有公告记录</div>`}
       ${rows.map((r) => html`<div class="stack tight small">
         <b>${r.start} – ${r.end} · ${sources[r.source]} · ${periods[r.session]} · ${t`共 ${r.count} 份公告`}</b>
-        ${r.group === "backlog" && html`<span>启动前已发布，单独统计</span>`}
+        ${r.group === "backlog" && html`<span>回补公告，单独统计</span>`}
+        ${r.missing_added > 0 && html`<span>${t`其中 ${r.missing_added} 份无法核实加入自选的时间。`}</span>`}
         ${r.group === "unknown" ? html`<span>缺少可靠的发布时间，不算延迟。</span>` : html`
           <div>${t`发现 ${r.discovery.n} 份 · 中位数 ${r.discovery.median} 秒 · P95 ${r.discovery.p95} 秒`}</div>
           <div>${r.reading.n ? t`读完 ${r.reading.n} 份 · 中位数 ${r.reading.median} 秒 · P95 ${r.reading.p95} 秒`

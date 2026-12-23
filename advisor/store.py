@@ -546,6 +546,7 @@ CREATE TABLE IF NOT EXISTS notice_timings (
     detected_at  TEXT NOT NULL,
     judged_at    TEXT,
     backlog      INTEGER NOT NULL,
+    missing_added INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(source,document)
 );
 CREATE INDEX IF NOT EXISTS notice_detected ON notice_timings(detected_at);
@@ -791,6 +792,7 @@ STANDING_REPLACED = "计划已更新，这条预授权随旧计划一起作废"
 # Columns added after their table first shipped. CREATE TABLE covers a new database; these bring an
 # existing file up to date.
 ADDED_COLUMNS = (
+    ("notice_timings", "missing_added", "INTEGER NOT NULL DEFAULT 0"),
     ("advisories", "split_at", "TEXT"),
     ("alerts", "plan_step", "TEXT"),
     ("alerts", "portfolio_id", "TEXT"),
@@ -2442,6 +2444,7 @@ class Store:
                     item["uid"].removeprefix("sec:"),
                     item.get("accepted_at", item["published_at"]),
                     received,
+                    symbols=item["symbols"],
                 )
             self._record_version(item | {"id": news_id}, received)
             self._conn.executemany(
@@ -6009,7 +6012,7 @@ class Store:
             ("$." + source, json.dumps(health), row["id"], row["revision"]),
         )
 
-    def notice_seen(self, source, key, published, detected, judged=None):
+    def notice_seen(self, source, key, published, detected, judged=None, *, symbols=()):
         # An observer must never interrupt a signed check. A missing timestamp stays missing.
         if source not in notice_timing.SOURCES or not key:
             return
@@ -6028,15 +6031,24 @@ class Store:
                 )
                 return
             published = iso(at) if at and at <= seen else None
+            backlog = bool(published and published < self._opened_at)
+            # A document counts once. One stock already watched at publication suffices.
+            # Market-wide monitors have no watchlist membership to check.
+            names = set(filter(None, symbols))
+            missing = False
+            if published and (
+                names or source in ("sec", "ir", "exhibit", "sec_filing", "sec_event", "rtpr_wire")
+            ):
+                added = [notice_timing.timestamp((self.watch(name) or {}).get("added_at")) for name in names]
+                known = [stamp for stamp in added if stamp]
+                if not known or min(known) > at:
+                    backlog = True
+                    missing = not known or len(known) != len(names)
             self.execute(
-                "INSERT OR IGNORE INTO notice_timings VALUES(?,?,?,?,NULL,?)",
-                (
-                    source,
-                    document,
-                    published,
-                    iso(seen),
-                    int(bool(published and published < self._opened_at)),
-                ),
+                "INSERT OR IGNORE INTO notice_timings "
+                "(source,document,published_at,detected_at,judged_at,backlog,missing_added) "
+                "VALUES(?,?,?,?,NULL,?,?)",
+                (source, document, published, iso(seen), int(backlog), int(missing)),
             )
         except Exception:
             log.warning("Notice timing unavailable")
@@ -6045,8 +6057,8 @@ class Store:
         # Current New York week and seven preceding weeks.
         since = notice_timing.monday(now) - timedelta(weeks=7)
         rows = self.query(
-            "SELECT source,published_at,detected_at,judged_at,backlog FROM notice_timings "
-            "WHERE detected_at>=?",
+            "SELECT source,published_at,detected_at,judged_at,backlog,missing_added "
+            "FROM notice_timings WHERE detected_at>=?",
             (iso(datetime.combine(since, datetime.min.time(), notice_timing.MARKET_TZ)),),
         )
         return notice_timing.weekly(rows, now)
