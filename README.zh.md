@@ -47,9 +47,9 @@
 打开安装包前，先对照版本页面的 SHA-256 文件核验。macOS 预览包使用临时签名，未经 Apple 公证。
 Windows 预览包没有发行者证书。安装和启动方式见[桌面版指南](docs/zh/desktop.md)。
 
-**试用前请留意模型用量。** 演示可以不填凭证直接启动。即使用空数据目录，也可能通过共享的 OpenCodex
-调用本机已接入的模型。新闻初筛、研判和助理回答都可能消耗订阅额度或产生费用。
-想先看看界面、避免调用本机模型，可打开[只读研究台](https://quantpixie.com/zh/demo/)。
+**先试试演示。** 设置 `ADVISOR_DEMO=1` 启动，不用填凭证，也不调用模型，不花额度。研判和回答是内置示例，
+价位按模拟行情算出，页面上都标着「示例」。断网也能用。想用自己的模型试模拟行情，再加上
+`ADVISOR_DEMO_MODELS=1`，这时会消耗额度。只想看看界面，可以打开[只读研究台](https://quantpixie.com/zh/demo/)。
 
 从源码运行时，请安装 Python 3.12 或更新版本及 [uv](https://docs.astral.sh/uv/)。macOS 和 Linux 在仓库目录中运行下列命令。
 Windows 在 PowerShell 里先执行 `$env:ADVISOR_DEMO = "1"`，再运行 `uv run advisor`。

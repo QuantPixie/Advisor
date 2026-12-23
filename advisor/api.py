@@ -35,6 +35,7 @@ from . import (
     portfolio_rules,
     preferences,
     roles,
+    sample_answers,
     spending,
     tuning,
     wording,
@@ -669,6 +670,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             "rtpr_pipeline": engine.newsroom.feed("rtpr") is not None,
             "broker": engine.research.broker.label if engine.research.broker else "",
             "data_mode": engine.research.data_mode,
+            "sample_answers": engine.llm.samples,
             "discussion_kinds": wording.labels(KINDS),
             "source_judges": wording.labels(SOURCE_JUDGES),
             "plan": {
@@ -742,10 +744,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     @router.get("/symbols")
     async def symbols(q: str = "") -> list[dict[str, str]]:
-        try:
-            return await engine.sec.search(q)
-        except SourceError:
-            return []
+        return await engine.search_symbols(q)
 
     @router.post("/watchlist")
     async def add_watch(body: SymbolBody) -> dict[str, Any]:
@@ -845,6 +844,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             symbol = watched(symbol, advisory_id)["symbol"]
         if not engine.llm.ready:
             raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
+        if engine.llm.samples:
+            raise HTTPException(409, sample_answers.unavailable())
         try:
             return await allocation.suggest(engine, symbol, advisory_id)
         except ValueError as error:
@@ -2728,6 +2729,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     @router.post("/settings/test-llm")
     async def test_llm(body: ModelTest | None = None) -> dict[str, Any]:
         """One small question to the model a task uses; the page shows who answered and how fast."""
+        if engine.llm.samples:
+            return {"ok": False, "detail": sample_answers.unavailable(), **engine.llm.status()}
         task = body.task if body and body.task in TASKS else "triage"
         if task in DIRECT_TASKS:
             row = await engine.llm.direct_row(task)
@@ -2746,6 +2749,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def test_jev(body: DecisionTest | None = None) -> dict[str, Any]:
         """One fixed public question to a decision model (the one in force, or the one named)."""
         jev = engine.jev
+        if jev.closed:
+            return {"ok": False, "detail": sample_answers.unavailable()}
         provider = body.provider if body and body.provider in decision_wire.PROVIDERS else jev.provider
         offered = decision_wire.PROVIDERS[provider].models
         model = (

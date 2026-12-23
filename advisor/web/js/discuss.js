@@ -12,7 +12,7 @@ import { ago } from "./format.js";
 import { html, t } from "./i18n.js";
 import { useEffect, useRef, useState } from "./lib.js";
 import { useWork, WorkLive } from "./progress.js";
-import { Chip, Icon, toast, useLive } from "./ui.js";
+import { Chip, Icon, isSample, modelName, SampleTag, toast, useLive } from "./ui.js";
 
 const KIND = { explain: t("解释这段"), ask: t("提问"), challenge: t("我有不同看法") };
 const CHANGES = { no: t("不改变结论"), partly: t("细节上有调整"), yes: t("结论或计划需要改") };
@@ -105,7 +105,7 @@ function Message({ row, symbol, pin, onReanalysed, onWithdraw }) {
     <div class=${`bubble ${row.status === "failed" ? "failed" : ""}`}>${row.text}</div>
     <div class="row wrap small muted" style="gap: 6px">
       ${row.kind === "challenge" && verdict && html`<${Chip} icon=${verdict.changes_view === "no" ? "check" : "refresh"}>${CHANGES[verdict.changes_view]}<//>`}
-      ${row.model && html`<span>${row.model.replace(/^\w+:/, "")}</span>`}
+      ${isSample(row.model) ? html`<${SampleTag} />` : row.model && html`<span>${modelName(row.model)}</span>`}
     </div>
     ${verdict?.remember && html`<div class="small muted">已记进背景档案，以后每次研判都会读到：${html`<i>${verdict.remember}</i>`}</div>`}
     ${verdict?.reanalyse && html`<div class="talk-offer">

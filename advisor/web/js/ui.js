@@ -14,6 +14,11 @@ let broker = t("券商");
 export const brokerName = () => broker;
 export const setBrokerName = (name) => { broker = name || t("券商"); };
 
+/** An answer the demo wrote from its built-in samples (`sample_answers.py`): no model had a part in it. */
+export const isSample = (model) => String(model || "").startsWith("builtin:");
+export const modelName = (model) => isSample(model) ? t("内置示例") : String(model || "").replace(/^\w+:/, "");
+export const SampleTag = () => html`<span class="demo-tag" title="演示用的内置示例，没有模型参与">示例内容</span>`;
+
 const ICONS = {
   star: "m12 2 3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1z",
   menu: "M3 6h18M3 12h18M3 18h18",

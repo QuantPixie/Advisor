@@ -8,7 +8,7 @@ Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to t
 
 **First analysis.** In Settings, enter and save the data provider’s credentials. A manual test uses quota and verifies only the selected task. Under **Models → Connection**, check the account, including any shared service. The overview uses the last completed model task since startup or reconfiguration. A configured backend without a result is unverified. A success applies only to the named task. A failure need not mean a connection problem. Opening the overview runs no test. Check **Tasks & prompts** for details. A manual model test saves the current settings and may incur charges.
 
-**Local demo.** Simulated prices can appear with fictional holdings, a paper account or a live account. Check the account label separately. An unknown account type offers no assurance of simulation. News and filings can be real, and model calls can still cost money.
+**Local demo.** Simulated prices can appear with fictional holdings, a paper account or a live account. Check the account label separately. An unknown account type offers no assurance of simulation. News and filings can be real. Analyses and answers are built-in samples marked as such, and no model is called unless you start with `ADVISOR_DEMO_MODELS=1`. The page says which of the two is running. Samples are written on simulated prices only. To analyse real prices, restart without `ADVISOR_DEMO`.
 
 **Reading an analysis.** The stock page highlights changes and exit conditions. In Simple view expand the supporting data to read the full rationale. An identical plan explanation can be expanded in place. Orders, approvals and historical versions retain their own records.
 
@@ -540,7 +540,7 @@ clears the warning in this browser. Check for a later successful reading to conf
 | An order has no receipt or needs approval | Do not resubmit. Check the original broker account and approval request. Follow [missing receipts](orders.md#missing-receipts-and-broker-approval) before trying another order. |
 | A strategy ran but no order appeared | A [backtest](intraday.md#read-the-report) simulates results. Check the watch and [approval scope](intraday.md#choose-how-to-approve-entries). Advance approval can allow future orders under its terms. |
 | A chart stopped updating | Check the selected source, feed, timestamp and session. Compare with [intraday history](#live-charts) and the main quote. A chart gap gives no evidence of a fill. |
-| No analysis or unexpected usage | Check **Models → Connection** and [usage and cost](models.md#usage-and-cost). Shared local models can run even in demo mode. Verify actual charges with the provider before repeating a task. |
+| No analysis or unexpected usage | Check **Models → Connection** and [usage and cost](models.md#usage-and-cost). The demo calls no model unless it was started with `ADVISOR_DEMO_MODELS=1`. Verify actual charges with the provider before repeating a task. |
 | The service fails after an upgrade | Stop the failed instance. Keep its data and logs private. Recover the previous version with its matching [backup](backup.md) in isolation. Verify records offline and reconcile outstanding orders with the broker before resuming. |
 
 ## Live charts

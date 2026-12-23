@@ -392,7 +392,7 @@ function TaskSettings({ settings, models, prompts, onPrompt, onChanged }) {
     <${Icon} name=${prompts[name].state === "builtin" ? "doc" : prompts[name].state === "outdated" ? "info" : "edit"} size=${13} />
     ${PROMPT_STATE[prompts[name].state]}</button>`;
   return html`<${Card} title="标准模型（任务分工）" icon="spark" sub="按任务选择模型、推理强度和提示词。账号由 OpenCodex 管理。"
-    actions=${html`<${Chip} icon=${channel.verified ? "check" : "info"}>${channel.backend ? (channel.verified ? t`当前：${channel.backend}` : t`当前：${channel.backend}（未验证）`) : t("未配置")} · 已调用 ${channel.calls || 0} 次<//>`}>
+    actions=${html`<${Chip} icon=${channel.verified ? "check" : "info"}>${channel.samples ? t("当前：内置示例") : channel.backend ? (channel.verified ? t`当前：${channel.backend}` : t`当前：${channel.backend}（未验证）`) : t("未配置")} · 已调用 ${channel.calls || 0} 次<//>`}>
     <div class="stack loose">
       <div class="form-grid">
         <${Text} form=${form} name="concurrency" label="同时进行的深度分析数" type="number" hint="新闻初筛和背景压缩各走各的通道，不占这个名额" />

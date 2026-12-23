@@ -57,10 +57,11 @@ macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz
 preview is signed ad hoc and not notarized. The Windows preview has no
 publisher certificate. See [desktop setup](docs/desktop.md).
 
-**Trying the demo?** You can start without entering credentials. Even with an empty data directory,
-Advisor can use an already connected local model through shared OpenCodex. News triage, analyses
-and assistant replies can use subscription quota or incur charges. To explore without running
-local models, open the [read-only dashboard](https://quantpixie.com/demo/).
+**Trying the demo?** `ADVISOR_DEMO=1` needs no credentials and calls no model, so it uses none of your
+quota. Analyses and answers are built-in samples worked out from simulated prices, and the pages mark
+them as samples. It also works offline. To try your own models on the simulated prices, add
+`ADVISOR_DEMO_MODELS=1`, which does use quota. To only look around, open the
+[read-only dashboard](https://quantpixie.com/demo/).
 
 To run from source with Python 3.12+ and [uv](https://docs.astral.sh/uv/), run these commands from
 the repository on macOS or Linux. On Windows, use `$env:ADVISOR_DEMO = "1"` in

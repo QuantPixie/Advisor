@@ -3030,6 +3030,17 @@ class Store:
             (symbol, since, limit),
         )
 
+    def has_news(self, symbol: str) -> bool:
+        return bool(self.scalar("SELECT 1 FROM news_symbols WHERE symbol = ? LIMIT 1", (symbol,)))
+
+    def drop_news_from(self, source: str) -> None:
+        """Drop every article one source brought; its numbers are not given to others (``add_news``)."""
+        if not self.scalar("SELECT 1 FROM news WHERE source = ? LIMIT 1", (source,)):
+            return
+        with self.transaction():
+            self._last_news_id = max(self._last_news_id, self.scalar("SELECT max(id) FROM news") or 0)
+            self.execute("DELETE FROM news WHERE source = ?", (source,))
+
     def purge_symbol_news(self, symbol: str) -> None:
         """Drop articles that only concerned a symbol the user stopped watching. After a restart the number of
         one that is gone may be given to another article, so no finding goes on pointing at it."""

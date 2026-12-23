@@ -74,7 +74,7 @@ function Login({ onDone }) {
 const THEMES = [["light", t("浅色"), "sun"], ["dark", t("深色"), "moon"]];
 const PALETTES = [["", t("绿涨")], ["cn", t("红涨")], ["cvd", t("蓝橙")]];
 
-function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) {
+function Sidebar({ find, current, unread, newErrors, dataMode, samples, open, onClose }) {
   const [{ theme, palette, system }, choose] = useAppearance();
   const navLink = ([path, label, icon]) => html`
     <a class=${`nav-link ${current === path ? "active" : ""}`} key=${path} href=${`#/${path}`}
@@ -108,7 +108,7 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
     </div>
     <div class="sidebar-footer">
       ${visitor && html`<${visitor.Footer} />`}
-      ${dataMode === "simulated" && html`<div class="mode-indicator"><span class="mode-dot"></span>演示模式（模拟行情）</div>`}
+      ${dataMode === "simulated" && html`<div class="mode-indicator"><span class="mode-dot"></span>${samples ? t("演示模式（模拟行情，内置回答）") : t("演示模式（模拟行情）")}</div>`}
       <div class="pref-row">
         <${LanguageSwitch} compact />
         <div class="segmented" role="group" aria-label="外观主题">
@@ -325,7 +325,7 @@ function App() {
     <div class="mobile-backdrop" hidden=${!navOpen} onClick=${() => setNavOpen(false)}></div>
     <div class="app-shell">
       <${Sidebar} find=${find} current=${section === "stock" ? "" : section} unread=${unread} open=${navOpen} onClose=${() => setNavOpen(false)}
-        newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} />
+        newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} samples=${meta.sample_answers} />
       <main class="main-band"><div class=${`sheet ${section === "stock" ? "stock-sheet" : ""}`}>
         ${visitor?.Review && html`<${visitor.Review} />`}
         ${Page !== routes.stock && Page !== routes[""] && html`<${SyncNotice} />`}

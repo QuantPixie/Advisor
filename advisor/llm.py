@@ -12,6 +12,7 @@ any OpenAI-compatible endpoint, and the ``claude`` / ``codex``
 command-line tools remain for setups without opencodex; they know two models, a quick one and a
 thorough one. ``auto`` tries whatever is configured, and a backend that has never produced an
 answer is skipped in favour of the next one, so an expired login does not stall the pipeline.
+The demo puts fixed samples in their place (``sample_answers.py``) and none of this is reached.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ import anthropic
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from . import codexrun, consult, evidence, metering, model_options, prompts, tuning, wording
+from . import codexrun, consult, evidence, metering, model_options, prompts, sample_answers, tuning, wording
 from .draft_edits import DraftEdits, apply_edits, changed_paths
 from .event_repair import BoundaryEdits, with_boundaries
 from .jev import Jev, note_skip
@@ -2293,8 +2294,11 @@ def _parts_note(shape: type[BaseModel]) -> str:
 
 
 class LLM:
-    def __init__(self, config: dict[str, Any], data_dir: Path) -> None:
+    def __init__(self, config: dict[str, Any], data_dir: Path, *, samples: bool = False) -> None:
+        self.samples = samples  # the demo's fixed answers instead of any model
         self.opencodex = Opencodex(data_dir, config["opencodex"])
+        if samples:
+            self.opencodex.closed = sample_answers.unavailable
         self._profile = data_dir / "claude-code"
         self._codex_home = data_dir / "codex"
         self._usage: dict[str, dict[str, Any]] = {}
@@ -2333,6 +2337,8 @@ class LLM:
                 config.get("fallback_efforts"),
             )
         ]
+        if self.samples:
+            self._backends = [sample_answers.SampleBackend()]
         self.last_task: dict[str, Any] | None = None  # passive status for this configuration only
         self._proven: set[str] = set()
         self._lanes = {
@@ -2459,6 +2465,7 @@ class LLM:
             "backend": active.name if active else None,
             "research": self.can_research,
             "tools": self.can_use_tools,
+            "samples": self.samples,
             "candidates": [backend.name for backend in self._backends],
             "verified": bool(active and active.name in self._proven),
             "calls": self._calls,
@@ -2710,6 +2717,9 @@ class LLM:
                     research_material,
                     self.told("research") if research else "",
                 )
+                if isinstance(backend, sample_answers.SampleBackend):
+                    # No model is asked, so nothing is counted, timed or proven by it.
+                    return await backend.complete(system, user, schema, job), job.label(backend.name)
                 if required_model is not None:
                     if job.label(backend.name) != required_model:
                         standby = (
@@ -2748,6 +2758,8 @@ class LLM:
     def record(
         self, task: str, *, model: str = "", seconds: float = 0.0, tokens: int = 0, error: str = ""
     ) -> None:
+        if self.samples:
+            return  # a sample is not a model call
         usage = self._usage.setdefault(
             task,
             {"calls": 0, "failures": 0, "seconds": 0.0, "tokens": 0, "model": "", "error": "", "at": 0.0},
@@ -2760,7 +2772,7 @@ class LLM:
     def _invalid(self, task: str, label: str, problem: str) -> None:
         """An answer that came back and did not hold its shape: an error of that model, with no tokens
         of its own (the call that brought it is on the record already)."""
-        if self.ledger is None:
+        if self.ledger is None or self.samples:
             return
         backend, _, rest = label.partition(":")
         model, _, effort = rest.partition(" · ")
@@ -2876,13 +2888,13 @@ class LLM:
                         updated if refresh_material is not None else None,
                     )
             except LLMError as error:
-                if configured is self._backends:
+                if configured is self._backends and not self.samples:
                     self.last_task = {"task": task, "ok": False, "at": time.time()}
                 spent = sum(took.tokens for took in receipts)
                 self.record(task, seconds=time.monotonic() - started, tokens=spent, error=str(error))
                 raise
         seconds, tokens = time.monotonic() - started, sum(took.tokens for took in receipts)
-        if configured is self._backends:
+        if configured is self._backends and not self.samples:
             self.last_task = {"task": task, "ok": True, "at": time.time()}
         told = receipts[0]  # the part that looked things up and asked the advisors: the others only wrote
         self.record(task, model=told.model, seconds=seconds, tokens=tokens)

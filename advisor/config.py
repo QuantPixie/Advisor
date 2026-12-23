@@ -24,6 +24,10 @@ def _origin(host: str, port: int) -> str:
     return f"http://{f'[{host}]' if ':' in host else host}:{port}"
 
 
+def _on(variable: str) -> bool:
+    return os.environ.get(variable, "0").strip().lower() in {"1", "true", "yes"}
+
+
 @dataclass(frozen=True)
 class Config:
     host: str  # as ``ADVISOR_HOST`` gives it: one address, or several separated by commas
@@ -32,6 +36,8 @@ class Config:
     password: str
     public_url: str
     demo: bool
+    # The demo answers from fixed samples and asks no model, unless ADVISOR_DEMO_MODELS=1 says it may.
+    sample_answers: bool = False
     backup_dir: Path | None = None  # where the daily snapshots arrive, watched for the day they stop
 
     @property
@@ -56,13 +62,15 @@ class Config:
         data_dir = Path(os.environ.get("ADVISOR_DATA_DIR", "") or PROJECT_ROOT / "data")
         public_url = os.environ.get("ADVISOR_PUBLIC_URL", "").strip().rstrip("/")
         backup_dir = os.environ.get("ADVISOR_BACKUP_DIR", "").strip()
+        demo = _on("ADVISOR_DEMO")
         config = cls(
             host=host,
             port=port,
             data_dir=data_dir.expanduser().resolve(),
             password=os.environ.get("ADVISOR_PASSWORD", "").strip(),
             public_url=public_url,
-            demo=os.environ.get("ADVISOR_DEMO", "0").strip().lower() in {"1", "true", "yes"},
+            demo=demo,
+            sample_answers=demo and not _on("ADVISOR_DEMO_MODELS"),
             backup_dir=Path(backup_dir).expanduser() if backup_dir else None,
         )
         # Alert links point at the first address listed: put the one other devices can reach first.

@@ -21,6 +21,7 @@ import os
 import shutil
 import signal
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -185,6 +186,8 @@ class Opencodex:
         self._billing_at = 0.0
         self.mode, self._port = "shared", 0
         self.harness = "codex"
+        # Set where no model may be asked (the demo): says why. No proxy is looked for or started then.
+        self.closed: Callable[[], str] | None = None
         self.configure(config)
 
     def configure(self, config: dict[str, Any]) -> None:
@@ -268,7 +271,7 @@ class Opencodex:
 
     async def _told(self, *arguments: str) -> Any:
         """What an ``ocx`` command prints as JSON; ``None`` when it cannot be asked or does not say."""
-        if command := self._command():
+        if self.closed is None and (command := self._command()):
             with contextlib.suppress(OSError, TimeoutError, ValueError):
                 process = await asyncio.create_subprocess_exec(
                     *command,
@@ -302,6 +305,8 @@ class Opencodex:
 
     async def ensure(self) -> str:
         """Base URL of a proxy that is ready to serve; a standalone instance is started if need be."""
+        if self.closed is not None:
+            raise OpencodexError(self.closed())
         async with self._lock:
             if self.mode != "standalone":
                 await self._stop_own()

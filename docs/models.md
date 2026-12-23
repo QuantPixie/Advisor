@@ -8,6 +8,8 @@ Languages: [English](models.md) | [中文](zh/models.md)　·　[Back to the REA
 
 The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. You choose its standard model under **Tasks & prompts**. Left empty, that is GPT-6.3 Astra Fast on the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for the standard model. News calibration and intraday backtests keep separate records.
 
+The local demo (`ADVISOR_DEMO=1`) answers from built-in samples and calls none of the models below. Start with `ADVISOR_DEMO_MODELS=1` as well to use your own.
+
 **Models** opens on **Connection**. Check OpenCodex here before running a test. Choose **Tasks & prompts** to edit assignments or prompts, **Decision model** for optional decision settings, or **Usage & performance** for costs and timings. Prompts load when you open **Tasks & prompts** or **All**. Switching sections keeps unsaved edits in place.
 
 - **Standard models** write. They are large language models reached through [OpenCodex](https://opencodex.me),

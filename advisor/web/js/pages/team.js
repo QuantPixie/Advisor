@@ -8,7 +8,7 @@ import { cardLink, itemKey } from "../long-actions.js";
 import { useState } from "../lib.js";
 import { DECISION_MODE, ModelWorkflow } from "../model-workflow.js";
 import { useWork, WorkLive } from "../progress.js";
-import { Card, Chip, Empty, Icon, ReadError, Switch, toast, useAsync, useLive, useMeta, ViewSwitch } from "../ui.js";
+import { Card, Chip, Empty, Icon, isSample, ReadError, Switch, toast, useAsync, useLive, useMeta, ViewSwitch } from "../ui.js";
 import { PromptDrawer } from "../prompts.js";
 import { ActivityTable } from "./activity.js";
 
@@ -78,7 +78,7 @@ function Desk({ desk }) {
       ${read && !busy && html`<div class="stack tight">
         ${read.points.map((point, index) => html`<div key=${index}>· ${point.text}${point.bears_on && html` <span class="small muted">${t`（计划：${point.bears_on}）`}</span>`}</div>`)}
         <div><b>现在：</b>${read.now}</div>
-        <div class="small muted">${t`${read.model} 根据现行计划和 ${read.news} 条近期重要消息写成；只是摘要，不保存，也不改变计划。`}
+        <div class="small muted">${isSample(read.model) ? t("内置示例，没有模型参与。") : t`${read.model} 根据现行计划和 ${read.news} 条近期重要消息写成；只是摘要，不保存，也不改变计划。`}
           <a href=${`#/stock/${read.symbol}?see=plan`}>打开计划</a></div>
       </div>`}
     </div>`}

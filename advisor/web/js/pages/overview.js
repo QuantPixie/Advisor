@@ -12,7 +12,7 @@ import { alertLink, cardLink, itemKey, kept } from "../long-actions.js";
 import { brief, QueueCard } from "../queue.js";
 import { Stress } from "../risk.js";
 import {
-  Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, Segmented, Snapshot, Sparkline, StanceBadge, SyncNotice, toast, useAsync, useClock, useLive, useView, ViewSwitch,
+  Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, SampleTag, Segmented, Snapshot, Sparkline, StanceBadge, SyncNotice, toast, useAsync, useClock, useLive, useView, ViewSwitch,
   volatilityLabel, severity,
 } from "../ui.js";
 
@@ -299,6 +299,7 @@ export function AdvisoryItem({ advisory, onClick }) {
     <div class="stack tight">
       <div class="row wrap" style="gap:8px">
         <span class="symbol">${advisory.symbol}</span><${StanceBadge} stance=${advisory.stance} />
+        ${advisory.sample && html`<${SampleTag} />`}
         ${advisory.stance_changed_from && html`<${Chip} icon="refresh">观点变化<//>`}
         ${advisory.guarded && html`<${Chip} icon="shield" title="模型的建议被风控规则下调">规则已干预<//>`}
         <span class="grow"></span><span class="small muted">${ago(advisory.created_at)}</span>
@@ -513,7 +514,7 @@ function accountKind(portfolio) {
 }
 
 export function ModelStatus({ data }) {
-  if (api.readOnly || data.analysis_outage) return null;
+  if (api.readOnly || data.analysis_outage || data.sample_answers) return null;
   const last = data.last_model_task;
   const status = !data.llm_ready ? t("尚未配置模型通道，无法初筛与研判。")
     : !last ? t("后台已配置模型通道，尚无任务结果。请核对账号，手动测试可能消耗额度。")
@@ -528,10 +529,11 @@ export function ModelStatus({ data }) {
   </div>`;
 }
 
-export function DemoNotice({ portfolio }) {
+export function DemoNotice({ portfolio, samples }) {
   return html`<div class="banner demo"><${Icon} name="alert" />
     <div class="grow"><b>模拟行情</b> · ${accountKind(portfolio)}
-      <div>新闻和财报可能来自真实来源。模型调用可能消耗额度或产生费用。请勿依据模拟行情投资。</div></div>
+      <div>${samples ? t("研判和回答都是内置示例，不调用模型，也不花额度。新闻可能来自真实来源，但没有人评估过。请勿据此投资。")
+        : t("新闻和财报可能来自真实来源。你打开了真模型，调用会消耗额度或产生费用。请勿依据模拟行情投资。")}</div></div>
     <a class="btn small" href="#/settings">接入行情数据</a></div>`;
 }
 
@@ -591,7 +593,7 @@ export function OverviewPage() {
     </div>
     <div class="banners">
     ${visitor && html`<${visitor.Notice} data=${feed} />`}
-    ${data.data_mode === "simulated" && html`<${DemoNotice} portfolio=${data.portfolio} />`}
+    ${data.data_mode === "simulated" && html`<${DemoNotice} portfolio=${data.portfolio} samples=${data.sample_answers} />`}
     ${data.data_mode === "none" && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>尚未接入行情：</b>新闻与财报照常工作，但没有价格、走势图和期权分析。</div>
       <a class="btn small" href="#/settings">接入行情数据</a></div>`}

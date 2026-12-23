@@ -40,6 +40,7 @@ from . import (
     fact_history,
     health,
     riskbook,
+    sample_answers,
     spending,
     timing,
     tuning,
@@ -246,6 +247,7 @@ SHARED_PUSH = {
     if provider.supports("shared_news_push")
 }
 FEED_POLLS = {f"{name}_news": name for name in polled_news()}
+DEMO_LOOKUP_SECONDS = 3.0  # what the demo waits for the SEC's list before it uses its own few names
 POLLED_NEWS = (*FEED_POLLS, "google_news", "sec_filings")
 OPTION_REFRESHES_PER_CYCLE = 3
 REVIEWS_PER_CYCLE = 1
@@ -361,9 +363,10 @@ class Engine:
         self.http = Http("QuantPixie-Advisor/1.0")
         self._jev_http = httpx.AsyncClient(trust_env=False)
         self.jev = Jev(self._jev_http, self.settings, self.store)
+        self.jev.closed = config.sample_answers
         self.sec = Sec(self.http, self.store, self.settings["sources"]["sec_user_agent"])
         self.sec.policy = lambda: self.settings["tuning"]
-        self.llm = LLM(self.settings["llm"], config.data_dir)
+        self.llm = LLM(self.settings["llm"], config.data_dir, samples=config.sample_answers)
         self.llm.tuning = lambda: self.settings["tuning"]
         self.llm.resize_tuned_lanes()
         self.llm.jev = self.jev
@@ -901,6 +904,8 @@ class Engine:
             if backend
             else wording.say("服务启动（行情源：{data_mode}，模型通道：未配置）", data_mode=mode),
         )
+        if not self.llm.samples:  # the demo's sample news has no place beside real answers
+            self.store.drop_news_from(sample_answers.SOURCE)
         self.store.orphan_pending_discussion()
         self.store.orphan_pending_assistant()
         self.plan_checks.resume()
@@ -1054,8 +1059,12 @@ class Engine:
         if not SYMBOL_PATTERN.match(symbol):
             raise ValueError(wording.say("股票代码格式不正确"))
         entry = None
-        with contextlib.suppress(SourceError):
-            entry = await self.sec.lookup(symbol) or await self.sec.lookup(symbol.replace(".", "-"))
+        listed = self._demo_symbols.get(symbol)  # the demo knows a few without asking anyone
+        with contextlib.suppress(SourceError, TimeoutError):
+            async with asyncio.timeout(DEMO_LOOKUP_SECONDS if listed else None):
+                entry = await self.sec.lookup(symbol) or await self.sec.lookup(symbol.replace(".", "-"))
+        if entry is None and listed:
+            return {"symbol": symbol, "name": listed, "cik": None}
         if entry is None:
             # Not an SEC registrant: accept only if a real market source can actually quote it.
             quotes = {}
@@ -1071,6 +1080,21 @@ class Engine:
             "name": entry["name"] if entry else symbol,
             "cik": entry["cik"] if entry else None,
         }
+
+    @property
+    def _demo_symbols(self) -> dict[str, str]:
+        simulated = self.config.demo and self.research.data_mode == "simulated"
+        return sample_answers.SYMBOLS if simulated else {}
+
+    async def search_symbols(self, text: str) -> list[dict[str, str]]:
+        try:
+            async with asyncio.timeout(DEMO_LOOKUP_SECONDS if self._demo_symbols else None):
+                found = await self.sec.search(text)
+        except (SourceError, TimeoutError):
+            found = []
+        known = {row["symbol"] for row in found}
+        listed = sample_answers.search(text) if self._demo_symbols else []
+        return found + [row for row in listed if row["symbol"] not in known]
 
     async def add_symbol(self, raw_symbol: str) -> dict[str, Any]:
         symbol = raw_symbol.strip().upper()
@@ -1103,6 +1127,8 @@ class Engine:
             await self.research.refresh_quotes([symbol])
             since = utcnow() - timedelta(days=self.settings["sources"]["backfill_days"])
             await self.newsroom.collect([watch], since=since)
+            if self.llm.samples and self._demo_symbols and not self.store.has_news(symbol):
+                self.newsroom.ingest_watched(sample_answers.news(symbol, utcnow()))
             self.hub.publish("news", {"symbol": symbol})
             for _ in range(self.settings["tuning"]["triage_rounds"]):
                 if not await self.newsroom.triage(on_judged=judged):
@@ -2045,7 +2071,7 @@ class Engine:
         self.hub.publish("job", {"symbol": symbol, "state": "done"})
         if self.planner.reviews:
             self.reviews.changed()
-        if self.dossier.due(symbol):
+        if self.dossier.due(symbol) and not self.llm.samples:
             self._spawn(self.consolidate(symbol))  # the advisory is out; the tidying need not hold it up
         with timing.stage("alert"):
             await self._alert_for_advisory(advisory, watch)
@@ -3594,6 +3620,7 @@ class Engine:
             "range_pct": analysis["short_term"]["range_pct"],
             "stance_changed_from": analysis.get("stance_changed_from"),
             "guarded": bool(analysis.get("guardrails")),
+            "sample": str(advisory["model"] or "").startswith(f"{sample_answers.NAME}:"),
         }
         # An advisory keeps its fixed labels as they were written, in Chinese: what set it off, how
         # high the risk, how well it holds. They are said in the language the reader has now.
@@ -3714,6 +3741,7 @@ class Engine:
                 "unread_alerts": self.store.unread_alerts(),
             },
             "llm_ready": self.llm.ready,
+            "sample_answers": self.llm.samples,
             "last_model_task": (
                 {"label": wording.say(TASKS[last["task"]].label), "ok": last["ok"], "at": last["at"]}
                 if (last := getattr(self.llm, "last_task", None)) and last["task"] in TASKS

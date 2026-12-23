@@ -151,6 +151,7 @@ class Jev:
         self._settings = settings
         self._store = store
         self._slots = asyncio.Semaphore(PARALLEL)
+        self.closed = False  # the demo asks no model at all, a decision model included
 
     @property
     def provider(self) -> str:
@@ -169,7 +170,7 @@ class Jev:
 
     @property
     def enabled(self) -> bool:
-        return self._settings["jev"]["enabled"] is True and self.has_key()
+        return not self.closed and self._settings["jev"]["enabled"] is True and self.has_key()
 
     def _key(self, provider: str | None = None) -> str:
         return key_of(self._settings["jev"], provider or self.provider)
@@ -331,6 +332,8 @@ class Jev:
         replay_use: str = "",
         reserve=None,
     ) -> Asked | None:
+        if self.closed:
+            return None
         config = self._settings["jev"]
         provider = provider if provider in PROVIDERS else self.provider
         if model not in PROVIDERS[provider].models:
