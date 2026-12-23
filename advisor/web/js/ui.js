@@ -143,6 +143,57 @@ export function Chip({ icon, children, outline, title, wraps }) {
   </span>`;
 }
 
+// The words of an analysis a reader may meet here first: what each means, and an example of it.
+const TERMS = {
+  conviction: [t("分析师给自己的判断打的分，满分 100。它不代表胜率，也不代表上涨的概率。"),
+    t("例如 80 分表示依据比较充分，判断仍然可能出错。")],
+  manipulation: [t("这条消息有多像是为了影响股价放出来的。分数是模型分和规则分的平均，到 70 分时，买入类建议会降为观望。"),
+    t("例如模型给 80 分、规则给 64 分，平均 72 分，“买入”就会改成“观望”。")],
+  holdability: [t("判断错了、买入后下跌，能不能拿得住的评级。A 最好，E 最差。"),
+    t("例如 A 级公司被套后较有条件等它回来，E 级公司不适合硬扛。")],
+  invalidation: [t("股价跌破这里，原来的买入理由就不成立了。"),
+    t("例如失效位是 90 美元，跌破后应该重新判断，不要再按原来的理由买入。")],
+  cap: [t("这只股票最多占你总资金的比例，由规则计算。"),
+    t("例如总资金 1 万美元、上限 10%，这只股票最多放 1000 美元。")],
+  standing: [t("你提前确认一张订单的条件、数量和期限。条件满足后，系统核对通过就提交，不再问你。"),
+    t("例如预授权“跌破 90 美元全部卖出”。没有预授权时，到价只提醒你。")],
+};
+let terms = 0;
+
+/**
+ * A word with its meaning a tap away: a button that opens an explanation and an example in the page,
+ * under the line it stands in, so that nothing being read is covered. Escape or a click anywhere else closes it.
+ * It closes on the click and not on the press, or what is being pressed would move away first. The layout
+ * effect listens before the explanation is seen, so that an Escape right after it opened is heard.
+ */
+export function Term({ name, chip = false, children }) {
+  const [open, setOpen] = useState(false);
+  const [id] = useState(() => `term-${terms += 1}`);
+  const box = useRef(null), button = useRef(null);
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const away = (event) => box.current?.contains(event.target) || setOpen(false);
+    const escape = (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setOpen(false);
+      if (box.current?.contains(document.activeElement)) button.current?.focus();
+    };
+    document.addEventListener("click", away, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("click", away, true);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+  const [meaning, example] = TERMS[name];
+  return html`<span class="term" ref=${box}>
+    <button type="button" ref=${button} class=${`term-word ${chip ? "chip" : ""}`} aria-expanded=${open} aria-controls=${open ? id : null}
+      onClick=${() => setOpen(!open)}>${children}<${Icon} name="info" size=${12} /></button>
+    ${open && html`<span class="term-note" id=${id} role="note"><span>${meaning}</span> <span class="muted">${example}</span></span>`}
+  </span>`;
+}
+
 export function Sparkline({ values, width = 136, height = 34 }) {
   if (!values || values.length < 2) return html`<span class="flat small">—</span>`;
   const low = Math.min(...values);
