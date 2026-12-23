@@ -4405,7 +4405,7 @@
   "以下最多列出最近 20 项研判，每项包含所选时段以外的重试。金额已计入相应时段，不要重复相加。": "Up to 20 recent analyses, including attempts outside this period. Costs already count in their respective periods.",
   "摘录或出处与材料不符，已隐去摘录。请核对原文。": "The passage or source did not match the material. The excerpt is hidden. Check the original.",
   "没取到这个网页。": "This page was not fetched.",
-  "网页只取到一部分，取到的部分里没有这段摘录。": "Only part of the page was fetched, and the excerpt is not in that part.",
+  "网页内容不完整，无法核对这段摘录。": "The fetched page was incomplete, so this excerpt could not be checked.",
   "取到了网页，但摘录和网页文字对不上。": "The page was fetched, but the excerpt does not match its text.",
   "已和原网页核对": "Checked against the page",
   "{0} 取到的网页里有这段原文。只核对文字，不判断说法是否属实。": "The page fetched at {0} contains this passage. Only the wording is checked, not whether the claim is true.",

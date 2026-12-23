@@ -361,7 +361,7 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     **Checked against the page.** When the research run opened the page, Advisor looks for the excerpt
     in its text, word for word, on your machine. Open a citation to see the result. A match reads
     "Checked against the page". Otherwise it reads "Could not be checked against the page" and says
-    whether the page was not fetched, was fetched only in part or has different wording. Spacing,
+    whether the page was not fetched, was incomplete or has different wording. An incomplete page never passes. Spacing,
     quotation style, letter case and full-width forms are ignored. Digits, signs, decimal points,
     percent signs, currencies and units must match exactly. The check fetches nothing extra and keeps
     only the result, address, time and excerpt, never the whole page. Older analyses read "Not checked". Marks with no destination are removed.

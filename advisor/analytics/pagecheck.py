@@ -3,8 +3,9 @@
 Only the shape of the text may differ: spacing, typographic quotation marks, upper and lower case, and
 full-width forms of the same character. A figure is part of what is quoted: its digits, sign, decimal
 point, percent sign, currency and unit have to be the page's own, and a passage may not begin or end
-inside one ("5%" is not found in "-5%" or in "15%"). Two sentences put together are found only where the
-page has them together. A match says the words are there. It says nothing of whether they are true.
+inside one ("5%" is not found in "-5%" or in "15%", nor "234" in "1 234", nor "40" in "40 MW"). Two
+sentences put together are found only where the page has them together. A match says the words are
+there. It says nothing of whether they are true.
 """
 
 from __future__ import annotations
@@ -20,24 +21,50 @@ FORMS |= {ord(mark): '"' for mark in "\u201c\u201d\u201e"} | {ord(mark): "'" for
 FORMS |= dict.fromkeys((0x00AD, 0x200B, 0xFEFF, 0x2060))  # characters nobody sees
 CASES = {code: code + 32 for code in range(ord("A"), ord("Z") + 1)}
 SIGNS = r"[-+\u2212\u2013\u2014\u00b1~\u2248<>\u2264\u2265\u8d1f]"
+# Codes of currencies as a page writes them. TRY is left to its capitals, being a word as well.
+CODES = (
+    "usd|eur|gbp|jpy|cny|cnh|rmb|hkd|twd|ntd|krw|sgd|cad|aud|nzd|chf|sek|nok|dkk|isk|pln|czk|huf|ron|bgn"
+    "|rub|uah|kzt|ils|aed|sar|qar|kwd|bhd|omr|jod|egp|zar|ngn|kes|mad|inr|pkr|lkr|bdt|idr|myr|php|thb|vnd"
+    "|brl|mxn|clp|cop|ars|pen|uyu"
+)
+SYMBOLS = r"$\u00a2\u00a3\u00a5\u0e3f\u20a0-\u20cf"
 CURRENCY = (
-    r"(?:[$\u20ac\u00a3\u00a5\u00a2]|\b(?:usd|eur|gbp|jpy|cny|rmb|hkd)"
+    rf"(?:[{SYMBOLS}]|\b(?:{CODES}|kr|rm|rs\.?)"
     r"|\u7f8e\u5143|\u4eba\u6c11\u5e01|\u6e2f\u5143|\u6b27\u5143|\u65e5\u5143)"
 )
 MAGNITUDE = r"(?:thousand|million|billion|trillion|bn|mn|[kmbt]\b|[\u5341\u767e\u5343\u4e07\u4ebf])"
+MEASURES = (  # by their short names, and the longer ones a figure is most often given in
+    r"[kmgt]?wh?|[kmgt]?hz|[kmgtp]?i?b(?:ps|/s)?|[numck]?m|[mk]?g|[mk]?l|[kmg]?pa|[mk]?v|[mk]a|kj|mj|kt|mt"
+    r"|nits|lbs?|oz|ft|sq|mi|mph|bbl|boe|mcf|mmcf|bcf|mmbtu|btu|x|pp|ppts?|pts?|bpd|teu|kva|mva"
+    r"|(?:mega|giga|kilo|tera)?watts?(?:-hours?)?|tons?|tonnes?|barrels?|ounces?|pounds?|feet|miles?"
+    r"|(?:kilo|centi|milli|nano)?(?:met(?:er|re)|gram)s?|lit(?:er|re)s?|acres?|hectares?|points?|times"
+    r"|seconds?|minutes?|hours?|days?|weeks?|months?|quarters?|years?|shares?|percentage|per|an?\s(?:share|year)"
+)
 MONEY = (
-    r"(?:dollars?|euros?|pounds?|yen|yuan|usd|eur|gbp|jpy|cny|rmb|hkd"
-    r"|\u7f8e\u5143|\u6e2f\u5143|\u6b27\u5143|\u65e5\u5143|\u4eba\u6c11\u5e01|\u5143)"
+    r"(?:(?:u\.?s\.?|american|canadian|australian|new zealand|hong kong|singapore|taiwan) dollars?"
+    r"|dollars?|cents?|euros?|sterling|yen|yuan|renminbi|won|rupees?|francs?|pesos?|reais|rubles?|kron[aeo]r?"
+    rf"|{CODES}|try)(?![a-z])"
 )
 UNIT = (
-    r"(?:[%\u2030$\u20ac\u00a3\u00a5]|percent|per cent|basis points?|bps?\b"
-    rf"|\u4e2a?\u767e\u5206\u70b9|\u500d|{MAGNITUDE}|{MONEY})"
+    rf"(?:[%\u2030\u00b0\u00b2\u00b3\u2032\u2033\u00d7/{SYMBOLS}]|percent|per cent|basis points?|bps?\b"
+    rf"|{MAGNITUDE}|{MONEY}|(?:{MEASURES})(?![a-z]))"
 )
 # A quotation that begins with a figure, and what in front of it on the page would have been part of it.
-OPENS_FIGURE = re.compile(rf"(?:{SIGNS}\s?)?{CURRENCY}?\s?\.?\d")
-BEFORE_SIGNED = re.compile(rf"(?:\d[.,]?|{SIGNS}\s?|[$\u20ac\u00a3\u00a5]\s?|[.(])$|{CURRENCY}\s?$")
-CLOSES_FIGURE = re.compile(rf"\d\s?{MAGNITUDE}{{0,2}}$")
-AFTER_FIGURE = re.compile(rf"[.,]?\d|\s?{UNIT}")
+OPENS_FIGURE = re.compile(rf"(?:{SIGNS}\s?|\(\s?)*{CURRENCY}?\s?\.?\d")
+BEFORE_SIGNED = re.compile(
+    rf"(?:\d[.,']?|{SIGNS}\s?|\b(?:minus|negative)\s|\.|\(\s?|{CURRENCY}\s?)$|\btry\s?$"
+)
+CLOSES_FIGURE = re.compile(rf"\d\s?{MAGNITUDE}{{0,2}}(?:\s?\))?$")
+# What goes on with it: more digits, the far end of a range, a unit, or any Chinese word, since one that
+# follows a figure is nearly always its measure.
+AFTER_FIGURE = re.compile(
+    rf"[.,']?\d|\s?[-\u2013\u2014~]\s?{CURRENCY}?\s?\d|-[a-z]|\s?\)?\s?{UNIT}|\s?[\u4e00-\u9fff]"
+)
+# The same figure with its thousands set apart by a space: "1 234" is neither 1 nor 234.
+GROUP_BEFORE = re.compile(r"(?:^|[^\w.,'])\d{1,3}(?: \d{3})* $")
+GROUP_OPENS = re.compile(r"\d{3}(?!\d)")
+GROUP_CLOSES = re.compile(r"(?:^|[^\w.,'])\d{1,3}(?: \d{3})*$")
+GROUP_AFTER = re.compile(r" \d{3}(?!\d)")
 MEASURED = re.compile(
     r"\d\s?([A-Za-z\u00b5\u03bc]{1,3})(?![A-Za-z])"
 )  # the case of a unit is part of it: mW, MW
@@ -51,19 +78,22 @@ def shaped(text: str) -> str:
 
 def _whole(page: str, start: int, end: int) -> bool:
     """Whether the words found stand on their own there: no word and no figure cut at either end."""
-    before, words, after = page[max(0, start - 24) : start], page[start:end], page[end : end + 24]
-    if before and LATIN.match(before[-1]) and re.match(r"[a-z0-9%$\u20ac\u00a3\u00a5]", words):
+    before, words, after = page[max(0, start - 32) : start], page[start:end], page[end : end + 32]
+    if before and LATIN.match(before[-1]) and re.match(rf"[a-z0-9%{SYMBOLS}]", words):
         return False
     if after and LATIN.match(after[0]) and LATIN.match(words[-1]):
         return False
     if OPENS_FIGURE.match(words) and BEFORE_SIGNED.search(before):
         return False
+    if GROUP_OPENS.match(words) and GROUP_BEFORE.search(before):
+        return False
+    if GROUP_CLOSES.search(words) and GROUP_AFTER.match(after):
+        return False
     return not (CLOSES_FIGURE.search(words) and AFTER_FIGURE.match(after))
 
 
-def found(quote: str, page: str, cut: bool = False) -> bool:
-    """Whether the page has the passage, whole and in one piece. Where the page was ``cut`` nobody knows
-    how its last word or figure goes on, so a passage that runs up to there is not found."""
+def found(quote: str, page: str) -> bool:
+    """Whether the page has the passage, whole and in one piece."""
     said, there = shaped(quote), shaped(page)
     if not said:
         return False
@@ -72,22 +102,18 @@ def found(quote: str, page: str, cut: bool = False) -> bool:
     at = text.find(words)
     while at >= 0:
         end = at + len(words)
-        open_ended = cut and end == len(text)
-        if (
-            not open_ended
-            and _whole(text, at, end)
-            and MEASURED.findall(said) == MEASURED.findall(there[at:end])
-        ):
+        if _whole(text, at, end) and MEASURED.findall(said) == MEASURED.findall(there[at:end]):
             return True
         at = text.find(words, at + 1)
     return False
 
 
-def verdict(quote: str, texts: list[str] | None, cut: bool) -> str:
-    """What comes of looking for the passage: ``texts`` are the page's words as they were read (none:
-    it was not fetched), ``cut`` whether the page went on after them."""
-    if not texts:
+def verdict(quote: str, page: str | None, cut: bool) -> str:
+    """What comes of looking for the passage: ``page`` is the words of the page alone, without where its
+    links lead (none: it was not fetched). A page that was ``cut`` settles nothing either way: what
+    followed may qualify or correct the passage."""
+    if page is None:
         return UNFETCHED
-    if any(found(quote, text, cut) for text in texts):
-        return VERIFIED
-    return PARTIAL if cut else DIFFERENT
+    if cut:
+        return PARTIAL
+    return VERIFIED if found(quote, page) else DIFFERENT

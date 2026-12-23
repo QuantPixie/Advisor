@@ -9,7 +9,7 @@ const at = "2026-12-01T15:00:00Z";
 const cases = [
   [{ status: "page", at }, "已和原网页核对", "Checked against the page"],
   [{ status: "unfetched", at }, "没取到这个网页", "This page was not fetched"],
-  [{ status: "partial", at }, "网页只取到一部分", "Only part of the page"],
+  [{ status: "partial", at }, "网页内容不完整", "The fetched page was incomplete"],
   [{ status: "different", at }, "对不上", "does not match"],
   [undefined, "未核对", "Not checked"],
 ];

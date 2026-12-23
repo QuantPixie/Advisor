@@ -156,9 +156,7 @@ def checked(door: Door, findings: list[Any]) -> tuple[dict[str, str], ...]:
         if not (source and url and finding.quote.strip()):
             continue
         page, at = door.opened.get(_named(url), (None, ""))
-        status = pagecheck.verdict(
-            finding.quote, [page.text, page.plain] if page else None, bool(page and page.cut)
-        )
+        status = pagecheck.verdict(finding.quote, page.plain if page else None, bool(page and page.cut))
         checks.append(
             {
                 "source": source,
@@ -398,7 +396,7 @@ class PageReader:
             if len(body) >= PAGE_BYTES:
                 break
         text = _decoded(bytes(body), response.charset_encoding)
-        text, plain = (text.strip(), "") if kind == "text/plain" else _both(text, url)
+        text, plain = (text.strip(), text.strip()) if kind == "text/plain" else _both(text, url)
         if not text:
             raise Unreadable("页面上没有可读的文字，它的内容可能要靠浏览器脚本才显示")
         cut = len(text) > PAGE_CHARS or len(body) >= PAGE_BYTES

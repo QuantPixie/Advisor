@@ -61,7 +61,7 @@ function Records({ items }) {
 
 const UNMATCHED = {
   unfetched: t("没取到这个网页。"),
-  partial: t("网页只取到一部分，取到的部分里没有这段摘录。"),
+  partial: t("网页内容不完整，无法核对这段摘录。"),
   different: t("取到了网页，但摘录和网页文字对不上。"),
 };
 
