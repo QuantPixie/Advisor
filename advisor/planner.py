@@ -1109,6 +1109,18 @@ class Planner:
                     "due": iso(due) if due else None,
                 }
             )
+        checks = [
+            position_reviews.shown(line, states.get(line["id"], {}))
+            for line in position_checks.levels(advisory, plan)
+        ]
+        brief = {
+            "watching": self._watching(advisory, plan, full | live, checks),
+            "stop": self._stop_brief(
+                advisory, live["stop"], held, position, quote, today, sellable, committed
+            )
+            if holding == "held"
+            else None,
+        }
         cards = self._overlays(advisory, today | live, position, quote, states)
         versions = self._versions(symbol)
         return {
@@ -1136,10 +1148,9 @@ class Planner:
                 shown(checkpoint, "checkpoint", today, {}) for checkpoint in today["checkpoints"]
             ],
             "graph": {"happened": occurred, "events": events, "previews": previews},
-            "price_checks": [
-                position_reviews.shown(line, states.get(line["id"], {}))
-                for line in position_checks.levels(advisory, plan)
-            ],
+            "price_checks": checks,
+            # What the head of the plan says, by the same judgment as the watch over its lines.
+            "brief": brief,
             # Puts past the bell of their last day that nothing has accounted for: their shares are
             # nobody's to sell until that is known (``settling``). None where there are none.
             "settling": pending,
@@ -3743,6 +3754,69 @@ class Planner:
         )
         shares = (self._research.holdings.get(symbol) or {}).get("shares")
         return listed, shares, market_day(), self._bell_rung()
+
+    def _watching(
+        self,
+        advisory: dict[str, Any],
+        plan: dict[str, Any],
+        shown: dict[str, Any],
+        checks: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """The prices the plan in force waits for, as the watch over them reads them: the steps of
+        ``_waiting`` (a tranche an option order stands for is not one, nor any once the stop has
+        spoken), a stop at the price it comes into effect at (``_line``), and the prices at which the
+        holding is checked again. Only lines of the plan as ``shown``: with nothing held, no sale."""
+        rows = [*shown["entries"], shown["stop"], *shown["targets"], *shown["sells"]]
+        listed = {row["id"] for row in rows if row}
+        waiting = [
+            self._line(advisory, step)
+            for step in self._waiting(advisory, plan)
+            if step["id"] in listed and step.get("price") is not None
+        ]
+        waiting += [
+            line
+            for line in checks
+            if line["status"] == "waiting" or (line["result"] or {}).get("phase") in ("retreated", "closed")
+        ]
+        return [{key: line.get(key) for key in ("id", "kind", "price", "basis")} for line in waiting]
+
+    def _stop_brief(
+        self,
+        advisory: dict[str, Any],
+        stop: dict[str, Any] | None,
+        held: float,
+        position: dict[str, Any] | None,
+        quote: dict[str, Any] | None,
+        table: dict[str, Any],
+        sellable: float,
+        committed: float,
+    ) -> dict[str, Any] | None:
+        """What falling to the stop costs in the shares it would sell there: from the cost, and from
+        the price now. The price is the one the stop comes into effect at (``_line``) - under a spread
+        its lower strike, ``protected_to`` - and the shares are those no put answers for at it. The
+        options' own gain or loss is not in it. A figure whose basis is not known is None."""
+        if not stop:
+            return None
+        price = self._line(advisory, stop)["price"]
+        count = math.floor(stop_sellable(sellable, committed, self._cover(advisory, held, stop, price)))
+        equity = table["budget"]["equity"]
+
+        def loss_from(basis: float | None) -> dict[str, Any] | None:
+            if not basis or basis <= 0 or count <= 0:
+                return None
+            loss = round(count * (price - basis), 2)
+            share = round(loss / equity * 100, 2) if equity and equity > 0 else None
+            return {"loss": loss, "loss_pct_of_equity": share}
+
+        return {
+            "price": price,
+            "basis": stop.get("basis"),
+            "shares": count,
+            "held": held,
+            "from_cost": loss_from(finite((position or {}).get("cost_basis"))),
+            "from_now": loss_from(finite((quote or {}).get("price"))),
+            "protected_to": price if price != stop["price"] else None,
+        }
 
     def _line(self, advisory: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
         """A step as pushed prices are compared with it. A stop the account's puts stand in for,

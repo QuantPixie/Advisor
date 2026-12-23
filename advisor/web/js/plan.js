@@ -1431,9 +1431,18 @@ function toDecide(plan) {
   ];
 }
 
+/**
+ * The prices waited for, as the service judges them (`brief.watching`: a tranche an option order stands for
+ * is not among them, and a stop under a spread waits at the lower strike). A public edition from before
+ * the service said so is read off its lines.
+ */
+const watched = (plan) => plan.brief?.watching || [...priceLines(plan), ...(plan.price_checks || [])]
+  .filter((line) => coming(line) && line.status !== "due" && line.price != null && !line.stopped && !line.in_options)
+  .map((line) => (line.kind === "stop" && line.covered && !line.covered.left_out && line.covered.down_to != null ? { ...line, price: line.covered.down_to } : line));
+
 /** The next thing the plan waits for, in a sentence: an event and its day, or else the nearest price. */
 function waitsFor(plan) {
-  const lines = [...priceLines(plan), ...(plan.price_checks || [])].filter((line) => coming(line) && line.status !== "due" && line.price != null && !line.stopped);
+  const lines = watched(plan);
   const event = inOrder(plan.graph?.events || []).find((row) => eventState(row) === "awaited" && !row.proposed_outcome);
   if (event) {
     const when = eventDay(event);
@@ -1450,9 +1459,10 @@ const lossOf = ({ loss, loss_pct_of_equity: pct }) => (pct == null
   ? t`约亏 ${usd(-loss)}（没读到账户净值，算不出占比）` : t`约亏 ${usd(-loss)}，占账户净值的 ${plain(Math.abs(pct), 2)}%`);
 
 /**
- * What falling to the stop costs, by the figures the stop's own step gives (`lossAtStop`): at the cost
- * as it stands for what is held, and at the plan's average price for what is still to be bought. What is not
- * known is said and never filled in. A list, each a sentence.
+ * What falling to the stop costs, each figure with what it is counted from: the cost of the shares it
+ * would sell, the price now, and the plan's own prices for what is still to be bought. The service works out
+ * the price the stop comes into effect at, the shares and both losses (`brief.stop`). What is not known is
+ * said and never filled in. A list, each a sentence.
  */
 function atTheStop(plan) {
   const gap = t("跳空低开时可能亏得更多。");
@@ -1463,22 +1473,26 @@ function atTheStop(plan) {
     const level = lineWhen({ ...barrier, kind: "stop" });
     const loss = barrier.projected?.loss;
     if (loss == null) return [t`你还没有持仓。止损线是${level}，缺少账户净值或股数，算不出会亏多少美元。`];
-    return loss < 0 ? [t`你还没有持仓。按计划买齐后${level}，${lossOf(barrier.projected)}。`, gap] : [t`你还没有持仓。按计划买齐后${level}，预计不亏。`, gap];
+    return loss < 0 ? [t`你还没有持仓。如果按计划价位买齐，之后${level}，${lossOf(barrier.projected)}。`, gap] : [t`你还没有持仓。如果按计划价位买齐，之后${level}，预计不亏。`, gap];
   }
   const stop = plan.stop;
   if (!stop) return [t("这份计划没有止损，继续下跌会亏多少无法估算。")];
   if (!coming(stop)) return [t("止损这一步已经处理过了。")];
-  const level = lineWhen(stop);
-  if (plan.holding !== "held") return [t`止损线是${level}。没有你的持仓数据，算不出会亏多少美元。`];
-  const action = stop.action || stop;
-  if (!(action.shares > 0)) return [t`止损线是${level}。${stepDoes(stop)}。`];
-  if (action.loss == null) return [t`止损线是${level}。缺少买入成本，算不出会亏多少美元。`];
+  if (plan.holding !== "held") return [t`止损线是${lineWhen(stop)}。没有你的持仓数据，算不出会亏多少美元。`];
+  const now = plan.brief?.stop, level = lineWhen({ ...stop, price: now?.price ?? stop.price });
+  if (!(now?.shares > 0)) return [t`止损线是${level}。${stepDoes(stop)}。`];
+  const { from_cost: cost, from_now: ahead } = now;
   const filled = stop.projected_stock_only;
   return [
-    action.loss < 0 ? t`${level}，${lossOf(action)}。` : t`${level}，${lossAtStop(action)}。`,
-    action.held > action.shares && t`只算止损会卖的 ${integer(action.shares)} 股，你共持有 ${integer(action.held)} 股。`,
-    filled?.loss < 0 && filled.shares > action.held && t`按计划买齐后，${lossOf(filled)}。`,
-    action.loss < 0 ? gap : t("跳空低开时成交价会更低。"),
+    now.protected_to != null && t`看跌期权保护到 ${money(now.protected_to)}，跌破那里止损才生效。`,
+    cost == null ? t`止损线是${level}。缺少买入成本，算不出相对成本的盈亏。`
+      : cost.loss < 0 ? t`${level}，按买入成本算，${lossOf(cost)}。`
+        : cost.loss > 0 ? t`${level}，按买入成本算，仍约赚 ${usd(cost.loss)}。` : t`${level}，按买入成本算，不赚不亏。`,
+    ahead?.loss < 0 && t`从现价跌到止损，${lossOf(ahead)}。`,
+    now.held > now.shares && t`只算止损会卖的 ${integer(now.shares)} 股，你共持有 ${integer(now.held)} 股。`,
+    now.protected_to != null && t("没有计入期权本身的盈亏。"),
+    now.protected_to == null && filled?.loss < 0 && filled.shares > now.held && t`如果按计划价位买齐，按平均成本算，${lossOf(filled)}。`,
+    cost?.loss >= 0 ? t("跳空低开时成交价会更低。") : gap,
   ].filter(Boolean);
 }
 

@@ -59,6 +59,9 @@ async def test_flat_the_plan_shows_no_sale_and_the_stop_only_ends_the_buying(eng
     equity = plan["budget"]["equity"]
     assert projected["loss_pct_of_equity"] == pytest.approx(projected["loss"] / equity * 100, abs=0.01)
     assert {row["kind"] for row in engine.planner.pending()} <= {"buy"}
+    # Holding nothing, only the buying is waited for.
+    assert [row["kind"] for row in plan["brief"]["watching"]] == ["buy"] * len(plan["entries"])
+    assert plan["brief"]["stop"] is None
     assert not any("止损" in said or "止盈" in said for said in engine.planner.briefing())
 
     # Its price comes: no sale is due, nobody is told to sell, and the plan buys nothing more.

@@ -121,7 +121,10 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   - **Three sentences open the plan**: beside the price now they answer three questions with nothing to
     unfold. Whether to act: what waits for you, each a press away from its step. What it waits for: the
     next event and its date, or the nearest price where there is no event. What falling to the stop
-    would cost: about how many dollars and what share of the account, and that a gap down can cost more.
+    would cost: one figure from your purchase cost and one from the price now, each with its share of the
+    account. Gains or losses on options are left out, and a gap down can cost more. A tranche an option
+    order already stands for is not among the prices waited for, and under a put spread the stop's
+    price is the one where the protection ends.
     With no shares, no stop, or a cost or account value that could not be read, it says so and gives no
     figure. Rules work all three out from the plan, never a model. The graph comes next, the sizing
     under it, and the long explanation and the editions last.

@@ -7254,6 +7254,15 @@ async def test_live_stop_card_and_manual_ticket_share_the_unprotected_quantity(e
     assert stop["loss"] == action["loss"] and stop["projected_stock_only"]["shares"] >= 240
     assert action["loss"] == round((stop["price"] - 145.799879) * 40, 2)
     assert action["loss_pct_of_equity"] == round(action["loss"] / engine.research.account["equity"] * 100, 2)
+    # At the head of the plan the same loss from the cost, and beside it the one from the price now.
+    plan = (await engine.stock("NVDA"))["plan"]
+    said = plan["brief"]["stop"]
+    assert (said["price"], said["shares"], said["held"]) == (stop["price"], 40, 240)
+    assert {key: said["from_cost"][key] for key in ("loss", "loss_pct_of_equity")} == {
+        key: action[key] for key in ("loss", "loss_pct_of_equity")
+    }
+    assert said["from_now"]["loss"] == round((stop["price"] - plan["price"]) * 40, 2) < 0
+    assert said["protected_to"] is None
     with pytest.raises(TradingRefused, match="未受保护且可卖"):
         await desk.prepare(watch, ticket | {"shares": 41})
     confirmation = (await desk.prepare(watch, ticket))["confirmation"]
@@ -7438,13 +7447,22 @@ async def test_a_stop_under_a_put_spread_sleeps_down_to_the_strike_sold_and_take
     )
     floor = spread_under(held, stop, 2.0)
     await engine.research.refresh_portfolio()
-    covered = (await engine.stock("NVDA"))["plan"]["stop"]["covered"]
+    plan = (await engine.stock("NVDA"))["plan"]
+    covered = plan["stop"]["covered"]
     assert (covered["shares"], covered["left_out"], covered["down_to"], covered["below"]) == (
         200,
         0,
         floor,
         0,
     )
+    # The head of the plan waits for the price the planner does, and counts the loss down to there.
+    (line,) = [row for row in plan["brief"]["watching"] if row["id"] == stop["id"]]
+    assert (
+        line["price"] == engine.planner._line(*[engine.planner._current("NVDA")[0], stop])["price"] == floor
+    )
+    said, now = plan["brief"]["stop"], plan["price"]
+    assert (said["price"], said["shares"], said["held"], said["protected_to"]) == (floor, 200, 200, floor)
+    assert said["from_now"]["loss"] == pytest.approx((floor - now) * 200, abs=0.01)
     # The protection ends at a price, which may come any day: the line still asks for an order.
     (loose,) = engine.planner.unattended()
     assert stop["label"] in loose["confirm"]

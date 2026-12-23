@@ -14,6 +14,10 @@ window.ready = true;</script>`;
 
 const step = (id, kind, price, more = {}) => ({ id, kind, price, status: "waiting", basis: "touch", why: "", after: [], until: [], how: {}, ...more });
 const stop = (action, projected) => step("s1", "stop", 90, { basis: "close", action, ...action, projected_stock_only: projected });
+// What the service works out for the head of the plan. Losses are from the cost and from the price now.
+const loss = (dollars) => dollars == null ? null : { loss: dollars, loss_pct_of_equity: dollars / 100 };
+const brief = (stopAt, watching = [{ id: "s1", kind: "stop", price: 90, basis: "close" }]) => ({ brief: { watching,
+  stop: stopAt && { price: 90, basis: "close", shares: 10, held: 10, from_cost: loss(-200), from_now: loss(-100), protected_to: null, ...stopAt } } });
 const outcome = (key, label, more = {}) => ({ key, ref: "e1." + key, label, probability: 50, acts: [], lines: [], drops: [], open: true, ...more });
 const event = { id: "e1", what: "季度财报", question: "收入高于指引吗？", awaited: true, due: "2027-01-20T21:00:00Z", after: [],
   outcomes: [outcome("a", "高于指引"), outcome("b", "低于指引", { acts: [step("x1", "sell", null, { sell_pct: 50 })] })] };
@@ -24,18 +28,31 @@ const level = { id: "s1", price: 90, basis: "touch", why: "", crossed: false };
 
 // [name, what differs from the plan above, what each sentence says in Chinese and in English]
 const cases = [
-  ["held", { stop: stop({ shares: 10, held: 10, loss: -200, loss_pct_of_equity: -2 }) },
-    /现在不用动/, /季度财报（.*）。同时盯着 1 个价位/, /收盘跌破 90\.00，约亏 200 美元.*占账户净值的 2\.00%。跳空低开时可能亏得更多/,
-    /Nothing to do now/, /\$200.*2\.00%.*gap/i],
-  ["part under puts", { stop: stop({ shares: 4, held: 10, loss: -80, loss_pct_of_equity: -0.8 }) },
-    /现在不用动/, /季度财报/, /约亏 80 美元.*只算止损会卖的 4 股，你共持有 10 股/, /Nothing/, /\$80.*4.*10/],
-  ["equity unread", { stop: stop({ shares: 10, held: 10, loss: -200, loss_pct_of_equity: null }) },
-    /现在不用动/, /季度财报/, /约亏 200 美元.*没读到账户净值，算不出占比/, /Nothing/, /\$200/],
-  ["cost unread", { stop: stop({ shares: 10, held: 10, loss: null, loss_pct_of_equity: null }) },
-    /现在不用动/, /季度财报/, /缺少买入成本，算不出会亏多少美元/, /Nothing/, /cost/i],
+  ["held", { stop: stop({ shares: 10, held: 10 }), ...brief({}) },
+    /现在不用动/, /季度财报（.*）。同时盯着 1 个价位/,
+    /收盘跌破 90\.00，按买入成本算，约亏 200 美元，占账户净值的 2\.00%。从现价跌到止损，约亏 100 美元，占账户净值的 1\.00%。跳空低开时可能亏得更多/,
+    /Nothing to do now/, /cost.*\$200.*2\.00%.*today’s price.*\$100.*1\.00%.*gap/i],
+  ["part under puts", { stop: stop({ shares: 4, held: 10 }), ...brief({ shares: 4, from_cost: loss(-80), from_now: loss(-40) }) },
+    /现在不用动/, /季度财报/, /约亏 80 美元.*约亏 40 美元.*只算止损会卖的 4 股，你共持有 10 股/, /Nothing/, /\$80.*4.*10/],
+  // A spread protects every share down to 80: that is the price waited for, and where the loss is counted to.
+  ["under a spread", { graph: { events: [], previews: {} }, stop: { ...stop({ shares: 0, held: 10 }), covered: { left_out: 0, down_to: 80, below: 0, shares: 10, strike: 95 } },
+    ...brief({ price: 80, protected_to: 80, from_cost: loss(-300), from_now: loss(-200) }, [{ id: "s1", kind: "stop", price: 80, basis: "touch" }]) },
+    /现在不用动/, /^跌破 80\.00。$/, /看跌期权保护到 80\.00，跌破那里止损才生效。收盘跌破 80\.00，按买入成本算，约亏 300 美元(?!.*90\.00).*从现价跌到止损，约亏 200 美元.*没有计入期权本身的盈亏/,
+    /Nothing/, /80\.00.*\$300.*\$200.*not included/],
+  // An option order stands for the tranche at 95, so its price is not waited for, whoever works it out.
+  ["tranche in options", { graph: { events: [], previews: {} }, entries: [step("b1", "buy", 95, { weight_pct: 100, shares: 10, in_options: { state: "held", use: "cash_secured_put", expiry: "2027-02-19" } })], ...brief(null, []) },
+    /现在不用动/, /没有在等的事件，也没有盯着的价位/, /没有止损/, /Nothing/, /no stop/i],
+  ["tranche in options, older data", { graph: { events: [], previews: {} }, entries: [step("b1", "buy", 95, { weight_pct: 100, shares: 10, in_options: { state: "held", use: "cash_secured_put", expiry: "2027-02-19" } })] },
+    /现在不用动/, /没有在等的事件，也没有盯着的价位/, /没有止损/, /Nothing/, /no stop/i],
+  ["gain at the stop", { stop: stop({ shares: 10, held: 10 }), ...brief({ from_cost: loss(50) }) },
+    /现在不用动/, /季度财报/, /按买入成本算，仍约赚 50 美元。从现价跌到止损，约亏 100 美元.*成交价会更低/, /Nothing/, /gain of about \$50.*\$100/],
+  ["equity unread", { stop: stop({ shares: 10, held: 10 }), ...brief({ from_cost: { loss: -200, loss_pct_of_equity: null }, from_now: null }) },
+    /现在不用动/, /季度财报/, /约亏 200 美元（没读到账户净值，算不出占比）/, /Nothing/, /\$200/],
+  ["cost unread", { stop: stop({ shares: 10, held: 10 }), ...brief({ from_cost: null }) },
+    /现在不用动/, /季度财报/, /缺少买入成本，算不出相对成本的盈亏。从现价跌到止损，约亏 100 美元/, /Nothing/, /cost is missing.*\$100/],
   ["no stop", {}, /现在不用动/, /季度财报（/, /这份计划没有止损/, /Nothing/, /no stop/i],
   ["not held", { ...flat, invalidation: { ...level, projected: { shares: 10, loss: -50, loss_pct_of_equity: -0.5 } } },
-    /现在不用动/, /季度财报/, /你还没有持仓。按计划买齐后跌破 90\.00，约亏 50 美元.*0\.50%/, /Nothing/, /\$50.*0\.50%/],
+    /现在不用动/, /季度财报/, /你还没有持仓。如果按计划价位买齐，之后跌破 90\.00，约亏 50 美元.*0\.50%/, /Nothing/, /\$50.*0\.50%/],
   // As an older service answers: without the projection.
   ["not held, older data", { ...flat, invalidation: level }, /现在不用动/, /季度财报/, /你还没有持仓。止损线是跌破 90\.00，缺少/, /Nothing/, /./],
   ["not held, no stop", flat, /现在不用动/, /季度财报/, /你还没有持仓。这份计划没有止损/, /Nothing/, /no stop/i],
@@ -44,7 +61,7 @@ const cases = [
   ["price only", { graph: { events: [], previews: {} }, targets: [step("t1", "target", 104, { sell_pct: 50 }), step("t2", "target", 130, { sell_pct: 50 })] },
     /现在不用动/, /涨到 104\.00。这是最近的一个价位，一共盯着 2 个/, /没有止损/, /Nothing/, /no stop/i],
   ["nothing ahead", { price: null, graph: { events: [], previews: {} } }, /现在不用动/, /没有在等的事件，也没有盯着的价位/, /没有止损/, /Nothing/, /no stop/i],
-  ["due", { stop: stop({ shares: 10, held: 10, loss: -200, loss_pct_of_equity: -2 }), targets: [step("t1", "target", 99, { sell_pct: 50, shares: 5, status: "due" })] },
+  ["due", { stop: stop({ shares: 10, held: 10, loss: -200, loss_pct_of_equity: -2 }), ...brief({}), targets: [step("t1", "target", 99, { sell_pct: 50, shares: 5, status: "due" })] },
     /有 1 件事等你处理。[\s\S]*到价了 · 卖出持仓的 50%/, /季度财报/, /约亏/, /1 thing/, /\$200/],
 ];
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
