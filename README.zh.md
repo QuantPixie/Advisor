@@ -44,8 +44,7 @@
 桌面端使用 Rust 和系统 WebView。连接服务器直接打开看板。本机运行时在应用内安装 Advisor 组件，需要时再安装 OpenCodex 或 Codex CLI。
 预览版安装包可从 [GitHub Releases](https://github.com/QuantPixie/Advisor/releases) 下载，
 包括 macOS DMG（Apple 芯片和 Intel）、Windows x64 和 Linux x86-64（DEB 或 tar.gz）。
-打开安装包前，先对照版本页面的 SHA-256 文件核验。macOS 预览包使用临时签名，未经 Apple 公证。
-Windows 预览包没有发行者证书。安装和启动方式见[桌面版指南](docs/zh/desktop.md)。
+打开安装包前，先对照版本页面的 SHA-256 文件核验。签名状态见发布说明。未配置证书时，macOS 包只有临时签名，未经 Apple 公证，Windows 包没有发行者签名。安装和启动方式见[桌面版指南](docs/zh/desktop.md)。
 
 **试用前请留意模型用量。** 演示可以不填凭证直接启动。即使用空数据目录，也可能通过共享的 OpenCodex
 调用本机已接入的模型。新闻初筛、研判和助理回答都可能消耗订阅额度或产生费用。

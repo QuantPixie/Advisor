@@ -2,6 +2,7 @@
 
 | Change | Place |
 | --- | --- |
+| Desktop signing | `.github/workflows/desktop.yml`, `desktop/apple-signing.sh`, `dist.mjs` and `sign-python.cjs`. Check `desktop/signing.test.cjs` and the native runner verification before releasing. |
 | Interruptions and split warnings | `trading.py`, `planner.py`, `store.py`, `analytics/splits.py` and `research.py`. Check `tests/test_standing_recovery.py`, `test_share_units.py` and `test_shutdown.py`. |
 | Service health and data recovery | `health.py`, `backup.py`, `access.py`, `store.py` and [the recovery guide](../docs/backup.md). Optional service units stay inactive until installed. |
 | Alerts and news health | `notify.py`, `newsroom.py`, `engine.py` and `store.py`. Keep recovery notifications and dashboard read state distinct. |

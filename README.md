@@ -53,9 +53,7 @@ Open a stock's news history to trace a claim back to its source and read later c
 
 The Rust desktop app uses your system WebView. Connect directly to a server or install the local Advisor runtime in the app. OpenCodex and Codex CLI are optional downloads. Download preview installers from
 [GitHub Releases](https://github.com/QuantPixie/Advisor/releases):
-macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz). Check the release's SHA-256 file before opening a package. The macOS
-preview is signed ad hoc and not notarized. The Windows preview has no
-publisher certificate. See [desktop setup](docs/desktop.md).
+macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz). Check the release's SHA-256 file before opening a package. Check signing status in the release notes. Without credentials, Mac builds are ad hoc and unnotarized, and Windows builds are unsigned. See [desktop setup](docs/desktop.md).
 
 **Trying the demo?** You can start without entering credentials. Even with an empty data directory,
 Advisor can use an already connected local model through shared OpenCodex. News triage, analyses

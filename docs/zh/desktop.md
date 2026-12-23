@@ -14,7 +14,7 @@
 | Debian 或 Ubuntu，x64 | `QuantPixie-Advisor-linux-amd64.deb` | 运行 `sudo apt install ./QuantPixie-Advisor-linux-amd64.deb`，由包管理器安装依赖。 |
 | Linux，x64，单文件程序 | `QuantPixie-Advisor-linux-x64.tar.gz` | 运行 `tar -xzf QuantPixie-Advisor-linux-x64.tar.gz` 解压，再运行 `./quantpixie-advisor`。 |
 
-macOS 使用系统的 WKWebView。预览版使用临时签名，未经 Apple 公证。如果 macOS 拦截，请先核对安装包，再到「系统设置 → 隐私与安全性」为该应用选择「仍要打开」。Windows 使用 WebView2 101.0.1210.32 或更高版本。若缺少该组件或版本太旧，安装程序需联网获取。Windows 预览包没有发行者签名，可能出现 SmartScreen 提示。
+macOS 使用系统的 WKWebView。未配置证书的预览版使用临时签名，未经 Apple 公证。如果 macOS 拦截，请先核对安装包，再到「系统设置 → 隐私与安全性」为该应用选择「仍要打开」。Windows 使用 WebView2 101.0.1210.32 或更高版本。若缺少该组件或版本太旧，安装程序需联网获取。未配置证书的 Windows 预览包没有发行者签名，可能出现 SmartScreen 提示。
 
 Linux 压缩包里只有可执行文件，需要系统已安装 GTK 3、WebKitGTK 4.1 和 Ayatana AppIndicator。Debian 或 Ubuntu 上对应的包是 `libgtk-3-0`、`libwebkit2gtk-4.1-0` 和 `libayatana-appindicator3-1`。桌面程序不附带浏览器引擎。
 
@@ -56,3 +56,12 @@ npm run smoke
 向 `main` 或 `dev` 推送代码时只运行 CI，不生成安装包。需要试装时，在 **Actions → Desktop packages → Run workflow** 选择分支和平台。只选需要的平台可以节省空间，保留默认的 `all` 会构建全部四个平台。预览包保留 7 天。
 
 推送 `desktop-v1.0.0` 这类标签时会构建全部四个平台。四组安装包都通过检查且标签与桌面版版本号一致后，工作流会创建一份 Release 草稿。
+
+## 为安装包签名
+
+先在发布说明或构建产物 `SIGNING.txt` 里核对自己平台的签名状态。只有桌面版标签和手动构建会启动这套流程。各平台分别读取 GitHub Actions 仓库密钥。缺任意一项，就明确标注为无发行者签名的预览包（Mac 只有临时签名）。密钥齐全后，签名或验证失败会中止该平台的构建，也不会生成发布草稿。只在一次性构建机上构建可信版本，证书不要提交到仓库。
+
+- **Mac**。加入 [Apple 开发者计划](https://developer.apple.com/programs/enroll/)，申请 [Developer ID Application 证书](https://developer.apple.com/developer-id/)。把证书和私钥一起导出为加密的 P12 文件。将文件的 Base64 编码填入 `MAC_P12_BASE64`，导出密码填入 `MAC_P12_PASSWORD`。另填团队编号 `MAC_TEAM_ID`、账户邮箱 `MAC_APPLE_ID` 和[应用专用密码](https://account.apple.com/) `MAC_APP_PASSWORD`。构建时会为应用和三个下载组件里的原生程序启用强化运行时并签名，再将组件和 DMG 送交 Apple 公证，把票据装订到 DMG。tar 文件无法装订票据，首次运行可能需要联网。用 `xcrun stapler validate FILE.dmg` 查票据。挂载后进入磁盘映像，运行 `codesign --verify --strict --deep "QuantPixie Advisor.app"` 和 `spctl --assess --type execute "QuantPixie Advisor.app"` 验证应用。
+- **Windows**。向[证书机构](https://www.digicert.com/signing/code-signing-certificates)申请代码签名证书。仅当发证机构允许在托管构建机上使用含私钥的加密 PFX 文件时，才可用此流程。仅限硬件或云端使用的密钥不适用，请勿违规导出。将文件的 Base64 编码填入 `WINDOWS_PFX_BASE64`，密码填入 `WINDOWS_PFX_PASSWORD`。用 `Get-AuthenticodeSignature .\QuantPixie-Advisor-windows-x64.exe` 核对状态是否为 Valid、发行者是否相符。构建时还会验证安装后的主程序。另行下载的压缩包按哈希值校验。
+
+费用、申请资格和审批时间以各发证机构的官方说明为准。
