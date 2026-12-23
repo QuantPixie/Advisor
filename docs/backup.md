@@ -80,8 +80,11 @@ overwrite the live database, replay an order or resume trading on the strength o
 credentials, outstanding orders and trading authority before reconnecting.
 
 The report includes the SQLite schema version. An unnumbered database starts at zero.
-This release stamps version 1 after successful migrations and refuses newer schema versions
-before modifying the database. Older, unnumbered releases cannot enforce this protection.
+This release stamps version 1 after successful migrations. Signing the first 10-Q or 10-K
+authorization with **Submit once both agree** raises it to 2, and revoking that authorization does not
+lower it. The previous release does not know this choice and would submit on the first reading alone,
+so it cannot open a version 2 database. A database that never held such an authorization stays at
+version 1 and can still go back. This release refuses versions above 2 before modifying the database. Older, unnumbered releases cannot enforce this protection.
 Both a drill and a restore clear dashboard sessions and disable trading switches **in the
 recovery copy only**. The original snapshot retains the settings. The copy retires outstanding
 advance permissions, including event watches and recurring mandates. Discovery and paid event monitoring are switched off. It blocks open intraday

@@ -1,6 +1,9 @@
 5. **One process, one SQLite file.** No queue, cache server or second service. If a feature seems to
    need one, the feature is probably too big for this product.
    Check `user_version` before applying schema changes and stamp only a successful migration.
+   A file is stamped 1 until the first watch signed with `wait_review`, which raises it to 2 in the
+   transaction that files it (`Store.add_event_watch`) and for good. Releases that would ignore the
+   term accept only 1. A new signed term an older release would ignore needs the same treatment.
    Use `advisor.backup` for online snapshots of committed WAL data. Verify the snapshot
    independently. The isolated recovery copy disables writes, retires permissions and
    holds uncertain deliveries. Never infer non-delivery from a missing record in a copy.

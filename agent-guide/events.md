@@ -264,7 +264,7 @@
    it is told to the reader and sends nothing - an order that undoes what filled is the reader's
    to confirm (`Desk.prepare_correction`). A 10-Q or 10-K
    can be signed to wait for both (`event_watches.wait_review`, off by default, shown with the terms
-   and changed by nothing afterwards; a source of `CURRENT_SOURCES` refuses it, needing both anyway).
+   and changed by nothing afterwards, which a trigger on the table holds; a source of `CURRENT_SOURCES` refuses it, needing both anyway).
    `EventWatcher._agreed` then hands the desk neither finding before both are in and the original has
    been read once more, the review first. Anything short of the same outcome from both stands the
    watch down with the reason (`Desk._not_agreed`), and `_place_watch` checks everything afresh after

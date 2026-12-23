@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from test_service import NO_ANSWER, a_live_plan, asking, engine  # noqa: F401
 
+from advisor import backup
 from advisor.event_bundles import Bundles
+from advisor.store import Store
 from advisor.trading import TradingRefused, checked_outcome
 from advisor.util import iso, utcnow
 
@@ -870,6 +875,72 @@ async def test_waiting_is_off_unless_signed_and_older_watches_keep_the_quick_rea
             days=1,
             wait_review=True,
         )
+
+
+def opened_by_the_release_before(path) -> bool:
+    """Whether the release that knew nothing of ``wait_review`` would open this file: its own rule."""
+    with closing(sqlite3.connect(path)) as db:
+        return 0 <= db.execute("PRAGMA user_version").fetchone()[0] <= 1
+
+
+async def test_a_release_that_would_not_wait_cannot_open_the_file(engine, tmp_path):  # noqa: F811
+    """Invariant 1: a release that ignores the term would send on the quick reading alone, so signing
+    the first such order is what shuts it out. Whoever never signed one can still go back."""
+    store = engine.store
+    path = store.query("PRAGMA database_list")[0]["file"]
+    _, desk, watch, _, row, _, terms = await armed(engine)
+    assert store.schema_version() == 1 and opened_by_the_release_before(path)
+    desk.revoke_watch("NVDA", row["id"])
+
+    preview = await desk.prepare_watch(watch, **terms, days=1, wait_review=True)
+    store.execute(
+        "CREATE TRIGGER broken BEFORE INSERT ON standing_orders BEGIN SELECT RAISE(ABORT, 'broken'); END"
+    )
+    with pytest.raises(TradingRefused):
+        desk.authorise_watch(watch, preview["confirmation"])
+    # The order did not go on file, and so neither did the mark.
+    assert store.schema_version() == 1 and opened_by_the_release_before(path)
+    assert not store.scalar("SELECT count(*) FROM event_watches WHERE wait_review = 1")
+    store.execute("DROP TRIGGER broken")
+    preview = await desk.prepare_watch(watch, **terms, days=1, wait_review=True)
+    signed = authorised(engine, desk, watch, preview)
+    assert store.schema_version() == 2 and not opened_by_the_release_before(path)
+
+    vault, recovery = tmp_path / "vault", tmp_path / "recovery"
+    for folder in (vault, recovery):
+        folder.mkdir(mode=0o700)
+    report = backup.create(Path(path), vault, True)
+    assert report["schema_version"] == 2
+    assert backup.restore(vault / report["snapshot"], recovery) == report
+    with closing(Store(recovery / "recovered.sqlite3")) as copy:
+        assert copy.schema_version() == 2 and not copy.event_watches("NVDA")
+    # Taking the order back does not take the mark off, and neither does opening the file again.
+    desk.revoke_watch("NVDA", signed["id"])
+    with closing(Store(path)) as again:
+        assert again.schema_version() == 2
+
+
+@pytest.mark.parametrize("upgraded", [False, True])
+async def test_whether_an_order_waits_cannot_be_rewritten_once_signed(engine, upgraded):  # noqa: F811
+    store = engine.store
+    path = store.query("PRAGMA database_list")[0]["file"]
+    _, _, _, _, row, _, _ = await armed(engine, wait_review=not upgraded)
+    if upgraded:  # a file from before the column
+        store.execute("DROP TRIGGER IF EXISTS event_watches_wait_stands")
+        store.execute("ALTER TABLE event_watches DROP COLUMN wait_review")
+    with closing(Store(path)) as again:
+        with pytest.raises(sqlite3.IntegrityError, match="signed"):
+            again.execute("UPDATE event_watches SET wait_review = 1 - wait_review WHERE id = ?", (row["id"],))
+        again.execute("UPDATE event_watches SET detail = 'x' WHERE id = ?", (row["id"],))
+        assert again.event_watch(row["id"])["wait_review"] is not upgraded
+
+
+async def test_a_file_already_holding_such_an_order_is_marked_when_opened(engine):  # noqa: F811
+    path = engine.store.query("PRAGMA database_list")[0]["file"]
+    await armed(engine, wait_review=True)
+    engine.store.execute("PRAGMA user_version = 1")
+    with closing(Store(path)) as again:
+        assert again.schema_version() == 2
 
 
 async def test_the_reader_takes_it_back_while_the_review_is_read(engine):  # noqa: F811

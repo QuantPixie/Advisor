@@ -30,6 +30,10 @@ log = logging.getLogger("advisor")
 
 # Version zero covers databases from before schema numbering. Never migrate a newer file backwards.
 SCHEMA_VERSION = 1
+# A file that has held an order signed to wait for both readings (``event_watches.wait_review``). A
+# release that knows only version 1 would ignore the term and send on the first reading, so it must not
+# open the file. A file without such an order stays at 1, and the release before can still open it.
+WAITING_SCHEMA = NEWEST_SCHEMA = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
     section TEXT PRIMARY KEY,
@@ -945,7 +949,7 @@ def online_backup(source: Path, target: Path) -> None:
 
 def _version(db: sqlite3.Connection) -> int:
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if not 0 <= version <= SCHEMA_VERSION:
+    if not 0 <= version <= NEWEST_SCHEMA:
         raise sqlite3.DatabaseError(wording.say("数据库版本不兼容，请用创建该库的版本或更高版本。"))
     return version
 
@@ -1088,6 +1092,12 @@ class Store:
             "CREATE INDEX IF NOT EXISTS advisories_by_split ON advisories (symbol, id) "
             "WHERE split_at IS NOT NULL"
         )
+        # After the columns, so that a file from before this one has it to guard.
+        self._conn.execute(
+            "CREATE TRIGGER IF NOT EXISTS event_watches_wait_stands BEFORE UPDATE OF wait_review "
+            "ON event_watches WHEN NEW.wait_review IS NOT OLD.wait_review "
+            "BEGIN SELECT RAISE(ABORT, 'whether an order waits is as it was signed'); END"
+        )
         self._backfill_versions()
         # A release from before the review list may have revised an article on it. The revision is new.
         self._conn.execute(
@@ -1095,8 +1105,9 @@ class Store:
             "(SELECT max(v.id) FROM news_versions v WHERE v.news_id = triage_gaps.news_id)"
         )
         self._backfill_answers()
-        if version < SCHEMA_VERSION:
-            self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        waits = self._conn.execute("SELECT 1 FROM event_watches WHERE wait_review = 1 LIMIT 1").fetchone()
+        if version < (needed := WAITING_SCHEMA if waits else SCHEMA_VERSION):
+            self._conn.execute(f"PRAGMA user_version={needed}")
         if path != ":memory:":
             # The file keeps the credentials entered on the Settings page, and so do the two SQLite
             # writes beside it: nobody but the owner reads them, whatever the umask was.
@@ -1106,6 +1117,10 @@ class Store:
 
     def close(self) -> None:
         self._conn.close()
+
+    def schema_version(self) -> int:
+        """What this file is marked with, which can be higher than a new file's (``NEWEST_SCHEMA``)."""
+        return _version(self._conn)
 
     # --- primitives -----------------------------------------------------------------
 
@@ -6757,6 +6772,8 @@ class Store:
                 ),
             )
             watch_id = int(cursor.lastrowid)
+            if record.get("wait_review") is True and _version(self._conn) < WAITING_SCHEMA:
+                self._conn.execute(f"PRAGMA user_version={WAITING_SCHEMA}")
             for branch, order in orders.items():
                 self._conn.execute(
                     "INSERT INTO standing_orders (created_at, symbol, advisory_id, step_id, branch, "

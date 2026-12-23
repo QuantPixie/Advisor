@@ -81,7 +81,7 @@ from .sources.moomoo import keypair
 from .sources.rtpr import HEADLINE_FORM, HEADLINE_SOURCE, WIRE_FORM
 from .sources.rtpr import article as wire_article
 from .sources.webull import Webull
-from .store import ACTIVITY_LIMIT, COMPARISON_FIELDS, SCHEMA_VERSION, comparison_source
+from .store import ACTIVITY_LIMIT, COMPARISON_FIELDS, comparison_source
 from .trading import Desk, TradingRefused
 from .util import finite, iso, market_day, utcnow
 from .watch_draft import draft as watch_draft
@@ -655,7 +655,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def meta(compact: bool = False) -> dict[str, Any]:
         return {
             "version": __version__,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": store.schema_version(),
             "languages": wording.LANGUAGES,
             "stances": wording.labels(STANCES),
             "event_types": wording.labels(EVENT_TYPES),
