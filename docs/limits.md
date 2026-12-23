@@ -170,7 +170,7 @@ Each cell shows the latest recorded result for that step, date, environment and 
 
 <!-- /broker-trials -->
 
-Only run the source tool with separate authorization for an empty, isolated Alpaca paper account with real-time SIP access and dedicated keys. Never reuse a running service or public demo account, keys or directory. In an isolated shell, mount only `QP_TRIAL_ONE_KEY`, `QP_TRIAL_ONE_SECRET`, `QP_TRIAL_ONE_ACCOUNT` (paper account ID) and `QP_TRIAL_ONE_PASSWORD` (a separate access password of at least 12 characters). During regular hours run from the repository root with the allowed symbol and a new absolute path.
+Only run the source tool with separate authorization for an empty, isolated Alpaca paper account with real-time SIP access and dedicated keys. Never reuse a running service or public demo account, keys or directory. The tool exits if service settings are already exported. In an isolated shell, mount only `QP_TRIAL_ONE_KEY`, `QP_TRIAL_ONE_SECRET`, `QP_TRIAL_ONE_ACCOUNT` (paper account ID) and `QP_TRIAL_ONE_PASSWORD` (a separate access password of at least 12 characters). During regular hours run from the repository root with the allowed symbol and a new absolute path.
 
 ```sh
 uv run --offline --no-sync python tests/support/broker_trial.py --directory /tmp/qp-paper-one --prefix QP_TRIAL_ONE --symbol ABC --cap 10

@@ -125,7 +125,7 @@ systemctl --user show "${unit:?}" \
 
 <!-- /broker-trials -->
 
-只有在另获授权后，才可用源码里的工具测试 Alpaca 模拟盘。准备独立的空账户、实时 SIP 行情权限和专用密钥。不要使用运行中服务或公开演示的账户、密钥或目录。在独立终端只挂载 `QP_TRIAL_ONE_KEY`、`QP_TRIAL_ONE_SECRET`、`QP_TRIAL_ONE_ACCOUNT`（模拟账户 ID）和 `QP_TRIAL_ONE_PASSWORD`（至少 12 个字符的独立访问密码）。在常规交易时段从仓库根目录运行，换成允许测试的股票和一个尚不存在的绝对路径。
+只有在另获授权后，才可用源码里的工具测试 Alpaca 模拟盘。准备独立的空账户、实时 SIP 行情权限和专用密钥。不要使用运行中服务或公开演示的账户、密钥或目录。如果终端里已有服务的设置变量，工具会退出。请在独立终端只挂载 `QP_TRIAL_ONE_KEY`、`QP_TRIAL_ONE_SECRET`、`QP_TRIAL_ONE_ACCOUNT`（模拟账户 ID）和 `QP_TRIAL_ONE_PASSWORD`（至少 12 个字符的独立访问密码）。在常规交易时段从仓库根目录运行，换成允许测试的股票和一个尚不存在的绝对路径。
 
 ```sh
 uv run --offline --no-sync python tests/support/broker_trial.py --directory /tmp/qp-paper-one --prefix QP_TRIAL_ONE --symbol ABC --cap 10

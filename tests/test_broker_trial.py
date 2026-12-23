@@ -8,16 +8,19 @@ from support.broker_trial import STEPS, Stop, trial
 from advisor.util import iso, utcnow
 
 
-@pytest.mark.parametrize("case", ["ok", "lost", "wrong", "cap", "refusal"])
+@pytest.mark.parametrize("case", ["ok", "lost", "wrong", "cap", "refusal", "inherited"])
 async def test_only_dedicated_paper_and_never_resend(tmp_path, monkeypatch, case):
     for key, value in dict(
         KEY="PKtest", SECRET="private-secret", ACCOUNT="only-this", PASSWORD="long-password"
     ).items():
         monkeypatch.setenv("QP_TRIAL_TEST_" + key, value)
+    if case == "inherited":
+        monkeypatch.setenv("ALPACA_TRADING_KEY_ID", "not-for-tests")
     rows = {}
     writes = []
 
     def reply(request):
+        assert case != "inherited"
         assert request.url.host in {"paper-api.alpaca.markets", "data.alpaca.markets"}
         path = request.url.path
         if path == "/v2/account":

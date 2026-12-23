@@ -17,7 +17,7 @@ import httpx
 
 from advisor.access import Gate
 from advisor.research import Research
-from advisor.settings import Settings
+from advisor.settings import ENV_OVERRIDES, Settings
 from advisor.sources import Http
 from advisor.sources.alpaca import DATA_URL, PAPER_URL, Alpaca
 from advisor.sources.sec import Sec
@@ -110,6 +110,8 @@ async def trial(directory, symbol, cap, shares, prefix, *, transport=None, ask=c
         with step("account"):
             require(re.fullmatch(r"QP_TRIAL_[A-Z0-9_]+", prefix) and re.fullmatch("[A-Z]{1,5}", symbol))
             require(0 < cap <= 100 and shares in (1, 2))
+            # Settings would read these automatically. Refuse by name before opening any secret.
+            require(set(ENV_OVERRIDES.values()).isdisjoint(iter(os.environ)))
             key, secret, identity, password = (
                 os.environ[prefix + "_" + k] for k in ("KEY", "SECRET", "ACCOUNT", "PASSWORD")
             )
