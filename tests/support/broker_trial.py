@@ -50,6 +50,11 @@ class Paper(Alpaca):
         self._trading_urls = [PAPER_URL]  # never probe live, even after a refusal
         self.identity = identity
 
+    async def require_unused(self):
+        # Ask for all statuses, including filled, expired and cancelled orders.
+        history = await self._trading("/v2/orders", {"status": "all", "limit": 1})
+        require(history == [[]])
+
     async def account(self):
         row = await super().account()
         require(row.get("paper") is True and self.identity and row.get("id") == self.identity)
@@ -61,15 +66,18 @@ def confirm(summary):
 
 
 def revision():
-    return subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, env={"PATH": os.defpath}
-    ).strip()
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT, text=True, env={"PATH": os.defpath}).strip()
+
+    require(not git("status", "--porcelain=v1", "--untracked-files=normal"))
+    return git("rev-parse", "HEAD")
 
 
 async def trial(directory, symbol, cap, shares, prefix, *, transport=None, ask=confirm):
     require(
         directory.is_absolute() and directory.resolve() == directory and not directory.is_relative_to(ROOT)
     )
+    commit = revision()
     directory.mkdir(mode=0o700)
     record = dict(
         id=uuid.uuid4().hex,
@@ -77,7 +85,7 @@ async def trial(directory, symbol, cap, shares, prefix, *, transport=None, ask=c
         environment="paper",
         broker="Alpaca",
         order_type="limit",
-        commit=revision(),
+        commit=commit,
         steps={},
     )
 
@@ -124,6 +132,7 @@ async def trial(directory, symbol, cap, shares, prefix, *, transport=None, ask=c
             research = Research(store, broker, Sec(http, store, ""), broker)
             _, positions = await research.read_positions(broker)
             require(not positions and not broker.held_options() and not await broker.open_orders(""))
+            await broker.require_unused()
             require((await broker.clock())["open"])
             store.add_watch(symbol, symbol, None)
             watch = store.watch(symbol)

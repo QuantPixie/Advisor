@@ -152,7 +152,7 @@ systemctl --user show "${unit:?}" \
 
 ## Broker trials
 
-Each cell shows the latest recorded result for that step, date, environment and record ID. We assigned IDs to the earlier read-only checks from the guides. The Robinhood date was not recorded. The moomoo price and news checks did not test the account. Stand-ins and public demos do not count.
+Each cell shows the latest recorded result for that step, date, environment and record ID. We assigned IDs to the earlier read-only checks from the guides. The Robinhood date was not recorded. The moomoo price and news checks did not test the account. Stand-ins and public demos do not count. The December 3–4 Alpaca paper checks covered time in force alone. They lacked both an end-to-end order receipt check and a record ID, so the table excludes them.
 
 <!-- broker-trials -->
 
@@ -170,7 +170,7 @@ Each cell shows the latest recorded result for that step, date, environment and 
 
 <!-- /broker-trials -->
 
-Only run the source tool with separate authorization for an empty, isolated Alpaca paper account with real-time SIP access and dedicated keys. Never reuse a running service or public demo account, keys or directory. The tool exits if service settings are already exported. In an isolated shell, mount only `QP_TRIAL_ONE_KEY`, `QP_TRIAL_ONE_SECRET`, `QP_TRIAL_ONE_ACCOUNT` (paper account ID) and `QP_TRIAL_ONE_PASSWORD` (a separate access password of at least 12 characters). During regular hours run from the repository root with the allowed symbol and a new absolute path.
+Only run the source tool with separate authorization for an empty, isolated Alpaca paper account with no previous orders, real-time SIP access and dedicated keys. The tool checks order history and requires a clean Git worktree with no untracked files. Never reuse a running service or public demo account, keys or directory. The tool exits if service settings are already exported. In an isolated shell, mount only `QP_TRIAL_ONE_KEY`, `QP_TRIAL_ONE_SECRET`, `QP_TRIAL_ONE_ACCOUNT` (paper account ID) and `QP_TRIAL_ONE_PASSWORD` (a separate access password of at least 12 characters). During regular hours run from the repository root with the allowed symbol and a new absolute path.
 
 ```sh
 uv run --offline --no-sync python tests/support/broker_trial.py --directory /tmp/qp-paper-one --prefix QP_TRIAL_ONE --symbol ABC --cap 10

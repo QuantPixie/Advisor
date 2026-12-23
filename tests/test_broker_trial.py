@@ -8,8 +8,11 @@ from support.broker_trial import STEPS, Stop, trial
 from advisor.util import iso, utcnow
 
 
-@pytest.mark.parametrize("case", ["ok", "lost", "wrong", "cap", "refusal", "inherited"])
+@pytest.mark.parametrize(
+    "case", ["ok", "lost", "wrong", "cap", "refusal", "inherited", "used", "bad_history"]
+)
 async def test_only_dedicated_paper_and_never_resend(tmp_path, monkeypatch, case):
+    monkeypatch.setattr("support.broker_trial.revision", lambda: "0" * 40)
     for key, value in dict(
         KEY="PKtest", SECRET="private-secret", ACCOUNT="only-this", PASSWORD="long-password"
     ).items():
@@ -50,6 +53,11 @@ async def test_only_dedicated_paper_and_never_resend(tmp_path, monkeypatch, case
         elif request.method == "GET":
             assert path == "/v2/orders"
             result = [r for r in rows.values() if r["status"] == "new"]
+            if request.url.params.get("status") == "all":
+                if case == "used":
+                    result = [{"status": "canceled"}]
+                if case == "bad_history":
+                    result = {}
         else:
             writes.append(request.method)
             if case == "lost":
@@ -112,3 +120,15 @@ def test_public_trial_tables_match_reviewed_records():
 
     for path, expected in generate():
         assert path.read_text() == expected
+
+
+@pytest.mark.parametrize("dirty", [" M advisor/store.py", "?? local.py", "M  tests/support/broker_trial.py"])
+def test_paper_trial_refuses_dirty_source(monkeypatch, dirty):
+    from support import broker_trial
+
+    def git(argv, **kwargs):
+        return dirty if "status" in argv else "a" * 40
+
+    monkeypatch.setattr(broker_trial.subprocess, "check_output", git)
+    with pytest.raises(Stop):
+        broker_trial.revision()

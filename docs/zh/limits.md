@@ -107,7 +107,7 @@ systemctl --user show "${unit:?}" \
 
 ## 券商实测记录
 
-每格列出该步骤最近一次有记录的结果、日期、环境和编号。早期只读核对的编号按文档补记。Robinhood 没有留下日期。moomoo 的行情和新闻核对不算账户测试。替身测试和公开演示都不计入。
+每格列出该步骤最近一次有记录的结果、日期、环境和编号。早期只读核对的编号按文档补记。Robinhood 没有留下日期。moomoo 的行情和新闻核对不算账户测试。替身测试和公开演示都不计入。12 月 3 日至 4 日在 Alpaca 模拟盘单独试过委托有效期，未走完从下单到回执的流程，也没有记录编号，因此不计入表中。
 
 <!-- broker-trials -->
 
@@ -125,7 +125,7 @@ systemctl --user show "${unit:?}" \
 
 <!-- /broker-trials -->
 
-只有在另获授权后，才可用源码里的工具测试 Alpaca 模拟盘。准备独立的空账户、实时 SIP 行情权限和专用密钥。不要使用运行中服务或公开演示的账户、密钥或目录。如果终端里已有服务的设置变量，工具会退出。请在独立终端只挂载 `QP_TRIAL_ONE_KEY`、`QP_TRIAL_ONE_SECRET`、`QP_TRIAL_ONE_ACCOUNT`（模拟账户 ID）和 `QP_TRIAL_ONE_PASSWORD`（至少 12 个字符的独立访问密码）。在常规交易时段从仓库根目录运行，换成允许测试的股票和一个尚不存在的绝对路径。
+只有在另获授权后，才可用源码里的工具测试 Alpaca 模拟盘。准备从未下过单的独立空账户、实时 SIP 行情权限和专用密钥。工具会核对历史订单。请先确认 Git 工作区没有未提交的改动或未跟踪的文件。不要使用运行中服务或公开演示的账户、密钥或目录。如果终端里已有服务的设置变量，工具会退出。请在独立终端只挂载 `QP_TRIAL_ONE_KEY`、`QP_TRIAL_ONE_SECRET`、`QP_TRIAL_ONE_ACCOUNT`（模拟账户 ID）和 `QP_TRIAL_ONE_PASSWORD`（至少 12 个字符的独立访问密码）。在常规交易时段从仓库根目录运行，换成允许测试的股票和一个尚不存在的绝对路径。
 
 ```sh
 uv run --offline --no-sync python tests/support/broker_trial.py --directory /tmp/qp-paper-one --prefix QP_TRIAL_ONE --symbol ABC --cap 10
