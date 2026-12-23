@@ -431,6 +431,39 @@ function Watching({ data, edit, reload, loading, symbol }) {
   <//>`;
 }
 
+function NoticeTiming({ report }) {
+  if (!report) return null;
+  const rows = report.weeks;
+  const sources = { ...METHODS, sec_filing: t("已签授权的 SEC 定期报告"), sec_event: t("已签授权的 SEC 临时公告"),
+    rtpr_wire: t("已签授权的 RTPR 标题"), event_bundle: t("已签授权的组合来源") };
+  const periods = { pre: t("盘前公布"), regular: t("盘中公布"), post: t("盘后公布"),
+    closed: t("休市时公布"), unknown: t("发布时间未知") };
+  const download = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
+    link.download = "notice-timing.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  const summary = rows.length ? t`截至 ${dateTime(report.as_of)}，按来源和时段查看` : t("本机还没有公告记录");
+  return html`<${Card} title="本机公告延迟" fold="notice-timing" class="notice-timing" summary=${summary}>
+    <div class="stack">
+      <div class="small muted">按发现日期分周，美东时间。发现和读完都从发布时算起，P95 是最慢 5% 的分界。读完指首次明确判断，可能只判断了是否相关。</div>
+      ${!rows.length && html`<div>本机还没有公告记录</div>`}
+      ${rows.map((r) => html`<div class="stack tight small">
+        <b>${r.start} – ${r.end} · ${sources[r.source]} · ${periods[r.session]} · ${t`共 ${r.count} 份公告`}</b>
+        ${r.group === "backlog" && html`<span>回补公告，单独统计</span>`}
+        ${r.missing_added > 0 && html`<span>${t`其中 ${r.missing_added} 份无法核实加入自选的时间。`}</span>`}
+        ${r.group === "unknown" ? html`<span>缺少可靠的发布时间，不算延迟。</span>` : html`
+          <div>${t`发现 ${r.discovery.n} 份 · 中位数 ${r.discovery.median} 秒 · P95 ${r.discovery.p95} 秒`}</div>
+          <div>${r.reading.n ? t`读完 ${r.reading.n} 份 · 中位数 ${r.reading.median} 秒 · P95 ${r.reading.p95} 秒`
+            : t("尚无读完记录")}</div>`}
+      </div>`)}
+      <div><button class="btn small" onClick=${download}>导出脱敏汇总 JSON</button></div>
+    </div>
+  <//>`;
+}
+
 export function EventsPage({ params = {} }) {
   const state = useAsync(() => api.get(PATH).then(dashboard), []);
   const [editing, edit] = useState(null);
@@ -470,6 +503,7 @@ export function EventsPage({ params = {} }) {
         <${Watching} key=${params.symbol} symbol=${(params.symbol || "").toUpperCase()} data=${data}
           edit=${edit} reload=${state.reload} loading=${state.loading} />
       </div>
+      <${NoticeTiming} report=${data.notice_timing} />
     </div>
     ${editing && html`<${EditRecipe} initial=${editing} data=${data} close=${close} saved=${() => { close(); state.reload(); }} />`}
   </div>`;

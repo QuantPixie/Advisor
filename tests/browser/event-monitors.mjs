@@ -85,6 +85,11 @@ async function exerciseDashboard(page, summary, lang, name) {
       symbol: "NVDA", step: "c1", kind: "checkpoint", label: words("出口管制新规收紧", "Tighter export rules"),
       advice: words("按计划减仓 30%，还没有预授权。", "Reduce by 30% under the plan. No advance approval."), due: at,
     }] };
+  data.notice_timing = { as_of: at, weeks: [
+    { start: "2026-12-14", end: "2026-12-20", count: 3, missing_added: 1, group: "backlog", source: "sec_event",
+      session: "post", discovery: { n: 3, median: 14, p95: 52 }, reading: { n: 2, median: 40, p95: 76 } },
+    { start: "2026-12-14", end: "2026-12-20", count: 1, group: "unknown", source: "page", session: "unknown" },
+  ] };
   let requested = 0;
   await page.route("**/api/event-monitors", (route) => route.fulfill({ json: data }));
   await page.route("**/api/event-monitors/filtered", (route) => {
@@ -114,6 +119,21 @@ async function exerciseDashboard(page, summary, lang, name) {
     await go("events");
     await page.locator(".event-decisions").waitFor();
     assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+    const timing = page.locator(".notice-timing");
+    const timingToggle = timing.locator(".card-toggle");
+    if (await timingToggle.getAttribute("aria-expanded") === "false") await timingToggle.click();
+    assert.match(await timing.innerText(), /P95 76/);
+    assert.match(await timing.innerText(), /其中 1 份无法核实加入自选的时间|watchlist addition time was unavailable for 1 notice/);
+    const downloaded = page.waitForEvent("download");
+    await timing.locator(".btn").click();
+    const file = await downloaded;
+    assert.equal(file.suggestedFilename(), "notice-timing.json");
+    const { readFile } = await import("node:fs/promises");
+    assert.deepEqual(JSON.parse(await readFile(await file.path(), "utf8")), data.notice_timing);
+    await timing.scrollIntoViewIfNeeded();
+    await check(page, name + "-timing-" + theme);
+    await timingToggle.click();
+    await page.evaluate(() => window.scrollTo(0, 0));
     await checkWarning(page);
     await check(page, name + "-" + theme);
     await go("team");

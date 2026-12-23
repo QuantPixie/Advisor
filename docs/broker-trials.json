@@ -1,0 +1,131 @@
+{
+  "brokers": [
+    {
+      "name": "Alpaca",
+      "steps": {
+        "account": {
+          "date": "2026-12-19",
+          "environment": "paper",
+          "id": "preview-20261219",
+          "status": "read_only"
+        },
+        "limit": null,
+        "lookup": null,
+        "replace": null,
+        "cancel": null,
+        "fill": null,
+        "partial": null,
+        "reconnect": null
+      }
+    },
+    {
+      "name": "Robinhood",
+      "steps": {
+        "account": {
+          "date": null,
+          "environment": "login",
+          "id": "robinhood-login",
+          "status": "read_only"
+        },
+        "limit": null,
+        "lookup": null,
+        "replace": null,
+        "cancel": null,
+        "fill": null,
+        "partial": null,
+        "reconnect": null
+      }
+    },
+    {
+      "name": "moomoo",
+      "steps": {
+        "account": null,
+        "limit": null,
+        "lookup": null,
+        "replace": null,
+        "cancel": null,
+        "fill": null,
+        "partial": null,
+        "reconnect": null
+      }
+    },
+    {
+      "name": "Tradier",
+      "steps": {
+        "account": null,
+        "limit": null,
+        "lookup": null,
+        "replace": null,
+        "cancel": null,
+        "fill": null,
+        "partial": null,
+        "reconnect": null
+      }
+    },
+    {
+      "name": "Public.com",
+      "steps": {
+        "account": null,
+        "limit": null,
+        "lookup": null,
+        "replace": null,
+        "cancel": null,
+        "fill": null,
+        "partial": null,
+        "reconnect": null
+      }
+    },
+    {
+      "name": "TradeStation",
+      "steps": {
+        "account": null,
+        "limit": null,
+        "lookup": null,
+        "replace": null,
+        "cancel": null,
+        "fill": null,
+        "partial": null,
+        "reconnect": null
+      }
+    },
+    {
+      "name": "Charles Schwab",
+      "steps": {
+        "account": null,
+        "limit": null,
+        "lookup": null,
+        "replace": null,
+        "cancel": null,
+        "fill": null,
+        "partial": null,
+        "reconnect": null
+      }
+    },
+    {
+      "name": "tastytrade",
+      "steps": {
+        "account": null,
+        "limit": null,
+        "lookup": null,
+        "replace": null,
+        "cancel": null,
+        "fill": null,
+        "partial": null,
+        "reconnect": null
+      }
+    },
+    {
+      "name": "Webull",
+      "steps": {
+        "account": null,
+        "limit": null,
+        "lookup": null,
+        "replace": null,
+        "cancel": null,
+        "fill": null,
+        "partial": null,
+        "reconnect": null
+      }
+    }
+  ]
+}

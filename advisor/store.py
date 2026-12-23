@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 from statistics import median, quantiles
 from typing import Any
 
-from . import fact_history, metering, timing, wording
+from . import fact_history, metering, notice_timing, timing, wording
 from .analytics import intraday as day_rules
 from .analytics.credibility import JEV_UNRELATED
 from .analytics.ticket import describe_standing
@@ -538,6 +539,17 @@ CREATE TABLE IF NOT EXISTS event_monitors (
     health TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_event_monitors ON event_monitors(status,expires_at);
+CREATE TABLE IF NOT EXISTS notice_timings (
+    source       TEXT NOT NULL,
+    document     TEXT NOT NULL,
+    published_at TEXT,
+    detected_at  TEXT NOT NULL,
+    judged_at    TEXT,
+    backlog      INTEGER NOT NULL,
+    missing_added INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(source,document)
+);
+CREATE INDEX IF NOT EXISTS notice_detected ON notice_timings(detected_at);
 CREATE TABLE IF NOT EXISTS event_observations (
     id INTEGER PRIMARY KEY, monitor_id TEXT NOT NULL, revision INTEGER NOT NULL,
     source TEXT NOT NULL, doc_key TEXT NOT NULL, at TEXT NOT NULL, published_at TEXT,
@@ -780,6 +792,7 @@ STANDING_REPLACED = "计划已更新，这条预授权随旧计划一起作废"
 # Columns added after their table first shipped. CREATE TABLE covers a new database; these bring an
 # existing file up to date.
 ADDED_COLUMNS = (
+    ("notice_timings", "missing_added", "INTEGER NOT NULL DEFAULT 0"),
     ("advisories", "split_at", "TEXT"),
     ("alerts", "plan_step", "TEXT"),
     ("alerts", "portfolio_id", "TEXT"),
@@ -1046,6 +1059,7 @@ class Store:
         self._plan_stamps: dict[str, int] = {}  # symbol -> how often what its plan reads as was written
         self._standing_written = 0  # how often an order confirmed in advance was put on file or taken off
         self._model_calls_written = 0
+        self._opened_at = iso(utcnow())
         self._last_news_id = 0  # the highest there was when articles were last deleted
         self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
@@ -2424,6 +2438,14 @@ class Store:
                 self._refresh_news(item)
                 return None
             news_id = int(cursor.lastrowid)
+            if item["source"] == "sec":
+                self.notice_seen(
+                    "sec",
+                    item["uid"].removeprefix("sec:"),
+                    item.get("accepted_at", item["published_at"]),
+                    received,
+                    symbols=item["symbols"],
+                )
             self._record_version(item | {"id": news_id}, received)
             self._conn.executemany(
                 "INSERT OR IGNORE INTO news_symbols (symbol, news_id) VALUES (?, ?)",
@@ -5990,6 +6012,57 @@ class Store:
             ("$." + source, json.dumps(health), row["id"], row["revision"]),
         )
 
+    def notice_seen(self, source, key, published, detected, judged=None, *, symbols=()):
+        # An observer must never interrupt a signed check. A missing timestamp stays missing.
+        if source not in notice_timing.SOURCES or not key:
+            return
+        try:
+            at = notice_timing.timestamp(published)
+            seen = notice_timing.timestamp(detected)
+            if not seen:
+                return
+            document = hashlib.sha256(key.encode()).hexdigest()
+            if judged:
+                # A late judgment alone cannot reconstruct when this installation saw a notice.
+                self.execute(
+                    "UPDATE notice_timings SET judged_at=? WHERE source=? AND document=? "
+                    "AND judged_at IS NULL AND detected_at<=?",
+                    (judged, source, document, judged),
+                )
+                return
+            published = iso(at) if at and at <= seen else None
+            backlog = bool(published and published < self._opened_at)
+            # A document counts once. One stock already watched at publication suffices.
+            # Market-wide monitors have no watchlist membership to check.
+            names = set(filter(None, symbols))
+            missing = False
+            if published and (
+                names or source in ("sec", "ir", "exhibit", "sec_filing", "sec_event", "rtpr_wire")
+            ):
+                added = [notice_timing.timestamp((self.watch(name) or {}).get("added_at")) for name in names]
+                known = [stamp for stamp in added if stamp]
+                if not known or min(known) > at:
+                    backlog = True
+                    missing = not known or len(known) != len(names)
+            self.execute(
+                "INSERT OR IGNORE INTO notice_timings "
+                "(source,document,published_at,detected_at,judged_at,backlog,missing_added) "
+                "VALUES(?,?,?,?,NULL,?,?)",
+                (source, document, published, iso(seen), int(backlog), int(missing)),
+            )
+        except Exception:
+            log.warning("Notice timing unavailable")
+
+    def notice_report(self, now: datetime) -> dict:
+        # Current New York week and seven preceding weeks.
+        since = notice_timing.monday(now) - timedelta(weeks=7)
+        rows = self.query(
+            "SELECT source,published_at,detected_at,judged_at,backlog,missing_added "
+            "FROM notice_timings WHERE detected_at>=?",
+            (iso(datetime.combine(since, datetime.min.time(), notice_timing.MARKET_TZ)),),
+        )
+        return notice_timing.weekly(rows, now)
+
     def observe_event(
         self,
         row: dict,
@@ -6222,6 +6295,13 @@ class Store:
                 "AND ? IN ('', what) AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?)",
                 (*answer, json.dumps(over), result, *self._filed(news_ids), event, symbol),
             ).rowcount
+            if result in ("outcome", "rethink", "none") and kept:
+                for obs in self.query(
+                    "SELECT source,doc_key,published_at,at FROM event_observations WHERE "
+                    "news_id IN (SELECT value FROM json_each(?)) AND settled_at=? AND result=?",
+                    (json.dumps(news_ids), answer[2], result),
+                ):
+                    self.notice_seen(obs["source"], obs["doc_key"], obs["published_at"], obs["at"], answer[2])
             if not given_up:  # by the monitors, while what a feed brought still has its own question
                 self._settle_pages(symbol, news_ids, answer, over)
         return kept
@@ -6236,6 +6316,15 @@ class Store:
             f"AND {UNREAD}",
             (*answer, symbol, json.dumps(news_ids), json.dumps(over), answer[0]),
         )
+        if answer[0] in ("outcome", "rethink", "none"):
+            for row in self.query(
+                "SELECT uid,published_at,fetched_at FROM news WHERE source='sec' "
+                "AND id IN (SELECT value FROM json_each(?))",
+                (json.dumps(news_ids),),
+            ):
+                self.notice_seen(
+                    "sec", row["uid"].removeprefix("sec:"), row["published_at"], row["fetched_at"], answer[2]
+                )
         if answer[0]:
             self._answer(symbol, news_ids, answer, f"n.source IN {MONITORED} AND {FOUND_FOR_NO_EVENT}")
 
@@ -6446,6 +6535,9 @@ class Store:
             self.execute(
                 "DELETE FROM event_observations WHERE state='filtered' AND at<?",
                 (iso(utcnow() - timedelta(days=3)),),
+            )
+            self.execute(
+                "DELETE FROM notice_timings WHERE detected_at<?", (iso(utcnow() - timedelta(days=63)),)
             )
             self.execute("DELETE FROM event_costs WHERE at<?", (before,))
             self.execute("DELETE FROM event_monitors WHERE expires_at<?", (before,))
