@@ -39,7 +39,7 @@ Open a stock's news history to trace a claim back to its source and read later c
   Price-only feeds leave volume blank. Finished candles are checked against your intraday history provider.
   See the [chart guide](docs/dashboard.md#live-charts).
 - **Plan before you trade.** Review entries, exits and the outcomes that would
-  change the plan. Connect one brokerage account at a time: Alpaca, moomoo, Tradier,
+  change the plan. You can also view combined holdings and stress with up to five read-only Alpaca or Tradier accounts. Choose one trading account: Alpaca, moomoo, Tradier,
   Public.com, tastytrade, Charles Schwab, Webull (US), TradeStation or an eligible Robinhood Agentic account.
   Supported instruments and order types depend on the broker.
 - **[Review a recommendation](docs/workflow.md).** Advisor looks for a release ahead of time and checks the issuer, quarter and evidence at the scheduled time. For missing earnings Q&A it can look up a third-party transcript with named speakers. The card leads with the finding and the proposed action. Gaps and the next check stay visible while research continues.

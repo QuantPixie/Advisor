@@ -1,6 +1,7 @@
 // Overview: what needs attention today, across the whole watchlist.
 
 import { useQuoteFeed, visitor } from "../visitor.js";
+import { Combined } from "../combined-accounts.js";
 import { api } from "../api.js";
 import { Suggestions } from "../allocation.js";
 import { AssistantEntry } from "../assistant.js";
@@ -627,6 +628,7 @@ export function OverviewPage() {
     ${visitor && html`<${visitor.Portfolio} data=${data} full=${view === "full"} />`}
     ${data.portfolio && html`<${Portfolio} full=${view === "full"} portfolio=${data.portfolio} onChanged=${reload} fresh=${fresh} />`}
     <${Stress} stamp=${data} />
+    ${!api.readOnly && html`<${Combined} />`}
     ${data.advisories.length > 0 && (!data.llm_ready || data.queue?.rows?.length > 0 || data.last_model_task?.ok === false)
       && html`<${ModelStatus} data=${data} />`}
     <${QueueCard} queue=${data.queue} at=${at} />

@@ -1,5 +1,6 @@
 // Settings: data sources, analysis and alert rules, delivery channels, appearance, status.
 
+import { ReadAccounts } from "../combined-accounts.js";
 import { api } from "../api.js";
 import { useAppearance } from "../appearance.js";
 import { dateTime } from "../format.js";
@@ -592,7 +593,7 @@ function Broker({ settings, onSaved, status, reloadStatus, session }) {
     actions=${status && html`<${Chip} icon=${account ? "check" : "info"}>${accountInUse(account)}<//>`}>
     <div class="stack loose">
       <div class="row between wrap broker-choice"><span><span class="label">用哪家的账户</span>
-        <div class="small muted">仅可连接一个账户。切换将关闭下单并作废所有预授权，请核对新账户后重新开启。</div></span>
+        <div class="small muted">只能选择一个交易账户。切换将关闭下单并作废所有预授权，请核对新账户后重新开启。</div></span>
         <${Pick} name="用哪家的账户" options=${[["", t("不接入")], ...choices.map(([name, provider]) => [name, provider.label])]} value=${form.draft.provider} onChange=${form.set("provider")} /></div>
       ${chosen && (["schwab", "tradestation"].includes(form.draft.provider)
         ? html`<${BrokerOAuth} key=${form.draft.provider} name=${form.draft.provider} provider=${chosen} role="broker"
@@ -1181,6 +1182,7 @@ export function SettingsPage({ session, onSessionChanged, group }) {
       </div>
       <div class="stack loose" hidden=${hidden("broker")}>
         <${Broker} settings=${settings} onSaved=${onSaved} status=${status.data} reloadStatus=${status.reload} session=${session} />
+        <${ReadAccounts} />
       </div>
       <div class="stack loose" hidden=${hidden("rules")}>
         <${Rules} settings=${settings} onSaved=${onSaved} />

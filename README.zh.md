@@ -30,7 +30,7 @@
 - **[按用途组合数据源](docs/zh/sources.md)。** 主报价兼作交易核价。历史日线、历史分时、图表推送、期权研究和异动榜可以分别选来源，新闻和财报日历可以多选。RTPR 启用后默认入库并参与研判，也可关闭入库仅供个人阅读。事件狙击可为同股 RTPR 与 8-K 设置联合触发，或另开开关后仅凭 RTPR 标题触发。
 - **跟踪价格和成交量。** 从 1 分钟到月线，叠加计划价位、持仓成本和券商提供的成交点。分时图可按成交、聚合 K 线或价格推送更新。仅推价格时成交量留空，周期结束后按历史分时源校对。见[走势图](docs/zh/dashboard.md#live-charts)。
 - **先做计划，再下单。** 查看买入、退出的条件，以及关键事件出现不同结果时的做法。
-  同时只接一个券商账户，可选 Alpaca、moomoo、Tradier、Public.com、tastytrade、Charles Schwab、Webull（美国）、TradeStation 或符合条件的 Robinhood Agentic 账户。
+  还可添加最多 5 个 Alpaca 或 Tradier 只读账户，在概览查看合并持仓和压力测试。交易账户只有一个，可选 Alpaca、moomoo、Tradier、Public.com、tastytrade、Charles Schwab、Webull（美国）、TradeStation 或符合条件的 Robinhood Agentic 账户。
   可交易的品种和订单类型由券商决定。
 - **[让系统先核对财报和公告](docs/zh/workflow.md)。** 系统提前查找材料，到点按公司、财季和计划条件核对原文。缺少电话会主场问答时，可自动补查带发言人信息的第三方实录。卡片先给结论和建议，材料不齐时显示缺口和下次检查时间。你可以批准建议或更正结果。
 - **[到价后决定是否减仓](docs/zh/workflow.md)。** 系统核对实有持仓、挂单、期权和前一笔成交，按计划算出拟卖股数及预计底仓。批准分仓只打开订单预览，确认提交是另一步。已有预授权按原条件执行。

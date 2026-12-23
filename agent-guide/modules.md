@@ -5,6 +5,7 @@
 | Interruptions and split warnings | `trading.py`, `planner.py`, `store.py`, `analytics/splits.py` and `research.py`. Check `tests/test_standing_recovery.py`, `test_share_units.py` and `test_shutdown.py`. |
 | Service health and data recovery | `health.py`, `backup.py`, `access.py`, `store.py` and [the recovery guide](../docs/backup.md). Optional service units stay inactive until installed. |
 | Alerts and news health | `notify.py`, `newsroom.py`, `engine.py` and `store.py`. Keep recovery notifications and dashboard read state distinct. |
+| Combined read-only accounts | `combined_accounts.py`, `api.py` (`/read-accounts`), `web/js/combined-accounts.js`, `tests/test_combined_accounts.py`. Keep separate from the desk and `riskbook.room_pct`. |
 | Optional daily budget hold | `Engine._budget_holds`, `spending.budget_usage`, `Store.receipt_revision`, `pages/models.js`, `queue.js`, `tests/test_analysis_queue.py`, `tests/test_service.py` |
 | Estimates and review | `spending.py`, `timing.py`, `analytics/track.py` and `tests/support/promptcheck.py`. Keep the denominators and unknown input counts. |
 | Intraday planning, replay and execution | `analytics/intraday.py` (clock, envelope and fills), `intraday_agents.py`, `intraday.py`, `analytics/intraday_comparison.py`, `analytics/intraday_fills.py`, `Store.intraday_*`, `Desk.advance_intraday`, `api.py`, `web/js/pages/intraday.js` and `tests/test_intraday{,_combination}.py`. See `docs/intraday.md` and `docs/zh/intraday.md` |

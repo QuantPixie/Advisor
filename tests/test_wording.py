@@ -67,6 +67,7 @@ SLOT = re.compile(r"\{(\w+)(?:\|[^{}|]*\|[^{}|]*)?\}")  # {name}, or {name|one|m
 # i18n.js. That is every module with words of its own (i18n.js, lib.js and live.js have none), and a
 # new one joins them from its first line.
 CONVERTED = {
+    "combined-accounts.js",
     "allocation.js",
     "analysis-timing.js",
     "api.js",

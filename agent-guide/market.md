@@ -132,3 +132,11 @@
     standing instruction is accepted or fired on it (`planner.standing_terms`, `Desk.fire`).
     Do not set it true for a feed whose documentation does not promise a current,
     consolidated price on the plan the adapter is written for.
+
+    Extra accounts (`combined_accounts.py`) are separate from all wired providers. Save credentials
+    only in the private read_accounts section. Never expose them via Settings, responses or logs.
+    Read balances and positions on explicit request only, without adopting them or calling a broker
+    write. Calculate stress on separate lines per account. Additional holdings never inherit plan
+    stops, commitments or sizing. Withhold totals for missing, stale, duplicate or incompatible
+    accounts and discard replies after configuration changes. Never feed the display into a budget,
+    a model, a plan, a confirmation or the desk.

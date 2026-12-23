@@ -145,8 +145,9 @@ For example, a new option order touches the desk, providers, plans, options and 
 17. **Progress is temporary.** A failed listener cannot fail work. Never persist or use a
     partial answer to produce advice. Keep timing records free of prompts, prose and account data.
 18. **Separate market and brokerage credentials.** Preserve explicit source and feed choices.
-    Discard stale responses and require a fresh preview after a main source change. Account
+    Discard stale responses and require a fresh preview after a main source change. Trading account
     changes turn off trading and invalidate prior authority while retaining outstanding receipts.
+    Extra accounts are read-only for combined display. They never enter trading, research or sizing.
 19. **Assistant tools only read.** Scope access to one answer and bound tool calls. Show proposals
     for the reader to apply. Revalidate their basis on application. Exclude the desk, passwords,
     connections and trading switches from proposal permissions.
