@@ -270,12 +270,28 @@ PUBLIC_UNITS = re.compile(
 # Separate reported public activity (issuer filings, subscribers and customer
 # demand) from an investor's actions. Match whole clauses, never an arbitrary
 # paragraph containing a public keyword.
+#
+# A company's customers cancel or cut orders too. The subject has to be named and every word comes
+# from these lists, without a number, so a reader's own cancelled order ("撤单", "已撤单") never fits.
+CUSTOMER = (
+    r"(?:(?:主要|核心|部分|个别|下游|海外|中国|企业|数据中心|超大规模|云|大)*客户"
+    r"|云厂商|云服务商|超大规模厂商|经销商)"
+)
+ORDER_CUT = (
+    r"(?:大幅|集中|开始|陆续|可能)?(?:撤单|砍单"
+    r"|(?:取消|削减|减少|下调|推迟)(?:AI|人工智能|芯片|服务器|数据中心|算力)*(?:订单|采购))"
+)
+PUBLIC_CAUSE = (
+    r"(?:(?:远程)?(?:算力|出口|许可|关税|监管|供应)?(?:及|和)?(?:出口|许可)?(?:限制|规则|许可|管制)?"
+    r"(?:落地|收紧|升级|生效|受限|受阻)(?:并|后)?(?:导致|引发|造成)?|未见|没有|暂无|出现)"
+)
 BUSINESS = re.compile(
     r"(?:近(?:期|[0-9]+[天日])|[0-9]+天内)(?:内部人)?(?:有[0-9]+(?:份|次))?(?:内部人)?(?:[0-9]+次申报)?(?:申报)?拟?(?:减持|融资相关)(?:申报|通知|[0-9]+次)?"
     r"|拟减持申报对应的实际交易|客户融资担保及坏账损失"
     r"|(?:合规|出口)复审拖[延慢]交付(?:、下游|或导致)撤单"
     r"|(?:下游)?客户(?:融资困难及|延迟付款及|融资及|拖欠及融资|违约及融资)担保(?:转化为坏账|损失)"
     r"|(?:[一-龥]{0,12})?付费用户增长"
+    rf"|{PUBLIC_CAUSE}?{CUSTOMER}{ORDER_CUT}(?:(?:或|并|及)推迟(?:交付|提货|采购))?"
     r"|(?:公司|机构|主要股东|董事会)(?:拟|已|计划)?(?:回购|增发|发行)\s*[0-9.]+[万亿]?股"
 )
 # This code runs only on a plan's *future* branches. No amount or option
