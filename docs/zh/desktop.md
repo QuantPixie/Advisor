@@ -51,7 +51,7 @@ npm run smoke
 
 `npm start` 从源码启动桌面窗口。打包时会校验 CPython 压缩包，安装锁定的依赖，并把当前 Advisor 构建成 wheel。`package-runtime` 分别归档本机运行组件、OpenCodex 和 Codex CLI。生成的 `runtime-manifest.json` 含版本、平台、大小和 SHA-256，构建时会编入桌面程序。更换任一组件后需重建桌面程序。离线使用时，请从同一次构建的 `dist` 目录中选取与 `SHA256SUMS.txt` 一致的文件。
 
-`npm run smoke` 用临时目录安装并校验三个组件，启动本机演示服务，检查仪表盘和服务状态。要运行安装包里的程序，可以加 `-- --executable 路径`。Linux 构建还会检查 DEB 和压缩包中的可执行文件是否完全一致。
+`npm run smoke` 用临时目录安装并校验三个组件，启动本机演示服务（数据放在其数据目录下的 `demo` 文件夹），检查仪表盘和服务状态。要运行安装包里的程序，可以加 `-- --executable 路径`。Linux 构建还会检查 DEB 和压缩包中的可执行文件是否完全一致。
 
 向 `main` 或 `dev` 推送代码时只运行 CI，不生成安装包。需要试装时，在 **Actions → Desktop packages → Run workflow** 选择分支和平台。只选需要的平台可以节省空间，保留默认的 `all` 会构建全部四个平台。预览包保留 7 天。
 

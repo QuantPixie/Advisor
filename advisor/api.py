@@ -37,6 +37,7 @@ from . import (
     portfolio_rules,
     preferences,
     roles,
+    sample_answers,
     spending,
     tuning,
     wording,
@@ -700,6 +701,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             "rtpr_pipeline": engine.newsroom.feed("rtpr") is not None,
             "broker": engine.research.broker.label if engine.research.broker else "",
             "data_mode": engine.research.data_mode,
+            "sample_answers": engine.llm.samples,
+            "demo": engine.config.demo,
             "discussion_kinds": wording.labels(KINDS),
             "source_judges": wording.labels(SOURCE_JUDGES),
             "plan": {
@@ -710,6 +713,33 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
                 "metrics": wording.labels(METRICS),
             },
         }
+
+    def setup_state() -> dict[str, Any]:
+        if engine.llm.samples:
+            return {"verified": False, "proxy": None}
+        return {"verified": engine.llm.status()["verified"], "proxy": engine.llm.opencodex.last_status}
+
+    @router.get("/setup")
+    async def setup() -> dict[str, Any]:
+        """What is already known of the model channel, for the first-visit guide. Looks for nothing."""
+        return setup_state()
+
+    @router.post("/setup/look")
+    async def look_for_models(request: Request) -> dict[str, Any]:
+        """Look for the proxy and its models anew, as the guide asks. No model is asked anything."""
+        own_page(request)
+        if not engine.llm.samples:
+            engine.llm.opencodex.forget()
+            await engine.llm.proxy_status()
+        return setup_state()
+
+    @router.post("/setup/first-plan")
+    async def first_plan(request: Request) -> dict[str, Any]:
+        """The first analysis of each stock without one, asked for once (``Engine.first_plans``)."""
+        own_page(request)
+        if not engine.llm.ready:
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
+        return {"asked": engine.first_plans()}
 
     @router.get("/events")
     async def events(request: Request) -> StreamingResponse:
@@ -844,10 +874,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     @router.get("/symbols")
     async def symbols(q: str = "") -> list[dict[str, str]]:
-        try:
-            return await engine.sec.search(q)
-        except SourceError:
-            return []
+        return await engine.search_symbols(q)
 
     @router.post("/watchlist")
     async def add_watch(body: SymbolBody) -> dict[str, Any]:
@@ -947,6 +974,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             symbol = watched(symbol, advisory_id)["symbol"]
         if not engine.llm.ready:
             raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
+        if engine.llm.samples:
+            raise HTTPException(409, sample_answers.unavailable())
         try:
             return await allocation.suggest(engine, symbol, advisory_id)
         except ValueError as error:
@@ -2868,6 +2897,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     @router.post("/settings/test-llm")
     async def test_llm(body: ModelTest | None = None) -> dict[str, Any]:
         """One small question to the model a task uses; the page shows who answered and how fast."""
+        if engine.llm.samples:
+            return {"ok": False, "detail": sample_answers.unavailable(), **engine.llm.status()}
         task = body.task if body and body.task in TASKS else "triage"
         if task in DIRECT_TASKS:
             row = await engine.llm.direct_row(task)
@@ -2886,6 +2917,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def test_jev(body: DecisionTest | None = None) -> dict[str, Any]:
         """One fixed public question to a decision model (the one in force, or the one named)."""
         jev = engine.jev
+        if jev.closed:
+            return {"ok": False, "detail": sample_answers.unavailable()}
         provider = body.provider if body and body.provider in decision_wire.PROVIDERS else jev.provider
         offered = decision_wire.PROVIDERS[provider].models
         model = (
@@ -3126,6 +3159,14 @@ class PageFiles(StaticFiles):
         return response
 
 
+def own_page(request: Request) -> None:
+    """For a POST that needs no JSON body: refuse one another site's page could send as a form."""
+    if request.headers.get("sec-fetch-site") in {"cross-site", "same-site"} or request.headers.get(
+        "content-type", ""
+    ).split(";")[0] in {"application/x-www-form-urlencoded", "multipart/form-data", "text/plain"}:
+        raise HTTPException(403, wording.say("请在看板页面里操作。"))
+
+
 def _page_build(directory: Path) -> str:
     """Hash sorted relative names and bytes, with lengths to mark their boundaries."""
     digest = hashlib.sha256()
@@ -3149,7 +3190,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     engine = Engine(config)
     gate = Gate(engine.store, config.password)
     engine.password_set = lambda: gate.required
-    desk = Desk(engine.store, engine.settings, engine.research, engine.password_set)
+    desk = Desk(engine.store, engine.settings, engine.research, engine.password_set, demo=config.demo)
     # The planner says when a step of a plan is due; the desk sends what the reader confirmed for it.
     engine.planner.execute = desk.fire
     engine.planner.ended = desk.ended  # read-only: how the orders so sent ended
@@ -3501,7 +3542,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         await engine.start()
         engine._spawn(follow_intraday())
         engine._spawn(follow_portfolios())
-        if directory := os.environ.get("ADVISOR_DISPLAY_DIR"):
+        if (directory := os.environ.get("ADVISOR_DISPLAY_DIR")) and not config.demo:
             from .display import capture
 
             engine._spawn(capture(engine, Path(directory)))

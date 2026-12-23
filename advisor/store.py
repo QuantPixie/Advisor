@@ -2284,6 +2284,17 @@ class Store:
     def cache_drop(self, prefix: str) -> None:
         self.execute("DELETE FROM cache WHERE key LIKE ?", (prefix + "%",))
 
+    def claim_first_plan(self, symbol: str) -> bool:
+        """Whether the guide's one request for a stock's first analysis is still to be made; it now is."""
+        claimed = self.execute(
+            "INSERT OR IGNORE INTO cache (key, value, fetched_at) VALUES (?, 'true', ?)",
+            (f"first-plan:{symbol}", time.time()),
+        )
+        return claimed.rowcount > 0
+
+    def forget_first_plan(self, symbol: str) -> None:
+        self.execute("DELETE FROM cache WHERE key = ?", (f"first-plan:{symbol}",))
+
     # --- watchlist --------------------------------------------------------------------
 
     def watchlist(self) -> list[dict[str, Any]]:
@@ -3344,6 +3355,9 @@ class Store:
             "ORDER BY n.published_at DESC LIMIT ?",
             (symbol, since, limit),
         )
+
+    def has_news(self, symbol: str) -> bool:
+        return bool(self.scalar("SELECT 1 FROM news_symbols WHERE symbol = ? LIMIT 1", (symbol,)))
 
     def purge_symbol_news(self, symbol: str) -> None:
         """Drop articles that only concerned a symbol the user stopped watching. After a restart the number of

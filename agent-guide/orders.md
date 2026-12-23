@@ -15,6 +15,11 @@
      checkpoint answered by the model fires nothing unless `trading.standing_on_model` is on: a model
      can be wrong, or steered by what it reads.
 
+     The demo (`Config.demo`, with real models too) places no order at all. `Desk(demo=True)` refuses
+     in `_accepting` and `_writing`: nothing is submitted, changed, cancelled or authorized, and the
+     loops (`fire`, `on_verdict`, `arm_from_mandate`, `advance_intraday`, `advance_portfolio`) return
+     before they touch a record. Reading goes on. Tested in `tests/test_demo_isolation.py`.
+
      An order for a line that waits for a touch may be confirmed for the hours before the open and
      after the close as well (`extended_pct` in its ticket: `plan.early` says which lines have a
      moment there, and `plan.advance` proposes it for a buy with a price and for a target, never

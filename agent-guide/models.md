@@ -146,3 +146,12 @@
     Reading calls can also keep a digest of the fetched prefix before the question. Count repeated
     reads only among calls with that digest, without grouping configurations by page or exposing it.
     In `spending.py` and `pricing.py`, do not price unknown Fast as standard or count cached input twice.
+    The demo asks nobody (`ADVISOR_DEMO=1`, `Config.sample_answers`): `SampleBackend` in
+    `sample_answers.py` takes the place of the channel, `Opencodex.closed` and `Jev.closed` refuse
+    every other way to a model, and `ADVISOR_DEMO_MODELS=1` is the only thing that opens them. A
+    sample goes through the ordinary validation, draft review, `apply_guardrails` and plan
+    normalization. Write one on simulated prices only, say nothing of a real company as fact, mark it
+    on the page (`ui.isSample`) and never count it: no usage record, no `calls`, no `last_task`. A
+    task without a sample says that the demo has no model switched on. Sample news has the source
+    `demo`. It never meets real records: `Config.from_env` gives the demo a directory of its own
+    (`config.DEMO_DIR`), and `settings.DEMO_OVERRIDES` names all it may take from the environment.

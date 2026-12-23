@@ -6,7 +6,7 @@ import { useAppearance } from "../appearance.js";
 import { dateTime } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useState } from "../lib.js";
-import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, Segmented, Switch, toast, useAsync, useFold, useLive, useMeta, ViewSwitch } from "../ui.js";
+import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, PasswordLink, Segmented, Switch, toast, useAsync, useFold, useLive, useMeta, ViewSwitch } from "../ui.js";
 import { Field, Outcome, Text, Toggle } from "../settings-form.js";
 import { ActivityTable } from "./activity.js";
 
@@ -398,7 +398,7 @@ function Robinhood({ provider, state, locked, selected, onChanged }) {
       ${selected ? provider.broker.offers : t("助理可以查询授权范围内的资料，供你研究。选中并保存 Robinhood 后，看板使用授权范围内唯一启用且允许代理交易的 Agentic 账户。该账户是实盘，没有模拟盘。")}
       ${selected && html`<br />${provider.broker.limits}。`}</div>
     ${state?.detail && html`<div class="note"><${Icon} name="alert" /><div>${state.detail}</div></div>`}
-    ${!locked && !state?.connected && html`<div class="small muted">登录后看板能读取你在 Robinhood 的所有账户。请先 <a href="#/settings?group=trading">设置访问密码</a>。</div>`}
+    ${!locked && !state?.connected && html`<div class="small muted">登录后看板能读取你在 Robinhood 的所有账户。请先 <${PasswordLink}>设置访问密码<//>。</div>`}
     <div class="row wrap">
       <button type="button" class="btn small primary" disabled=${busy || !locked} onClick=${begin}><${Icon} name="link" size=${13} />${state?.connected ? t("重新登录并授权") : t("登录 Robinhood 并授权")}</button>
       ${state?.connected && html`<button type="button" class="btn small danger" disabled=${busy} onClick=${leave}>断开</button>`}
@@ -483,7 +483,7 @@ function BrokerOAuth({ name, provider, role, state, locked, onChanged }) {
       : html`<div class="small muted">访问令牌会自动续期。刷新令牌最长有效 7 天，到期后必须重新登录 Schwab。</div>`}
     ${ts && state?.connected && html`<div class="small muted">${state.environment === "live" ? t("已授权实盘环境") : t("已授权模拟盘环境")}</div>`}
     ${state?.connected && state.refresh_until && html`<div class="small muted">重新授权期限：${dateTime(state.refresh_until)}</div>`}
-    ${!locked ? html`<div class="small muted"><a href="#/settings?group=trading">${ts ? t("先给看板设置访问密码，再接入 TradeStation。") : t("先给看板设置访问密码，再接入 Charles Schwab。")}</a></div>` : html`
+    ${!locked ? html`<div class="small muted"><${PasswordLink}>${ts ? t("先给看板设置访问密码，再接入 TradeStation。") : t("先给看板设置访问密码，再接入 Charles Schwab。")}<//></div>` : html`
       ${edit && !url && html`<div class="form-grid">
         <${Field} label="App Key"><input class="input" value=${draft.app_key || ""} onInput=${change("app_key")} autocomplete="off" /><//>
         <${Field} label="App Secret"><input class="input" type="password" value=${draft.app_secret || ""} onInput=${change("app_secret")}
@@ -562,7 +562,7 @@ function WebullVerification({ save, refresh }) {
   </div>`;
 }
 
-function Broker({ settings, onSaved, status, reloadStatus, session }) {
+export function Broker({ settings, onSaved, status, reloadStatus, session }) {
   const meta = useMeta();
   const form = useSection(settings, "broker", onSaved);
   const [result, setResult] = useState(null);
@@ -882,13 +882,14 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
         <hr class="divider" />
         <div><div style="font-weight: 650">从看板提交订单</div>
           <div class="small muted" style="margin-top: 2px">拟单需你确认后才会提交。预授权订单按约定条件自动提交。更换账户后，下单开关自动关闭。</div></div>
+        ${meta.demo && html`<div class="note"><${Icon} name="alert" /><div>演示模式不下单，下面的开关打开了也不会发单。</div></div>`}
         <div class="form-grid">
           <div class="stack tight" style="justify-content:center"><${Toggle} form=${trading} name="enabled" label="允许提交订单"
             hint=${!locked ? t("需要先设置访问密码") : !account ? t("还没有接入读得到的券商账户")
               : account.paper ? t`订单进入 ${account.broker} 模拟盘账户` : t`订单进入 ${account.broker} 实盘账户`} /></div>
           <${Text} form=${trading} name="max_order_pct" label="单笔买入上限（占账户净值 %）" type="number" hint="防手误：超过这个比例的买单会被服务端拒绝" />
         </div>
-        ${account && !account.paper && html`<div class="note"><${Icon} name="alert" /><div>当前接入的是实盘账户，提交的订单会用真钱成交。</div></div>`}
+        ${account && !account.paper && !meta.demo && html`<div class="note"><${Icon} name="alert" /><div>当前接入的是实盘账户，提交的订单会用真钱成交。</div></div>`}
         <hr class="divider" style="margin: 0" />
         <div><div style="font-weight: 650">预授权：条件满足时自动提交</div>
           <ul class="trade-terms">
@@ -920,7 +921,7 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
           <${Choice} form=${trading} name="source_shadow" label="影子判读" options=${{ "": t("不用"), ...meta.source_judges }}
             hint="另一个模型判读同一份公告，结果记录在事件狙击卡片和团队页，仅供对照。" />
         </div>
-        ${trading.draft.standing && html`<div class="note"><${Icon} name="alert" /><div>开启后，即使你不在场，看板也会自动提交已预授权的订单。建议先用模拟盘验证。</div></div>`}
+        ${trading.draft.standing && !meta.demo && html`<div class="note"><${Icon} name="alert" /><div>开启后，即使你不在场，看板也会自动提交已预授权的订单。建议先用模拟盘验证。</div></div>`}
         ${night.data?.overnight && html`<hr class="divider" style="margin: 0" />
         <div><div style="font-weight: 650">夜盘：美东时间 20:00 到次日 4:00</div>
           <ul class="trade-terms">

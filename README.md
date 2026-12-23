@@ -55,10 +55,12 @@ The Rust desktop app uses your system WebView. Connect directly to a server or i
 [GitHub Releases](https://github.com/QuantPixie/Advisor/releases):
 macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz). Check the release's SHA-256 file before opening a package. Check signing status in the release notes. Without credentials, Mac builds are ad hoc and unnotarized, and Windows builds are unsigned. See [desktop setup](docs/desktop.md).
 
-**Trying the demo?** You can start without entering credentials. Even with an empty data directory,
-Advisor can use an already connected local model through shared OpenCodex. News triage, analyses
-and assistant replies can use subscription quota or incur charges. To explore without running
-local models, open the [read-only dashboard](https://quantpixie.com/demo/).
+**Trying the demo?** `ADVISOR_DEMO=1` needs no credentials and calls no model, so it uses none of your
+quota. Analyses and answers are built-in samples worked out from simulated prices, and the pages mark
+them as samples. It also works offline. The demo places no orders. It keeps its data in a `demo` folder
+inside the data directory and leaves your real records, settings and keys alone. To try your own models
+on the simulated prices, add `ADVISOR_DEMO_MODELS=1`, which does use quota. To only look around, open the
+[read-only dashboard](https://quantpixie.com/demo/).
 
 To run from source with Python 3.12+ and [uv](https://docs.astral.sh/uv/), run these commands from
 the repository on macOS or Linux. On Windows, use `$env:ADVISOR_DEMO = "1"` in
@@ -69,8 +71,9 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-Open [http://127.0.0.1:8600](http://127.0.0.1:8600).
-Open **Settings → Markets & news** to connect providers, save your choices and
+Open [http://127.0.0.1:8600](http://127.0.0.1:8600). On a first visit the overview guides you through
+picking stocks, connecting a model, and connecting market data and a broker.
+To set these up yourself, open **Settings → Markets & news** to connect providers, save your choices and
 test each task. Connect your broker separately. Under **Models → Tasks & prompts**, set the primary
 and [fallback](docs/models.md#fallback-models) and their reasoning efforts independently. Automatic
 routing prefers direct OpenAI and Anthropic subscriptions. By default, a failed step can send its

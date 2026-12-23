@@ -361,10 +361,21 @@ def _compatible(request: dict, order: dict) -> bool:
     return True
 
 
+def no_orders() -> str:
+    return wording.say("演示模式不下单。")
+
+
 class Desk:
     def __init__(
-        self, store: Store, settings: Settings, research: Research, password_set: Callable[[], bool]
+        self,
+        store: Store,
+        settings: Settings,
+        research: Research,
+        password_set: Callable[[], bool],
+        *,
+        demo: bool = False,
     ) -> None:
+        self._demo = demo  # the demo reads and never writes to a broker, whatever is switched on
         self._store = store
         self._settings = settings
         self._research = research
@@ -414,11 +425,15 @@ class Desk:
             self._shutdown_at = monotonic()
 
     def _accepting(self) -> None:
+        if self._demo:
+            raise TradingRefused([no_orders()], 403)
         if self._shutdown_at is not None:
             raise TradingRefused([wording.say("服务正在停止，本次请求未发出。重启后请先核对原订单。")], 503)
 
     @contextmanager
     def _writing(self) -> Iterator[None]:
+        if self._demo:  # the last door before any broker, for a way in nobody thought of
+            raise TradingRefused([no_orders()], 403)
         # No task switch between the final check, the durable claim and the broker call.
         # Track the task only through recording its answer, not the loop which owns it.
         task = asyncio.current_task()
@@ -459,8 +474,10 @@ class Desk:
     def state(self) -> dict[str, Any]:
         """Whether orders can be submitted right now and, if not, the one thing standing in the way."""
         account, reason = self._research.account, None
-        if self._research.account_mode != "live":
-            reason = wording.say("下单需要先在设置里接入券商账户；演示模式和没有接入账户时不能下单。")
+        if self._demo:
+            reason = no_orders()
+        elif self._research.account_mode != "live":
+            reason = wording.say("下单需要先在设置里接入券商账户。")
         elif self._research.data_mode != "live":
             reason = wording.say("每笔订单都要按当时的报价核对：请先在设置里接入行情数据。")
         elif account is None:
@@ -1014,6 +1031,7 @@ class Desk:
         return p
 
     async def prepare_portfolio(self, key: str, revision: str, funds: clips.Funds, session: str) -> dict:
+        self._accepting()
         p = self._portfolio_plan(key, revision, funds)
         account, paper, broker, market = await self.intraday_account()
         if paper or not session:
@@ -1072,6 +1090,7 @@ class Desk:
     async def authorise_portfolio(
         self, key: str, token: str, answer: str, session: str, valid: Callable[[], bool]
     ) -> dict:
+        self._accepting()
         prepared = self._prepared.get(token)
         if (
             not prepared
@@ -1623,6 +1642,8 @@ class Desk:
 
     async def advance_portfolio(self, original: dict) -> dict | None:
         """One task per symbol. No pre-existing ticket can be used across accounts."""
+        if self._demo:
+            return None
         initial = "version" not in original
         name = original["symbol"]
         async with self._turns.setdefault((original["account_id"], name), asyncio.Lock()):
@@ -1720,6 +1741,7 @@ class Desk:
         self, key: str, member: int, funds: intraday.LiveFunds, automatic: bool, revision: int, session: str
     ) -> dict:
         """An independent bracket strategy has no permission from a replay or another watch."""
+        self._accepting()
         track = intraday.track_key(key, member)
         current = self._store.intraday_track(track)
         if not session or self._store.intraday_busy(track) or revision != (current or {}).get("revision", 0):
@@ -1780,6 +1802,7 @@ class Desk:
         session: str,
         current_session: Callable[[], bool],
     ) -> None:
+        self._accepting()
         held = self._track_previews.pop(token, None)
         track = intraday.track_key(key, member)
         if (
@@ -1994,6 +2017,7 @@ class Desk:
         return now, request, warnings, baseline
 
     async def prepare_intraday(self, key: str, shares: int | None) -> dict:
+        self._accepting()
         row = self._store.intraday_live(key)
         if (
             not row
@@ -2046,6 +2070,7 @@ class Desk:
         }
 
     async def authorise_intraday(self, key: str, token: str) -> dict:
+        self._accepting()
         row = self._store.intraday_live(key)
         if not row:
             raise TradingRefused([stale()], 409)
@@ -2118,6 +2143,8 @@ class Desk:
 
     async def arm_from_mandate(self, track: str = "") -> dict | None:
         """Materialise one future bracket. No broker write or artificial foreground lease."""
+        if self._demo:
+            return None
         grant = self._store.intraday_mandate(track)
         if not grant or self._store.intraday_busy(track):
             return None
@@ -2398,6 +2425,8 @@ class Desk:
 
     async def advance_intraday(self, track: str = "") -> dict | None:
         """Tick one independently confirmed bracket and report changes."""
+        if self._demo:
+            return None
         row = self._store.intraday_busy(track)
         if not row:
             return None
@@ -4538,7 +4567,7 @@ class Desk:
             ),
             None,
         )
-        if row is None or self._shutdown_at is not None:
+        if row is None or self._demo or self._shutdown_at is not None:
             return None
         in_options = "legs" in row["ticket"]
         if in_options and not await self._session_open():
@@ -5576,6 +5605,8 @@ class Desk:
         """
         quiet = {"recorded": False, "fired": False, "unknown": False, "disagreement": False}
         quiet |= {"summary": "", "outcome": None, "standing_id": None, "decided": False}
+        if self._demo:
+            return quiet | {"reason": no_orders()}
         try:
             row = self._store.event_watch(watch_id)
             if row is None or stage not in ("fast", "review"):
@@ -6112,6 +6143,7 @@ class Desk:
 
     async def submit_correction(self, watch: dict[str, Any], standing_id: int, token: str) -> dict[str, Any]:
         """Send the correction the reader confirmed: once, for the order it was shown for."""
+        self._accepting()
         held = self._prepared.get(token)
         if held is not None and (held["kind"] != "correction" or held.get("standing_id") != standing_id):
             raise TradingRefused([stale()], status=409)

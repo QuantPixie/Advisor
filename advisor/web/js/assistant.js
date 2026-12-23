@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { mergeSteps, Steps, WorkLive } from "./progress.js";
 import { Changes } from "./prompts.js";
-import { Chip, Icon, toast } from "./ui.js";
+import { Chip, Icon, isSample, modelName, SampleTag, toast } from "./ui.js";
 
 const STARTERS = [
   t("我的账户现在怎么样？各只持仓的成本和盈亏是多少"),
@@ -177,10 +177,11 @@ function Message({ row, told, last, onDecided, onAsk, onWithdraw }) {
     ${steps.length > 0 && html`<details class="ticket-basis"><summary>${t`停下前查了 ${steps.length} 步，新的回答会接着用`}</summary>
       <div style="margin-top: 8px"><${Steps} steps=${steps} /></div></details>`}
   </div>`;
-  const cost = [row.model?.replace(/^\w+:/, ""), row.seconds && t`${Math.round(row.seconds)} 秒`,
+  const cost = [row.model && modelName(row.model), row.seconds && t`${Math.round(row.seconds)} 秒`,
     row.tokens && `${counted(row.tokens)} tokens`].filter(Boolean).join(" · ");
   return html`<div class="talk assistant">
     ${row.status === "failed" ? html`<div class="bubble failed">${row.text}</div>` : html`<${Markdown} text=${row.text} />`}
+    ${isSample(row.model) && html`<div><${SampleTag} /></div>`}
     ${(row.proposals || []).map((made) => html`<${Proposal} key=${made.id} made=${made} onDecided=${onDecided} />`)}
     ${(steps.length > 0 || cost) && html`<details class="ticket-basis"><summary>${steps.length ? t`查了 ${steps.length} 步` : t("这次回答")}${cost ? ` · ${cost}` : ""}</summary>
       ${steps.length > 0 && html`<div style="margin-top: 8px"><${Steps} steps=${steps} /></div>`}</details>`}

@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_intraday import DAY, OPEN, SYMBOL, Market, study
 from test_intraday_portfolio import install
-from test_service import BUY, NO_ANSWER, config, connect, engine, trading_desk  # noqa: F401
+from test_service import BUY, NO_ANSWER, config, connect, engine, service_app, trading_desk  # noqa: F401
 
 from advisor import api, intraday, portfolio, trading
 from advisor.analytics import intraday as rules
@@ -254,7 +254,7 @@ def test_combination_api_session_and_scheduler_without_a_tab(tmp_path, monkeypat
         monkeypatch.setattr(module, "utcnow", b.at)
     for module in (trading, intraday):
         monkeypatch.setattr(module, "market_day", lambda: DAY)
-    app = api.create_app(config(tmp_path, password="offline-fixture"))
+    app = service_app(config(tmp_path, password="offline-fixture"))
     e = app.state.engine
 
     async def start():

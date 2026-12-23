@@ -179,6 +179,7 @@ class FakeLLM:
 
     ready = True
     can_research = True
+    samples = False  # it stands for a real model, never for the demo's built-in answers
 
     def __init__(self) -> None:
         self.calls: list[str] = []  # the task of each call, with "+web" when it was allowed to search

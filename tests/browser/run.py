@@ -21,6 +21,7 @@ FIXTURES = {
     "calibration": "calibration_demo",
     "event-monitors": "long_card_demo",
     "interfaces": "long_card_demo",
+    "first-run": "first_run_demo",
     "live-sync": "long_card_demo",
     "long-card": "long_card_demo",
     "plan-share": "long_card_demo",

@@ -224,15 +224,20 @@ the system's own font is a Latin one.
 
 ## Commands
 
-Demo data does not isolate a shared OpenCodex connection. Even an empty data directory can
-use subscription quota or incur charges for triage, analysis and assistant calls. Use offline
-fixtures and a fake model for tests. A real-model check needs separate authorization.
+The demo calls no model. `ADVISOR_DEMO=1` answers from built-in samples (`sample_answers.py`), and
+OpenCodex and the decision models stay closed to it. Samples pass the same validation, review and
+guardrails as a model's answer, stand on simulated prices only, are marked on every page and are
+never counted as model calls. `ADVISOR_DEMO_MODELS=1` lets real models answer in the demo and spends
+subscription quota, so it needs separate authorization, as any real-model check does. Use offline
+fixtures and a fake model for tests. The demo keeps to `demo/` inside the data directory, takes no
+account or key from the environment, and its desk refuses every broker write and authorization
+(`Desk(demo=True)`), with real models too.
 
 ```bash
 uv sync
 uv run advisor                      # serve
 uv run advisor opencodex status     # talk to the standalone opencodex instance (install, login, status ...)
-ADVISOR_DEMO=1 uv run advisor       # simulated market data until keys are set, for UI work without them
+ADVISOR_DEMO=1 uv run advisor       # simulated prices and sample answers, for UI work without keys or models
 uv run pytest
 uv run --offline --no-sync mypy    # the modules listed in pyproject.toml
 uv run --offline --no-sync python tests/browser/run.py  # browser setup in CONTRIBUTING.md

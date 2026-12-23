@@ -74,7 +74,7 @@ function Login({ onDone }) {
 const THEMES = [["light", t("浅色"), "sun"], ["dark", t("深色"), "moon"]];
 const PALETTES = [["", t("绿涨")], ["cn", t("红涨")], ["cvd", t("蓝橙")]];
 
-function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) {
+function Sidebar({ find, current, unread, newErrors, dataMode, samples, open, onClose }) {
   const [{ theme, palette, system }, choose] = useAppearance();
   const navLink = ([path, label, icon]) => html`
     <a class=${`nav-link ${current === path ? "active" : ""}`} key=${path} href=${`#/${path}`}
@@ -101,14 +101,15 @@ function Sidebar({ find, current, unread, newErrors, dataMode, open, onClose }) 
           title="和助理对话：选股、查账户、改提示词"><${Icon} name="chat" size=${14} />助理</button>
       </nav>
       <div class="nav-divider" aria-hidden="true"></div>
-      <nav class="nav-group" aria-label="系统管理">${SYSTEM_NAV.map(navLink)}</nav>
+      <nav class="nav-group" aria-label="系统管理">${SYSTEM_NAV.map(navLink)}
+        ${!visitor && !api.readOnly && html`<a class="nav-link" href="#/?guide=1" onClick=${onClose}><${Icon} name="info" size=${14} width=${1.75} />使用引导</a>`}</nav>
       <a href=${PROJECT} class="nav-link repo-link" target="_blank" rel="noopener noreferrer">
         <${Icon} name="star" size=${15} />${STAR}<${Icon} name="external" size=${12} />
       </a>
     </div>
     <div class="sidebar-footer">
       ${visitor && html`<${visitor.Footer} />`}
-      ${dataMode === "simulated" && html`<div class="mode-indicator"><span class="mode-dot"></span>演示模式（模拟行情）</div>`}
+      ${dataMode === "simulated" && html`<div class="mode-indicator"><span class="mode-dot"></span>${samples ? t("演示模式（模拟行情，内置回答）") : t("演示模式（模拟行情）")}</div>`}
       <div class="pref-row">
         <${LanguageSwitch} compact />
         <div class="segmented" role="group" aria-label="外观主题">
@@ -307,7 +308,7 @@ function App() {
     : section === "models" ? { focusUse: params.use, group: params.group }
     : section === "activity" ? { onRead: markErrorsSeen, locked: session.auth_required }
     : section === "settings" ? { group: params.group, session, onSessionChanged: refreshSession }
-    : { params };
+    : { params, session, onSessionChanged: refreshSession };
   return html`<${Meta.Provider} value=${meta}>
     <div class="mobile-bar">
       <button class="mobile-menu-btn" type="button" aria-label=${`QuantPixie · ${t("打开导航菜单")}`} aria-controls="sidebar"
@@ -325,7 +326,7 @@ function App() {
     <div class="mobile-backdrop" hidden=${!navOpen} onClick=${() => setNavOpen(false)}></div>
     <div class="app-shell">
       <${Sidebar} find=${find} current=${section === "stock" ? "" : section} unread=${unread} open=${navOpen} onClose=${() => setNavOpen(false)}
-        newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} />
+        newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} samples=${meta.sample_answers} />
       <main class="main-band"><div class=${`sheet ${section === "stock" ? "stock-sheet" : ""}`}>
         ${visitor?.Review && html`<${visitor.Review} />`}
         ${session.local_desktop && html`<div class="note" role="status">本机运行中。电脑休眠或关机后，Advisor 会暂停检查价位和消息，预授权订单也无法触发。</div>`}

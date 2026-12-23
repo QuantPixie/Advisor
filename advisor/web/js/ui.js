@@ -14,6 +14,11 @@ let broker = t("券商");
 export const brokerName = () => broker;
 export const setBrokerName = (name) => { broker = name || t("券商"); };
 
+/** An answer the demo wrote from its built-in samples (`sample_answers.py`): no model had a part in it. */
+export const isSample = (model) => String(model || "").startsWith("builtin:");
+export const modelName = (model) => isSample(model) ? t("内置示例") : String(model || "").replace(/^\w+:/, "");
+export const SampleTag = () => html`<span class="demo-tag" title="演示用的内置示例，没有模型参与">示例内容</span>`;
+
 const ICONS = {
   star: "m12 2 3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1z",
   menu: "M3 6h18M3 12h18M3 18h18",
@@ -198,6 +203,13 @@ export function ViewSwitch() {
     ${VIEWS.map(([key, label, hint]) => html`<button type="button" key=${key} class=${view === key ? "on" : ""} title=${hint}
       aria-pressed=${view === key} onClick=${() => choose(key)}>${label}</button>`)}
   </div>`;
+}
+
+/** Set where the first dashboard password can be asked for on the spot: called instead of going to Settings for it. */
+export const AskPassword = createContext(null);
+export function PasswordLink({ children }) {
+  const ask = useContext(AskPassword);
+  return html`<a href="#/settings?group=trading" onClick=${ask && ((event) => { event.preventDefault(); ask(); })}>${children}</a>`;
 }
 
 /** Where a card may not fold whatever the view: inside a drawer that was opened to show it. */

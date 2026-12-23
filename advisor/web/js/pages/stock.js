@@ -24,7 +24,7 @@ import { Confirm, OrderTicket, WorkingOrders, blankOrder, cancelOrder, orderFrom
 import { Bullets, Credibility, Kv, Research } from "../trust.js";
 import {
   Card, Chip, Delta, Drawer, Empty, Grade, Icon, Meter, Modal, Moving, RiskMeter, Segmented, SeverityIcon, StanceBadge, toast,
-  Snapshot, SyncNotice, syncTime, Unfolded, useAsync, useClock, useLive, useMeta, useView, ViewSwitch, volatilityLabel, severity,
+  isSample, modelName, SampleTag, Snapshot, SyncNotice, syncTime, Unfolded, useAsync, useClock, useLive, useMeta, useView, ViewSwitch, volatilityLabel, severity,
 } from "../ui.js";
 import { Around, Moves, Reactions, Trends } from "../wider.js";
 import { CompanyFacts, NewsDrawer, NewsRow, SentimentMark } from "./news.js";
@@ -101,7 +101,7 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
   const zone = analysis.action.entry_low && analysis.action.entry_high
     ? `${price(analysis.action.entry_low)} – ${price(analysis.action.entry_high)}` : null;
   const model = advisory.model && html`<${Chip} icon="spark" title=${context.cost ? t`用时 ${context.cost.seconds} 秒，读写共 ${integer(context.cost.tokens)} tokens` : t("写这份研判的模型")}>
-        ${advisory.model.replace(/^\w+:/, "")}<//>`;
+        ${modelName(advisory.model)}<//>`;
   const before = analysis.change_from_previous && analysis.change_from_previous !== "首次分析" && html`
     <div class="advice"><b>本次变化：</b><${Cited} text=${analysis.change_from_previous} /></div>`;
   const lead = html`<div class="row wrap">
@@ -109,6 +109,7 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
       ${analysis.original_stance && html`<${Chip} icon="shield" title="模型原本的建议被规则下调">
         模型原建议：${meta.stances[analysis.original_stance]}<//>`}
       ${analysis.stance_changed_from && html`<${Chip} icon="refresh">此前为“${meta.stances[analysis.stance_changed_from]}”<//>`}
+      ${isSample(advisory.model) && html`<${SampleTag} />`}
       ${context.data_mode === "simulated" && html`<span class="demo-tag" title="这份研判使用的价格与期权数据是模拟的"><${Icon} name="alert" size=${10} />基于模拟行情</span>`}
       <span class="small muted" title=${dateTime(advisory.created_at)}>${context.trigger_label} · ${ago(advisory.created_at)}
         ${view === "full" && html` · ${dateTime(advisory.created_at)}`}</span>
@@ -634,7 +635,7 @@ function ActionCard({ symbol, data, working, last, gain, job, onAnalyse, onWhy }
       ${brief && !briefing && html`<div class="action-brief stack tight">
         ${brief.points.map((point, index) => html`<div key=${index}>· ${point.text}</div>`)}
         <div><b>现在：</b>${brief.now}</div>
-        <div class="small muted">${t`由 ${brief.model} 根据计划和近期消息提炼，只是摘要。`}</div></div>`}
+        <div class="small muted">${isSample(brief.model) ? t("内置示例，没有模型参与。") : t`由 ${brief.model} 根据计划和近期消息提炼，只是摘要。`}</div></div>`}
       <div class="row wrap action-links">
         <button type="button" class="ticket-link" onClick=${quick} disabled=${briefing}>
           ${briefing ? html`<span class="spinner"></span>` : html`<${Icon} name="spark" size=${13} />`}生成摘要</button>
