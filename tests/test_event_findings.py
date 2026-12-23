@@ -2160,7 +2160,10 @@ async def test_what_the_reader_of_originals_follows_is_handed_over_and_settled_b
     _, advice, (row,) = await a_followed_plan(d)
     nudged = []
     reviews = SimpleNamespace(
-        owns=lambda *a: True, nudge=lambda issuer, court: nudged.append((issuer, court)), arrived=print
+        owns=lambda *a: True,
+        nudge=lambda issuer, court: nudged.append((issuer, court)),
+        arrived=print,
+        asks=SimpleNamespace(rule=lambda *a: None),
     )
     monkeypatch.setattr(d.app.planner, "reviews", reviews)
     reader("yes")

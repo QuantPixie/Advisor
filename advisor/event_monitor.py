@@ -742,8 +742,10 @@ class Discovery:
             or self.store.review_has_order(advisory["id"], event)
         ):
             return ""
-        state = self.store.plan_states(advisory["id"]).get(event) or {}
-        return "sent" if planner.reviews and planner.reviews.owns(advisory, point, state) else "checking"
+        state, reviews = self.store.plan_states(advisory["id"]).get(event) or {}, planner.reviews
+        if not reviews or reviews.asks.rule(advisory, point):
+            return "checking"  # of a question that a price brings to the reader, only the price is read there
+        return "sent" if reviews.owns(advisory, point, state) else "checking"
 
     def _observe(
         self,

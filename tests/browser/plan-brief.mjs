@@ -23,6 +23,8 @@ const event = { id: "e1", what: "季度财报", question: "收入高于指引吗
   outcomes: [outcome("a", "高于指引"), outcome("b", "低于指引", { acts: [step("x1", "sell", null, { sell_pct: 50 })] })] };
 const base = { advisory_id: 13, written_at: "2027-01-01T15:00:00Z", price: 100, holding: "held", short_shares: 0, summary: "计划说明", budget: { equity: 10000, multiplier: 1 },
   entries: [], targets: [], sells: [], stop: null, invalidation: null, notes: [], checkpoints: [], versions: [{ advisory_id: 13, moved: [] }], graph: { events: [event], previews: {} } };
+// A price at which the plan asks the reader: they are told of it, and what they choose may have shares sold.
+const asked = (more) => ({ graph: { events: [{ ...event, due: null, asks: true, evidence_review: true, status: "waiting", recurring: "每日核对正式收盘价，不高于 90 美元时提醒你决定（持股期间）", ...more }], previews: {} } });
 const flat = { holding: "flat", entries: [step("b1", "buy", 95, { weight_pct: 100, shares: 10 })] };
 const level = { id: "s1", price: 90, basis: "touch", why: "", crossed: false };
 
@@ -61,6 +63,15 @@ const cases = [
   ["price only", { graph: { events: [], previews: {} }, targets: [step("t1", "target", 104, { sell_pct: 50 }), step("t2", "target", 130, { sell_pct: 50 })] },
     /现在不用动/, /涨到 104\.00。这是最近的一个价位，一共盯着 2 个/, /没有止损/, /Nothing/, /no stop/i],
   ["nothing ahead", { price: null, graph: { events: [], previews: {} } }, /现在不用动/, /没有在等的事件，也没有盯着的价位/, /没有止损/, /Nothing/, /no stop/i],
+  ["asked at a price", { ...asked({}), stop: stop({ shares: 10, held: 10 }), ...brief({}) },
+    /现在不用动/, /^季度财报（到价提醒你）。同时盯着 1 个价位。$/, /约亏 200 美元/, /Nothing/, /\$200/],
+  ["asked at a price once held", { ...flat, ...asked({ observation: { at: "2027-01-01T15:00:00Z", detail: "当前没有持股，买入后开始核对。" } }) },
+    /现在不用动/, /^季度财报（买入后开始核对）。/, /你还没有持仓/, /Nothing/, /no stop/i],
+  ["price came", asked({ status: "due", verdict: { answer: "", by: "指标", reasoning: "正式收盘价 89.50 美元。" } }),
+    /有 1 件事等你处理。[\s\S]*待决定 · 季度财报/, /没有在等的事件/, /没有止损/, /1 thing/, /no stop/i],
+  ["sale decided, not sent", asked({ awaited: false, status: "done", answered_at: "2027-01-02T15:00:00Z", verdict: { answer: "a", by: "你", reasoning: "" },
+    outcomes: [outcome("a", "全部卖出", { happened: true, sells: true, exit: { shares: 10, limit_price: 89.4, basis: [], warnings: [] } }), outcome("b", "继续持有", { open: false })] }),
+    /有 1 件事等你处理。[\s\S]*待下单 · 按你的决定卖出 · 季度财报/, /没有在等的事件/, /没有止损/, /1 thing/, /no stop/i],
   ["due", { stop: stop({ shares: 10, held: 10, loss: -200, loss_pct_of_equity: -2 }), ...brief({}), targets: [step("t1", "target", 99, { sell_pct: 50, shares: 5, status: "due" })] },
     /有 1 件事等你处理。[\s\S]*到价了 · 卖出持仓的 50%/, /季度财报/, /约亏/, /1 thing/, /\$200/],
 ];
@@ -101,6 +112,14 @@ try {
     // What waits for the reader is one press away in the graph.
     await page.locator(".plan-brief-asks button").click();
     await page.locator('.pg [aria-pressed="true"]').waitFor();
+    if (lang === "zh") {
+      // The outcome they did not choose could still have come: it says that it was not chosen.
+      const decided = cases.find(([name]) => name === "sale decided, not sent")[1];
+      await page.evaluate((plan) => window.show(plan), { ...base, ...decided });
+      assert.match(await page.locator(".pg-option.shut").innerText(), /继续持有[\s\S]*没有选这个/);
+      await page.evaluate((plan) => window.show(plan), { ...base, ...asked({ awaited: false, ended: true, outcomes: event.outcomes.map((row) => ({ ...row, open: false })) }) });
+      assert.deepEqual(await page.locator(".pg-option.shut .pg-call").allInnerTexts(), ["不再询问", "不再询问"]);
+    }
     // The graph comes before the sizing.
     await page.evaluate((plan) => window.show(plan), { ...base, ...flat });
     assert.ok(await page.evaluate(() => document.querySelector(".pg").compareDocumentPosition(document.querySelector(".plan-multiplier")) & 4));

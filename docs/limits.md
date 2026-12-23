@@ -153,21 +153,34 @@ systemctl --user show "${unit:?}" \
 
 ## Broker trials
 
-Each cell shows the latest recorded result for that step, date, environment and record ID. We assigned IDs to the earlier read-only checks from the guides. The Robinhood date was not recorded. The moomoo price and news checks did not test the account. Stand-ins and public demos do not count. The December 3–4 Alpaca paper checks covered time in force alone. They lacked both an end-to-end order receipt check and a record ID, so the table excludes them. Earlier, on December 1–2, a target and stop paired as one order (OCO) was tried with one NVDA share in an Alpaca paper account. It was placed, read back, repriced and cancelled, and when the target filled during the session the broker cancelled the stop. A triggered stop, a partial fill and a check after reconnecting were not seen. That trial has no record ID either and is not in the table.
+Each cell shows the latest recorded result for that step, with its date, environment and record ID. **Untested** means there is no record of it. **Not offered** means Advisor does not have that step with that broker.
+
+**Live** results come from everyday use of our own accounts, as Advisor recorded it. We have used Alpaca every day with a live account since 30 November 2026. A live record holds the broker, the step and the day in UTC. Symbols, prices, sizes and order numbers stay private. A pass means the following.
+
+- **Quotes and news.** They were read with our own credentials. From moomoo, a quote was read on 1 December 2026, news has come in every day since, and ETF holdings have been read since 19 December.
+- **Account, limit and lookup.** Advisor read equity and positions. The broker accepted a limit order. Advisor found an order again by the ID it had given it.
+- **Replace, cancel and fill.** The broker accepted a new price, confirmed a cancellation and reported an order filled in full.
+- **Reconnect.** After restarts, Advisor still read an order placed earlier, and the broker cancelled it under its original ID.
+
+The live Alpaca account has been used for more than these steps. Between 7 and 22 December 2026 Advisor sent orders confirmed in advance by itself, and the broker filled them in full. Among them were buys before the open, sales at a target and an option order. Buys with a stop attached were accepted on 1 December.
+
+No partial fill is on record yet, nor is any account reading or order at moomoo.
+
+Stand-ins and public demos do not count. The read-only check at Robinhood kept no date, and its record ID was added later. Two earlier checks in an Alpaca paper account have no record ID and are left out of the table. On December 1–2 a target and stop paired as one order (OCO) was tried with one NVDA share. It was placed, read back, repriced and cancelled, and when the target filled during the session the broker cancelled the stop. A triggered stop was not seen. On December 3–4 only time in force was checked.
 
 <!-- broker-trials -->
 
-| Broker | Account | Limit | Lookup | Replace | Cancel | Fill | Partial | Reconnect |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Alpaca | Read only · 2026-12-19 · Paper · preview-20261219 | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
-| Robinhood | Read only · Date unavailable · Signed in · robinhood-login | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
-| moomoo | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
-| Tradier | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
-| Public.com | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
-| TradeStation | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
-| Charles Schwab | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
-| tastytrade | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
-| Webull | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Broker | Quotes and news | Account | Limit | Lookup | Replace | Cancel | Fill | Partial | Reconnect |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alpaca | Passed · 2026-12-22 · Live · alpaca-20261222 | Passed · 2026-12-22 · Live · alpaca-20261222 | Passed · 2026-12-22 · Live · alpaca-20261222 | Passed · 2026-12-22 · Live · alpaca-20261222 | Passed · 2026-12-07 · Live · alpaca-20261207 | Passed · 2026-12-07 · Live · alpaca-20261207 | Passed · 2026-12-22 · Live · alpaca-20261222 | Untested | Passed · 2026-12-04 · Live · alpaca-20261204 |
+| Robinhood | Not offered | Read only · Date unavailable · Signed in · robinhood-login | Untested | Untested | Not offered | Untested | Untested | Untested | Untested |
+| moomoo | Passed · 2026-12-22 · Live · moomoo-20261222 | Untested | Untested | Untested | Not offered | Untested | Untested | Untested | Untested |
+| Tradier | Untested | Untested | Untested | Untested | Not offered | Untested | Untested | Untested | Untested |
+| Public.com | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| TradeStation | Untested | Untested | Untested | Untested | Not offered | Untested | Untested | Untested | Untested |
+| Charles Schwab | Untested | Untested | Untested | Untested | Not offered | Untested | Untested | Untested | Untested |
+| tastytrade | Untested | Untested | Untested | Untested | Not offered | Untested | Untested | Untested | Untested |
+| Webull | Not offered | Untested | Untested | Untested | Not offered | Untested | Untested | Untested | Untested |
 
 <!-- /broker-trials -->
 

@@ -1,0 +1,14 @@
+{
+  "id": "alpaca-20261222",
+  "date": "2026-12-22",
+  "environment": "live",
+  "broker": "Alpaca",
+  "source": "limits.md",
+  "steps": {
+    "data": {"status": "passed"},
+    "account": {"status": "passed"},
+    "limit": {"status": "passed"},
+    "lookup": {"status": "passed"},
+    "fill": {"status": "passed"}
+  }
+}

@@ -10,7 +10,7 @@ import { ago, dateTime, integer, pct, plain, price } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useRef, useState } from "../lib.js";
 import { gainAt, useTicks } from "../live.js";
-import { alertLink, cardLink, itemKey, kept } from "../long-actions.js";
+import { alertLink, cardLink, itemKey, kept, putOff } from "../long-actions.js";
 import { brief, QueueCard } from "../queue.js";
 import { Stress } from "../risk.js";
 import {
@@ -205,13 +205,14 @@ function Portfolio({ portfolio, onChanged, fresh, full }) {
  * listed after it, each once.
  */
 function Attention({ plan, urgent, unattended, stepIds, arrangements, plans, trading, progress }) {
-  const due = plan.filter((item) => item.status === "due"), ahead = plan.filter((item) => item.status !== "due");
-  const count = due.length + urgent.length;
-  const same = (left, right) => left.symbol === right.symbol && left.step === right.step;
-  // An event the reader kept for their own judgment under the plan in force is not offered again (`kept`).
+  // An event the reader kept for their own judgment under the plan in force is not offered again (`kept`),
+  // nor is a sale they decided on and then put off.
   const [, retold] = useState(0);
   useLive(["kept"], () => retold((count) => count + 1), 0);
-  const asked = (item) => !kept(item.symbol, plans[item.symbol]).has(itemKey(item.kind, item.step));
+  const asked = (item) => !kept(item.symbol, plans[item.symbol]).has(item.kind === "exit" ? putOff(item.step, item.due) : itemKey(item.kind, item.step));
+  const due = plan.filter((item) => item.status === "due" && (item.kind !== "exit" || asked(item))), ahead = plan.filter((item) => item.status !== "due");
+  const count = due.length + urgent.length;
+  const same = (left, right) => left.symbol === right.symbol && left.step === right.step;
   const early = arrangements.filter((item, index) => arrangements.findIndex((row) => same(row, item)) === index && !due.some((row) => same(row, item)) && asked(item));
   const beyond = early.filter((item) => !ahead.some((row) => same(row, item)));
   const toCard = (item) => cardLink({ symbol: item.symbol, planId: plans[item.symbol], focus: itemKey(item.kind, item.step) });
@@ -248,9 +249,9 @@ function Attention({ plan, urgent, unattended, stepIds, arrangements, plans, tra
       ${due.map((item) => html`<a class="feed-item" key=${`${item.symbol}-${item.step}`} href=${`#/stock/${item.symbol}?see=plan`} onClick=${toCard(item)}>
         <div class="row between wrap" style="gap: 8px 12px">
           <div class="attention-decision"><b>${item.symbol}</b> · ${item.label}
-            ${item.advice && html`<div class="small">${item.advice}</div>`}
+            ${(item.advice || item.reading) && html`<div class="small">${item.advice || item.reading}</div>`}
           </div>
-          <span class="btn small primary">${item.kind === "position" ? t("查看分仓") : item.advice != null ? t("审批建议") : t("去处理")}<${Icon} name="chevron" size=${13} /></span>
+          <span class="btn small primary">${item.kind === "position" ? t("查看分仓") : item.advice != null ? t("审批建议") : item.reading ? t("去决定") : t("去处理")}<${Icon} name="chevron" size=${13} /></span>
         </div>
       </a>`)}
       ${urgent.map((row) => html`<a class="feed-item" key=${`urgent-${row.id}`} href=${alertLink(row)}

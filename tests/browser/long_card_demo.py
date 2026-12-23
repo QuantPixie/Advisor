@@ -27,7 +27,7 @@ from advisor.api import create_app
 from advisor.config import Config
 from advisor.settings import ENV_OVERRIDES
 from advisor.sources import SourceError
-from advisor.util import MARKET_TZ, utcnow
+from advisor.util import MARKET_TZ, iso, utcnow
 
 PASSWORD = "demo"
 HELD = {"NVDA": 5.0}  # fewer shares than the plan wants: there is still a tranche to buy
@@ -202,6 +202,44 @@ def dashboard(path: Path, port: int) -> Any:
         now = utcnow()
         if mode == "split":
             analysis["plan"] = normal(summary="人工核对交易仓与底仓。按届时持仓逐档减仓，其余作为底仓。")
+            aid = e.store.add_advisory(current)
+            await e.planner.watch(["NVDA"])
+            await drain(e)
+        elif mode in ("asked", "beside", "ended"):
+            # A close at a price whose consequences the plan leaves to the reader. "beside": with another
+            # condition next to it, and every share in a sale that is already working. "ended": by
+            # another event, before they have answered.
+            from test_price_asks import ends_with, question
+
+            point = question(what="收盘跌至115美元或以下", question="收盘价不高于115美元时，是否退出？")
+            for outcome in point["outcomes"]:
+                outcome.update({k: outcome[k].replace("50美元", "115美元") for k in ("evidence", "then")})
+            order = resting("22222222-2222-4222-8222-222222222222", "buy", "limit", 5, limit=100)
+            if mode == "beside":
+                point["outcomes"][0]["evidence"] += "同时市场未同步下跌。"
+                order = resting("33333333-3333-4333-8333-333333333333", "sell", "limit", 100, limit=130)
+            broker.working = [order | {"status": "new"}]
+            e.research.history.regular_closes = AsyncMock(return_value=[])
+            await e.research.refresh_portfolio()
+            others = []
+            if mode == "ended":
+                until, other = ends_with("c2.a")
+                point["when"], others = until["when"], [other]
+            analysis["plan"] = normal([]) | {"checkpoints": [point, *others]}
+            aid = e.store.add_advisory(current)
+            advisory, table = e.planner._current("NVDA")
+            asks = e.reviews.asks
+            reading_ = {"price": 111.0, "at": iso(now), "day": f"{now:%Y-%m-%d}", "source": "Example"}
+            step = table["checkpoints"][0]
+            asks.observe(advisory, step, asks.rule(advisory, step), now, reading_)
+            if others:
+                e.planner.resolve("NVDA", "c2", "a")
+        elif mode == "warned":
+            # A price to review the holding at, with no quantity to sell.
+            from test_position_reviews import DOWN
+
+            why = "跌破前期低点后重新评估持仓"
+            analysis["plan"] = normal([DOWN | {"price": 115, "basis": "touch", "why": why}])
             aid = e.store.add_advisory(current)
             await e.planner.watch(["NVDA"])
             await drain(e)

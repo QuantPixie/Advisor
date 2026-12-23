@@ -9,6 +9,8 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -16,6 +18,7 @@ from advisor import backup
 from advisor.config import Config
 from advisor.engine import Engine
 from advisor.store import Store
+from advisor.util import iso
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="requires Unix permissions")
 
@@ -55,7 +58,9 @@ def test_live_wal_through_cli(tmp_path):
     snapshot = vault / report["snapshot"]
     assert snapshot.stat().st_mode & 0o777 == 0o600
     assert cli("drill", vault) == report | {"command": "drill"}
-    assert list(vault.iterdir()) == [snapshot]
+    word = vault / backup.DRILLED
+    assert set(vault.iterdir()) == {snapshot, word}  # its copy is gone, and it left word of how it went
+    assert word.stat().st_mode & 0o777 == 0o600 and backup.last_drill(vault)["fault"] is None
     assert cli("restore", snapshot, staging) == report | {"command": "restore"}
     copy = staging / "recovered.sqlite3"
     assert copy.read_bytes() == snapshot.read_bytes()
@@ -98,12 +103,25 @@ def test_rehearsal_refuses_corruption_and_staleness(tmp_path):
     source = tmp_path / "db"
     vault = tmp_path / "vault"
     vault.mkdir(mode=0o700)
+    assert backup.last_drill(vault) is None
+    assert "latest snapshot" in cli("drill", vault, success=False)
+    assert backup.last_drill(vault)["fault"] == "missing" and not backup.last_drill(vault)["passed_at"]
     with closing(Store(source)):
         snapshot = vault / backup.create(source, vault, True)["snapshot"]
+    cli("drill", vault)
+    passed = backup.last_drill(vault)["at"]
     assert "stale" in cli("drill", vault, "--max-age-hours", "0", success=False)
+    assert backup.last_drill(vault)["fault"] == "stale"
     snapshot.write_bytes(b"corrupt")
     assert "checksum" in cli("drill", vault, success=False)
-    assert list(vault.iterdir()) == [snapshot]
+    assert set(vault.iterdir()) == {snapshot, vault / backup.DRILLED}
+    word = backup.last_drill(vault)
+    assert (word["fault"], word["passed_at"]) == ("checksum", passed)  # the last one that passed is kept
+    (vault / backup.DRILLED).write_text("[]")
+    assert backup.last_drill(vault) is None
+    vault.chmod(0o500)  # where it cannot leave word, the drill still fails for its own reason
+    assert "0700" in cli("drill", vault, success=False)
+    vault.chmod(0o700)
 
 
 async def test_the_service_says_once_when_the_daily_snapshots_stop_arriving(tmp_path, monkeypatch):
@@ -147,6 +165,140 @@ async def test_the_service_says_once_when_the_daily_snapshots_stop_arriving(tmp_
         assert await told() == [late]  # and nobody has seen to it for a week
     finally:
         await engine.stop()
+
+
+@pytest.fixture
+async def service(tmp_path, monkeypatch):
+    """A service with today's snapshot to look after. ``drilled`` leaves the word a drill would have left
+    that long ago, and ``told`` has the service look and gives the notices it raised."""
+    vault = tmp_path / "vault"
+    vault.mkdir(mode=0o700)
+    engine = Engine(Config("127.0.0.1", 0, tmp_path, "", "http://advisor.test", demo=True, backup_dir=vault))
+    begun = (datetime.now(UTC) - timedelta(hours=1)).strftime(backup.STAMP)
+    (vault / f"advisor-{begun}-{'0' * 64}.sqlite3").touch()
+
+    def drilled(fault=None, **ago):
+        monkeypatch.setattr(backup, "utcnow", lambda: datetime.now(UTC) - timedelta(**ago))
+        backup._leave_word(vault, fault)
+
+    async def told():
+        before = engine.store.scalar("SELECT COUNT(*) FROM alerts")
+        assert await engine._backup_cycle() == 3600
+        return engine.store.query("SELECT title, body, deliveries FROM alerts ORDER BY id")[before:]
+
+    yield SimpleNamespace(engine=engine, vault=vault, drilled=drilled, told=told)
+    await engine.stop()
+
+
+async def test_the_service_says_once_that_a_drill_failed_or_that_none_has_passed_for_a_week(service):
+    drilled, told = service.drilled, service.told
+    assert await told() == []  # no drill has left word: the reader may not have set any up
+    drilled(days=8, hours=1)
+    [late] = await told()
+    assert "没有按时" in late["title"] and "上次通过" in late["body"] and await told() == []
+    drilled(days=7)
+    assert await told() == []
+    drilled("checksum", minutes=5)
+    [failed] = await told()
+    assert "没有通过" in failed["title"] and "校验和不符" in failed["body"]
+    assert "上次通过" in failed["body"] and await told() == []
+    drilled("checksum")
+    assert len(await told()) == 1  # another drill, and it failed as well
+    drilled()
+    assert await told() == []
+    drilled(days=-9)  # one of the clocks was wrong: that is no recent one
+    assert "没有按时" in (await told())[0]["title"]
+
+
+async def test_a_drill_notice_waits_for_the_end_of_quiet_hours(service):
+    """A push they hold back is never sent, nor is one that has to be tried again once they began."""
+
+    async def told(starts, ends):
+        now = datetime.now(UTC)
+        hours = {f"quiet_{name}": f"{now + away:%H:%M}" for name, away in (("start", starts), ("end", ends))}
+        service.engine.settings.update({"alerts": hours | {"quiet_enabled": True, "timezone": "UTC"}})
+        return await service.told()
+
+    service.drilled("database")
+    assert await told(timedelta(hours=-1), timedelta(hours=1)) == []
+    assert await told(timedelta(minutes=10), timedelta(hours=8)) == []
+    [given] = await told(timedelta(minutes=30), timedelta(hours=8))
+    assert "无法读取" in given["body"] and "held" not in given["deliveries"]
+    assert await service.told() == []
+
+
+async def test_a_drill_notice_is_filed_together_with_the_note_that_it_was(service, monkeypatch):
+    service.drilled("database")
+    with monkeypatch.context() as patch:
+        patch.setattr(service.engine.store, "add_alert", Mock(side_effect=sqlite3.OperationalError))
+        with pytest.raises(sqlite3.OperationalError):
+            await service.told()
+    with monkeypatch.context() as patch:  # cut off before its push, which is on file and tried again
+        patch.setattr(service.engine, "_deliver_alert", AsyncMock(side_effect=OSError))
+        with pytest.raises(OSError):
+            await service.told()
+    assert await service.told() == [] and service.engine.store.scalar("SELECT COUNT(*) FROM alerts") == 1
+
+
+@pytest.mark.parametrize("passed", ["0001-01-01T00:00:00Z", "0001-01-01T00:00:00+09:00"])
+async def test_a_time_that_cannot_be_kept_does_not_lose_the_next_failure(service, passed):
+    word = {"at": iso(datetime.now(UTC)), "fault": None, "passed_at": passed}
+    (service.vault / backup.DRILLED).write_text(json.dumps(word))
+    service.drilled("checksum")
+    [failed] = await service.told()
+    assert "校验和不符" in failed["body"] and "上次通过" not in failed["body"]
+
+
+async def test_a_file_that_is_no_snapshot_does_not_keep_a_failed_drill_from_the_reader(service):
+    begun = "20269945T996699000000Z"
+    (service.vault / f"advisor-{begun}-{'0' * 64}.sqlite3").touch()
+    (service.vault / "advisor-zzz.sqlite3").touch()
+    service.drilled("checksum")
+    [failed] = await service.told()
+    assert "没有通过" in failed["title"]
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        b"",
+        b"[]",
+        b"{}",
+        b"\xff\xfe",
+        b'{"at": 0, "fault": null, "passed_at": null}',
+        b'{"at": "yesterday", "fault": null, "passed_at": null}',
+        b'{"at": "2031-01-05T09:15:00Z", "fault": null, "passed_at": 5}',
+    ],
+)
+async def test_a_word_no_drill_left_is_no_result_and_the_next_drill_replaces_it(service, word):
+    kept = service.vault / backup.DRILLED
+    kept.write_bytes(word)
+    assert backup.last_drill(service.vault) is None and await service.told() == []
+    service.drilled("files")
+    assert backup.last_drill(service.vault)["fault"] == "files" and len(await service.told()) == 1
+
+
+async def test_a_fault_the_service_does_not_know_is_told_of_all_the_same(service):
+    word = {"at": iso(datetime.now(UTC)), "fault": ["example"], "passed_at": None}
+    (service.vault / backup.DRILLED).write_text(json.dumps(word))
+    [failed] = await service.told()
+    assert "无法读取" in failed["body"] and "上次通过" not in failed["body"]
+
+
+def test_a_drill_neither_waits_for_a_pipe_nor_writes_through_a_link(tmp_path):
+    source, vault, elsewhere = tmp_path / "db", tmp_path / "vault", tmp_path / "elsewhere"
+    vault.mkdir(mode=0o700)
+    with closing(Store(source)):
+        backup.create(source, vault, True)
+    os.mkfifo(vault / backup.DRILLED)
+    cli("drill", vault)
+    assert backup.last_drill(vault)["fault"] is None
+    (vault / backup.DRILLED).replace(elsewhere)
+    (vault / backup.DRILLED).symlink_to(elsewhere)
+    before = elsewhere.read_bytes()
+    assert backup.last_drill(vault) is None
+    cli("drill", vault)
+    assert elsewhere.read_bytes() == before and not (vault / backup.DRILLED).is_symlink()
 
 
 def test_failed_verification_never_publishes(tmp_path):

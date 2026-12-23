@@ -26,7 +26,13 @@ jobs:
           skopeo inspect --raw oci-archive:advisor.tar > manifest.json
           echo "digest=sha256:$(sha256sum manifest.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
           skopeo copy oci-archive:advisor.tar docker-daemon:advisor-test:latest
-          test "$(docker image inspect advisor-test --format '{{.Id}}')" = "$(jq -er '.config.digest' manifest.json)"
+          # Docker names an image after its config or after its manifest, depending on how it stores
+          # images. So the built and the loaded one are compared by what they hold.
+          skopeo inspect --config --raw oci-archive:advisor.tar |
+            jq -S '[.rootfs.diff_ids, (.config | .Env, .Entrypoint, .User, .WorkingDir)]' > built.json
+          docker image inspect advisor-test |
+            jq -S '.[0] | [.RootFS.Layers, (.Config | .Env, .Entrypoint, .User, .WorkingDir)]' > loaded.json
+          diff built.json loaded.json
       - name: Check image tools and anonymous startup refusal
         run: |
           docker run --rm --entrypoint ocx advisor-test --version

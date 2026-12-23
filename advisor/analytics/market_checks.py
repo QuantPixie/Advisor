@@ -1,19 +1,32 @@
 """Identify timed observations and recurring questions in existing plans.
 
 A daily check is different from a dated yes/no question. Missing the line today does not
-settle it for the rest of the plan. Even a positive match is a proposal for the reader.
+settle it for the rest of the plan. Even a positive match is a proposal for the reader, and
+where the plan leaves what follows to them, a match only brings them the question.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from .. import wording
-from ..util import EARLY_CLOSE, MARKET_TZ, closes_early, finite, is_market_open, market_day, parse_iso
-from . import checkpoints
+from ..util import (
+    EARLY_CLOSE,
+    MARKET_CLOSE,
+    MARKET_OPEN,
+    MARKET_TZ,
+    closes_early,
+    finite,
+    is_market_open,
+    market_day,
+    parse_iso,
+)
+from . import checkpoints, price_words
+from .price_words import ABSENT, EACH, LINE, NEXT, QUOTED, REF, SESSION, SUM, TRANCHE
 
 _PRICE = re.compile(
     r"(?P<term>收盘价?|成交价|报价|现价|股价)(?:均)?(?:首次)?(?:严格)?"
@@ -31,40 +44,28 @@ _OPS = {
     "低于或等于": "≤",
     "小于或等于": "≤",
 }
-_EXTRA = re.compile(
-    r"开盘价|前收盘|开在|跳空开|成交量|均线|非农|就业|基金结构|已成交|买入成交|试仓成交|"
-    r"成交后|减仓完成|确认启用|回落|站稳|持续\d|未触发(?!则)|未确认|仅当|必须同时|前提|换手|净申购|"
+_BESIDE = (
+    r"开盘价|前收盘|开在|跳空开|成交量|均线|非农|就业|基金结构|"
+    r"减仓完成|确认启用|回落|站稳|持续\d|未触发(?!则)|未确认|仅当|必须同时|前提|换手|净申购|"
     r"净申赎|报告期|财报|业绩|公告|指引|高点以来|昨日|上一交易日|(?:\d|[一二三])分钟"
 )
-
-# How plans word a day of trading, an outcome of another event that has not come, and a price.
-_DAY = r"(?:美股|美国)?(?:正常|常规)?交易日"
-_EACH = rf"每(?:一?个?{_DAY}|[日天])"
-_NEXT = rf"(?m:^)[从自]?(?:次日|[下次]一?个?{_DAY})(?:起|开始)"
-_TRANCHE = r"第[一二三四五六\d]+[档批笔]"
-_REF = r"[ce]\d+\.[abc]"
-_LABEL = r"[^，。；、（）\dA-Za-z未没不仅若且除或和与及并]{1,12}"
-_ONE = rf"(?:事件)?{_REF}(?:（{_LABEL}）)?"
-_REFS = rf"{_ONE}(?:(?:以及|[、，,/或和与及])+{_ONE})*(?:中的?任[一何][项个]?)?"
-_NAMED = rf"{_LABEL}（{_REF}）"
-_COME = r"被?(?:触发|出现|发生|成立|确认|证实)"
-_NOT = rf"[尚并还仍均都]*(?:未|没有?){_COME}"
-_DID = rf"(?:任一)?(?:已经?)?{_COME}"
-_ABSENT = re.compile(
-    rf"{_NOT}(?:{_REFS}|{_NAMED}(?:[、或和与及]+{_NAMED})*)|{_REFS}{_NOT}前?|"
-    rf"(?:除非|直到){_REFS}{_DID}(?:为止)?(?:[，,]?否则)?(?![时后]|\W*(?:[才再则就]|否则))|"
-    rf"{_REFS}{_DID}(?:前|后?[，,]?[则就即]?(?:停止|失效))"
+_EXTRA = re.compile(rf"{_BESIDE}|已成交|买入成交|试仓成交|成交后")
+# What only the reader can say is no part of what a price answers.
+_THEIRS = re.compile(
+    r"(?:读者|用户|本人|人工)[^，。；]{0,16}?(?:确认|选[择定]|决定|同意|批准|[回答]复|授权)|"
+    r"(?:确认|选[择定]|决定|同意|批准)(?:退出|清仓|减仓|卖出|不)"
 )
-_QUOTED = r"(?:报价|现价|股价|价格)"
+
+# How a plan words the lines of a zone.
 _AMOUNT = r"(\d+(?:\.\d+)?)美元"
 _AT_MOST = r"(?:不高于|不超过|(?:低于|小于)或等于|(?:等于|达到)或低于|≤)"
 _AT_LEAST = r"(?:不低于|(?:高于|大于)或等于|(?:等于|达到)或高于|≥)"
 _BELOW = r"(?:严格)?(?:低于|小于|<)"
 _REACHED = r"(?:进入|到达|达到|触及|[跌降回]落?[到至入])"
-_WAIT = rf"[时则就，,]*(?:(?:不判定[，,]?)?(?:(?:下一?个?{_DAY})?继续(?:等待|核价)?|等待)|不判定)"
+_WAIT = rf"[时则就，,]*(?:(?:不判定[，,]?)?(?:(?:下一?个?{SESSION})?继续(?:等待|核价)?|等待)|不判定)"
 # Words that add no condition to a zone. "After", "bought", "wait", "give up" and the like may be one.
 _PLAIN = (
-    rf"{_REACHED}|{_QUOTED}|(?:买入|加仓|建仓)(?:区间?|价位?|点)|买点|区间|价位|首次(?![核复检判])|看到|落在|"
+    rf"{_REACHED}|{QUOTED}|(?:买入|加仓|建仓)(?:区间?|价位?|点)|买点|区间|价位|首次(?![核复检判])|看到|落在|"
     r"处于|到价|之间|系统|人工|自动|核价|核对|复核|检查|判定|判断|一次(?![才再后])|是否|还是|继续|"
     r"[该这本]一?档|如果|为准|情况下|前提下|期间|[若则才从由在以内仅只且也时的仍]"
 )
@@ -72,23 +73,21 @@ _PLAIN = (
 
 # How a plan words a condition on a quoted price in words no rule reads. The word before a figure tells
 # it from any other sum.
-_SUM = r"(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,4})?"
 _QUOTE = r"收盘|成交价|股价|报价|现价|价格|盘中|单日"
 _MOVE = r"跌|涨|突破|升破|触及|回落|回升|回到|重回|重返|收复|反弹|升[至到]|降[至到]|站上|站稳|守住|失守"
-_LINE = r"均线|前高|前低|支撑|阻力|压力位"
 _LEVEL = re.compile(
     # 回到 48 至 51 美元, 突破 $51
-    rf"(?:{_QUOTE}|{_MOVE})[^，。；、？\d$＄]{{0,12}}(?:[$＄]?{_SUM}(?:(?:美元|美金)?[至到或和与、~～–—-][$＄]?{_SUM})*"
-    rf"(?:美元|美金|USD)|[$＄]{_SUM}(?![\d.,]*[亿万]))"
+    rf"(?:{_QUOTE}|{_MOVE})[^，。；、？\d$＄]{{0,12}}(?:[$＄]?{SUM}(?:(?:美元|美金)?[至到或和与、~～–—-][$＄]?{SUM})*"
+    rf"(?:美元|美金|USD)|[$＄]{SUM}(?![\d.,]*[亿万]))"
     # 站上 50 日均线, 支撑是否守住
-    rf"|(?:{_QUOTE}|{_MOVE})[^，。；、？]{{0,8}}(?:{_LINE})|(?:{_LINE})[^，。；、？]{{0,6}}(?:{_MOVE})"
+    rf"|(?:{_QUOTE}|{_MOVE})[^，。；、？]{{0,8}}(?:{LINE})|(?:{LINE})[^，。；、？]{{0,6}}(?:{_MOVE})"
     # 单日跌幅超过 8%
     rf"|(?:{_QUOTE}|高点|低点)[^，。；、？\d]{{0,8}}(?:{_MOVE})[^，。；、？\d]{{0,8}}\d+(?:\.\d+)?[%％]"
 )
 _NOUN = r"\b(?:prices?|stock|shares|clos\w+|trad\w+|quot\w+)\b"
 _VERB = r"\b(?:falls?|drops?|dips?|rises?|climbs?|rebounds?|breaks?|reclaims?|holds?|touch(?:es)?|returns?)\b"
 _LEVEL_EN = re.compile(
-    rf"(?:{_NOUN}|{_VERB})[^$\d]{{0,48}}\${_SUM}(?![\d.,]*\s?(?:[bmk]\b|bn|billion|million))"
+    rf"(?:{_NOUN}|{_VERB})[^$\d]{{0,48}}\${SUM}(?![\d.,]*\s?(?:[bmk]\b|bn|billion|million))"
     rf"|{_NOUN}[^%]{{0,48}}(?:\d%|\d-(?:day|week)\b.{{0,12}}\baverage)",
     re.I,
 )
@@ -206,6 +205,21 @@ class Rule:
     requires: str = ""
     prior_price: float | None = None
     buy_prices: tuple[float, ...] = ()
+    asks: bool = False  # its price only brings the reader the question, and answers nothing (``_asked``)
+    partial: tuple[str, ...] = ()  # and the plan has other conditions beside it, theirs to look at
+
+    @property
+    def returns(self) -> bool:
+        """Whether the price has to leave the line before it brings the question once more: a price that
+        may stand there all day, and one that another condition kept from deciding anything."""
+        return bool(self.partial) or (self.basis == "touch" and not self.clock)
+
+    def bound(self, met: bool = True) -> dict:
+        """The line as a pushed price is compared with it, where one that stands on it counts
+        (``plan.reached``): the last price that meets this rule or, turned round, that does not."""
+        falls, stands = (self.op in "<≤") == met, (self.op in "≤≥") == met
+        price = self.value if stands else math.nextafter(self.value, -math.inf if falls else math.inf)
+        return {"kind": "review_down" if falls else "review_up", "price": price, "basis": self.basis}
 
     def met(self, price: float) -> bool:
         return {
@@ -216,6 +230,8 @@ class Rule:
         }[self.op]
 
     def outcome(self, point: dict, price: float, previous: float | None = None) -> str | None:
+        if self.asks:
+            return None
         outcomes = point["outcomes"]
         if self.basis == "open" and (previous is None or self.met(previous)):
             return None  # only a crossing at the open settles a recurring gap question
@@ -229,7 +245,42 @@ class Rule:
             return outcomes[1]["key"]
         return None
 
+    def line(self) -> str:
+        """Its price and the side of it that counts, as the reader is told them."""
+        price = f"{self.value:g}"
+        if self.op == "≤":
+            return wording.say("不高于 {price} 美元", price=price)
+        if self.op == "<":
+            return wording.say("低于 {price} 美元", price=price)
+        if self.op == "≥":
+            return wording.say("达到 {price} 美元", price=price)
+        return wording.say("高于 {price} 美元", price=price)
+
+    def spoken_for(self, now: datetime) -> date:
+        """The last session an answer given now is about: today's once its moment has come."""
+        local = now.astimezone(MARKET_TZ)
+        day = local.date()
+        if self.clock:
+            moment = time.fromisoformat(self.clock)
+        elif self.basis == "touch":
+            moment = MARKET_OPEN
+        else:
+            moment = EARLY_CLOSE if closes_early(day) else MARKET_CLOSE
+        return day if local.time() >= moment else day - timedelta(days=1)
+
     def label(self) -> str:
+        if self.asks:
+            if self.basis == "close":
+                said = wording.say("每日核对正式收盘价，{line}时提醒你决定", line=self.line())
+            elif self.clock:
+                said = wording.say(
+                    "每个交易日 {time} ET 核价，{line}时提醒你决定", time=self.clock, line=self.line()
+                )
+            else:
+                said = wording.say("常规时段持续核价，{line}时提醒你决定", line=self.line())
+            if self.partial:
+                said += wording.say("，其他条件由你核对")
+            return said + wording.say("（持股期间）") if self.requires == "held" else said
         if self.basis == "minute":
             return wording.say("按指定日期 {time} ET 的成交价核对", time=self.clock)
         if self.basis == "deadline":
@@ -280,7 +331,8 @@ class Rule:
         for ref in self.unless:
             sid, _, key = ref.partition(".")
             gate = next((row for row in table["checkpoints"] if row["id"] == sid), None)
-            if not gate or key not in {o["key"] for o in gate["outcomes"]}:
+            # An event that is not awaited yet has not come, which is all a question asks of it.
+            if not self.asks and (not gate or key not in {o["key"] for o in gate["outcomes"]}):
                 return False
             state = states.get(sid) or {}
             verdict = state.get("verdict") or {}
@@ -293,6 +345,15 @@ class Rule:
                 return False
         return True
 
+    def ended(self, states: dict) -> dict | None:
+        """The state of the event whose outcome ended this question, as the plan says it does."""
+        for ref in self.unless:
+            sid, _, key = ref.partition(".")
+            state = states.get(sid) or {}
+            if (state.get("verdict") or {}).get("answer") == key:
+                return state
+        return None
+
 
 def _zone(point: dict, symbol: str) -> Rule | None:
     """A scheduled upper trigger with a lower price floor. Both endpoints must agree in both
@@ -303,7 +364,7 @@ def _zone(point: dict, symbol: str) -> Rule | None:
     """
     said = (re.sub(r"\s+", "", point.get(key) or "") for key in ("what", "question", "when"))
     text = "\n".join(said).replace("：", ":")
-    if len(point["outcomes"]) != 2 or not re.search(_EACH, text) or "美东" not in text:
+    if len(point["outcomes"]) != 2 or not re.search(EACH, text) or "美东" not in text:
         return None
     times = {f"{int(m[1]):02}:{m[2]}" for m in checkpoints.CLOCK.finditer(text)}
     if len(times) != 1 or not "09:30" <= (clock := next(iter(times))) < "16:00":
@@ -312,13 +373,13 @@ def _zone(point: dict, symbol: str) -> Rule | None:
     guard, _, first = a.rpartition("；")
     other, _, second = b.rpartition("；")
     if guard != other or (
-        guard and not re.fullmatch(rf"{_TRANCHE}仍有效，未触发[^；。，且并仅若但同而已]+", guard)
+        guard and not re.fullmatch(rf"{TRANCHE}仍有效，未触发[^；。，且并仅若但同而已]+", guard)
     ):
         return None
     names = "|".join(filter(None, (re.escape(symbol), checkpoints.ISSUERS.get(symbol))))
-    at = rf"(?:{_DAY})?美东(?:时间)?0?{clock.lstrip('0')}"
-    seen = rf"(?:首次在{at}|{at}首次)看到(?:{names})?{_QUOTED}?"
-    lead = rf"{seen}{_AT_MOST}{_AMOUNT}时，{_QUOTED}"
+    at = rf"(?:{SESSION})?美东(?:时间)?0?{clock.lstrip('0')}"
+    seen = rf"(?:首次在{at}|{at}首次)看到(?:{names})?{QUOTED}?"
+    lead = rf"{seen}{_AT_MOST}{_AMOUNT}时，{QUOTED}"
     low = re.fullmatch(rf"{lead}{_BELOW}{_AMOUNT}。?", first)
     inside = re.fullmatch(rf"{lead}{_AT_LEAST}{_AMOUNT}且{_AT_MOST}{_AMOUNT}。?", second)
     if not low or not inside or inside.groups() != (low[1], low[2], low[1]):
@@ -326,21 +387,21 @@ def _zone(point: dict, symbol: str) -> Rule | None:
     if not 0 < float(low[2]) < float(low[1]):
         return None
     # Outcomes of other events are named only to say that the zone ends with them, and all of them are.
-    refs = [ref for m in _ABSENT.finditer(f"{text}\n{guard}") for ref in re.findall(_REF, m[0])]
+    refs = [ref for m in ABSENT.finditer(f"{text}\n{guard}") for ref in re.findall(REF, m[0])]
     ends = tuple(dict.fromkeys("c" + ref[1:] for ref in refs))
-    either = rf"(?:不要求|[无不]论|不管){_TRANCHE}(?:是否)?(?:已经?|先)?成交"
-    rest = re.sub(either, "，", _ABSENT.sub(" ", text))
+    either = rf"(?:不要求|[无不]论|不管){TRANCHE}(?:是否)?(?:已经?|先)?成交"
+    rest = re.sub(either, "，", ABSENT.sub(" ", text))
     if (
         ("有效" in text and not ends)
         or (guard and len(re.split("[、/或和与及]+", guard)) > len(ends))
-        or re.search(r"[A-Za-z\d]", re.sub(_TRANCHE, " ", _ABSENT.sub(" ", guard)))
-        or len(set(re.findall(_TRANCHE, rest + guard))) > 1
+        or re.search(r"[A-Za-z\d]", re.sub(TRANCHE, " ", ABSENT.sub(" ", guard)))
+        or len(set(re.findall(TRANCHE, rest + guard))) > 1
     ):
         return None
     top, floor = (rf"(?<![\d.]){re.escape(value)}" for value in low.groups())
     known = (
-        rf"{_NEXT}|(?m:^)[从自]?(?:[今即当]日|今天)(?:起|开始)|{_EACH}|美东(?:时间)?|"
-        rf"{checkpoints.CLOCK.pattern}|(?:{_TRANCHE}|[该这本]一?档)仍?有效|{_TRANCHE}|(?<= )时?有效|"
+        rf"{NEXT}|(?m:^)[从自]?(?:[今即当]日|今天)(?:起|开始)|{EACH}|美东(?:时间)?|"
+        rf"{checkpoints.CLOCK.pattern}|(?:{TRANCHE}|[该这本]一?档)仍?有效|{TRANCHE}|(?<= )时?有效|"
         rf"(?<![A-Za-z])(?:{names})(?![A-Za-z])|{floor}(?:美元)?[至到~—–-]{top}美元|"
         rf"(?:{_AT_MOST}|{_REACHED}){top}美元(?:[及或]?以下)?|{top}美元(?:[及或]?以下|以内)|"
         rf"{_AT_LEAST}{floor}美元|{floor}美元[及或]?以上|是否(?:已经?)?(?:{_BELOW}|跌破){floor}美元|"
@@ -358,7 +419,7 @@ def _zone(point: dict, symbol: str) -> Rule | None:
         clock,
         through=float(low[1]),
         unless=ends,
-        next_session=bool(re.search(_NEXT, text)),
+        next_session=bool(re.search(NEXT, text)),
     )
 
 
@@ -430,6 +491,30 @@ def _composite(point: dict, symbol: str, text: str) -> Rule | None:
     if m and m[3] in question and float(m[3]) > 0 and m[1] in text and "严格低于" in second:
         return Rule("≥", float(m[3]), "touch", m[1], requires="guarded", unless=("c" + m[2],))
     return None
+
+
+def _asked(point: dict, symbol: str) -> Rule | None:
+    """A price of the plan's own stock that brings the reader a question. What follows from it is
+    theirs to say, or is put in words that no rule here takes for an answer."""
+    if checkpoints.kind(point) not in ("", "close"):
+        return None
+    fields = (point.get("what") or "", point.get("when") or "", point.get("question") or "")
+    answers = tuple(
+        (row.get("label") or "", row.get("evidence") or "", row.get("then") or "")
+        for row in point["outcomes"]
+    )
+    said = price_words.read(symbol, checkpoints.ISSUERS.get(symbol, ""), fields, answers)
+    return said and Rule(
+        said.op,
+        said.value,
+        said.basis,
+        said.clock,
+        unless=said.unless,
+        next_session=said.next_session,
+        requires="held" if said.held else "",
+        asks=True,
+        partial=said.partial,
+    )
 
 
 def observation(point: dict, symbol: str) -> Rule | None:
@@ -512,14 +597,26 @@ def on_price(point: dict, symbol: str) -> bool:
 
 
 def recurring(point: dict, symbol: str) -> Rule | None:
-    """Only the active plan's own instrument and an unambiguous first-outcome test."""
+    """Only the active plan's own instrument: a price that answers the question by an unambiguous
+    test of its first outcome, or one that brings the question to the reader."""
     if point.get("at") or point.get("review_at") or point.get("source") or point.get("slower"):
         return None
     if checkpoints.issuer(point, symbol) != symbol:
         return None
-    outcomes = point.get("outcomes", [])
-    if len(outcomes) not in (2, 3):
+    if len(point.get("outcomes", [])) not in (2, 3):
         return None
+    return _answered(point, symbol) or (None if point.get("check") else _asked(point, symbol))
+
+
+def over(point: dict, symbol: str, states: dict) -> dict | None:
+    """What ended a question on a price (``Rule.ended``). One that was put to the reader before that
+    needs no answer any more."""
+    rule = recurring(point, symbol)
+    return rule.ended(states) if rule and rule.asks else None
+
+
+def _answered(point: dict, symbol: str) -> Rule | None:
+    outcomes = point["outcomes"]
     text = re.sub(r"\s+", "", checkpoints.subject(point)).replace("：", ":")
 
     def intraday(op: str, value: float) -> Rule | None:
@@ -555,7 +652,7 @@ def recurring(point: dict, symbol: str) -> Rule | None:
         return zone
     # A gap over a normal-session line is a touch. A question about the exact open is separate.
     first = first.replace("，包括直接开在该价上方", "")
-    if not first or _EXTRA.search(text + first):
+    if not first or _EXTRA.search(text + first) or _THEIRS.search(first):
         return None
     matches = list(_PRICE.finditer(first))
     if len(matches) != 1 or re.search(

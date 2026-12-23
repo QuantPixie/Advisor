@@ -4,33 +4,48 @@ import { readFileSync } from "node:fs";
 import { escapeText, guide, outside, phrases, repo } from "./parts.mjs";
 
 const steps = [
-  ["account", "Account", "账户"], ["limit", "Limit order", "限价挂单"], ["lookup", "Lookup", "查询"], ["replace", "Replace", "改单"],
-  ["cancel", "Cancel", "撤单"], ["fill", "Fill", "成交"], ["partial", "Partial fill", "部分成交"], ["reconnect", "Reconnect", "重连核对"],
+  ["data", "Quotes, news", "行情和新闻"], ["account", "Account", "账户"], ["limit", "Limit order", "限价挂单"],
+  ["lookup", "Lookup", "查询"], ["replace", "Replace", "改单"], ["cancel", "Cancel", "撤单"], ["fill", "Fill", "成交"],
+  ["partial", "Partial fill", "部分成交"], ["reconnect", "Reconnect", "重连核对"],
 ];
 // The table is the one the app's own trial records produce. tests/support/broker_table.py writes it.
 export const trials = () => JSON.parse(readFileSync("../docs/broker-trials.json", "utf8")).brokers;
 
-function brokers({ t }) {
+function brokers({ t, icon }) {
   const rows = trials();
   const environment = { paper: t("paper account", "模拟盘"), login: t("live sign-in", "真实登录"), live: t("live account", "实盘") };
   const status = { read_only: t("Read only", "只读核对"), passed: t("Passed", "通过"), failed: t("Failed", "失败"), unknown: t("Unconfirmed", "未确认") };
   const cell = (value) => {
     if (!value) return `<td class="untested">${t("Not tested", "未测")}</td>`;
+    if (value.status === "unsupported") return `<td class="untested">${t("Not offered", "不支持")}</td>`;
     const where = environment[value.environment], how = status[value.status];
     if (!where || !how) throw new Error("Unknown broker trial " + JSON.stringify(value));
-    return `<td><b>${how}</b><small>${where}<br>${value.date || t("date not recorded", "日期未记录")}<br>${escapeText(value.id)}</small></td>`;
+    return `<td><b>${how}</b><small>${where}<br>${value.date || t("undated", "未记日期")}</small></td>`;
   };
-  const read = rows.filter((row) => row.steps.account).length;
-  const traded = rows.filter((row) => steps.slice(1).some(([key]) => row.steps[key])).length;
+  // The text above the table is read off the same records, so it cannot claim more than the table does.
+  const live = (step) => rows.filter((row) => row.steps[step]?.environment === "live");
+  const names = (list) => list.map((row) => row.name).join(t(" and ", " 和 "));
+  const traded = live("limit"), quoted = live("data").filter((row) => !traded.includes(row));
+  const open = steps.filter(([key]) => traded.some((row) => !row.steps[key]))
+    .map(([, en, zh]) => t(en.toLowerCase(), zh)).join(t(" and ", "和"));
   return [t(
-    `${rows.length} brokers can be connected. We have verified account access at ${read}, and ${traded || "none"} ${traded === 1 ? "has" : "have"} a numbered record of a test order. The table is written from those records.`,
-    `可以接入 ${rows.length} 家券商。其中 ${read} 家核对过账户，${traded ? `${traded} 家的测试订单留有编号记录` : "测试订单还没有一家留下编号记录"}。下表由这些记录直接生成。`,
+    `${rows.length} brokers can be connected. We use ${names(traded)} every day with a live account, and every step${open && ` except ${open}`} is on record there. Quotes and news have come in from ${names(quoted)} on a real account, with no order on record yet. The table is written from those records.`,
+    `可以接入 ${rows.length} 家券商。我们每天都在用 ${names(traded)} 实盘，${open && `除了${open}，`}每一步都有记录。在 ${names(quoted)} 用真实账号读过行情和新闻，下单还没有记录。下表由这些记录直接生成。`,
   ), "connecting", `<div class="trials" tabindex="0" role="region" aria-label="${t("Broker trials", "券商实测")}"><table><thead><tr><th scope="col">${t("Broker", "券商")}</th>${steps.map(([, en, zh]) => `<th scope="col">${t(en, zh)}</th>`).join("")}</tr></thead>
       <tbody>${rows.map((row) => `<tr><th scope="row">${escapeText(row.name)}</th>${steps.map(([key]) => cell(row.steps[key])).join("")}</tr>`).join("")}</tbody></table></div>
       <p class="note">${t(
-        "One earlier trial has no number and is not in the table. On 1 and 2 December 2026 a paired target and stop for one share was placed, read back, repriced and cancelled in an Alpaca paper account. When the target filled, the broker cancelled the stop. A triggered stop and a partial fill were not seen.",
-        "另有一次较早的试验没有编号，不在表中。2026 年 12 月 1 日至 2 日，在 Alpaca 模拟盘用 1 股试过止盈止损组合单，下单、读回、改价、撤单都走过，止盈成交后券商撤掉了止损。止损触发和部分成交没有试到。",
-      )}</p>`];
+        "Live results come from everyday use of our own accounts, as Advisor recorded it. Each cell gives the last day on record, in UTC. A quote from moomoo was read on 1 December 2026, and its news has come in every day since.",
+        "实盘结果来自我们自己账户的日常使用，依据 Advisor 留下的记录。每格写的是最近一次的日期，按 UTC 计。moomoo 的报价在 2026 年 12 月 1 日读到过，新闻从那天起每天都在接收。",
+      )}</p>
+      <p class="note">${t(
+        "The live Alpaca account has been used for more than these steps. Between 7 and 22 December 2026 Advisor sent orders confirmed in advance by itself, and they were filled in full. Among them were buys before the open, sales at a target and an option order. Buys with a stop attached were accepted on 1 December.",
+        "Alpaca 实盘用过的不止这些步骤。2026 年 12 月 7 日至 22 日，Advisor 多次自动发出预授权单，都已全部成交，其中有盘前买单、到目标价的卖单和期权单。12 月 1 日，券商接受了附带止损的买单。",
+      )}</p>
+      <p class="note">${t(
+        "A target and stop paired as one order has only been tried in an Alpaca paper account. On 1 and 2 December 2026 it was placed for one share, read back, repriced and cancelled. When the target filled, the broker cancelled the stop. A triggered stop was not seen.",
+        "止盈止损组合单只在 Alpaca 模拟盘试过。2026 年 12 月 1 日至 2 日用 1 股试了下单、读回、改价和撤单，止盈成交后，券商撤掉了止损。止损触发没有试到。",
+      )}</p>
+      <p class="source">${outside(icon, `${repo}/tree/dev/docs/broker-records`, t("The records on GitHub", "在 GitHub 查看记录"))}</p>`];
 }
 
 const ways = (t) => t(
@@ -119,8 +134,8 @@ export function proPage(ctx) {
   return `<div class="wrap probe"><header><p class="overline">${t("For professionals", "专业投资者")}</p>
       <h1>${phrases(t("What is tested, and what is not.", "测过什么，|还差什么。"))}</h1>
       <p>${t(
-        "This page is for people who intend to rely on it. What has been tested comes with its record, and a missing date or number is noted. What has not is marked as such.",
-        "写给要认真用它的人。测过的，列出记录，缺日期或编号的也注明。没测过的，写明未测。",
+        "This page is for people who intend to rely on it. What has been tested comes with its date, and a missing date is noted. What has not is marked as such.",
+        "写给要认真用它的人。测过的写明日期，缺日期的也注明。没测过的，写明未测。",
       )}</p></header>
     <nav class="toc" aria-label="${t("On this page", "页内导航")}"><ol role="list">${sections.map(([id, title]) => `<li><a href="#${id}">${title}</a></li>`).join("")}</ol></nav>
     <div class="answers">${sections.map(([id, title, text, doc, body = ""]) => `<section id="${id}"><h2>${title}</h2><p>${text}</p>${body}${doc && `<p class="source">${outside(icon, guide(t, doc), t("Read the documentation", "查看文档"))}</p>`}</section>`).join("")}</div>

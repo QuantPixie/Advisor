@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
-from . import closing_stop, wording
+from . import closing_stop, price_asks, wording
 from .analytics import checkpoints, market_checks, plan, position_checks, quarterly
 from .analytics.disclosures import Bundle, digest, report_period
 from .checkpoint_evidence import CALL, EXPECTED, REMARKS, EvidenceReader, actual_release, parties
@@ -170,6 +170,7 @@ class Reviews:
         self.reader = EvidenceReader(app)
         self.stops = closing_stop.ClosingStops(self)
         self.facts = PlanFacts(self)
+        self.asks = price_asks.PriceAsks(self)
         self._next_poll: datetime | None = None
         self._scanning = False
         self._revision = ()
@@ -306,12 +307,20 @@ class Reviews:
             self.planner._publish("plan", {"symbol": symbol})
         return True
 
+    def rule(self, advisory: dict, point: dict) -> market_checks.Rule | None:
+        """What a question of the plan is read off here: a price or a receipt that answers it, or a price
+        that only brings it to the reader (``price_asks``)."""
+        rule = market_checks.observation(point, advisory["symbol"])
+        return self.asks.rule(advisory, point) if rule and rule.asks else rule
+
     def _available(self, advisory: dict, point: dict, state: dict, *, observed: bool = False) -> bool:
-        if not unresolved(state) or self.app.settings["plan"]["checkpoint_mode"] == "remind":
+        if not unresolved(state):
             return False
-        if not self.enabled(point) and not (
-            observed and (point.get("check") or market_checks.observation(point, advisory["symbol"]))
-        ):
+        rule = self.rule(advisory, point) if observed else None
+        # Reminders only: a price that asks the reader answers nothing for them, and goes on asking.
+        if self.app.settings["plan"]["checkpoint_mode"] == "remind" and not (rule and rule.asks):
+            return False
+        if not self.enabled(point) and not (observed and (point.get("check") or rule)):
             return False
         aid, step = advisory["id"], point["id"]
         if self.planner.source_watched(aid, step) or self.store.review_has_order(aid, step):
@@ -321,7 +330,7 @@ class Reviews:
     def owns(self, advisory: dict, point: dict, state: dict) -> bool:
         """Leave the original clock and evidence exactly as signed for a standing judgment."""
         registered = self.visible(advisory).get(point["id"])
-        recurring = market_checks.observation(point, advisory["symbol"])
+        recurring = self.rule(advisory, point)
         observed = bool(((registered or {}).get("review") or {}).get("observation") or recurring)
         if not self._available(advisory, point, state, observed=observed):
             return False
@@ -357,6 +366,10 @@ class Reviews:
             return execution_quotes(research.market)
         needs = ("regular_closes", "intraday_minutes", "intraday_calendar")
         return all(hasattr(research.history, name) for name in needs[: 1 if rule.basis == "close" else 3])
+
+    def observed(self, advisory: dict, point: dict) -> dict | None:
+        """What was last found of a condition read off prices and receipts, or what it waits for."""
+        return self.facts.state(advisory["id"], point["id"]) or self.asks.state(advisory, point)
 
     def _current(self, advisory: dict, point: dict) -> bool:
         if not self.store.watch(advisory["symbol"]):
@@ -442,7 +455,7 @@ class Reviews:
                     ):
                         interests.append((advisory, point, issuer))
                     continue
-                if market_checks.observation(point, symbol):
+                if self.rule(advisory, point):
                     continue  # local observations have their own clock
                 if (
                     not due
@@ -471,10 +484,11 @@ class Reviews:
         return interests
 
     def market_questions(self, advisory: dict, table: dict, basis: str) -> list[tuple]:
-        """Questions which a price alone can settle, never news or a missing receipt."""
+        """Questions which a price alone can settle or bring to the reader, never news or a missing
+        receipt. One the reader already has before them is not asked again."""
         candidates = []
         for point in table["checkpoints"]:
-            rule = market_checks.recurring(point, advisory["symbol"])
+            rule = self.rule(advisory, point)
             if rule and rule.basis == basis:
                 candidates.append((point, rule))
         if not candidates:
@@ -484,6 +498,7 @@ class Reviews:
             (point, rule)
             for point, rule in candidates
             if point["id"] not in sent
+            and not (rule.asks and (states.get(point["id"]) or {}).get("status", "waiting") != "waiting")
             and rule.valid(table, states, sent)
             and self._available(advisory, point, states.get(point["id"], {}), observed=True)
         ]
@@ -499,6 +514,11 @@ class Reviews:
                 advisory, point, self.store.plan_states(advisory["id"]) if point.get("after") else {}
             )
             if not start or not rule.accepts(quote, now, start):
+                continue
+            if rule.asks:
+                day = market_day(parse_iso(quote["as_of"])).isoformat()
+                reading = {"price": price, "at": quote["as_of"], "day": day, "source": market.label}
+                self.asks.observe(advisory, point, rule, now, reading)
                 continue
             if answer := rule.outcome(point, price):
                 self._market_proposal(
@@ -529,26 +549,32 @@ class Reviews:
             day -= timedelta(days=1)
         for watch in self.store.watchlist():
             symbol = watch["symbol"]
-            if symbol in self._closing or not (current := self.planner._current(symbol)):
+            if not (current := self.planner._current(symbol)):
                 continue
             advisory, table = current
-            last = self._checked_close.get(symbol)
-            if last and last[:2] == (advisory["id"], day) and now < last[2]:
-                continue
             if market_day(parse_iso(advisory["created_at"])) > day:
                 continue
-            if questions := self.market_questions(advisory, table, "close"):
-                self._closing.add(symbol)
-                self.app._spawn(self._read_closes(advisory, questions, day, now))
+            if not (questions := self.market_questions(advisory, table, "close")):
+                continue
+            # At every look, also while the close itself is being read or was read a moment ago.
+            self.asks.unheld(advisory, questions, now)
+            last = self._checked_close.get(symbol)
+            if symbol in self._closing or (last and last[:2] == (advisory["id"], day) and now < last[2]):
+                continue
+            self._closing.add(symbol)
+            self.app._spawn(self._read_closes(advisory, questions, day, now))
 
     async def _read_closes(self, advisory: dict, questions: list, day: date, now: datetime) -> None:
         symbol, aid = advisory["symbol"], advisory["id"]
         source = self.app.research.history
         try:
             self._checked_close[symbol] = (aid, day, now + timedelta(minutes=3))
+            wanted = day
             async with self._discovery_slots, asyncio.timeout(12):
                 rows = await self.reader.closes(symbol, day, now)
-            if source is not self.app.research.history or not rows or rows[-1]["date"] != day.isoformat():
+                if not rows and (last := await self.reader.last_session(day)):
+                    wanted, rows = last, await self.reader.closes(symbol, last, now)
+            if source is not self.app.research.history or not rows or rows[-1]["date"] != wanted.isoformat():
                 return
             for r in rows:
                 ended = parse_iso(r["session_end"])
@@ -564,8 +590,12 @@ class Reviews:
             # A late correction can still be picked up on a later sweep.
             self._checked_close[symbol] = (aid, day, now + timedelta(minutes=30))
             for point, rule in questions:
-                pair = rows if rule.pair else rows[-1:]
                 start = position_checks.active_since(advisory, point, self.store.plan_states(aid))
+                if rule.asks:
+                    if start:
+                        self.asks.closed(advisory, point, rule, now, rows, start)
+                    continue
+                pair = rows if rule.pair else rows[-1:]
                 if (
                     not start
                     or (rule.pair and len(pair) != 2)
@@ -907,6 +937,7 @@ class Reviews:
     async def cycle(self) -> float:
         now = utcnow()
         self.facts.follow(now, now - LIFETIME)
+        self.asks.cycle(now)
         self._check_closes(now)
         revision = tuple((w["symbol"], self.store.plan_stamp(w["symbol"])) for w in self.store.watchlist())
         incoming = self._incoming - self._finding
@@ -940,7 +971,7 @@ class Reviews:
                 self._scanning = True
                 self.app._spawn(self.discover([r for r in interests if r[2] not in self._finding], now))
         # Wake at the actual minute, even when the regular plan loop is in a slow model call.
-        delay = 30.0
+        delay = 5.0 if self.asks.waiting else 30.0
         self._slow_sources = {key: end for key, end in self._slow_sources.items() if end > now}
         for row in self.store.next_reviews(now + timedelta(seconds=31)):
             remaining = (parse_iso(row["next_check"]) - now).total_seconds()

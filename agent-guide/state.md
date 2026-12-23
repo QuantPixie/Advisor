@@ -7,7 +7,8 @@
    Use `advisor.backup` for online snapshots of committed WAL data. Verify the snapshot
    independently. The isolated recovery copy disables writes, retires permissions and
    holds uncertain deliveries. Never infer non-delivery from a missing record in a copy.
-   The service only reads the names of the snapshots, to say when they stop arriving.
+   The service only reads the names of the snapshots and the word a drill leaves beside them
+   (`backup.DRILLED`), to say when copies stop arriving or one could not be read back.
    A health check must work independently of a blocked service loop and cannot place orders.
 
    Save an alert and its chosen channels in the same transaction. Claim one attempt for each

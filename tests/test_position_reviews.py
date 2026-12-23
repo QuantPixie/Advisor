@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -509,6 +510,72 @@ async def test_closing_only_uses_reported_regular_close(engine):
     await drain(engine)
     assert result(engine, aid, "v3")["phase"] == "observed"
     assert not engine.planner.pending()
+
+
+async def test_a_level_that_warns_of_the_holding_is_put_to_the_reader_with_the_plans_reason(engine):
+    warned = DOWN | {"basis": "touch", "why": "跌破前低后重估持仓[d:position]"}
+    broker, _, _, aid = await start(engine, normal([UP, warned]), price=79)
+    row = result(engine, aid, "v2")
+    assert row["phase"] == "observed"
+    [alert] = engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v2'")
+    assert "80 美元" in alert["body"] and "由你决定" in alert["body"]
+    assert "计划写的是：跌破前低后重估持仓" in alert["body"] and "[d:" not in alert["body"]
+    assert not broker.sent
+    # A level above only looks at the split, and says so without asking for anything.
+    shown = position_reviews.shown(normal([UP | {"sell_pct": 0}, DOWN])["price_checks"][0], {})
+    assert shown["result"] is None and shown["sell_pct"] == 0
+
+
+async def test_a_level_reached_without_shares_waits_again_once_some_are_bought(engine):
+    warned = DOWN | {"basis": "touch"}
+    broker, _, _, aid = await start(engine, normal([warned]), shares=0.0, price=79)
+    assert result(engine, aid)["phase"] == "flat"
+    assert not engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v1'")
+
+    async def quoted(price, shares, later=0):
+        broker.last_trade, broker.shares["NVDA"] = price, shares
+        broker.quote_age_minutes = -later / 60
+        await engine.research.refresh_portfolio()
+        await engine.research.refresh_quotes(["NVDA"])
+        await engine.planner._price_steps("NVDA", True, False, None)
+        await drain(engine)
+        return (engine.store.plan_states(aid).get("v1") or {}).get("verdict")
+
+    assert (await quoted(79, 0.0))["phase"] == "flat"
+    assert (await quoted(79, 10.0))["phase"] == "flat"  # bought under it: it has yet to be reached again
+    assert (await quoted(85, 0.0))["phase"] == "flat"
+    assert await quoted(85, 10.0, later=1) is None
+    assert (await quoted(79, 10.0, later=2))["phase"] == "observed"
+    assert len(engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v1'")) == 1
+
+
+async def test_the_stream_hears_the_price_leave_a_level_reached_without_shares_and_come_back(
+    engine, monkeypatch
+):
+    broker, _, _, aid = await start(engine, normal([DOWN | {"basis": "touch"}]), shares=0.0, price=79)
+    monkeypatch.setattr(planner, "is_market_open", lambda: True)
+    heard = iter(range(0, 100, 4))
+
+    async def stream(price, later=0):
+        """The price twice, far enough apart to count: whether the plan was looked at for it."""
+        for _ in range(2):
+            second = next(heard)
+            quote = {"price": price, "as_of": iso(utcnow() + timedelta(seconds=later))}
+            monkeypatch.setattr(planner, "monotonic", lambda second=second: second)
+            monkeypatch.setattr(engine.research, "quote", lambda symbol, quote=quote: quote)
+            named = engine.planner.pushed({"NVDA": (price, quote["as_of"])})
+        if named:
+            await engine.planner._price_steps("NVDA", True, False, named["NVDA"])
+            await drain(engine)
+        return bool(named)
+
+    assert not await stream(85) and not await stream(79)  # still without shares
+    broker.shares["NVDA"] = 10.0
+    await engine.research.refresh_portfolio()
+    assert not await stream(79)  # bought under it: it has yet to be reached again
+    assert await stream(85, later=1) and not engine.store.plan_states(aid)["v1"]["verdict"]
+    assert await stream(79, later=2) and result(engine, aid)["phase"] == "observed"
+    assert len(engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v1'")) == 1
 
 
 async def test_positions_are_rechecked_not_served_from_cache(engine, monkeypatch):

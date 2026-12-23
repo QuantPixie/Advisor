@@ -39,8 +39,11 @@ export const cardLink = (detail) => (event) => {
   openLongCard(detail);
 };
 
-/** What an item of the card is called: a step by its id, an event by its id, a choice of way by its topic. */
-export const itemKey = (kind, id) => `${kind === "checkpoint" || kind === "event" ? "e" : kind === "way" ? "w" : "s"}:${id}`;
+/** What an item of the card is called: a step by its id, an event by its id, a choice of way by its topic,
+ * and the sale an answer calls for by the event it answers. */
+export const itemKey = (kind, id) => `${kind === "checkpoint" || kind === "event" ? "e" : kind === "way" ? "w" : kind === "exit" ? "x" : "s"}:${id}`;
+/** The same sale as something put off (`keep`): that of one answer, given at `at`. A later one is offered again. */
+export const putOff = (id, at) => `${itemKey("exit", id)}@${at}`;
 
 const KEPT = "qp.long.kept";
 let visit = null;
@@ -64,6 +67,11 @@ export function keep(symbol, advisoryId, key, on = true) {
   const next = { ...keptOnFile(), [symbol]: { plan: advisoryId, keys: [...keys] } };
   try { localStorage.setItem(KEPT, JSON.stringify(next)); visit = null; } catch { visit = next; }
   window.dispatchEvent(new CustomEvent("qp:kept", { detail: { symbol } }));
+}
+
+/** Offer the sale an answer calls for again, however it was put off: it has just been given, or its order is asked for. */
+export function offerAgain(symbol, advisoryId, id) {
+  for (const key of kept(symbol, advisoryId)) if (key.startsWith(putOff(id, ""))) keep(symbol, advisoryId, key, false);
 }
 
 /** Where the card is drawn: once, at the top of the page, for whoever asks for it (`openLongCard`). */

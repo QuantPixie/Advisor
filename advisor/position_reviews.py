@@ -8,27 +8,56 @@ only follows the original order receipt and cannot mark a sale filled on the rea
 from __future__ import annotations
 
 import asyncio
+import math
 import uuid
 from datetime import datetime
 from typing import Any
 
 from . import wording
-from .analytics import plan
+from .analytics import cite, market_checks, plan
 from .analytics import position_checks as checks
 from .analytics.ticket import CLOSED
 from .sources import SourceError, execution_quotes
-from .util import MARKET_TZ, cents, finite, is_market_open, iso, parse_iso, utcnow
+from .util import MARKET_TZ, cents, finite, is_market_open, iso, market_day, parse_iso, utcnow
 
 READ_SECONDS = 5
 CHECK_SECONDS = 15  # local clock for a named minute and unfinished account checks
 FRESH_SECONDS = 180
 MAX_QUOTE_DRIFT = 0.005  # a new preview if the suggested limit moves by more than 0.5%
+WHY = 120  # characters of what a plan says of a price to review at
 _FINAL = {"filled", "ended", "partial_end", "dismissed", "changed", "observed", "flat", "blocked_prior"}
 _PRIVATE = {"binding", "provider", "options_key", "client_order_id", "signature"}
 
 
 def tracking(phase: str | None) -> bool:
     return bool(phase and phase not in _FINAL and phase not in {"skipped", "ready", "retreated"})
+
+
+def waits(state: dict) -> bool:
+    """Whether a line is still to be reached, for the first time or once more."""
+    if verdict := state.get("verdict"):
+        return verdict.get("phase") in ("retreated", "closed")
+    return state.get("status", "waiting") == "waiting"
+
+
+def listens(line: dict, state: dict, holding: bool) -> dict | None:
+    """The line a pushed price is compared with: this one while it is still to be reached. One that was
+    reached while the account held nothing has to be left first, once shares are held (``_bought_since``)."""
+    if waits(state):
+        return line
+    if not holding or not _flat(line, state):
+        return None
+    falls = line["kind"] == "review_down"
+    return line | {
+        "kind": "review_up" if falls else "review_down",
+        "price": math.nextafter(line["price"], math.inf if falls else -math.inf),
+    }
+
+
+def _flat(line: dict, state: dict) -> bool:
+    """Whether a line was reached while the account held nothing, and stays as it was then."""
+    phase = (state.get("verdict") or {}).get("phase")
+    return phase == "flat" and state.get("status") == "due" and not line.get("entry_guard")
 
 
 def stale() -> str:
@@ -94,7 +123,7 @@ def _block(store, symbol: str, aid: int, table: dict, states: dict, pending: boo
             if checks.priority_exit(outcome.get("then")):
                 return "exit"
             continue
-        if state.get("status") in {"done", "skipped"}:
+        if state.get("status") in {"done", "skipped"} or market_checks.over(point, symbol, states):
             continue
         if (review.get("review") or {}).get("declined_at") and review.get("status") in {
             "complete",
@@ -237,8 +266,18 @@ def validate(store, research, symbol: str, ticket: dict, snapshot, settling: boo
     return result
 
 
-def _phase_text(row: dict) -> str:
+def _phase_text(row: dict, line: dict) -> str:
     phase = row["phase"]
+    if phase == "observed" and line["kind"] == "review_down":
+        # It is there to warn of the holding. Nothing in it says how much to sell, so nothing is advised.
+        said = wording.say(
+            "已到 {price} 美元的下方复核价位。计划没有写明卖出多少股，是否减仓或退出由你决定。",
+            price=f"{line['price']:g}",
+        )
+        why = cite.plain(line.get("why") or "")
+        if len(why) > WHY:
+            why = why[: WHY - 1] + "…"
+        return said + (wording.say("计划写的是：{why}", why=why) if why else "")
     if phase == "observed" and "entry_purchases" in row:
         bought = row["entry_purchases"]
         return (
@@ -314,7 +353,7 @@ def shown(line: dict, state: dict) -> dict:
     elif row.get("phase") == "ready" and not checks.timely(row.get("checked_at"), utcnow(), FRESH_SECONDS):
         row["phase"] = "stale"
     if row:
-        row["advice"] = _phase_text(row)
+        row["advice"] = _phase_text(row, line)
     return line | {
         "label": label(line),
         "result": row or None,
@@ -473,7 +512,7 @@ class PositionReviews:
         return CHECK_SECONDS
 
     def observe(self, advisory: dict, table: dict, quote: dict, trading: bool, closed: bool, held) -> None:
-        lines = checks.levels(advisory, table)
+        lines = self.app.planner.review_lines(advisory, table)
         if not lines:
             return
         symbol, aid = advisory["symbol"], advisory["id"]
@@ -483,13 +522,20 @@ class PositionReviews:
             sid = line["id"]
             if (held is not None and (aid, sid) not in held) or (not trading and line["basis"] != "close"):
                 continue
+            if self._bought_since(symbol, line, states.get(sid, {}), quote, now):
+                again = {"status": "waiting", "due_at": None, "settled_at": quote["as_of"], "verdict": None}
+                self.store.mark_step(aid, symbol, sid, **again)
+                states[sid] = again
+                self.app.hub.publish("plan", {"symbol": symbol})
             if not checks.at_price(line, quote, now, closed=closed):
                 continue
-            start = checks.active_since(advisory, line, states)
-            if not start or parse_iso(quote["as_of"]) < parse_iso(start):
-                continue
             state = states.get(sid, {})
-            if not state or (
+            start = checks.active_since(advisory, line, states)
+            if not start or parse_iso(quote["as_of"]) < max(
+                parse_iso(start), parse_iso(state.get("settled_at") or start)
+            ):
+                continue
+            if (not state.get("verdict") and waits(state)) or (
                 line.get("entry_guard")
                 and (state.get("verdict") or {}).get("phase") == "flat"
                 and (finite((self.research.holdings.get(symbol) or {}).get("shares")) or 0) > 0
@@ -513,6 +559,23 @@ class PositionReviews:
         if wake:
             self.app.hub.publish("plan", {"symbol": symbol})
             self._schedule(symbol, aid)
+
+    def _bought_since(self, symbol: str, line: dict, state: dict, quote: dict, now: datetime) -> bool:
+        """Whether a line that was reached while the account held nothing waits again: shares are held
+        now, and the price has left it since or, for a close, another session has ended."""
+        held = finite((self.research.holdings.get(symbol) or {}).get("shares")) or 0
+        if held <= 0 or not _flat(line, state):
+            return False
+        at, reached = parse_iso(quote["as_of"]), parse_iso(state["verdict"]["trigger_at"])
+        if line["basis"] == "close":
+            return market_day(at) > market_day(reached)
+        price = finite(quote.get("price"))
+        return bool(
+            price
+            and at > reached
+            and checks.timely(quote["as_of"], now)
+            and not plan.reached(line, price=price, session_closed=False)
+        )
 
     def _schedule(self, symbol: str, aid: int) -> asyncio.Task:
         if job := self._jobs.get(symbol):
@@ -738,13 +801,16 @@ class PositionReviews:
         if changed:
             self.app.hub.publish("plan", {"symbol": symbol})
         if messages:
-            actionable = next((m for m in messages if m[1]["phase"] == "ready"), None)
+            # A sale to approve, or a price that warns of the holding: both are the reader's to decide.
+            actionable = next((m for m in messages if m[1]["phase"] == "ready"), None) or next(
+                (m for m in messages if m[1]["phase"] == "observed" and m[0]["kind"] == "review_down"), None
+            )
             first = (actionable or messages[0])[0]
             await self.app.planner._tell(
                 symbol,
                 {"id": aid},
                 title=f"{symbol} · {label(first)}",
-                lines=[_phase_text(row) for _, row in messages],
+                lines=[_phase_text(row, line) for line, row in messages],
                 plan_step=first["id"],
                 prompt=bool(actionable),
             )

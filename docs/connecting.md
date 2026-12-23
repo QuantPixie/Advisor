@@ -93,7 +93,8 @@ no new articles.
 makes one on the server: the private half is stored there and never passes through the browser, the public
 half is shown once for you to upload to the AppKey, whose id you then fill in. With several US accounts the
 "account" field takes the end of the card number. A live check with the same market credentials returned
-an AAPL quote, news for AAPL and keyword search results. Live brokerage access and order submission still await verification.
+an AAPL quote, news for AAPL and keyword search results. Its watchlist news has been in daily use since
+1 December 2026. Live brokerage access and order submission still await verification.
 
 **Robinhood** publishes no API for stocks: the libraries that trade there drive the private interface of its
 own apps with your password, against its terms, and this service does not. What it offers outside software

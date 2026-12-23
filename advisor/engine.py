@@ -75,7 +75,16 @@ from .livebars import FINAL, LiveBars, fold_minutes, in_night
 from .llm import EFFORTS, LLM, TASKS, DraftRejected, LLMError, ReviewConflict
 from .narration import Progress, narrated
 from .newsroom import POLL_LOOKBACK, Newsroom, TriageRound
-from .notify import CHANNELS, LEVELS, Message, channel_defaults, destination, dispatch, push_decision
+from .notify import (
+    CHANNELS,
+    LEVELS,
+    Message,
+    channel_defaults,
+    destination,
+    dispatch,
+    in_quiet_hours,
+    push_decision,
+)
 from .opencodex import HARNESSES, MODES
 from .pagereader import PageReader
 from .planner import Planner
@@ -131,7 +140,8 @@ CONSULTED_DAYS = 30  # how far back the Models page counts the analyses that ask
 # more in case the last request was still being written down (``Engine._price_served``).
 SERVED_LOOKS = (5.0, 60.0)
 JEV_DAYS = 7
-BACKUP_REMINDER = 7 * 86400.0  # a daily snapshot that stays missing is told of again this much later
+BACKUP_REMINDER = 7 * 86400.0  # a backup or a drill still in trouble is told of again this much later
+PUSH_RETRIES = timedelta(minutes=15)  # a push that does not connect is tried again for less than this long
 DECISION_BENCHMARK = json.loads(
     (Path(__file__).parent / "decision_benchmark.json").read_text(encoding="utf-8")
 )
@@ -3597,30 +3607,60 @@ class Engine:
                     await self._deliver_alert(alert_id=alert_id, symbol="", advisory_id=None, **notice)
 
     async def _backup_cycle(self) -> float:
-        """Say when the daily snapshots stop arriving.
+        """Say when the daily snapshots stop arriving, and when one could not be read back.
 
-        Whatever makes them runs apart from the service, so its failures, and its never being
-        started, would otherwise be found out the day a copy is needed.
+        Whatever makes and rehearses them runs apart from the service, so its failures, and its never
+        being started, would otherwise be found out the day a copy is needed. What is found in quiet
+        hours, or just before them, is said after them: a push they hold back is never sent.
         """
-        if directory := self.config.backup_dir:
-            last = await asyncio.to_thread(backup.newest, directory)
-            name = last[0].name if last else ""
-            if (not last or not backup.current(last[1])) and (
-                self.store.cache_get("backup:late", BACKUP_REMINDER) != name
-            ):
-                self.store.cache_put("backup:late", name)
-                if last:
-                    when = last[1].astimezone(ZoneInfo(self.settings["alerts"]["timezone"]))
-                    body = wording.say(
-                        "最近一份备份于 {when}，此后没有新的。请检查定时任务、备份目录的权限和剩余空间。",
-                        when=f"{when:%Y-%m-%d %H:%M}",
-                    )
-                else:
-                    body = wording.say(
-                        "备份目录里找不到可用的快照。请检查目录是否已挂载、定时任务是否已启用。"
-                    )
-                await self.raise_alert(level="notice", title=wording.say("数据库每日备份中断"), body=body)
+        directory, rules, now = self.config.backup_dir, self.settings["alerts"], utcnow()
+        if not directory or in_quiet_hours(rules, now) or in_quiet_hours(rules, now + PUSH_RETRIES):
+            return 3600.0
+        if (last := await asyncio.to_thread(backup.newest, directory)) is None:
+            said = wording.say("备份目录里找不到可用的快照。请检查目录是否已挂载、定时任务是否已启用。")
+            await self._backup_notice("late", "", wording.say("数据库每日备份中断"), said)
+        elif not backup.current(last[1]):
+            said = wording.say(
+                "最近一份备份于 {when}，此后没有新的。请检查定时任务、备份目录的权限和剩余空间。",
+                when=self._backup_time(last[1]),
+            )
+            await self._backup_notice("late", last[0].name, wording.say("数据库每日备份中断"), said)
+        if drill := await asyncio.to_thread(backup.last_drill, directory):
+            await self._drill_notice(drill)
         return 3600.0
+
+    async def _drill_notice(self, drill: dict[str, Any]) -> None:
+        """Say that a drill failed, once for each, or that none has passed for longer than a week. A time
+        that is still to come proves no recent one either: one of the clocks was wrong."""
+        passed, failed = drill["passed_at"], drill["fault"]
+        if not failed and abs(utcnow() - drill["at"]) <= timedelta(days=backup.OVERDUE):
+            return
+        if failed:
+            title = wording.say("数据库恢复演练没有通过")
+            said = [
+                wording.say("{when} 的恢复演练没有通过。", when=self._backup_time(drill["at"])),
+                wording.say(backup.FAULTS.get(failed, backup.FAULTS["database"])),
+                wording.say("上次通过是 {when}。", when=self._backup_time(passed)) if passed else "",
+                wording.say("正在使用的数据库不受影响。处理后请重新演练一次。"),
+            ]
+        else:
+            title = wording.say("数据库恢复演练没有按时进行")
+            said = [
+                wording.say("上次通过是 {when}。", when=self._backup_time(drill["at"])),
+                wording.say("此后没有新的演练结果，请检查演练的定时任务。正在使用的数据库不受影响。"),
+            ]
+        await self._backup_notice("drill", iso(drill["at"]), title, *said)
+
+    async def _backup_notice(self, topic: str, what: str, title: str, *said: str) -> None:
+        """Tell the reader of this once, and again each week while it lasts."""
+        if self.store.cache_get(f"backup:{topic}", BACKUP_REMINDER) == what:
+            return
+        notice = {"level": "notice", "title": title, "body": "\n".join(filter(None, said))}
+        alert_id = self.store.backup_alert(topic, what, notice)
+        await self._deliver_alert(alert_id=alert_id, symbol="", advisory_id=None, **notice)
+
+    def _backup_time(self, moment: datetime) -> str:
+        return f"{moment.astimezone(ZoneInfo(self.settings['alerts']['timezone'])):%Y-%m-%d %H:%M}"
 
     async def _digest_cycle(self) -> float:
         rules = self.settings["alerts"]
@@ -3828,7 +3868,7 @@ class Engine:
             },
             "watchlist": rows,
             "advisories": [self.advisory_card(row) for row in self.store.advisories(limit=12)],
-            "plan": pending,
+            "plan": self.planner.unsent() + pending,
             "review_progress": progress,
             "arrangements": self.planner.arrangements(),
             # The lines of the plans that nothing stands ready for: no order resting, none confirmed.

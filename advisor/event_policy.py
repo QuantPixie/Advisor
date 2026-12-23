@@ -173,7 +173,9 @@ class MonitorAction(BaseModel, extra="forbid", strict=True):
 def subject(point: dict, symbol: str) -> tuple[str, str]:
     if point.get("check") or point.get("by_indicator") or point.get("advisory") or plan.advisory(point):
         return "market", symbol
-    if market_checks.observation(point, symbol) or market_checks.after_results(point):
+    rule = market_checks.observation(point, symbol)
+    # What a plan asks beside a price may well be in the news.
+    if (rule and not rule.partial) or market_checks.after_results(point):
         return "market", symbol
     kind = checkpoints.kind(point) or "news"
     if kind == "close":

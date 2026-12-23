@@ -832,6 +832,27 @@ class EvidenceReader:
             lambda: source.regular_closes(symbol, day, now),
         )
 
+    async def _sessions(self, day: date) -> list:
+        """The bells of the sessions of two weeks up to ``day``, in order, by the source's own calendar."""
+        source = self.app.research.history
+        if not hasattr(source, "intraday_calendar"):
+            return []
+        bounds = await self.shared(
+            ("sessions", id(source), day),
+            1800,
+            lambda: source.intraday_calendar(day - timedelta(days=14), day),
+        )
+        if not isinstance(bounds, (list, tuple)) or any(
+            not isinstance(r, (list, tuple)) or len(r) < 2 for r in bounds
+        ):
+            return []
+        return sorted(bounds)
+
+    async def last_session(self, day: date) -> date | None:
+        """The last day of trading before a day that had none. None where there was a session on it."""
+        ends = [market_day(datetime.fromtimestamp(row[1], MARKET_TZ)) for row in await self._sessions(day)]
+        return ends[-1] if ends and ends[-1] < day else None
+
     async def opening(self, symbol: str, now: datetime) -> list[dict]:
         """Compare the adjacent regular close and the opening print of the complete first minute.
         No fallback to extended trading, a later minute, a different date, or a daily snapshot.
@@ -842,18 +863,10 @@ class EvidenceReader:
         ):
             return []
         day = market_day(now)
-        bounds = await self.shared(
-            ("sessions", id(source), day),
-            1800,
-            lambda: source.intraday_calendar(day - timedelta(days=14), day),
-        )
-        if (
-            not isinstance(bounds, (list, tuple))
-            or len(bounds) < 2
-            or any(not isinstance(r, (list, tuple)) or len(r) < 2 for r in bounds)
-        ):
+        bounds = await self._sessions(day)
+        if len(bounds) < 2:
             return []
-        prior, current = sorted(bounds)[-2:]
+        prior, current = bounds[-2:]
         start = current[0]
         bell = datetime.fromtimestamp(start, MARKET_TZ)
         previous = datetime.fromtimestamp(prior[1], MARKET_TZ)

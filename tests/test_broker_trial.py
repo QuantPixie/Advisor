@@ -122,6 +122,38 @@ def test_public_trial_tables_match_reviewed_records():
         assert path.read_text() == expected
 
 
+LIVE = {
+    "id": "alpaca-20261207",
+    "date": "2026-12-07",
+    "environment": "live",
+    "broker": "Alpaca",
+    "source": "limits.md",
+    "steps": {"replace": {"status": "passed"}},
+}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"symbol": "ABC"},
+        {"steps": {"replace": {"status": "passed", "price": 5}}},
+        {"id": "5f0d7a52-4d1c-4f5e-9d55-0a5a7f1c2b3d"},  # might be the number of an order
+        {"id": "alpaca-live", "date": None},
+        {"steps": {"replace": {"status": "unknown"}}},
+        {"steps": {"profit": {"status": "passed"}}},
+        {"id": "moomoo-20261207", "broker": "moomoo"},  # its adapter cannot change a price
+    ],
+)
+def test_a_live_record_gives_the_step_and_the_day_alone(change):
+    from support.broker_table import table
+
+    rows = {row["name"]: row["steps"] for row in table([LIVE])["brokers"]}
+    assert rows["Alpaca"]["replace"]["environment"] == "live"
+    assert rows["moomoo"]["replace"] == {"status": "unsupported"}
+    with pytest.raises(ValueError):
+        table([LIVE | change])
+
+
 @pytest.mark.parametrize("dirty", [" M advisor/store.py", "?? local.py", "M  tests/support/broker_trial.py"])
 def test_paper_trial_refuses_dirty_source(monkeypatch, dirty):
     from support import broker_trial
