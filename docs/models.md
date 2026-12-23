@@ -569,6 +569,7 @@ one reminder per New York calendar day when known usage across all models reache
 at API list prices. Zero (the default) turns it off. The service checks about once a minute while
 running. Restarting does not repeat that day's reminder. Normal delivery rules apply. By default the reminder changes nothing. On Models you can also set the budget and choose **Pause routine analyses at the budget**. Calls with incomplete pricing are counted separately. Only known costs count.
 Automatic initial, scheduled and anomaly analyses then wait in the queue until midnight ET.
+An initial review carrying fresh material news from backfill proceeds. A review that takes in important news and fails keeps its usual retry schedule.
 Running analyses, news and filing monitors, material news analyses, price checks, stop alerts,
 and checks and submissions for confirmed orders continue. A manual request gets a warning first.
 The daily analysis count limit stays the same.

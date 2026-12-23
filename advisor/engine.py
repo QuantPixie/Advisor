@@ -1268,6 +1268,13 @@ class Engine:
             job = self._queue[symbol] = self._new_job(trigger, note, now + wait)
         # Requests merge under the foremost trigger; one that may not be skipped keeps the merged job alive.
         job["uncapped"] = job["uncapped"] or trigger in UNCAPPED
+        # Backfill is handled by the first review itself. Do not confuse its ordinary
+        # background stories with fresh, unanswered news that independently merits analysis.
+        if trigger == "initial" and any(
+            row["source"] not in MONITORED and symbol in self.newsworthy(row)
+            for row in self.store.news_by_ids(news_ids)
+        ):
+            job["material_news"] = True
         if trigger == "manual":
             job["checked_split"] = self.store.split_hold(symbol)
         if TRIGGER_PRIORITY.index(trigger) < TRIGGER_PRIORITY.index(job["trigger"]):
@@ -1438,7 +1445,11 @@ class Engine:
         routine = [
             s
             for s, job in waiting.items()
-            if job["trigger"] in {"initial", "scheduled", "anomaly"} and s not in self._follow_ups
+            if job["trigger"] in {"initial", "scheduled", "anomaly"}
+            and not job.get("material_news")
+            and not job.get("incoming_news")
+            and not job.get("read_along")
+            and s not in self._follow_ups
         ]
         if routine and (budget := self.model_budget())["reached"]:
             return dict.fromkeys(routine, budget["until"])
@@ -1733,6 +1744,8 @@ class Engine:
         if self._queue.get(symbol) is job:
             # An owed retry already owns the admitted news; unread arrivals still go through the gate.
             job["incoming_news"] = incoming
+            if absorbed:
+                job["material_news"] = True  # survives subsequent retries even after absorbed_news is drained
         elif (news := incoming + ([] if saved else absorbed)) and self.store.watch(symbol):
             self.request_analysis(symbol, trigger="news", news_ids=news)
 

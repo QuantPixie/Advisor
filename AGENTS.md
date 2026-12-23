@@ -124,7 +124,7 @@ For example, a new option order touches the desk, providers, plans, options and 
 10. **Every model call names its task.** Register the task, owner, prompt, lane, effort, web policy
     and permitted consultations. Bound research separately from judgment. Keep interrupted leads
     unverified. Reuse only eligible, dated and validated memos. Preserve per-task usage records.
-    Include retries in job totals. Budget reminders alone do not change work. Only the separate opt-in pause holds new routine analyses until New York midnight. Preserve event checks, manual requests, routing and trading.
+    Include retries in job totals. Budget reminders alone do not change work. Only the separate opt-in pause holds new routine analyses until New York midnight. Preserve event checks, material news in first reviews and retries, manual requests, routing and trading.
 11. **Use documented OpenCodex interfaces.** Isolate managed profiles and homes. Leave personal
     settings, sign-ins and consent decisions alone. Keep the dashboard on loopback, unproxied
     and unframed. Preserve argument validation and the reader's choice of harness.

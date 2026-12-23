@@ -4,6 +4,7 @@ Languages: [English](limits.md) | [中文](zh/limits.md)　·　[Back to the REA
 
 ## Before relying on a result
 
+- Market anomaly analyses wait in memory, including during a budget pause. Restarting clears those requests. An earlier move may no longer trigger analysis after an overnight restart.
 - News, filings, prices and models can be late, incomplete or wrong. Check the issuer, reporting period, table, units and later corrections in the original document. A headline mentioning a company does not establish who issued it.
 - AI picks cover only the candidate set shown. Limits refer to the planned size using available evidence. Gaps, slippage, partial fills, fees and assets outside the connected account affect outcomes. A model can miss evidence or misread a figure.
 - Acceptance does not establish a fill. If a connection fails or a receipt is unclear, reconcile the original order before taking further action. Extended hours, overnight orders, brackets and options depend on the broker and account. See [orders](orders.md).
