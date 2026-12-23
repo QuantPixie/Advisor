@@ -16,7 +16,7 @@ from pathlib import Path
 from statistics import median, quantiles
 from typing import Any
 
-from . import fact_history, metering, timing, wording
+from . import fact_history, forecasts, metering, timing, wording
 from .analytics import intraday as day_rules
 from .analytics.credibility import JEV_UNRELATED
 from .analytics.ticket import describe_standing
@@ -426,6 +426,24 @@ CREATE TABLE IF NOT EXISTS plan_steps (
 
 -- One evidence review per plan/version and event. A requested review can outlive a plan,
 -- but its receipt never restores the plan, confers authority or becomes an order receipt.
+-- The probabilities each plan gave its events, as they stood when it was saved. Written once: what a
+-- later plan or the reader says of the event never reaches back to them (``forecasts.py``).
+CREATE TABLE IF NOT EXISTS forecast_locks (
+    advisory_id INTEGER NOT NULL,
+    event_id    TEXT NOT NULL,
+    symbol      TEXT NOT NULL,
+    locked_at   TEXT NOT NULL,
+    data_mode   TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    position    INTEGER NOT NULL,       -- where in the plan the event stands
+    fact        TEXT NOT NULL,          -- the same event in any plan
+    definition  TEXT NOT NULL,          -- a fingerprint of what was asked and of its outcomes
+    chances     TEXT NOT NULL,          -- {outcome: 0 to 1}
+    PRIMARY KEY (advisory_id, event_id)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS forecast_locks_stand BEFORE UPDATE ON forecast_locks
+BEGIN SELECT RAISE(ABORT, 'a forecast on file is not rewritten'); END;
+
 CREATE TABLE IF NOT EXISTS checkpoint_reviews (
     advisory_id INTEGER NOT NULL REFERENCES advisories(id) ON DELETE CASCADE,
     step_id TEXT NOT NULL,
@@ -3343,6 +3361,25 @@ class Store:
                 ),
             )
             advisory_id = int(cursor.lastrowid)
+            self._conn.executemany(
+                "INSERT INTO forecast_locks (advisory_id, event_id, symbol, locked_at, data_mode, model, "
+                "position, fact, definition, chances) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        advisory_id,
+                        lock["event_id"],
+                        symbol,
+                        now,  # the clock, never the time the record gives itself
+                        record["context"].get("data_mode") or "",
+                        record.get("model", ""),
+                        lock["position"],
+                        lock["fact"],
+                        lock["definition"],
+                        json.dumps(lock["chances"]),
+                    )
+                    for lock in forecasts.locks(symbol, record["analysis"])
+                ],
+            )
             for standing_id, place in (standing or {}).items():
                 if isinstance(place, str):
                     self._conn.execute(
@@ -3510,6 +3547,59 @@ class Store:
             for row in rows:
                 row["states"] = states[row["id"]]
             return rows
+
+    def forecast_ledger(self, mode: str) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+        """Every forecast on file, and of each plan that has one what became of its events: the state of
+        each, the text watched for it and the earliest official document its review read."""
+        with self._lock:
+            locks = self.query(
+                "SELECT * FROM forecast_locks WHERE data_mode=? ORDER BY advisory_id, position", (mode,)
+            )
+            for lock in locks:
+                if isinstance(lock["chances"], str):
+                    lock["chances"] = json.loads(lock["chances"])
+            plans = {
+                row["id"]: row | {"states": {}, "watches": {}, "released": {}}
+                for row in self.query(
+                    "WITH versions AS (SELECT id, "
+                    "lead(created_at) OVER (PARTITION BY symbol ORDER BY id) AS replaced FROM advisories) "
+                    "SELECT a.id, a.created_at, a.split_at, v.replaced, "
+                    "json_extract(a.analysis, '$.plan.checkpoints') AS checkpoints "
+                    "FROM versions v JOIN advisories a ON a.id=v.id "
+                    "WHERE a.id IN (SELECT advisory_id FROM forecast_locks WHERE data_mode=?)",
+                    (mode,),
+                )
+            }
+            for row in plans.values():
+                if isinstance(row["checkpoints"], str):
+                    row["checkpoints"] = json.loads(row["checkpoints"])
+            wanted = (json.dumps(list(plans)),)
+            for step in self.query(
+                "SELECT advisory_id, step_id, status, due_at, verdict FROM plan_steps "
+                "WHERE advisory_id IN (SELECT value FROM json_each(?)) AND substr(step_id,1,1)='c'",
+                wanted,
+            ):
+                plans[step["advisory_id"]]["states"][step["step_id"]] = step
+            for watch in self.query(
+                "SELECT advisory_id, event_id, published_at, judge FROM event_watches "
+                "WHERE advisory_id IN (SELECT value FROM json_each(?)) AND status='decided' "
+                "AND published_at IS NOT NULL AND coalesce(json_extract(spec,'$.form'),'')!='MEDIA-2' "
+                "ORDER BY id",
+                wanted,
+            ):
+                plans[watch["advisory_id"]]["watches"][watch["event_id"]] = watch
+            for read in self.query(
+                "SELECT r.advisory_id, r.step_id, "
+                "min(json_extract(d.value,'$.published_at')) AS published_at "
+                "FROM checkpoint_reviews r, json_each(r.review,'$.documents') d "
+                "WHERE r.advisory_id IN (SELECT value FROM json_each(?)) AND r.review IS NOT NULL "
+                "AND json_extract(d.value,'$.source') "
+                "IN ('SEC EDGAR','Investor Relations','BLS','US District Court') "
+                "GROUP BY r.advisory_id, r.step_id",
+                wanted,
+            ):
+                plans[read["advisory_id"]]["released"][read["step_id"]] = read["published_at"]
+            return locks, plans
 
     def split_boundaries(self, mode: str) -> dict[str, str]:
         """Recheck a small partial index after the scorecard has finished its slower reads."""

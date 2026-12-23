@@ -158,6 +158,7 @@ For example, a new option order touches the desk, providers, plans, options and 
 21. **Slow indicators are evidence only.** Preserve source, measurement date, coverage and missing
     readings. Respect reader overrides. Advisory metrics must never trigger orders.
     Separate current prices, fixed horizons, retained trigger times and recorded verdicts.
+    Score an event's probabilities only as stored before the official release, by an independent verdict.
 22. **Imported copies stay private and separate.** Preserve legacy callers and eligible undo.
     No forum bridge, export to the public website or trading authority follows an import.
 23. **Suggestions are ephemeral.** Bound comparisons, recheck holdings and plan identity, deduct

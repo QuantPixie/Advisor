@@ -112,6 +112,7 @@ files = [
   "advisor/analytics/track.py",
   "advisor/backup.py",
   "advisor/brief.py",
+  "advisor/forecasts.py",
   "advisor/health.py",
   "advisor/notify.py",
   "advisor/preferences.py",

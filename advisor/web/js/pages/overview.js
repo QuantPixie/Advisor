@@ -338,7 +338,7 @@ function ScoreDetails() {
   <//>`;
   const judged = data.groups.reduce((total, group) => total + (group.leaned || 0), 0);
   const taken = (data.views || []).reduce((total, view) => total + view.count, 0);
-  return html`<${Card} title="建议复盘" icon="scale" sub=${t`过去 180 天的建议放到今天看对了多少，对照同期持有 ${data.benchmark}`}>
+  return html`<div class="stack"><${Card} title="建议复盘" icon="scale" sub=${t`过去 180 天的建议放到今天看对了多少，对照同期持有 ${data.benchmark}`}>
     <p class="small muted">从建议发出后的首个收盘起，再过一个交易日，按写入价和最新报价逐份统计。方向按未舍入的超额判断，中性建议和平局不计入正确率。基准与自身相比算平局。</p>
     ${taken > 0 && data.calendar_available === false && html`<p class="note">交易日历不可用。按已有日线日期和美东 16 时估算，可能遗漏缺失的交易日或提前收市。</p>`}
     <div class="table-wrap score-table" role="region" aria-label=${t("建议复盘")} tabindex="0">
@@ -377,6 +377,43 @@ function ScoreDetails() {
       </div>`)}
     </div>`}
     ${data.plan_record && html`<${PlanRecord} ...${data.plan_record} />`}
+  <//>
+  ${data.forecasts && html`<${Forecasts} ...${data.forecasts} />`}</div>`;
+}
+
+/** The probabilities on file before an official release, against what an independent source then said. */
+export function Forecasts({ scored, needed, enough, brier, uniform, bands, judges, suggested, gaps, events }) {
+  const left = [
+    gaps.pending && t`还没有结果 ${gaps.pending}`, gaps.dependent && t`只有标准模型或媒体给的答案 ${gaps.dependent}`,
+    gaps.untimed && t`缺官方发布时间 ${gaps.untimed}`, gaps.late && t`发布前没有存档 ${gaps.late}`,
+    gaps.changed && t`裁决对应的问法已改 ${gaps.changed}`, gaps.disputed && t`裁决互相矛盾 ${gaps.disputed}`,
+  ].filter(Boolean).join(t("，"));
+  return html`<${Card} title="AI 概率成绩单" icon="scale" fold="forecasts"
+    summary=${enough ? t`${scored} 个事件，Brier 分 ${brier}，等概率参照 ${uniform}` : t`已计分 ${scored}/${needed} 个事件，还不能下结论`}>
+    <div class="stack tight">
+      ${enough ? html`
+        <div class="minis">
+          <div class="mini"><span>计分事件</span><b>${scored}</b></div>
+          <div class="mini"><span>Brier 分</span><b>${brier}</b></div>
+          <div class="mini"><span>等概率参照</span><b>${uniform}</b></div>
+        </div>
+        <div>${brier < uniform ? t("AI 给的概率比平均分配更接近结果。") : brier > uniform ? t("AI 给的概率还不如平均分配接近结果。") : t("AI 给的概率和平均分配一样接近结果。")}
+          <span class="small muted"> Brier 分越低越好，范围 0 到 2。</span></div>
+        <div class="table-wrap" role="region" aria-label=${t("按概率分档")} tabindex="0"><table class="data">
+          <thead><tr><th>预估概率</th><th class="right">结果数</th><th class="right">平均预估</th><th class="right">实际发生</th></tr></thead>
+          <tbody>${bands.map((band) => html`<tr key=${band.from_pct}><td class="num" style="white-space:nowrap">${band.from_pct}–${band.to_pct}%</td>
+            <td class="right num">${band.count}</td><td class="right num">${band.count ? `${band.expected_pct}%` : "—"}</td>
+            <td class="right num">${band.count ? `${band.actual_pct}%` : "—"}</td></tr>`)}</tbody>
+        </table></div>`
+      : html`<div>已计分 ${scored} 个事件，满 ${needed} 个才显示分数。样本太少，还看不出概率准不准。</div>
+        <progress max=${needed} value=${scored} aria-label=${t("已计分事件")} style="width:100%"></progress>`}
+      ${scored > 0 && html`<div class="small muted">裁决来源：规则判定 ${judges.rule} 个，官方原文 ${judges.official} 个，读者确认 ${judges.reader} 个。</div>`}
+      ${suggested > 0 && html`<div class="small muted">读者确认中有 ${suggested} 个采用了系统建议。</div>`}
+      ${left && html`<div class="small muted">共存档 ${events} 个事件，未计分的有：${left}。</div>`}
+      <div class="small muted">计划保存时，每种结果的概率随即存档，之后不能改。计分只用官方发布前最后一次存档，同一事件只算一次。以前的计划没有存档，不计分。</div>
+      <div class="row wrap"><a class="btn small" download href="/api/scorecard/forecasts.json"><${Icon} name="download" size=${14} />导出汇总 JSON</a>
+        <span class="small muted">只有汇总数字，不含股票、事件内容和账户。</span></div>
+    </div>
   <//>`;
 }
 
@@ -392,10 +429,8 @@ function PlanRecord({ lines: l, events: e }) {
         <div class="small muted">仅有止损记录 ${l.stop_only} 份，仅有目标记录 ${l.target_only} 份，其余 ${l.unknown} 份无记录或先后不明。只比较同版计划保留的触发时间，不能还原盘中走势或成交。</div>
         <div class="label">事件概率与已记录裁决</div>
         <div>概率有效的事件共 ${e.count} 个，可评分 ${e.scored} 个。无答复 ${e.pending} 个，结论不明 ${e.unclear} 个，另排除 ${e.excluded} 个。缺少有效概率 ${e.invalid} 个。</div>
-        ${e.scored > 0 && html`<div class="small muted">评分依据来自人工 ${j.reader} 个、模型 ${j.model} 个、指标 ${j.indicator} 个、公告判定 ${j.source} 个、双媒体核实 ${j.media || 0} 个。</div>
-          <div>Brier 分数 ${e.brier}，同一批事件按等概率估算为 ${e.uniform}。越低越接近裁决。</div>`}
-        ${e.scored < 20 && html`<div class="small muted">可评分事件不足 20 个，样本较少。</div>`}
-        <div class="small muted">同一事件可能出现在多版计划中。裁决未经独立核实，概率也可能写于事后，不能据此推算实际命中率。</div>
+        ${e.scored > 0 && html`<div class="small muted">评分依据来自人工 ${j.reader} 个、模型 ${j.model} 个、指标 ${j.indicator} 个、公告判定 ${j.source} 个、双媒体核实 ${j.media || 0} 个。</div>`}
+        <div class="small muted">同一事件可能出现在多版计划中，裁决也包括模型自己的判断。概率准不准，看「AI 概率成绩单」。</div>
       </div>
     <//>
   </div>`;

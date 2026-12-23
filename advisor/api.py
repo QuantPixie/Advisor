@@ -715,6 +715,13 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def scorecard() -> dict[str, Any]:
         return await engine.scorecard()
 
+    @router.get("/scorecard/forecasts.json")
+    async def forecast_summary() -> JSONResponse:
+        return JSONResponse(
+            await engine.forecast_summary(),
+            headers={"Content-Disposition": 'attachment; filename="quantpixie-forecasts.json"'},
+        )
+
     @router.get("/team")
     async def team() -> dict[str, Any]:
         """The service as a team: the roles, the one table of triggers, the reader's desk, a week's tally."""

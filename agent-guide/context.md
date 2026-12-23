@@ -10,6 +10,16 @@
       sample sizes and overlaps. Compare trigger times only inside one version of a plan. Score
       only matching, dated event verdicts with valid probabilities and identify the source.
       A Brier score against recorded verdicts cannot establish real-world accuracy.
+    - The record of the probabilities (`forecasts.py`) is kept apart from that. `Store.add_advisory`
+      puts every whole distribution on file with its plan (`forecast_locks`: the clock's time, the
+      plan, the event and a fingerprint of its definition), and a trigger refuses any rewriting. An
+      event counts once over all its plans, by the last lock from before the official release. The
+      verdict has to come from a rule off market data, from the official document as the decision
+      model read it, or from the reader, never from a standard model, the media or a verdict given
+      for other wording. The release time is the official document's own (`event_watches`,
+      `checkpoint_reviews`) or the moment a rule read the market, never the date a plan expected.
+      What cannot be scored is counted by reason. Under `ENOUGH` events there is no score and no
+      conclusion, and past it a bad score shows like a good one. The export carries totals only.
     - Every figure is worked out by rule from a source already sanctioned (invariant 3): the market
       source's daily bars, EDGAR's company facts and the hour a filing was accepted - and, for the day
       the next results are due, a connected earnings calendar's listing where there is one, named as
