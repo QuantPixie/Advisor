@@ -567,7 +567,9 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def session(request: Request, response: Response) -> dict[str, Any]:
         # The language goes out before anybody has signed in: the sign-in page is written in it too.
         response.headers["Cache-Control"] = "no-store"
-        page = {"language": wording.language(), "build": build}
+        page: dict[str, Any] = {"language": wording.language(), "build": build}
+        if getattr(request.app.state, "desktop", False):
+            page["local_desktop"] = True
         if oauth_unprotected():
             return {"auth_required": True, "authenticated": False, "password_managed_here": False, **page}
         return {

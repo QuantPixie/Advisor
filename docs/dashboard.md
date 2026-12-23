@@ -6,6 +6,8 @@ Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to t
 
 ## Overview and pending actions
 
+**On your phone.** Open the [private HTTPS dashboard](always-on.md) in Safari on iPhone or Chrome on Android. Choose Add to Home Screen from Share or the browser menu. On supported devices it opens in its own window and needs a connection. Follow an alert link and sign in if asked. The card opens the matching step only if the saved alert, stock, plan and step agree. A stale link asks you to choose again. Opening a link never submits or preauthorizes an order.
+
 **First analysis.** In Settings, enter and save the data provider’s credentials. A manual test uses quota and verifies only the selected task. Under **Models → Connection**, check the account, including any shared service. The overview uses the last completed model task since startup or reconfiguration. A configured backend without a result is unverified. A success applies only to the named task. A failure need not mean a connection problem. Opening the overview runs no test. Check **Tasks & prompts** for details. A manual model test saves the current settings and may incur charges.
 
 **Local demo.** Simulated prices can appear with fictional holdings, a paper account or a live account. Check the account label separately. An unknown account type offers no assurance of simulation. News and filings can be real, and model calls can still cost money.

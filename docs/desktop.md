@@ -14,7 +14,7 @@ The Rust desktop app uses Tauri 2 and the system WebView to display your dashboa
 | Debian or Ubuntu, x64 | `QuantPixie-Advisor-linux-amd64.deb` | Run `sudo apt install ./QuantPixie-Advisor-linux-amd64.deb` to install the app and its dependencies. |
 | Linux, x64, standalone binary | `QuantPixie-Advisor-linux-x64.tar.gz` | Extract with `tar -xzf QuantPixie-Advisor-linux-x64.tar.gz` and run `./quantpixie-advisor`. |
 
-macOS uses the system WKWebView. Preview builds have an ad hoc signature and are not notarized. If macOS blocks the app, verify the download first, then use **System Settings → Privacy & Security → Open Anyway** for this app. Windows uses WebView2 101.0.1210.32 or later. The installer needs internet access to install or update WebView2 if necessary. Windows preview packages have no publisher signature and may show a SmartScreen prompt.
+macOS uses the system WKWebView. Preview builds without credentials have an ad hoc signature and are not notarized. If macOS blocks the app, verify the download first, then use **System Settings → Privacy & Security → Open Anyway** for this app. Windows uses WebView2 101.0.1210.32 or later. The installer needs internet access to install or update WebView2 if necessary. Windows preview packages without credentials have no publisher signature and may show a SmartScreen prompt.
 
 The Linux archive contains only the executable. It requires GTK 3, WebKitGTK 4.1 and Ayatana AppIndicator on the host. The corresponding Debian or Ubuntu packages are `libgtk-3-0`, `libwebkit2gtk-4.1-0` and `libayatana-appindicator3-1`. The app ships without a browser engine.
 
@@ -56,3 +56,17 @@ Use `npm start` to open the desktop app from source. The build verifies the CPyt
 Pushes to `main` and `dev` run CI without building installers. For a preview, open **Actions → Desktop packages → Run workflow** and choose the branch and platform. Choose one platform to save storage, or keep `all` for all four. Preview artifacts expire after seven days.
 
 Pushing a tag such as `desktop-v1.0.0` builds all four platforms. Once all packages pass their checks and the tag matches the desktop version, the workflow creates a draft release.
+
+## Signing a release
+
+Check the release notes or the build's `SIGNING.txt` for **your platform**. Only desktop tags and manual builds run this workflow. Each platform needs its entire group of GitHub Actions repository secrets. Missing values produce an explicitly unsigned preview (ad hoc on Mac). With complete credentials a signing or verification failure blocks that build and the draft release. Use trusted refs and disposable runners only. Keep certificates out of the repository.
+
+- **Mac**. Enroll with [Apple](https://developer.apple.com/programs/enroll/) and request a [Developer ID Application certificate](https://developer.apple.com/developer-id/). Set `MAC_P12_BASE64` to the base64 export of the certificate and private key, `MAC_P12_PASSWORD` to its export password, `MAC_TEAM_ID` to the matching team ID, `MAC_APPLE_ID` to the account email and `MAC_APP_PASSWORD` to an [app-specific password](https://account.apple.com/). The job signs the app and native code in the three downloadable components with hardened runtime, submits the components and DMG to Apple and staples the DMG. Tar files cannot carry staples. First launch may need network access. Verify the DMG with `xcrun stapler validate FILE.dmg` and the mounted app with `codesign --verify --strict --deep "QuantPixie Advisor.app"` and `spctl --assess --type execute "QuantPixie Advisor.app"`.
+- **Windows**. Obtain a code signing certificate from a [certificate authority](https://www.digicert.com/signing/code-signing-certificates). This path requires a policy permitting a password-protected PFX including the private key on a hosted runner. Hardware-only and cloud-only keys cannot be used here. Never export a restricted key. Set `WINDOWS_PFX_BASE64` to the base64 file and `WINDOWS_PFX_PASSWORD` to its password. Check `Get-AuthenticodeSignature .\QuantPixie-Advisor-windows-x64.exe` for Valid and the expected publisher. CI checks the installed program too. The separately downloaded archives are verified by hash.
+
+Fees, eligibility and approval times are up to the issuer.
+
+### Mac release checklist
+
+- [ ] Test the signed, notarized build on both Apple silicon and Intel. Install the matching optional Codex CLI through the app, start it under hardened runtime and run an offline task against a fake provider. Check for system denials and unexpected exits. A version check alone does not exercise this path.
+- [ ] Record the OS, architecture, component hash and outcome. Whether Codex needs JIT permission is **still unverified**. Only Bun has that entitlement. Investigate any failure before considering a change.

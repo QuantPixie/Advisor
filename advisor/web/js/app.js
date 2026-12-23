@@ -328,6 +328,7 @@ function App() {
         newErrors=${(activity.data?.latest_error_id || 0) > seenError} dataMode=${meta.data_mode} />
       <main class="main-band"><div class=${`sheet ${section === "stock" ? "stock-sheet" : ""}`}>
         ${visitor?.Review && html`<${visitor.Review} />`}
+        ${session.local_desktop && html`<div class="note" role="status">本机运行中。电脑休眠或关机后，Advisor 会暂停检查价位和消息，预授权订单也无法触发。</div>`}
         ${Page !== routes.stock && Page !== routes[""] && html`<${SyncNotice} />`}
         <${Page} ...${props} />
       </div></main>

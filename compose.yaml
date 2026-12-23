@@ -1,0 +1,15 @@
+services:
+  advisor:
+    image: ${ADVISOR_IMAGE:-quantpixie-advisor:local}
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 60s
+    ports:
+      - "127.0.0.1:8600:8600"
+    environment:
+      ADVISOR_PASSWORD: ${ADVISOR_PASSWORD:?Set a private dashboard password}
+      ADVISOR_PUBLIC_URL: ${ADVISOR_PUBLIC_URL:-http://127.0.0.1:8600}
+    volumes:
+      - advisor-data:/var/lib/advisor
+volumes:
+  advisor-data:

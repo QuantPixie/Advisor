@@ -15,6 +15,13 @@ await components(); // Require all three components before compiling their manif
 const format = { linux: "deb", darwin: "dmg", win32: "nsis" }[process.platform];
 // Both Linux downloads ship the same executable. There is no bundle-specific updater.
 const flags = process.platform === "linux" ? ["--no-binary-patching"] : [];
+if (process.env.QP_IDENTITY) {
+  const bundle = process.platform === "darwin"
+    ? { macOS: { signingIdentity: process.env.QP_IDENTITY, hardenedRuntime: true } }
+    : { windows: { certificateThumbprint: process.env.QP_IDENTITY, digestAlgorithm: "sha256",
+      timestampUrl: "http://timestamp.digicert.com" } };
+  flags.push("--config", JSON.stringify({ bundle }));
+}
 await run(["build", "--ci", "--bundles", format, ...flags, "--", "--locked"]);
 const release = join(project.target_directory, "release");
 const directory = join(release, "bundle", format);

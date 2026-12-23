@@ -7,7 +7,9 @@ const LongCard = onDemand(() => import("./longcard.js"), "LongCard");
 const OPEN = "qp:long-card";
 export const alertLink = (alert) => alert.portfolio_id
   ? `#/intraday?tab=parallel&position=${encodeURIComponent(alert.portfolio_id)}`
-  : alert.symbol ? `#/stock/${alert.symbol}?act=1&alert=${alert.id}` : "#/alerts";
+  : alert.symbol ? `#/stock/${alert.symbol}?act=1&alert=${alert.id}`
+    + (alert.advisory_id && alert.plan_step ? `&plan=${alert.advisory_id}&step=${encodeURIComponent(alert.plan_step)}` : "")
+    : "#/alerts";
 export const LEVEL_TONE = { urgent: "critical", plan: "accent", notice: "accent", digest: "good", info: "accent" };
 export const LEVEL_ICON = { urgent: "alert", plan: "target", notice: "bell", digest: "doc", info: "info" };
 
@@ -89,6 +91,6 @@ export function LongCardHost() {
       window.removeEventListener("qp:unauthorized", close);
     };
   }, []);
-  return asked && html`<${LongCard} key=${`${asked.symbol}:${asked.n}`} symbol=${asked.symbol} alert=${asked.alert} alertId=${asked.alertId} answered=${asked.answered} focus=${asked.focus} planId=${asked.planId}
+  return asked && html`<${LongCard} key=${`${asked.symbol}:${asked.n}`} symbol=${asked.symbol} alert=${asked.alert} alertId=${asked.alertId} answered=${asked.answered} focus=${asked.focus} planId=${asked.planId} linkedStep=${asked.linkedStep}
     onClose=${() => { showing = false; setAsked(null); }} />`;
 }

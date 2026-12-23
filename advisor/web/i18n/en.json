@@ -2367,6 +2367,7 @@
   "保存并发送测试": "Save and send a test",
   "已复制": "Copied",
   "桌面通知已开启：有需要你看的提醒时，会在这里弹出。": "Desktop notifications are on: alerts that need you pop up here.",
+  "本机运行中。电脑休眠或关机后，Advisor 会暂停检查价位和消息，预授权订单也无法触发。": "Running locally. While this computer sleeps or is off, Advisor cannot check prices or news or trigger preauthorized orders.",
   "桌面通知已开启": "Desktop notifications on",
   "桌面通知：浏览器要求安全连接": "Desktop notifications: the browser needs a secure connection",
   "此浏览器不支持桌面通知": "This browser does not support desktop notifications",
