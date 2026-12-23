@@ -25,3 +25,7 @@
    section, which the Settings API does not read. Do not add it to `Settings` or to any response.
    Store only the digest of a dashboard session with its expiry. Logout revokes the session
    on the server and a password change revokes all. A restored copy accepts no old session.
+   A signed-in reader can mint a read-only token once. Keep only its keyed digest and
+   management metadata outside Settings. Revoke on password change, removal and recovery.
+   Never fall back to a cookie with a reader token. Allow only three rate- and size-limited
+   GET feeds under `/api/open/v1/`, with explicit columns, no prose, no cache or CORS.

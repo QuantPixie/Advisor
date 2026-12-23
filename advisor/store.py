@@ -37,6 +37,19 @@ CREATE TABLE IF NOT EXISTS settings (
     value   TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS audit_changes (
+    id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL,
+    record_id INTEGER NOT NULL, advisory_id INTEGER, previous_advisory_id INTEGER,
+    step_id TEXT, previous_step_id TEXT, before_value TEXT, after_value TEXT, detail TEXT
+);
+CREATE INDEX IF NOT EXISTS audit_by_symbol ON audit_changes(symbol,at);
+CREATE INDEX IF NOT EXISTS audit_by_record ON audit_changes(kind,record_id,id);
+
+CREATE TABLE IF NOT EXISTS reader_tokens (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, digest TEXT UNIQUE NOT NULL,
+    created_at TEXT NOT NULL, last_used_at TEXT, binding TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS dashboard_sessions (
     digest TEXT PRIMARY KEY,
     expires_at REAL NOT NULL
@@ -948,6 +961,8 @@ def isolate_recovery(path: Path) -> None:
         db.execute("PRAGMA trusted_schema=OFF")
         _version(db)
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "reader_tokens" in tables and db.execute("SELECT 1 FROM reader_tokens LIMIT 1").fetchone():
+            db.execute("DELETE FROM reader_tokens")
         if (
             "dashboard_sessions" in tables
             and db.execute("SELECT 1 FROM dashboard_sessions LIMIT 1").fetchone()
@@ -1081,6 +1096,30 @@ class Store:
             "CREATE INDEX IF NOT EXISTS advisories_by_split ON advisories (symbol, id) "
             "WHERE split_at IS NOT NULL"
         )
+        # Capture overwritten state atomically, including recovery and bulk cancellations.
+        # Triggers use only ordinary scalar columns and are installed after legacy migrations.
+        for table, key, plan, step, field, detail in (
+            ("standing_orders", "id", "advisory_id", "step_id", "status", "detail"),
+            ("event_watches", "id", "advisory_id", "event_id", "status", "detail"),
+            ("orders", "id", None, None, "status", "detail"),
+            ("plan_steps", "advisory_id", "advisory_id", "step_id", "status", None),
+            ("advisories", "id", "id", None, "plan_multiplier", None),
+            ("advisories", "id", "id", None, "plan_lots", None),
+            ("advisories", "id", "id", None, "plan_target_shares", None),
+            ("advisories", "id", "id", None, "plan_ways", None),
+        ):
+            aid, old_aid = (f"NEW.{plan}", f"OLD.{plan}") if plan else ("NULL", "NULL")
+            sid, old_sid = (f"NEW.{step}", f"OLD.{step}") if step else ("NULL", "NULL")
+            self._conn.execute(
+                f"CREATE TRIGGER IF NOT EXISTS audit_{table}_{field} AFTER UPDATE ON {table} "
+                f"WHEN OLD.{field} IS NOT NEW.{field} OR {old_aid} IS NOT {aid} OR {old_sid} IS NOT {sid} "
+                "BEGIN INSERT INTO audit_changes(symbol,at,kind,record_id,advisory_id,previous_advisory_id,"
+                "step_id,previous_step_id,before_value,after_value,detail) "
+                f"VALUES(NEW.symbol,strftime('%Y-%m-%dT%H:%M:%SZ','now'),'{table}',NEW.{key},"
+                f"{aid},{old_aid},{sid},{old_sid},OLD.{field},NEW.{field},"
+                + (f"NEW.{detail}" if detail else f"'{field}'")
+                + "); END"
+            )
         self._backfill_versions()
         # A release from before the review list may have revised an article on it. The revision is new.
         self._conn.execute(
@@ -1926,6 +1965,213 @@ class Store:
 
     def clear_dashboard_sessions(self) -> None:
         self.execute("DELETE FROM dashboard_sessions")
+        self.execute("DELETE FROM reader_tokens")
+
+    def audit_rows(self, symbol: str, start: str, stop: str) -> dict[str, list[dict[str, Any]]]:
+        """A bounded read transaction. Follow explicit references back across the start date."""
+        result: dict[str, list[dict[str, Any]]] = {}
+        with self.calibration_snapshot() as reader:
+            db = reader._conn
+            deadline = time.monotonic() + 10
+            remaining, budget = 5000, 8 * 1024 * 1024
+            old_limit = db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, budget)
+            db.set_progress_handler(lambda: int(time.monotonic() > deadline), 5000)
+
+            def take(table: str, where: str, params: tuple = (), columns: str = "*") -> list[dict]:
+                nonlocal remaining, budget
+                rows: list[dict[str, Any]] = []
+                for row in db.execute(f"SELECT {columns} FROM {table} WHERE {where}", params):
+                    budget -= sum(len(v.encode()) if isinstance(v, str) else 8 for v in row)
+                    remaining -= 1
+                    if remaining < 0 or budget < 0:
+                        raise OverflowError
+                    rows.append(_decode(row))
+                result.setdefault(table, []).extend(rows)
+                return result[table]
+
+            def within(*fields: str) -> str:
+                return "(" + " OR ".join(f"({k}>=?2 AND {k}<?3)" for k in fields) + ")"
+
+            scope = (symbol, start, stop)
+            try:
+                changes = take("audit_changes", "symbol=?1 AND " + within("at"), scope)
+                indexed = {
+                    kind: json.dumps([r["record_id"] for r in changes if r["kind"] == kind])
+                    for kind in ("standing_orders", "event_watches", "orders", "advisories")
+                }
+
+                def selected(kind: str, *times: str) -> list[dict]:
+                    return take(
+                        kind,
+                        "symbol=?1 AND (" + within(*times) + " OR id IN (SELECT value FROM json_each(?4)))",
+                        (*scope, indexed[kind]),
+                    )
+
+                orders = selected("orders", "created_at", "updated_at")
+                keys = json.dumps([r["client_order_id"] for r in orders])
+                standing = take(
+                    "standing_orders",
+                    "symbol=?1 AND ("
+                    + within("created_at", "settled_at")
+                    + " OR id IN (SELECT value FROM json_each(?4))"
+                    " OR client_order_id IN (SELECT value FROM json_each(?5))"
+                    " OR correction_id IN (SELECT value FROM json_each(?5)))",
+                    (*scope, indexed["standing_orders"], keys),
+                    # The current plan may even postdate the export window. Read the original
+                    # signature from the first recorded transition, in insertion order.
+                    "*, (SELECT previous_advisory_id FROM audit_changes WHERE kind='standing_orders' "
+                    "AND record_id=standing_orders.id AND symbol=?1 ORDER BY id LIMIT 1) "
+                    "AS signed_advisory_id,"
+                    "(SELECT previous_step_id FROM audit_changes WHERE kind='standing_orders' "
+                    "AND record_id=standing_orders.id AND symbol=?1 ORDER BY id LIMIT 1) AS signed_step_id",
+                )
+                # Keep the lineage of just these records back to signing, including changes
+                # before the requested dates. Charge every additional row to the same budget.
+                take(
+                    "audit_changes",
+                    "symbol=?1 AND at<?2 AND ((kind='standing_orders' AND record_id IN "
+                    "(SELECT value FROM json_each(?3))) OR (kind='orders' AND record_id IN "
+                    "(SELECT value FROM json_each(?4))))",
+                    (
+                        symbol,
+                        start,
+                        json.dumps([r["id"] for r in standing]),
+                        json.dumps([r["id"] for r in orders]),
+                    ),
+                )
+                changes.sort(key=lambda r: r["id"])
+                for row in standing:
+                    row["signed_advisory_id"] = row["signed_advisory_id"] or row["advisory_id"]
+                    row["signed_step_id"] = row["signed_step_id"] or row["step_id"]
+                watches = take(
+                    "event_watches",
+                    "symbol=?1 AND ("
+                    + within("armed_at", "decided_at")
+                    + " OR id IN (SELECT value FROM json_each(?4))"
+                    " OR id IN (SELECT value FROM json_each(?5)))",
+                    (*scope, indexed["event_watches"], json.dumps([r["watch_id"] for r in standing])),
+                )
+                alerts = take(
+                    "alerts",
+                    "symbol=?1 AND " + within("created_at"),
+                    scope,
+                    "id,created_at,level,symbol,advisory_id,plan_step,title,body",
+                )
+                steps = take(
+                    "plan_steps",
+                    "symbol=?1 AND ("
+                    + within("due_at", "reminded_at", "told_at", "settled_at")
+                    + " OR advisory_id IN (SELECT id FROM advisories WHERE symbol=?1 AND "
+                    + within("created_at")
+                    + ") OR done_by IN (SELECT value FROM json_each(?4)))",
+                    (*scope, keys),
+                )
+                reviews = take(
+                    "checkpoint_reviews", "symbol=?1 AND " + within("checked_at", "started_at"), scope
+                )
+                aids = {
+                    r["advisory_id"]
+                    for rows in (standing, watches, alerts, steps, reviews, changes)
+                    for r in rows
+                    if r["advisory_id"]
+                }
+                aids.update(r["previous_advisory_id"] for r in changes if r["previous_advisory_id"])
+                aids.update(r["signed_advisory_id"] for r in standing)
+                versions = take(
+                    "advisories",
+                    "symbol=?1 AND ("
+                    + within("created_at", "split_at")
+                    + " OR id IN (SELECT value FROM json_each(?4))"
+                    " OR id IN (SELECT value FROM json_each(?5)))",
+                    (*scope, indexed["advisories"], json.dumps(sorted(aids))),
+                )
+                created = {r["id"]: r["created_at"] for r in versions}
+                for row in standing:
+                    # A legacy order may have been inherited before transitions were logged.
+                    # Its earliest surviving reference cannot be the signature if it came later.
+                    if created.get(row["signed_advisory_id"], "") > row["created_at"]:
+                        row["signed_advisory_id"] = row["signed_step_id"] = None
+                trades = take(
+                    "intraday_live",
+                    "symbol=?1 AND ("
+                    + within("updated_at")
+                    + " OR (day>=substr(?2,1,10) AND day<substr(?3,1,10)))",
+                    scope,
+                )
+                grants = json.dumps([r["context"].get("mandate_id") for r in trades])
+                for table in ("intraday_tracks", "intraday_mandates"):
+                    take(
+                        table,
+                        "id IN (SELECT value FROM json_each(?))",
+                        (grants,),
+                        "id,run_id,account_id,paper,terms,funding,signed_at,revoked_at"
+                        + (",track,member,automatic,revision" if table == "intraday_tracks" else ",revision"),
+                    )
+                positions = take(
+                    "portfolio_positions",
+                    "symbol=?1 AND ("
+                    + within("updated_at")
+                    + " OR id IN (SELECT position_id FROM portfolio_children "
+                    "WHERE client_order_id IN (SELECT value FROM json_each(?4))))",
+                    (*scope, keys),
+                )
+                take(
+                    "portfolio_children",
+                    "position_id IN (SELECT value FROM json_each(?))",
+                    (json.dumps([r["id"] for r in positions]),),
+                )
+                take(
+                    "portfolio_grants",
+                    "id IN (SELECT value FROM json_each(?))",
+                    (json.dumps([r["grant_id"] for r in positions]),),
+                    "id,strategy,account_id,paper,terms,funding,context,signed_at,paused_at,revoked_at",
+                )
+            except sqlite3.Error as error:
+                if error.sqlite_errorcode in (sqlite3.SQLITE_INTERRUPT, sqlite3.SQLITE_TOOBIG):
+                    raise OverflowError from error
+                raise
+            finally:
+                db.set_progress_handler(None, 0)
+                db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, old_limit)
+        return result
+
+    def reader_binding(self) -> str:
+        return self.scalar("SELECT binding FROM reader_tokens LIMIT 1") or ""
+
+    def retire_reader_tokens(self, binding: str) -> None:
+        self.execute("DELETE FROM reader_tokens WHERE binding != ?", (binding,))
+
+    def reader_tokens(self) -> list[dict[str, Any]]:
+        return self.query("SELECT id,name,created_at,last_used_at FROM reader_tokens ORDER BY rowid DESC")
+
+    def add_reader_token(self, ident: str, name: str, digest: str, binding: str) -> None:
+        self.execute(
+            "INSERT INTO reader_tokens VALUES (?,?,?,?,NULL,?)", (ident, name, digest, iso(utcnow()), binding)
+        )
+
+    def revoke_reader_token(self, ident: str) -> None:
+        self.execute("DELETE FROM reader_tokens WHERE id=?", (ident,))
+
+    def reader_token_active(self, digest: str) -> bool:
+        return bool(self.scalar("SELECT 1 FROM reader_tokens WHERE digest=?", (digest,)))
+
+    def use_reader_token(self, digest: str) -> bool:
+        return bool(
+            self.execute(
+                "UPDATE reader_tokens SET last_used_at=? WHERE digest=?", (iso(utcnow()), digest)
+            ).rowcount
+        )
+
+    def reader_feed(self, kind: str, limit: int) -> list[dict[str, Any]]:
+        # No text written by a reader, model, broker or publisher crosses this boundary.
+        queries = {
+            "advisories": "SELECT id,symbol,created_at,stance,conviction,importance FROM advisories",
+            "plans": "SELECT id,symbol,created_at,split_at IS NOT NULL AS suspended,"
+            "(SELECT COUNT(*) FROM plan_steps WHERE advisory_id=a.id AND status='due') AS due_steps "
+            "FROM advisories a WHERE id=(SELECT MAX(id) FROM advisories WHERE symbol=a.symbol)",
+            "alerts": "SELECT id,symbol,created_at,level,advisory_id FROM alerts",
+        }
+        return self.query(queries[kind] + " ORDER BY id DESC LIMIT ?", (min(100, max(1, limit)),))
 
     def cache_get(self, key: str, max_age_seconds: float | None = None) -> Any | None:
         row = self.one("SELECT value, fetched_at FROM cache WHERE key = ?", (key,))

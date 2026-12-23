@@ -20,6 +20,7 @@ FIXTURES = {
     "allocation": "long_card_demo",
     "calibration": "calibration_demo",
     "event-monitors": "long_card_demo",
+    "interfaces": "long_card_demo",
     "live-sync": "long_card_demo",
     "long-card": "long_card_demo",
 }

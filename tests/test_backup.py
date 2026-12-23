@@ -189,6 +189,7 @@ def test_recovery_revokes_old_logins_and_disables_writes_only_in_the_copy(tmp_pa
     with closing(Store(source)) as live:
         gate = Gate(live, "example-only")
         cookie = gate.issue()
+        reader_token = gate.create_reader_token("offline reader")
         switches = {
             "enabled": True,
             "standing": True,
@@ -210,6 +211,8 @@ def test_recovery_revokes_old_logins_and_disables_writes_only_in_the_copy(tmp_pa
         assert gate.valid(cookie) and live.load_settings()["trading"] == switches
         with closing(Store(recovery / "recovered.sqlite3")) as copy:
             assert not Gate(copy, "example-only").valid(cookie)
+            assert gate.read_allowed(reader_token)
+            assert not Gate(copy, "example-only").read_allowed(reader_token)
             assert copy.load_settings()["trading"] == {
                 "enabled": False,
                 "standing": False,

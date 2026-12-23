@@ -121,6 +121,7 @@ For example, a new option order touches the desk, providers, plans, options and 
 9. **The password stays on the server.** Keep only the salted scrypt digest in the private access
    section. Exclude it from Settings and every response. Preserve first-password account proof.
    Check sessions on the server. Logout revokes that session and password rotation revokes all.
+   Reader tokens are digest-only, strictly limited to three GET feeds and revoked on password change or recovery.
 10. **Every model call names its task.** Register the task, owner, prompt, lane, effort, web policy
     and permitted consultations. Bound research separately from judgment. Keep interrupted leads
     unverified. Reuse only eligible, dated and validated memos. Preserve per-task usage records.
