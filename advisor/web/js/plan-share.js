@@ -41,7 +41,11 @@ function picture(canvas, { symbol, event, names, stop, dark }) {
   line(symbol, 72, 215, 92, ink, 520, 800);
   line(t`止损价 ${price(stop)}`, 623, 210, 37, ink, 385);
   line(valid(names[0]) ? names[0] : "—", 72, 307, 54, ink, 936, 700);
-  line(t`预计日期（美东） ${day(event.due)}`, 72, 370, 32, secondary);
+  // 'at' is already a New York calendar date. 'due' is the review instant in UTC.
+  const scheduled = /^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?$/.test(event.at)
+    ? event.at.slice(0, 10) : t("日期待定", "label");
+  line(t`事件日期（美东） ${scheduled}`, 72, 370, 32, secondary, 450);
+  line(t`计划核对（美东） ${day(event.due)}`, 555, 370, 32, secondary, 453);
   const height = 735 / event.outcomes.length;
   event.outcomes.forEach((outcome, i) => {
     const y = 415 + i * height;
@@ -51,17 +55,26 @@ function picture(canvas, { symbol, event, names, stop, dark }) {
     ctx.fill();
     line(valid(names[i + 1]) ? names[i + 1] : "—", 108, y + 67, 43, ink, 587, 650);
     line(percent(outcome.probability) ? t`估计 ${outcome.probability}%` : t("概率未知"), 723, y + 66, 35, accent, 250, 650);
+    if (percent(outcome.probability)) {
+      ctx.fillStyle = dark ? "#365466" : "#e5efee";
+      ctx.fillRect(108, y + height - 56, 864, 9);
+      ctx.fillStyle = accent;
+      ctx.fillRect(108, y + height - 56, 8.64 * outcome.probability, 9);
+    }
     const steps = responses(outcome);
-    const gap = Math.min(54, (height - 121) / steps.length);
+    const gap = Math.min(62, (height - 150) / steps.length);
     steps.forEach((step, j) => line(step, 108, y + 78 + gap * (j + 1), Math.min(37, gap * .81), secondary, 865));
   });
-  line(t`核对日期（美东） ${day(new Date())}`, 72, 1217, 32, ink);
+  line(t`制图日期（美东） ${day(new Date())}`, 72, 1217, 32, ink);
   line(t("仅供交流，不构成投资建议。估计概率可能有误。"), 72, 1282, 30, secondary);
 }
 
 function Editor({ symbol, event, stop, dark, onDark }) {
   const canvas = useRef();
-  const [names, setNames] = useState(() => [t("待核对事件"), ...event.outcomes.map((_, i) => t`结果 ${String.fromCharCode(65 + i)}`)]);
+  const [names, setNames] = useState(() => [
+    t("待核对事件"),
+    ...event.outcomes.map((_, i) => t`结果 ${String.fromCharCode(65 + i)}`),
+  ]);
   const safe = names.every(valid);
   useLayoutEffect(() => picture(canvas.current, { symbol, event, names, stop, dark }), [symbol, event, names, stop, dark]);
   const filename = symbol + ".png";

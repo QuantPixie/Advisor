@@ -23,6 +23,8 @@ try {
       const response = await route.fetch(), json = await response.json();
       Object.assign(json.plan, { shares: 98467, average_cost: 5346.29, account: "PrivateAccount" });
       const event = json.plan.graph.events[0];
+      event.at = "2027-02-04 16:30";
+      event.due = "2027-02-05T16:00:00Z";
       event.what = event.outcomes[0].label = "PrivateAccount 98467 股成本 5346.29";
       await route.fulfill({ response, json });
     });
@@ -49,6 +51,8 @@ try {
     const text = (await page.evaluate(() => window.printed)).join(" ");
     assert.match(text, /QuantPixie™/);
     assert.match(text, /50%/);
+    assert.match(text, /2027-02-04/);
+    assert.match(text, /2027-02-05/);
     assert.match(text, lang === "zh" ? /财报/ : /Earnings/);
     assert.doesNotMatch(text, /Account|98467|5346|成本/);
     assert.ok(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
