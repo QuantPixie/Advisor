@@ -438,6 +438,15 @@ CREATE TABLE IF NOT EXISTS plan_steps (
     PRIMARY KEY (advisory_id, step_id)
 ) WITHOUT ROWID;
 
+-- Observations only. Restoring a price line to waiting does not erase a previous trigger.
+CREATE TABLE IF NOT EXISTS execution_triggers (
+    id INTEGER PRIMARY KEY,
+    advisory_id INTEGER NOT NULL REFERENCES advisories(id) ON DELETE CASCADE,
+    step_id TEXT NOT NULL, due_at TEXT NOT NULL, trigger_qty REAL,
+    plan_multiplier INTEGER, plan_lots INTEGER, event_ref TEXT, done_by TEXT
+);
+CREATE INDEX IF NOT EXISTS execution_due ON execution_triggers(advisory_id,step_id,due_at);
+
 -- One evidence review per plan/version and event. A requested review can outlive a plan,
 -- but its receipt never restores the plan, confers authority or becomes an order receipt.
 CREATE TABLE IF NOT EXISTS checkpoint_reviews (
@@ -5124,6 +5133,85 @@ class Store:
             "SELECT count(*) FROM standing_orders WHERE symbol=? AND status='armed' AND expires_at>?",
             (symbol, iso(utcnow())),
         )
+
+    def remember_execution(
+        self,
+        advisory: dict,
+        step_id: str,
+        due_at: str,
+        qty: float | None,
+        event_ref: str | None,
+        client: str | None,
+    ) -> None:
+        """A historical observation only. The planner and desk never act on these rows."""
+        self.execute(
+            "INSERT INTO execution_triggers(advisory_id,step_id,due_at,trigger_qty,plan_multiplier,"
+            "plan_lots,event_ref,done_by) VALUES(?,?,?,?,?,?,?,?)",
+            (
+                advisory["id"],
+                step_id,
+                due_at,
+                qty,
+                advisory.get("plan_multiplier"),
+                advisory.get("plan_lots"),
+                event_ref,
+                client,
+            ),
+        )
+
+    def execution_ledger(
+        self, start: str, end: str, mode: str, account: dict, scope: str
+    ) -> tuple[list[dict], list[dict]]:
+        """Each observed trigger, plus retained pre-upgrade dates without inferred sizes."""
+        triggers = self.query(
+            "WITH observed AS ("
+            "SELECT id,advisory_id,step_id,due_at,trigger_qty,plan_multiplier,plan_lots,event_ref,done_by "
+            "FROM execution_triggers WHERE due_at>=? AND due_at<? UNION ALL "
+            "SELECT NULL,p.advisory_id,p.step_id,p.due_at,NULL,NULL,NULL,NULL,p.done_by FROM plan_steps p "
+            "WHERE p.due_at>=? AND p.due_at<? AND NOT EXISTS (SELECT 1 FROM execution_triggers e "
+            "WHERE e.advisory_id=p.advisory_id AND e.step_id=p.step_id AND e.due_at=p.due_at)) "
+            "SELECT x.*,p.symbol,p.status,a.split_at,json_extract(a.analysis,'$.plan') AS analysis,"
+            "EXISTS (SELECT 1 FROM standing_orders s WHERE s.symbol=p.symbol AND s.advisory_id=a.id "
+            "AND s.account_id=? AND s.paper=? AND s.status='firing' AND "
+            "(s.step_id=x.step_id OR s.step_id||'.'||s.branch=x.event_ref)) AS blocked,"
+            "json_extract(a.context,'$.ticket') AS ticket "
+            "FROM observed x JOIN plan_steps p USING(advisory_id,step_id) "
+            "JOIN advisories a ON p.advisory_id=a.id AND p.symbol=a.symbol "
+            "WHERE x.due_at>=a.created_at AND p.step_id GLOB '[bstr][0-9]*' "
+            "AND json_extract(a.context,'$.data_mode')=? "
+            "AND coalesce(json_extract(a.context,'$.share_scope'),'')=? "
+            "ORDER BY x.due_at,x.advisory_id,x.step_id,x.id",
+            (start, end, start, end, account.get("id"), account.get("paper"), mode, scope),
+        )
+        if not account.get("id") or account.get("paper") is None:
+            return triggers, []
+        params = (account["id"], int(account["paper"]), start, end)
+        orders = self.query(
+            "SELECT o.id,o.created_at,o.symbol,o.client_order_id,o.broker_order_id,o.status,o.request,"
+            "s.advisory_id AS origin,s.step_id AS linked,s.branch,s.status AS standing_status,s.settled_at "
+            "FROM orders o LEFT JOIN standing_orders s ON s.client_order_id=o.client_order_id "
+            "AND s.account_id=o.account_id AND s.paper=o.paper AND s.symbol=o.symbol "
+            "WHERE o.account_id=? AND o.paper=? AND o.created_at>=? AND o.created_at<? "
+            "AND o.step_kind IS NULL AND o.client_order_id NOT GLOB 'day-*' "
+            "AND NOT EXISTS (SELECT 1 FROM portfolio_children c "
+            "WHERE c.client_order_id=o.client_order_id) ORDER BY o.id",
+            params,
+        )
+        # A refusal can precede the desk's submission record. Keep the original standing ID distinct.
+        orders.extend(
+            self.query(
+                "SELECT 'S'||s.id AS id,s.settled_at AS created_at,s.symbol,s.client_order_id,"
+                "NULL AS broker_order_id,s.status,json_object('symbol',s.symbol,'side',json_extract(s.ticket,"
+                "'$.side'),'qty',json_extract(s.ticket,'$.shares')) AS request,s.advisory_id AS origin,"
+                "s.step_id AS linked,s.branch,s.status AS standing_status,s.settled_at "
+                "FROM standing_orders s WHERE s.account_id=? AND s.paper=? "
+                "AND s.settled_at>=? AND s.settled_at<? "
+                "AND s.status IN ('failed','unknown','unfilled','awaiting_approval') "
+                "AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.client_order_id=s.client_order_id)",
+                params,
+            )
+        )
+        return triggers, orders
 
     def plan_states(self, advisory_id: int) -> dict[str, dict[str, Any]]:
         """What has become of each step of one advisory's plan, by step id."""

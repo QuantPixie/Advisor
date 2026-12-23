@@ -23,6 +23,7 @@ FIXTURES = {
     "interfaces": "long_card_demo",
     "live-sync": "long_card_demo",
     "long-card": "long_card_demo",
+    "plan-share": "long_card_demo",
 }
 
 

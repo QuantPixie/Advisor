@@ -9,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(method, path, body) {
+async function request(method, path, body, file = false) {
   const response = await fetch(`/api${path}`, {
     method,
     credentials: "same-origin",
@@ -17,6 +17,7 @@ async function request(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 401 && path !== "/login") window.dispatchEvent(new Event("qp:unauthorized"));
+  if (response.ok && file) return response.blob();
   const payload = await response.json().catch(() => null);
   if (!response.ok) throw new ApiError(response.status, payload?.detail || t`请求失败（${response.status}）`);
   return payload;
@@ -25,6 +26,7 @@ async function request(method, path, body) {
 export const api = {
   connection: { offline: false, epoch: 0 },
   get: (path) => request("GET", path),
+  file: (path) => request("GET", path, undefined, true),
   post: (path, body = {}) => request("POST", path, body),
   put: (path, body) => request("PUT", path, body),
   patch: (path, body) => request("PATCH", path, body),

@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-from . import fact_history, position_reviews, uses, wording
+from . import community, fact_history, position_reviews, uses, wording
 from .analytics import checkpoints as timing_rules
 from .analytics import cite, market_checks, overlays, position_checks, stops
 from .analytics import plan as plan_rules
@@ -1507,6 +1507,47 @@ class Planner:
         before = plan_rules.table(written, [done for done in occurred if done != ref])
         return plan_rules.moves(before, plan_rules.table(written, occurred))
 
+    def _execution_sizes(self, advisory: dict, plan: dict | None = None) -> dict[str, float]:
+        """Size at the trigger, before dispatch can change the account. Evidence only."""
+        try:
+            research, symbol = self._research, advisory["symbol"]
+            if not research.account or not research.broker or research.errors.get("account"):
+                return {}
+            if community.account_key(research.broker.name, research.account) != advisory["context"].get(
+                "share_scope"
+            ):
+                return {}
+            plan = plan or self.table(advisory)
+            if not plan:
+                return {}
+            quote = research.quote(symbol)
+            position = research.holdings.get(symbol)
+            sizes = self._sizes(advisory, position)
+            sized = plan_rules.sized(plan, **sizes)
+            result = {}
+            for step in plan_rules.steps(sized):
+                if step["kind"] == "checkpoint" or step["id"] in sizes["settled"]:
+                    continue
+                if step["kind"] == "stop" and research.option_holdings.get(symbol):
+                    continue  # don't guess how many shares a put protects
+                ticket = plan_rules.step_order(step, sized, quote=quote, position=position, due=True)
+                shares = finite((ticket or {}).get("shares"))
+                if shares and shares > 0:
+                    result[step["id"]] = shares
+            return result
+        except Exception:
+            log.warning("Execution review size unavailable")
+            return {}
+
+    def _observe_execution(
+        self, advisory: dict, step: dict, due: str, sizes: dict, ref: str | None, client: str | None
+    ) -> None:
+        try:
+            self._store.remember_execution(advisory, step["id"], due, sizes.get(step["id"]), ref, client)
+        except Exception:
+            # A reporting failure cannot interrupt a reminder or order.
+            log.warning("Execution review trigger unavailable")
+
     def _enact(
         self,
         advisory: dict[str, Any],
@@ -1514,6 +1555,7 @@ class Planner:
         sent: bool = False,
         client_order_id: str | None = None,
         mark: Callable[..., None] | None = None,
+        execution_sizes: dict | None = None,
     ) -> list[str]:
         """An outcome is on record: bring the plan to the steps the analyst wrote for it.
 
@@ -1549,7 +1591,10 @@ class Planner:
                     if sent
                     else {"status": "due"}
                 )
+                if execution_sizes is None:
+                    execution_sizes = {} if sent else self._execution_sizes(advisory)
                 mark(advisory["id"], symbol, step["id"], due_at=now, told_at=now, **dealt)
+                self._observe_execution(advisory, step, now, execution_sizes, ref, client_order_id)
             step_said = plan_rules.describe(step)
             if step["kind"] == "checkpoint":
                 lines.append(wording.say("接下来要等的事：{step}", step=step_said))
@@ -3782,6 +3827,7 @@ class Planner:
             self._record_stop(advisory, step, quote)
         if night is None and not touch:
             self._store.mark_step(advisory["id"], symbol, step["id"], **due)
+        execution_sizes = self._execution_sizes(advisory, plan)
         outcome = await self._report_due(advisory, step["id"], "due", night=night)
         if self._store.last_split(symbol) == advisory["id"] and not (outcome or {}).get("fired"):
             # The desk's account read was newer. No trigger or follow-up on the old unit.
@@ -3848,6 +3894,9 @@ class Planner:
             elif not outcome:
                 return
         sent, attempted, fired = self._came_of(advisory, step["id"], outcome)
+        self._observe_execution(
+            advisory, step, now, execution_sizes, None, (outcome or {}).get("client_order_id")
+        )
         if step["kind"] == "stop":
             record_followup(self._store, advisory, step, "due", quote, now=utcnow())
             if outcome and outcome.get("fired"):
@@ -5003,6 +5052,7 @@ class Planner:
         answer = verdict.get("answer")
         outcome = next((row for row in checkpoint["outcomes"] if row["key"] == answer), None)
         dispatch = None
+        execution_sizes = self._execution_sizes(advisory) if outcome else {}
         if research_only or plan_rules.advisory(checkpoint):
             # Read off an indicator of the slower kind: the reader is told, and nobody who sends orders
             # is. None is on file for it (``_nothing_waits_on`` has seen to that, on this very round).
@@ -5021,6 +5071,7 @@ class Planner:
                 f"{checkpoint['id']}.{answer}",
                 sent=fired,
                 client_order_id=(dispatch or {}).get("client_order_id"),
+                execution_sizes=execution_sizes,
             )
             if outcome
             else []

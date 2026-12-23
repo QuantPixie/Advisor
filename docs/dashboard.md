@@ -88,6 +88,8 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
 
 ## Stock page
 
+**Create share image.** In the plan, choose a pending event. The original names stay beside the editor. Replace the generic labels with short public names and check the preview. Only the picture is downloaded or passed to the system share sheet. Advisor renders the 1080 × 1350 PNG locally, in the page language, on a light or dark background. Dates use New York time. The event date and scheduled review are shown separately. Either may still be pending. A missing stop is shown as a dash. The image summarises stock steps, not orders.
+
 - **Stock** shows **What to do now** on the right, including the advice for your position, the stop and preauthorizations.
   While waiting, it shows the nearest price level and its distance from the latest price. Select **Review now** or **Arrange in advance** to inspect the next action. Use **Summarize** or **View rationale** for more context.
   In Simple view the separate ticket starts folded for a plan, except when there are working orders, submissions or an unresolved order status.
@@ -486,6 +488,16 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
 - **[Models](models.md)** opens on Connection. Other sections cover tasks and prompts, decision models, and usage and performance.
 
 ## Logs and settings
+
+**How orders matched the plan.** Pick a New York month under Logs. Select a count for original plan and step IDs, levels and receipts. The review reports counts without ratings. It cannot change plans or send orders.
+
+- Count each stock price trigger or immediate event action by New York month, market data mode and account. Returning an unfilled advance order’s step to waiting preserves the original trigger. A later trigger counts again. Previously erased records cannot be recovered. With no account, only unscoped triggers appear and orders cannot be checked.
+- Match advance receipts to the original plan and step or event outcome. Infer a manual match only for a single candidate with the same symbol and time window. Show unmatched ordinary orders separately by submission month. Intraday and parallel strategies are excluded. Trades or changes made directly at the broker may be missing.
+- Look through the next three sessions with positive SPY volume. If seven calendar days do not supply three sessions, consider orders within those seven days only and never infer inaction. “No order seen” requires stock volume on all three dates. Daily data cannot identify brief halts.
+- Use the account reading and plan in force at the trigger, including the multiplier, lots or share target. Each target uses the shares still held at its own trigger. Missing historical sizes stay unknown. Neither the original position nor the first draft substitutes for a trigger size.
+- A matching direction, filled quantity within 10% and price no worse than the planned limit count as following the plan. If filled quantity is verified but the price is missing, the order limit can establish price compliance only. A stop is no minimum sale price. Fully filled same-direction advance orders within the window count too. Other directions, sizes or worse prices, confirmed price changes and modified attached stops or targets count as changes.
+- **Check order status** reads original broker receipts, up to 12 lookups and five seconds per check. Canceled remainders add no shares. Partial fills, unfilled orders and rejected or unsent orders have separate categories. Missing evidence, unresolved receipts, ambiguous matches and splits are inconclusive. Submission alone never proves compliance. Reviewing receipts cannot update desk order status.
+- For buys subtract the fill from the plan price, reversing this for sales. Multiply by each actual fill quantity and sum before fees. Compare only same-direction executions matched by broker order ID. This measures price differences on filled shares only. It cannot measure the effect of changing size. Missing history, absent prices and opposite directions contribute nothing to the comparable total.
 
 - **Logs** shows recent activity with timestamps, the affected area and details. Choose **Errors only**
   to find failures. The navigation shows a red warning when a new error is logged. Opening the log
