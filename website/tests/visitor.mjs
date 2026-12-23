@@ -249,7 +249,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     await dialog.waitFor();
     assert.ok(await dialog.locator(".public-explainer").isVisible());
     assert.equal(await dialog.locator("a").count(), 1);
-    assert.equal(await dialog.locator("a").getAttribute("href"),home + "open-source/");
+    assert.equal(await dialog.locator("a").getAttribute("href"),home + "download/");
     assert.equal(await dialog.locator("input,textarea,form").count(), 0);
     await page.keyboard.press("Escape");
     await dialog.waitFor({state:"hidden"});
@@ -405,7 +405,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   if (await at(".mobile-menu-btn").isVisible()) await at(".mobile-menu-btn").click();
   await at(".sidebar .public-home").click();
   await page.waitForURL(base + home);
-  await at(".hero .start").click();
+  await at('#get-started a[href$="/demo/"]').click();
   await page.waitForURL(url);
   await at(".watchlist-row").first().waitFor();
   await page.goto(url + "#/stock/NVDA?act=1");
@@ -419,7 +419,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   page.off("request", record);
   // A handler higher up the page must never cancel this link.
   await dialog.locator("a").click();
-  await page.waitForURL(base + home + "open-source/");
+  await page.waitForURL(base + home + "download/");
   await at('a[href$="/archive/refs/heads/main.zip"]').waitFor();
   await fit();
 }
@@ -613,14 +613,14 @@ export async function checkRefresh(browser, base, widths) {
     assert.equal(await at(".watchlist-row").count(),0);
     assert.equal(await at(".portfolio-card .mini").count(),0);
     assert.equal(await at(".public-waiting .brand").getAttribute("href"), "/zh/");
-    assert.equal(await at(".public-waiting .btn:not(.primary)").getAttribute("href"), "/zh/#features");
-    assert.equal(await at(".public-waiting .public-source").getAttribute("href"), "/zh/open-source/");
+    assert.equal(await at(".public-waiting .btn:not(.primary)").getAttribute("href"), "/zh/plan/");
+    assert.equal(await at(".public-waiting .public-source").getAttribute("href"), "/zh/download/");
   }
   reads(requests);
   if (local) {
     await at(".public-waiting .btn:not(.primary)").click();
-    await page.waitForURL(base + "/zh/#features");
-    await at("#features [data-case]").first().waitFor();
+    await page.waitForURL(base + "/zh/plan/");
+    await at(".case .pick").first().waitFor();
   }
   await page.close();
   if (local) await checkStockRecovery(browser,base);

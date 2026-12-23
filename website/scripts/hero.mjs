@@ -1,5 +1,6 @@
-// A fictional price path shared by the candles, particles and moving point.
-// The same coordinates locate the three interactive examples in the stylesheet.
+import { buttons, company, outcomes } from "./example.mjs";
+
+// Contour lines for the inner pages and the closing section, from one fictional price path.
 const path = [
   [0, 727], [220, 747], [340, 705], [496, 744], [560, 665], [621, 691], [710, 611], [763, 544],
   [793, 554], [810, 422], [834, 439], [866, 471], [919, 426], [978, 521], [1016, 426], [1062, 299],
@@ -25,77 +26,35 @@ export function contours() {
   }
   return lines;
 }
-// Batch each side of the candle bodies into a single path. The wicks run
-// underneath, so the hollow body can be read even on the brightest peaks.
-export function candles() {
-  let wicks = "", rising = "", falling = "", previous = ridge(0);
-  for (let x = 4; x < 1440; x += 9) {
-    const close = Math.round(ridge(x) + 13 * Math.cos(x * 0.54));
-    const open = Math.round(previous + 4 * Math.sin(x));
-    const y = Math.min(open, close), h = Math.max(3, Math.abs(close - open));
-    const tick = Math.round(8 + Math.sin(11 * x) * 6);
-    wicks += `M${x} ${y - tick}v${h + tick * 2 + 4}`;
-    const body = `M${x - 2.5} ${y}h5v${h}h-5Z`;
-    if (close >= open) falling += body;
-    else rising += body;
-    previous = close;
-  }
-  const grid = Array.from({ length: 8 }, (_, i) => `M${730 + i * 100} 128V812`).join("");
-  return `<svg class="candles" aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" stroke="currentColor">
-    <path class="grid" stroke-dasharray="2 7" d="${grid}"/>
-    <path d="${wicks}"/><path class="rise" d="${rising}"/><path class="fall" d="${falling}"/>
-  </svg>`;
-}
 
-// Three small drifting layers avoid a per-frame canvas redraw on mobile.
-export function particles() {
-  const dots = ["", "", ""];
-  for (let i = 0; i < 480; i++) {
-    const x = 600 + (i * 317) % 840;
-    const y = Math.round(ridge(x) - 25 + 74 * Math.sin(i * 52.1));
-    dots[i % 3] += `M${x} ${y}h.1`;
-  }
-  return `<svg class="particles" aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none"
-    stroke="currentColor" stroke-linecap="round">${dots.map((d) => `<path d="${d}"/>`).join("")}</svg>`;
-}
-
-// The price cursor follows the same path at constant speed.
-export function travel() {
-  let total = 0;
-  const lengths = path.map(([x, y], i) => (total += i ? Math.hypot(x - path[i - 1][0], y - path[i - 1][1]) : 0));
-  const frames = path.map(([x, y], i) => {
-    const opacity = Math.min(1, Math.max(0, (x - 300) / 400)).toFixed(2);
-    return `${((lengths[i] / total) * 100).toFixed(2)}%{transform:translate(${(x / 14.4).toFixed(2)}%,${(y / 9).toFixed(2)}%);opacity:${opacity}}`;
-  });
-  return `@keyframes travel{${frames.join("")}}\n`;
-}
-
-export function hero({ t, icon, action, stocks, home }) {
+// The summit is one coming earnings release. assets/home.js draws a path from it to each card, so
+// the cards read in full without the script and only the light between them is missing.
+export function hero({ t, icon, home }) {
+  const cards = outcomes(t), label = buttons(t);
+  const card = ([key, o]) => `<article class="outcome" data-outcome="${key}"${key === "cut" ? " data-on" : ""}>
+      <button class="pick" aria-pressed="${key === "cut"}"><span class="name">${o.name}</span><span class="odds">${t("AI estimate", "AI 估计")} ${o.odds}%</span>
+        <strong>${o.act}</strong><span class="limit">${o.limit}${o.asks ? `<i>${o.asks}</i>` : ""}</span></button>
+      <div class="slip"><div><p>${o.note}</p>${o.asks ? `<div class="keys" aria-hidden="true"><b>${label.check}</b><span>${label.skip}</span></div>` : ""}</div></div>
+    </article>`;
   return `<section class="hero" aria-labelledby="headline">
-  <div class="scene">
-    <picture>
-      <source media="(max-width: 840px)" srcset="/assets/range-sm.webp">
-      <img alt="" width="2880" height="1800" fetchpriority="high" src="/assets/range.webp">
-    </picture>
-    ${candles()}${particles()}<span class="glint"></span>
-    ${stocks
-      .map(
-        ([ticker, change, topic], i) =>
-          `<a class="pin pin-${i}" href="#features" data-stock="${i}" aria-label="${ticker} ${change} · ${t("Explore simulated event", "查看模拟事件")} · ${topic}">
-      <span class="flag">${ticker} <span>${change}</span></span><span class="ask">${topic}</span><span class="stem"></span><span class="beacon"></span></a>`,
-      )
-      .join("")}
-  </div>
-  <div class="wrap hero-inner">
-    <div class="intro">
-      <p class="overline"><span class="signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>${t("AI investment research", "AI 投资研究")}</p>
-      <h1 id="headline">${t("See what the<br>market misses.", "看见市场<br>忽略的线索。")}</h1>
-      <p class="lede">${t("QuantPixie gives individual investors an AI research desk. Check the news against filings and prices, spot what changed, and decide when to revisit your plan.", "QuantPixie 是个人投资者的 AI 投研台。它追踪自选股新闻，核对公告与行情，帮你发现信息差，判断何时调整计划。")}</p>
-      <div class="entry">${action}<a class="text-link" href="${home}open-source/">${t("Run locally", "本地部署")}${icon("arrow-up-right")}</a></div>
+    <div class="scene">
+      <picture class="ridge"><source media="(max-width: 860px)" srcset="/assets/range-sm.webp">
+        <img alt="" width="2880" height="1800" fetchpriority="high" src="/assets/range.webp"></picture>
+      <canvas aria-hidden="true"></canvas>
+      <div class="event"><span class="flag"><b>${company.symbol}</b>${t("Earnings on Thursday", "周四公布财报")}</span><i></i></div><span class="beacon"></span>
+      <div class="outcomes" role="group" aria-label="${t("Three possible outcomes and what the plan does in each", "三种可能的结果，以及计划中的应对")}">${Object.entries(cards).map(card).join("")}</div>
     </div>
-    <div class="legend"><a href="#features" class="scroll-cue">${icon("mouse-simple")}${t("Scroll to explore", "向下探索")}</a>
-      <div><span>${t("Simulated market data", "模拟行情")}</span><button class="motion icon-btn" aria-label="${t("Pause motion", "暂停动效")}" data-on="${t("Play motion", "播放动效")}" data-off="${t("Pause motion", "暂停动效")}">${icon("pause", "fill")}${icon("play", "fill")}</button></div>
+    <div class="wrap intro">
+      <p class="overline">${t("AI drafts<i></i>Rules check<i></i>You decide", "AI 起草<i></i>规则把关<i></i>由你定夺")}</p>
+      <h1 id="headline">${t("Know your move<br>before the news.", "消息未至，<br>成竹在胸。")}</h1>
+      <p class="lede">${t(
+        "QuantPixie watches the US stocks you follow. Before an earnings report or a filing comes out, your plan already lists the likely outcomes and what to do about each. When the news lands, you know whether to buy, sell or sit tight.",
+        "QuantPixie 替你留意自选的美股。财报、公告尚未公布，几种可能的结果和应对已写进计划。待消息落定，该买、该卖还是按兵不动，都有章可循。",
+      )}</p>
+      <div class="entry"><a class="button start" href="${home}plan/">${t("See a full plan", "看一份完整计划")}${icon("arrow-right")}</a><a class="button ghost" href="${home}download/">${icon("download-simple")}${t("Download free", "免费下载")}</a></div>
+      <p class="trust"><span>${t("Free and open source", "开源免费")}</span><span>${t("No sign-up for the demo", "演示无须注册")}</span><span>macOS · Windows · Linux</span></p>
     </div>
-  </div>
+    <div class="wrap legend"><span>${t("Fictional company. Prices and odds are simulated.", "虚构公司，价格与概率均为模拟")}</span>
+      <button class="motion icon-btn" aria-label="${t("Pause motion", "暂停动效")}" data-on="${t("Play motion", "播放动效")}" data-off="${t("Pause motion", "暂停动效")}">${icon("pause", "fill")}${icon("play", "fill")}</button></div>
   </section>`;
 }

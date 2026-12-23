@@ -153,7 +153,7 @@ systemctl --user show "${unit:?}" \
 
 ## Broker trials
 
-Each cell shows the latest recorded result for that step, date, environment and record ID. We assigned IDs to the earlier read-only checks from the guides. The Robinhood date was not recorded. The moomoo price and news checks did not test the account. Stand-ins and public demos do not count. The December 3–4 Alpaca paper checks covered time in force alone. They lacked both an end-to-end order receipt check and a record ID, so the table excludes them.
+Each cell shows the latest recorded result for that step, date, environment and record ID. We assigned IDs to the earlier read-only checks from the guides. The Robinhood date was not recorded. The moomoo price and news checks did not test the account. Stand-ins and public demos do not count. The December 3–4 Alpaca paper checks covered time in force alone. They lacked both an end-to-end order receipt check and a record ID, so the table excludes them. Earlier, on December 1–2, a target and stop paired as one order (OCO) was tried with one NVDA share in an Alpaca paper account. It was placed, read back, repriced and cancelled, and when the target filled during the session the broker cancelled the stop. A triggered stop, a partial fill and a check after reconnecting were not seen. That trial has no record ID either and is not in the table.
 
 <!-- broker-trials -->
 

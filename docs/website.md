@@ -3,8 +3,10 @@
 [中文](zh/website.md) · [Back to the README](../README.md)
 
 The public site runs on [quantpixie.com](https://quantpixie.com/) in English and at
-[/zh/](https://quantpixie.com/zh/) in simplified Chinese. The homepage starts with an interactive,
-simulated research case. It never reads from a running Advisor. The [read-only paper portfolio](paper-demo.md) uses the Advisor dashboard to show selected research alongside the agent’s independent account.
+[/zh/](https://quantpixie.com/zh/) in simplified Chinese. The homepage follows one fictional company
+from a headline to an order, and the example plan shows that plan in full. A page for professionals
+lists what has been tested, and the download page walks through the first start. None of them reads
+from a running Advisor. The [read-only paper portfolio](paper-demo.md) uses the Advisor dashboard to show selected research alongside the agent’s independent account.
 
 ## Edit the site
 
@@ -41,27 +43,52 @@ Alternatively set `CHROMIUM` to an installed Chrome executable. To check another
 Playwright engine, set `BROWSER` to `webkit` or `firefox`. Set `SCREENSHOTS` to an output directory
 outside `dist/` to record previews.
 
-- `scripts/build.mjs` writes paired pages, metadata and a sitemap. `scripts/hero.mjs`,
-  `scripts/product.mjs` and `scripts/pages.mjs` keep both languages together. Maintain the original
-  anchors for features, views, safety, sources and setup.
+- `scripts/build.mjs` writes paired pages, metadata and a sitemap. Both languages of a text stand side
+  by side in `scripts/hero.mjs`, `home.mjs`, `plan.mjs`, `pro.mjs`, `download.mjs` and `pages.mjs`.
+  Maintain the original anchors for features, views, safety, sources and setup.
+- `scripts/example.mjs` holds the figures of the fictional company. The homepage, the example plan and
+  the share cards read them from there. The tests compare its limits, its button labels and the rule
+  on manipulation risk with the dashboard’s code, so change both together.
+- `scripts/compare.json` holds the comparison by type of product, with an official source for every
+  cell. The build leaves the comparison out 120 days after the date in `checked`, and a page that is
+  already online hides it then. Open every source again before you change that date.
+- The broker table on the professional page is read from `docs/broker-trials.json`, which
+  `tests/support/broker_table.py` writes from the trial records.
 - `scripts/demo.mjs` builds the public viewer from the adjacent `advisor/web/` directory. It copies
   the shared pages, fonts and styles and substitutes the session, transport and public panels
   from `readonly/`. The public build has no path to the private API. Local browser tests inject
   fictional snapshots. On a public URL, tests read the deployed snapshots.
 - `scripts/sources.en.json` and `scripts/sources.zh.json` preserve the former site's provider
   comparison. Update both and the verification date when the underlying checks change.
-- `scripts/views.mjs` draws the product previews as SVG using the demo cases. The overview and stock
-  views switch to a stacked layout on smaller screens. Keep screenshots in the documentation only.
-  Keep credentials, account data, the Advisor database and private project files out of the public directory.
+- `assets/shots/` holds the screenshots of the five steps on the homepage. They come from the real
+  dashboard with a fictional company, a stand-in broker and a fake model. When a page they show has
+  changed, take them again [as described below](#take-the-screenshots-again). Keep credentials, account
+  data, the Advisor database and private project files out of the public directory.
 - The [brand page](https://quantpixie.com/brand/) has SVG logos and downloadable artwork.
   The Q and spark in `assets/mark.svg` share one ink, black or white, with the outlined
   `assets/wordmark.svg`. Keep the symbol in sync with the dashboard, desktop setup and app icons.
   Use blue for actions and links. `assets/style.css` defines type, colors and motion.
-- At build time, `scripts/terrain.mjs` renders the particle ridge at two widths. `scripts/hero.mjs`
-  draws the candles, moving point and drifting particles along the same fictional price path.
-  The homepage pauses animation off screen or in a hidden tab and starts still when reduced motion
-  is enabled. Check all three event links by touch and keyboard with motion paused. After artwork
-  changes, run `npm run social` with Chinese fonts installed, then rebuild and check both share cards.
+- At build time, `scripts/terrain.mjs` renders the particle ridge at two widths. `assets/home.js`
+  draws the light that runs from the summit to the three outcomes. The homepage pauses animation off
+  screen or in a hidden tab and starts still when reduced motion is enabled. Check all three outcomes
+  by touch and keyboard with motion paused. After a change to the artwork or the headline, run
+  `npm run social` with Chinese fonts installed, then rebuild and check both share cards.
+
+### Take the screenshots again
+
+Install the website’s Node packages first, then run this from the root of the repository. Set
+`CHROMIUM` to an installed Chrome if Playwright has no browser of its own.
+
+```sh
+uv run python tests/browser/site_shots.py
+```
+
+It starts the dashboard twice on this computer, once in each language, with temporary data and a fixed
+clock. The article, the filing and the order pass through the service’s own code, and no model, broker
+or data source is called. It writes 40 pictures and `shots.json`, which lists the text in each picture.
+`npm test` refuses a missing picture, a ticker other than the fictional one, and figures that differ
+from the example plan. Look at the pictures in both languages, both themes and both widths before you
+commit them.
 
 ## Publish and verify
 
@@ -81,7 +108,31 @@ npm run deploy
 SITE_URL=https://quantpixie.com npm run test:browser
 ```
 
-Verify both homepages, mobile navigation, redirects, static files, 404s and the paper portfolio. The retired community, pricing and cloud routes return 410 in both languages. Check navigation, stock details, languages, both views and the download link. Restricted actions should only offer the download.
+Verify both homepages, mobile navigation, redirects, static files, 404s and the paper portfolio. Check navigation, stock details, languages, both views and the download link. Restricted actions should only offer the download.
+
+Addresses of earlier versions of the site redirect in both languages. `/open-source` leads to the
+download page. `/pricing` and `/cloud` lead to the answers about cost and about a computer that is
+off, and `/community` leads to the homepage.
+
+### Count the visits
+
+The Worker counts how often each page is opened in a day. It keeps one total per page in the existing
+Durable Object, under the name `visits-v1`. It sets no cookie, stores no address and cannot tell what
+one visitor read. Robots and prefetches are left out. The privacy page says the same, so change both
+together.
+
+Only the holder of a private token can read the totals. Make one, keep it in a private file and give
+the Worker its SHA-256 as the variable `VISITS_SHA256`.
+
+```sh
+mkdir -p ~/.config/quantpixie-website
+(umask 077 && openssl rand -hex 32 > ~/.config/quantpixie-website/visits-token)
+npx wrangler deploy --var VISITS_SHA256:$(tr -d '\n' < ~/.config/quantpixie-website/visits-token | sha256sum | cut -d ' ' -f 1)
+node scripts/visits.mjs 7
+```
+
+The last command prints the totals of the past seven days and three ratios between them. The ratios
+compare totals, so they do not follow one visitor from page to page.
 
 ### Preserve the demo connection
 

@@ -17,10 +17,13 @@ export function lockup(dark) {
 
 export function brandPage({ t, home }) {
   const samples = [
-    ["dark", t("On black", "黑色背景")],
-    ["light", t("On white", "白色背景")],
+    ["dark", t("On black", "黑底")],
+    ["light", t("On white", "白底")],
   ];
-  return `<p>${t("A spark sits in the opening of the Q. The two shapes always share the same black or white. On the homepage, candlesticks follow a mountain of blue particles. Each marker opens a research question.", "星芒嵌入字母 Q 的缺口，两者始终同为黑色或白色。首页的 K 线沿着蓝色粒子组成的山脊展开，每个标记都对应一个值得追问的研究问题。")}</p>
+  return `<p>${t(
+    "A spark sits in the opening of the Q. Both always share one ink, black or white. On the homepage, light runs from the summit of a blue mountain to three outcomes. The summit is the news, and each path leads to what the plan says to do.",
+    "字母 Q 的缺口里嵌着一点星芒，两者同为黑色，或同为白色。首页以蓝色粒子绘成一座山，山巅是即将到来的消息，三道光由此分开，各自通向一种应对。",
+  )}</p>
     <div class="marks">${samples
       .map(
         ([mode, name]) => `<figure>
@@ -28,14 +31,23 @@ export function brandPage({ t, home }) {
         <figcaption>${name} <a download href="/assets/quantpixie-${mode}.svg">${t("Download SVG", "下载 SVG")}</a></figcaption></figure>`,
       )
       .join("")}</div>
-    <div class="downloads"><a download href="/assets/mark.svg">${t("Monochrome symbol", "单色图形")} · SVG</a>
-      <a download href="/assets/icon-512.png">${t("App icon", "品牌图标")} · PNG</a>
-      <a download href="/assets/social${t("", "-zh")}.png">${t("Social card", "分享卡片")} · PNG</a></div>
+    <div class="downloads"><a download href="/assets/mark.svg">${t("Symbol", "图形")} · SVG</a>
+      <a download href="/assets/icon-512.png">${t("App icon", "应用图标")} · PNG</a>
+      <a download href="/assets/social${t("", "-zh")}.png">${t("Share card", "分享图")} · PNG</a></div>
     <section><h2>${t("Color and type", "色彩与字体")}</h2>
-      <p>${t("Use blue for primary actions and a lighter blue for links on black. Keep the wordmark monochrome. Pair price changes with a sign so the direction is clear without color.", "蓝色用于主要操作，黑色背景上的链接使用浅蓝。标志和字标始终保持单色。涨跌幅同时标注正负号，确保不依赖颜色也能读懂方向。")}</p>
+      <p>${t(
+        "Blue marks the main action, and a lighter blue marks links on black. The wordmark stays in one color. A price change always carries a plus or minus sign, so its direction is clear without color.",
+        "蓝色留给主要操作，黑底上的链接用浅蓝。字标只用黑白。涨跌数字都带正负号，不靠颜色也能分辨。",
+      )}</p>
       <div class="swatches">${["000000", "ffffff", "285bf0", "91bcff"].map((hex) => `<span class="color-${hex}">#${hex.toUpperCase()}</span>`).join("")}</div>
-      <p>${t("Geist sets the Latin text and figures. Use the system’s simplified Chinese sans serif for Chinese. Keep the logo proportions fixed and leave a quarter of the symbol’s width clear on all sides.", "拉丁字母和数字使用 Geist，中文优先使用系统简体中文无衬线字体。标志等比缩放，四周留出至少四分之一图形宽度的空间。")}</p></section>
-    <section><h2>${t("Motion and access", "动效与交互")}</h2>
-      <p>${t("A point traces the price path as particles rise from the ridge. Pause the scene at any time. With reduced motion on, the illustration stays still. All three research examples work by touch or keyboard.", "光点沿 K 线移动，粒子从山脊升起。动效可以随时暂停，开启减少动态效果后画面默认静止。三个研究案例都支持触控和键盘操作。")}</p>
-      <p class="note">${t("Use these assets to identify QuantPixie. The code license grants no trademark rights.", "这些素材用于识别 QuantPixie，代码许可不授予商标权。")} <a href="${home}terms/">${t("Usage terms", "使用说明")}</a></p></section>`;
+      <p>${t(
+        "Geist sets Latin text and figures. Chinese uses the system’s simplified Chinese sans serif. Scale the logo in proportion and leave at least a quarter of the symbol’s width clear on every side.",
+        "西文和数字用 Geist，中文用系统自带的黑体。标志须等比缩放，四周至少留出图形宽度的四分之一。",
+      )}</p></section>
+    <section><h2>${t("Motion and access", "动效与操作")}</h2>
+      <p>${t(
+        "Light flows along the three paths, and the one to the chosen card is the brightest. It can be paused at any time. When the system asks for reduced motion, the picture stays still. The cards work by touch and by keyboard.",
+        "光沿三条路流动，选中的一条最亮。动效随时可以暂停。系统开启“减少动态效果”后，画面默认静止。三张卡片都可以用触屏或键盘操作。",
+      )}</p>
+      <p class="note">${t("Use these assets to identify QuantPixie. The code license grants no trademark rights.", "这些素材供指称 QuantPixie 时使用。代码许可不授予商标权。")} <a href="${home}terms/">${t("Terms of use", "使用说明")}</a></p></section>`;
 }

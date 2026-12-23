@@ -1,5 +1,6 @@
-// Offline orthographic render of a fictional market. Draw from back to front so nearer
-// slopes cover distant ones. Keep all randomness local to reproduce the share cards.
+// Offline orthographic render of one mountain. Its summit is the news the plan waits for, and
+// assets/home.js draws three paths from there. Draw from back to front so nearer slopes cover
+// distant ones. Keep all randomness local to reproduce the share cards.
 import sharp from "sharp";
 
 const width = 2880, height = 1800, size = width * height;
@@ -40,15 +41,15 @@ function exposure() {
   function landscape(x, z) {
     const fold = x + 0.025 * Math.sin(9 * z) + 0.1 * z + 0.015 * noise(x * 17, z * 6);
     const profile =
-      0.17 +
-      0.1 * x +
-      0.1 * peak(fold, 0.51, 0.06) +
-      0.28 * peak(fold, 0.605, 0.052) +
-      0.44 * peak(fold, 0.79, 0.073) +
-      0.26 * peak(fold, 0.914, 0.035) +
-      0.25 * peak(fold, 1.03, 0.08);
-    const mid = 0.2 + 0.27 * peak(x, 0.98, 0.12) + 0.23 * peak(x, 0.68, 0.095) + 0.04 * Math.sin(x * 23 + 0.45);
-    const front = 0.08 + 0.15 * peak(x, 0.47, 0.13) + 0.26 * peak(x, 0.99, 0.12);
+      0.12 +
+      0.05 * x +
+      0.12 * peak(fold, 0.36, 0.06) +
+      0.2 * peak(fold, 0.475, 0.052) +
+      0.36 * peak(fold, 0.578, 0.074) +
+      0.15 * peak(fold, 0.675, 0.05) +
+      0.07 * peak(fold, 0.8, 0.08);
+    const mid = 0.12 + 0.24 * peak(x, 0.6, 0.075) + 0.1 * peak(x, 0.74, 0.1) + 0.03 * Math.sin(x * 23 + 0.45);
+    const front = 0.06 + 0.12 * peak(x, 0.47, 0.1) + 0.12 * peak(x, 0.68, 0.12);
     const shape = Math.max(
       profile * peak(z, 0.01, 0.25),
       mid * peak(z, 0.34, 0.19),
@@ -121,8 +122,10 @@ export async function terrain() {
   for (let i = 0; i < size; i++) {
     const x = (i % width) / width,
       y = Math.floor(i / width) / height;
+    // The ridge fades out on the right, where the three outcomes are laid over it.
     const fade =
-      Math.min(1, Math.max(0.013, (x - 0.28) * 4 + (y - 0.74) * 3)) *
+      Math.min(1, Math.max(0.01, (x - 0.3) * 4.4 + (y - 0.78) * 3)) *
+      Math.min(1, Math.max(0.05, 1 - (x - 0.585) * 4.6)) *
       Math.min(1, Math.max(0, (0.978 - y) * 6));
     const v = (light[i] + glow[i] / 170 + mist[i] / 200) * fade;
     const t = 1 - Math.exp(-v * 3.05);

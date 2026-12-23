@@ -1,6 +1,7 @@
 import feed from "./feed.mjs";
 import { relay, sitesEnabled } from "./sites.mjs";
 import { view } from "./view.mjs";
+import { count, report } from "./visits.mjs";
 export { DemoSnapshot } from "./feed.mjs";
 
 const denied = () => new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -10,8 +11,11 @@ const privateHeaders = {
   "X-Content-Type-Options": "nosniff",
 };
 
+// Addresses of earlier versions of the site. The download page keeps the section names of the old one.
+const moved = { "open-source": ["download/", 308], pricing: ["#free", 302], cloud: ["#always-on", 302], community: ["", 302] };
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method !== "GET" && request.method !== "HEAD") {
       // The operator can only deliver a signed, redacted snapshot. This is never
@@ -30,8 +34,14 @@ export default {
       url.port = "";
       return Response.redirect(url, 308);
     }
-    if (/^\/(?:zh\/)?(?:community|cloud|pricing)(?:\/|$)/i.test(url.pathname)) {
-      return new Response(null, { status: 410, headers: privateHeaders });
+    const old = url.pathname.match(/^\/(zh\/)?(open-source|community|cloud|pricing)(?:\/|$)/i);
+    if (old) {
+      const [target, status] = moved[old[2].toLowerCase()];
+      return new Response(null, { status, headers: { ...privateHeaders, Location: url.origin + (old[1] ? "/zh/" : "/") + target } });
+    }
+    if (url.pathname === "/_visits") {
+      const totals = await report(request, env);
+      return new Response(totals?.body ?? null, { status: totals ? 200 : 404, headers: { ...privateHeaders, "Content-Type": "application/json" } });
     }
     if (sitesEnabled(env) && (url.pathname.startsWith("/api/view/") ||
         ["/api/demo", "/api/research"].includes(url.pathname))) return relay(request,env);
@@ -50,6 +60,7 @@ export default {
       return new Response(null, { status: 404, headers: privateHeaders });
     }
     const asset = await env.ASSETS.fetch(request);
+    count(request, asset.status, env, ctx);
     // A 304 updates the cached CSP too. Keep the chart policy identical
     // on first load and when revalidating a previously visited demo.
     if ([200, 304].includes(asset.status) && /^\/(?:zh\/)?demo\/$/.test(url.pathname)) {
