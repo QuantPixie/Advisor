@@ -435,9 +435,36 @@ def test_common_event_and_outcome_names_are_not_taken_for_the_readers_own(field)
 )
 def test_the_readers_orders_holdings_and_cost_stay_hidden(personal, score):
     assert edit(personal, score=score) == MASK
-    # Beside a customer's cancelled order, only that stays.
-    joined = edit("客户撤单，" + personal, score=score)
-    assert joined.count("客户撤单") <= 1 and joined.replace("客户撤单", "").strip("，…") in ("", MASK)
+    # The customer's cancelled order is no longer told apart from the reader's: both go.
+    for joined in (f"客户撤单，{personal}", f"{personal}，客户撤单", f"{personal}。客户撤单。"):
+        assert "客户撤单" not in edit(joined, score=score)
+
+
+@pytest.mark.parametrize("score", [0, 1])
+@pytest.mark.parametrize("field", ["label", "why", "holders", "summary", ""])
+def test_a_customers_cancelled_order_beside_the_readers_own_order_is_hidden(field, score):
+    """The same words can be about the reader's order as soon as a broker, an order or a fill is near."""
+    for text in (
+        "你的卖单未成交，客户撤单",
+        "卖单未成交，客户撤单",
+        "客户撤单，委托已失效",
+        "限价单没有成交；客户撤单",
+        "券商通知，客户撤单",
+        "券商回执显示：客户撤单",
+        "委托状态更新。客户撤单。",
+        "客户撤单。订单部分成交。",
+        "订单\u200b状态，客户撤单",
+        "Broker notice，客户撤单",
+        "这笔订单，客户撤单",
+        "挂单到期，大客户撤单",
+    ):
+        assert "撤单" not in edit({field: text}, score=score)[field], text
+    assert edit({field: "你的卖单未成交，客户撤单"}, score=score)[field] == MASK
+
+
+def test_a_customers_cancelled_order_stays_beside_other_public_news():
+    for text in ("出口限制升级，客户撤单", "财报不及预期，主要客户撤单", "毛利率下滑。下游客户砍单。"):
+        assert edit({"label": text})["label"] == text
 
 
 def test_whole_sentence_review_cannot_be_omitted_after_a_clause_pass():

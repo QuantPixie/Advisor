@@ -272,7 +272,9 @@ PUBLIC_UNITS = re.compile(
 # paragraph containing a public keyword.
 #
 # A company's customers cancel or cut orders too. The subject has to be named and every word comes
-# from these lists, without a number, so a reader's own cancelled order ("撤单", "已撤单") never fits.
+# from these lists, without a number. The same words can still be about the reader's own order, so they
+# are kept only where nothing else in the text speaks of a broker, an order, a fill or a holding
+# (``READER_CONTEXT``), and never in the instructions to holders. In doubt the clause goes.
 CUSTOMER = (
     r"(?:(?:主要|核心|部分|个别|下游|海外|中国|企业|数据中心|超大规模|云|大)*客户"
     r"|云厂商|云服务商|超大规模厂商|经销商)"
@@ -291,9 +293,28 @@ BUSINESS = re.compile(
     r"|(?:合规|出口)复审拖[延慢]交付(?:、下游|或导致)撤单"
     r"|(?:下游)?客户(?:融资困难及|延迟付款及|融资及|拖欠及融资|违约及融资)担保(?:转化为坏账|损失)"
     r"|(?:[一-龥]{0,12})?付费用户增长"
-    rf"|{PUBLIC_CAUSE}?{CUSTOMER}{ORDER_CUT}(?:(?:或|并|及)推迟(?:交付|提货|采购))?"
     r"|(?:公司|机构|主要股东|董事会)(?:拟|已|计划)?(?:回购|增发|发行)\s*[0-9.]+[万亿]?股"
 )
+CUSTOMER_CUT = re.compile(rf"{PUBLIC_CAUSE}?{CUSTOMER}{ORDER_CUT}(?:(?:或|并|及)推迟(?:交付|提货|采购))?")
+READER_CONTEXT = re.compile(
+    r"券商|经纪|交易商|委托|回执|成交|[撤挂卖买订下平]单|限价|市价|单子|这笔|该笔|账户|仓|持股|持有|股数|成本|净值|盈亏"
+    r"|期权|看跌|看涨|行权|保护|止损|止盈|预授权|你|您|我|本人|用户|读者"
+    r"|\b(?:brokers?|brokerage|orders?|fill(?:s|ed)?|sold|bought|positions?|accounts?|puts?|calls?|limit|my|your|you|i)\b",
+    re.I,
+)
+
+
+def business(part: str, value: str, field: str = "") -> bool:
+    """Whether a clause of ``value`` is about a company or its customers and says nothing of the reader."""
+    clause = part.strip()
+    if BUSINESS.fullmatch(clause):
+        return True
+    if field in {"holders", "non_holders", "instructions"} or not CUSTOMER_CUT.fullmatch(clause):
+        return False
+    rest = "".join(row for row in pieces(plain(value)) if not CUSTOMER_CUT.fullmatch(row.strip()))
+    return not READER_CONTEXT.search(rest)
+
+
 # This code runs only on a plan's *future* branches. No amount or option
 # identifier from a specific holding can enter a replacement.
 TIME = (
@@ -660,7 +681,7 @@ class Redactor:
                         score >= 0.35
                         and (LEDGER.search(clean) or EXPOSURE.search(clean))
                         and not anonymous_clause(fragment)
-                        and not BUSINESS.fullmatch(clean)
+                        and not business(clean, value, field)
                     )
                     or (
                         score >= 0.8
@@ -668,7 +689,7 @@ class Redactor:
                         and not CONDITION.search(clean)
                         and not (future and conditional(fragment))
                         and not anonymous_clause(fragment)
-                        and not BUSINESS.fullmatch(clean)
+                        and not business(clean, value, field)
                     )
                 ):
                     protected.add(fragment.strip())
@@ -769,7 +790,7 @@ class Redactor:
                 # Keep the contract requirement and the plan's choice, not
                 # whether the reader has enough shares to use the strategy.
                 adjusted = "本次不采用这项策略"
-            if not adjusted and BUSINESS.fullmatch(part.strip()) and not personal_amount(part, self.numbers):
+            if not adjusted and business(part, value, field) and not personal_amount(part, self.numbers):
                 adjusted = part
             adjusted = adjusted or anonymous_clause(part)
             chosen = adjusted or part
@@ -778,7 +799,7 @@ class Redactor:
             if adjusted == "若有看跌保护，可保留":
                 # A fixed, number-free conditional has no original contract data.
                 v = ""
-            if BUSINESS.fullmatch(part.strip()) and adjusted == part:
+            if business(part, value, field) and adjusted == part:
                 # Only fully matched issuer and sector language can skip a
                 # false positive on "有 N 份" or "撤单".
                 v = ""
