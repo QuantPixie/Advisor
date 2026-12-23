@@ -244,7 +244,7 @@ export function PlanGraph({ plan, now, resting, loose, picked, onPick, detail = 
         <span class="pg-top"><b>${outcome.happened && html`<${Icon} name="check" size=${13} />`}${outcome.label}</b>
           ${outcome.probability != null && html`<span class="num muted">${outcome.probability}%</span>`}</span>
         ${outcome.probability != null && html`<span class="pg-bar" aria-hidden="true"><i style=${`width:${outcome.probability}%`}></i></span>`}
-        <span class=${`pg-call ${outcome.acts.length ? "act" : ""}`}>${outcomeCalls(outcome)}</span>
+        <span class=${`pg-call ${outcome.acts.length ? "act" : ""}`}>${shut ? t("不会发生了") : outcomeCalls(outcome)}</span>
         ${outcome.then && html`<span class="pg-then">${bare(outcome.then)}</span>`}
       </button>
       ${after.map((then) => html`<button type="button" class="pg-also" key=${then.id} onClick=${() => onPick(then.id)}>
