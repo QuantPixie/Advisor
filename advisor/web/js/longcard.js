@@ -8,13 +8,13 @@ import { ago, integer, pct, price as money } from "./format.js";
 import { html, t } from "./i18n.js";
 import { useEffect, useRef, useState } from "./lib.js";
 import { useTicks } from "./live.js";
-import { Act, Advance, ClosingStop, EventDecision, PositionCheck, ReviewInfo, ReviewInventory, SettlementCheck, announceable, looseLines, planSteps, restingFor, restsAsSale, standingOpen } from "./plan.js";
+import { Act, Advance, ClosingStop, Conditions, EventDecision, Follows, PositionCheck, ReviewInfo, ReviewInventory, SettlementCheck, announceable, looseLines, planSteps, restingFor, restsAsSale, standingOpen } from "./plan.js";
 import { asksNow, choiceOf, EVENT_STATE, eventState, eventWhen, inOrder, lineState, lineWhen, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Confirm, StandingRow, WorkingOrders, OrderTicket, orderFromDraft, prepareChange } from "./ticket.js";
 import { Chip, Delta, Icon, Modal, Snapshot, SyncNotice, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
 import { OptionOrder, prepareTogether, TogetherConfirm, topicAsks, topics, unarranged, WaysWindow } from "./ways.js";
 
-import { keep, kept, itemKey, LEVEL_ICON, LEVEL_TONE } from "./long-actions.js";
+import { keep, kept, itemKey, LEVEL_ICON, LEVEL_TONE, putOff } from "./long-actions.js";
 
 const RECENT_HOURS = 48;  // an alert older than this is no longer "what happened" when the card is opened without one
 const failed = (title) => (failure) => toast({ title, body: failure.message, icon: "alert", tone: "serious", sticky: true });
@@ -71,7 +71,8 @@ export function agenda(plan, working, trading, watched = new Set()) {
   // A sale the reader's own answer calls for, until one has been sent.
   for (const event of events) {
     const outcome = event.outcomes.find((row) => row.happened && row.exit);
-    if (outcome) items.push({ key: itemKey("exit", event.id), group: "arrange", kind: "exit", event, outcome, label: t`按你的决定卖出 · ${event.what}` });
+    if (outcome) items.push({ key: itemKey("exit", event.id), left: putOff(event.id, event.answered_at), group: "arrange", kind: "exit", event, outcome,
+      label: t`按你的决定卖出 · ${event.what}` });
   }
   for (const choice of topics(plan).filter((row) => row.asked.length > 0)) {
     items.push({ key: itemKey("way", choice.topic), group: "arrange", kind: "way", topic: choice.topic, count: choice.asked.length, label: topicAsks(choice.topic) });
@@ -119,11 +120,13 @@ function targetFor(plan, items, id) {
 }
 
 function nextFor(items, outcome) {
+  const sale = items.find((item) => item.kind === "exit" && item.outcome.ref === outcome.ref);
+  if (sale) return sale.key;  // what they decided on comes before the lines it brings into the plan
   for (const step of [...outcome.acts, ...outcome.lines]) {
     const match = items.find((item) => item.step?.id === step.id);
     if (match) return match.key;
   }
-  return items.find((item) => item.kind === "exit" && item.outcome.ref === outcome.ref)?.key ?? null;
+  return null;
 }
 
 /**
@@ -238,16 +241,12 @@ function Answer({ symbol, plan, event, onAnswered, override = false }) {
       <div class="grow">
         <b>${o.label}</b>
         <div class="small"><${Cited} text=${o.review_response || o.then || t("按原计划继续")} /></div>
-        ${o.exit && html`<div class="small muted">${o.exit.shares
-          ? t`选定后带出卖出单：限价 ${money(o.exit.limit_price)}，${integer(o.exit.shares)} 股，由你核对后提交。`
-          : t("选定后带出卖出单，股数由你填写，核对后提交。")}</div>`}
+        <${Follows} outcome=${o} />
       </div>
       <button data-try type="button" class="btn" disabled=${busy} onClick=${() => say(o)}>${t`选定 · ${o.label}`}</button>
     </div>`)}
     <div class="small muted">选定后只更新计划。卖出和撤单都要你另行确认。</div>
-    <details class="ticket-basis"><summary>计划写的判断条件</summary>
-      ${event.when && html`<div>${event.when}</div>`}
-      ${event.outcomes.filter((o) => o.evidence).map((o) => html`<div key=${o.ref}><b>${o.label}</b> · <${Cited} text=${o.evidence} /></div>`)}</details>
+    <${Conditions} event=${event} />
   </div>`;
   return html`<div class="stack tight">
     <b><${Cited} text=${event.question} /></b>
@@ -312,8 +311,9 @@ function Ahead({ symbol, plan, item, trading, watches, onChanged, onSkip, onAnsw
 function Exit({ item, buys, onDraft, onOrders, onSkip }) {
   const { exit } = item.outcome;
   return html`<div class="stack tight">
-    <b>${exit.shares ? t`限价 ${money(exit.limit_price)} 卖出 ${integer(exit.shares)} 股` : t("计划没有写明卖出多少股，由你在拟单里填写。")}</b>
-    ${exit.basis.map((line) => html`<div class="small" key=${line}>${line}</div>`)}
+    <b>${!exit.shares ? t("股数由你在拟单里填写。") : exit.limit_price == null ? t`卖出 ${integer(exit.shares)} 股，限价由你在拟单里填写。`
+      : t`限价 ${money(exit.limit_price)} 卖出 ${integer(exit.shares)} 股`}</b>
+    ${[...exit.basis, ...exit.warnings].map((line) => html`<div class="small" key=${line}>${line}</div>`)}
     <div class="row wrap">
       <button data-try type="button" class="btn primary small" onClick=${onDraft}>核对卖出单</button>
       <button data-try type="button" class="ticket-link" onClick=${onSkip}>暂不卖出</button>
@@ -324,9 +324,12 @@ function Exit({ item, buys, onDraft, onOrders, onSkip }) {
 }
 
 /** A sale to draft where the plan does not say how much: at the bid of the moment, the shares left to the reader. */
-const saleAtMarket = ({ quote, market }) => ({ side: "sell", type: "limit", limit_price: quote?.bid ?? quote?.price ?? market?.price ?? null,
-  stop_price: null, shares: null, take_profit: null, stop_loss: null, time_in_force: "day",
-  basis: [t("限价取当前买一价，避免成交价滑出预期。")], warnings: [t("计划没有写明卖出多少股，请自行填写。")] });
+function saleAtMarket({ quote, market }) {
+  const last = quote?.price ?? market?.price, price = quote?.bid || last || null;
+  const source = quote?.bid ? [] : [price ? t("暂时没有买一价，限价取自最近成交价，提交前请核对。") : t("暂时没有报价，请自行填写限价。")];
+  return { side: "sell", type: "limit", limit_price: price, stop_price: null, shares: null, take_profit: null, stop_loss: null, time_in_force: "day",
+    basis: quote?.bid ? [t("限价取当前买一价，避免成交价滑出预期。")] : [], warnings: [t("计划没有写明卖出多少股，请自行填写。"), ...source] };
+}
 
 /** The full ticket, still over the reminder. An independent order cannot settle a different step. */
 function ManualTicket({ symbol, data, step, onClose, onChanged }) {
@@ -394,7 +397,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
   useLive(["kept"], () => { setTogether(null); redraw((n) => n + 1); }, 0);
   const left = kept(symbol, id);
   const every = agenda(plan, working, trading, new Set(signed.map((row) => row.event_id)));
-  const items = every.filter((item) => item.group === "now" || !left.has(item.key));
+  const items = every.filter((item) => item.group === "now" || !left.has(item.left || item.key));
   const aside = every.filter((item) => !items.includes(item));
   const ready = arranged(plan, working);
   const related = stale ? null : specific ? alert?.plan_step : /^(e:|s:v)/.test(focus || "") ? focus.slice(2) : null;
@@ -419,7 +422,19 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
   const [changing, setChanging] = useState(null);
   const records = useRef(null);
   const top = useRef(null);
+  const seen = useRef(data);
+  seen.current = data;
   const waiting = latest?.before === data;
+  // A decision to sell that is changed elsewhere takes what was said of it here, and its ticket, with it.
+  const decided = draft?.answer || (!waiting && latest?.outcome?.sells && latest.outcome.ref);
+  const undone = !!decided && !plan?.graph?.events.some((event) => event.outcomes.some((row) => row.ref === decided && row.happened));
+  useEffect(() => {
+    if (!undone) return;
+    setDraft(null);
+    setLatest(null);
+    show(itemKey("event", decided.split(".")[0]));
+    toast({ title: t("这个决定已在别处更改，卖出单不再有效。"), icon: "info", tone: "accent" });
+  }, [undone]);
   const active = !waiting && items.find((item) => item.key === open);
   const locked = unsettled.length > 0 || (orders.unreadable && trading?.enabled);
   const batch = plan && !locked ? unarranged(plan, looseLines(plan, restingFor(plan, working).byStep, trading), trading, left) : [];
@@ -437,7 +452,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
     else show(items.find((item) => item.key !== latest.key)?.key ?? items[0]?.key ?? null);
   }, [latest, waiting]);
   const completed = (word, detail = {}) => {
-    setLatest({ word, key: active?.key, before: data, ...detail });
+    setLatest({ word, key: active?.key, before: seen.current, ...detail });
     setOpen(null);
     changed();
   };
@@ -460,7 +475,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
       .finally(() => setRestoring(false));
   };
   const leave = (item, on = true) => {
-    keep(symbol, id, item.key, on);
+    keep(symbol, id, item.left || item.key, on);
     setLatest(null);
     show(on ? items.find((other) => other !== item)?.key ?? null : item.key);
   };
@@ -475,7 +490,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
     : item.kind === "event" ? html`<${Ahead} symbol=${symbol} plan=${plan} item=${item} trading=${trading} watches=${watches}
         onChanged=${finished} onAnswered=${answered} onSkip=${() => leave(item)} />`
     : item.kind === "exit" ? html`<${Exit} item=${item} buys=${working.filter((order) => order.side === "buy").length}
-        onDraft=${() => setDraft({ order: item.outcome.exit })} onOrders=${toOrders} onSkip=${() => leave(item)} />`
+        onDraft=${() => setDraft({ order: item.outcome.exit, answer: item.outcome.ref })} onOrders=${toOrders} onSkip=${() => leave(item)} />`
     : item.kind === "settlement" ? html`<${SettlementCheck} symbol=${symbol} plan=${plan} onChanged=${changed} />`
     : item.kind === "way" ? html`<div class="stack tight">
         <div class="small">${t`${item.count} 步可选正股或期权。先比较订单、成本和风险。`}</div>
@@ -569,7 +584,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
     </footer>
     ${changing && !locked && html`<${Confirm} symbol=${symbol} prepared=${changing} change onClose=${() => setChanging(null)}
       onSubmitted=${() => { setChanging(null); changed(); }} />`}
-    ${draft && !locked && html`<${ManualTicket} symbol=${symbol} data=${data} step=${draft} onClose=${() => setDraft(null)} onChanged=${finished} />`}
+    ${draft && !undone && !locked && html`<${ManualTicket} symbol=${symbol} data=${data} step=${draft} onClose=${() => setDraft(null)} onChanged=${finished} />`}
     ${deciding && !locked && html`<${WaysWindow} key=${deciding} symbol=${symbol} plan=${plan} topic=${deciding} trading=${trading} items=${batch}
       onClose=${() => setDeciding(null)} onChanged=${changed} onTogether=${checkTogether} />`}
     ${together && !locked && html`<${TogetherConfirm} symbol=${symbol} prepared=${together} onClose=${() => setTogether(null)}

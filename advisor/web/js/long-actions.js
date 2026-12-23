@@ -40,6 +40,8 @@ export const cardLink = (detail) => (event) => {
 /** What an item of the card is called: a step by its id, an event by its id, a choice of way by its topic,
  * and the sale an answer calls for by the event it answers. */
 export const itemKey = (kind, id) => `${kind === "checkpoint" || kind === "event" ? "e" : kind === "way" ? "w" : kind === "exit" ? "x" : "s"}:${id}`;
+/** The same sale as something put off (`keep`): that of one answer, given at `at`. A later one is offered again. */
+export const putOff = (id, at) => `${itemKey("exit", id)}@${at}`;
 
 const KEPT = "qp.long.kept";
 let visit = null;

@@ -14,234 +14,277 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import wording
-from .analytics import cite, market_checks, plan
+from .analytics import cite, market_checks, plan, position_checks, sale_words
 from .analytics.overlays import LOT
 from .util import MARKET_TZ, cents, finite, iso, market_day, parse_iso, utcnow
 
 ACCOUNT_WAIT = timedelta(minutes=3)  # how long a question waits to be told what the reader holds
 CONSEQUENCE = 90  # characters of what an answer brings, in a push: the card has all of it
 _WATCHED = {"status": "waiting", "due_at": None, "told_at": None, "settled_at": None}
-
-# Words for selling shares now, where they do not name an order, a line or a rule that already stands.
-_SELL = re.compile(
-    r"退出(?![^，]{0,8}(?:要求|条件|计划|方案|步骤|规则|复核|监测))|清仓(?!条件)|[减平]仓(?!单|计划|步骤|位)|减持|"
-    r"卖出(?!单|价|计划|步骤)|兑现|离场|了结|落袋|"
-    r"(?:确认|执行|[首先]|直接|立即|全部|手动|人工|选择|同意|现在|一次性|分批|本次)止[盈损](?!单|位|线|价|点|计划|步骤|条件|规则)|"
-    r"^止[盈损](?=$|一半|\d+[%％]|[一二两三四五六七八九]成|[部全]|卖|离场)"
-)
-_STANDS = re.compile(r"[上下]移|收紧|放宽|抬高|提高|设[置为定]|调整|维持|保持|保留|不变|照旧|照常")
-_PERCENT = re.compile(r"(\d{1,3})(?:\.0+)?[%％]")
-_TENTHS = re.compile(r"([一二两三四五六七八九])成(?!交(?!易))")
-_HALF = re.compile(r"一半|半仓|减半|半数")
-_PARTLY = re.compile(
-    r"部分|分批|逐步|若干|一些|少量|适当|分之|\d股|[首第][\d一二三四五]?[批笔档]|交易仓|短线仓|新增|本[轮批]"
-)
-_WHOLLY = re.compile(r"全部|所有|全数|清仓|全退|退出|离场|了结")
-_REDUCED = re.compile(r"减仓|减持")
-_UNPROTECTED = re.compile(r"未受保护|没有(?:被|受)?保护")
-_OPTIONS = re.compile(r"期权|看[跌涨]|认[沽购]|合约")
-# Said of another time. A condition holds back what follows it, unless it is only that nothing else came up.
-_LATER = re.compile(
-    r"再(?=[次度跌涨卖减退清])|后续|之后|下次|[跌涨]至|[跌涨]到|跌破|突破|另行(?=[卖减退清])|^\s*(?:若|如|除非)[未无没]"
-)
-_IF = re.compile(r"^\s*(?:若|如果|倘若|一旦|除非)(?![未无没尚])|^\s*否则")
-# What is not to be sold, a sale that is called off, and another reason to sell.
-_SPARED = re.compile(
-    r"(?:不(?!高于|低于|超过|少于|足)|未(?!受保护|成交)|无需|无须|避免|[别勿]).*|^\s*(?:其他|另外).*|"
-    r"(?:停止|暂停|暂缓|暂不|取消|撤销|撤下|撤掉|结束)(?:剩余|全部|原有|所有|分批|后续|已有|原定|未成交|人工|的)*"
-    rf"(?:{market_checks.EXIT.pattern})"
-)
+# On file, by plan and event: the prices that have come while the account is being read, and the last
+# close that came while they held nothing.
+_MET, _FLAT = "price-ask:met", "price-ask:flat:"
 
 
-def _clauses(text: str) -> list[str]:
-    """What a text has done now, in parts."""
-    said = []
-    for sentence in re.split(r"[。；;！!\n]", re.sub(r"\[[^\]]*\]", "", text or "")):
-        for clause in plan.CLAUSES.split(sentence):
-            if _IF.search(clause):
-                break
-            if clause.strip() and not _LATER.search(clause):
-                said.append(clause)
-    return said
+class Shares(NamedTuple):
+    """The reader's shares of a stock as last read, for the sale an answer calls for."""
+
+    held: float
+    free: float  # no order, call or settlement lays claim to them
+    selling: float  # in sell orders at the broker
+    puts: float
+    read: bool  # whether the orders at the broker could be read
 
 
-def _left(text: str) -> str:
-    return _SPARED.sub("", plan.UNDONE.sub("", text))
-
-
-def _sold(clause: str) -> bool:
-    found = _SELL.search(_left(clause))
-    if not found or (_OPTIONS.search(clause) and "股" not in clause):
-        return False
-    return "止" not in found[0] or not _STANDS.search(clause)
-
-
-def _sales(text: str) -> list[str]:
-    """The parts of a text that have shares of the stock sold now."""
-    return list(filter(_sold, _clauses(text)))
-
-
-def sells(outcome: dict) -> bool:
-    """Whether the reader sells by giving this answer. Its name decides where it says so, or says that
-    nothing is sold, and else what follows from it. It only ever opens a ticket for them to check."""
-    name = outcome["label"]
-    if _sales(name):
-        return True
-    if market_checks.EXIT.search(name) and not market_checks.EXIT.search(_left(name)):
-        return False
-    return bool(_sales(outcome.get("then") or ""))
-
-
-def portion(outcome: dict) -> int | None:
-    """How much of the shares an answer sells, in percent. None where the plan does not say, or says
-    it of something else than the holding: the reader then fills in the quantity."""
-    then = outcome.get("then") or ""
-    text = "，".join(dict.fromkeys([*_sales(outcome["label"]), *_sales(then)]))
-    figures = {int(n) for n in _PERCENT.findall(text)}
-    figures |= {("一二三四五六七八九".index(n.replace("两", "二")) + 1) * 10 for n in _TENTHS.findall(text)}
-    if _HALF.search(text):
-        figures.add(50)
-    if (
-        len(figures) > 1
-        or _PARTLY.search(text)
-        or _OPTIONS.search(text)
-        or (not figures and _REDUCED.search(text))
-    ):
+def rule_for(advisory: dict, point: dict) -> market_checks.Rule | None:
+    """The price that brings a question of the plan to the reader. Where the plan also has the holding
+    looked at again from that very price on, a price that stands on it counts here too: the one
+    question then does for both."""
+    written = advisory["analysis"]["plan"]
+    rule = market_checks.recurring(point, advisory["symbol"])
+    if not rule or not rule.asks:
         return None
-    pct = figures.pop() if figures else 100 if _WHOLLY.search(text) else None
-    whole = "，".join([outcome["label"], *_clauses(then)])
-    return pct if pct and pct <= 100 and plan.review_terms_match(whole, pct) else None
+    outcomes = {f"{event['id']}.{row['key']}" for event in plan.events(written) for row in event["outcomes"]}
+    if not outcomes.issuperset(rule.unless):
+        return None  # it is said to end with something the plan does not have
+    if rule.op in "<>" and any(
+        not line["sell_pct"] and _at(line) == _speaks_for(rule)
+        for line in position_checks.levels(advisory, written)
+    ):
+        return replace(rule, op="≤" if rule.op == "<" else "≥")
+    return rule
 
 
-def reading_text(rule: market_checks.Rule, asked: dict) -> str:
-    """The price that came, in a line: what was read, when, and the line of the plan it met."""
-    price = f"{asked['price']:g}"
+def _at(line: dict) -> tuple:
+    return line["price"], line["basis"], line["kind"] == "review_up"
+
+
+def _speaks_for(rule: market_checks.Rule) -> tuple | None:
+    """The price a question is about as a line of the plan has it (``_at``), unless it is of one minute."""
+    return None if rule.clock else (rule.value, rule.basis, rule.op in "≥>")
+
+
+def reading_of(state: dict) -> dict | None:
+    """What was read when the question was put to the reader: while it is open, and after an answer."""
+    verdict = state.get("verdict") or {}
+    return verdict.get("asked") or (verdict.get("kept") or {}).get("asked")
+
+
+def _later(at: str, than: str) -> bool:
+    return parse_iso(at) > parse_iso(than)
+
+
+def _again(rule: market_checks.Rule, state: dict, reading: dict) -> bool:
+    """Whether a price that has come brings the question, by what the reader said of it before: no
+    sooner than the next session and, where it has to leave the line first, only once it has."""
+    kept = (state.get("verdict") or {}).get("kept")
+    if not kept:
+        return True
+    left = kept.get("left")
+    returned = not rule.returns or bool(left and _later(reading["at"], left))
+    return reading["day"] > kept["day"] and returned
+
+
+def reading_text(rule: market_checks.Rule, reading: dict) -> str:
+    """The price that came: what was read, when, and the line of the plan it met."""
+    price = f"{reading['price']:g}"
     if rule.basis == "close":
-        return wording.say(
+        said = wording.say(
             "{day} 正式收盘价 {price} 美元，已到计划的复核价位（{line}）。",
-            day=asked["day"],
+            day=reading["day"],
             price=price,
             line=rule.line(),
         )
-    return wording.say(
-        "美东 {at} 成交价 {price} 美元，已到计划的复核价位（{line}）。",
-        at=f"{parse_iso(asked['at']).astimezone(MARKET_TZ):%m-%d %H:%M}",
-        price=price,
-        line=rule.line(),
-    )
+        if later := reading.get("later"):
+            said += wording.say(
+                "最近一次（{day}）收盘价是 {price} 美元。", day=later["day"], price=f"{later['price']:g}"
+            )
+    else:
+        said = wording.say(
+            "美东 {at} 成交价 {price} 美元，已到计划的复核价位（{line}）。",
+            at=f"{parse_iso(reading['at']).astimezone(MARKET_TZ):%m-%d %H:%M}",
+            price=price,
+            line=rule.line(),
+        )
+    if rule.partial:
+        said += wording.say("系统只核对了价格。计划写的其他条件由你对照核对。")
+    return said
 
 
 def carry(symbol: str, before: dict, after: dict, states: dict, kept: dict) -> None:
     """A new plan that asks the same of the same price goes on where the one before it stood: a
     question still open stays open and is not pushed again, and an answer given stands for the
-    session it was given for."""
+    session it was given for. ``before`` and ``after`` are the two analyses."""
 
-    def questions(written: dict, steps: dict) -> dict[tuple, list[dict]]:
-        found: dict[tuple, list[dict]] = {}
-        for point in plan.table(written, plan.happened(written, steps))["checkpoints"]:
-            if (rule := market_checks.recurring(point, symbol)) and rule.asks:
-                key = (rule.op, rule.value, rule.basis, rule.clock, rule.requires)
-                found.setdefault(key, []).append(point)
+    def questions(analysis: dict, steps: dict) -> dict[tuple, list[tuple]]:
+        found: dict[tuple, list[tuple]] = {}
+        advisory = {"symbol": symbol, "analysis": analysis}
+        table = plan.table(analysis["plan"], plan.happened(analysis["plan"], steps))
+        for point in table["checkpoints"]:
+            if (rule := rule_for(advisory, point)) and rule.valid(table, steps, {}):
+                sales = sorted(str(sale_words.sale(outcome)) for outcome in point["outcomes"])
+                key = (rule.op, rule.value, rule.basis, rule.clock, rule.requires, rule.partial, *sales)
+                found.setdefault(key, []).append((point, rule))
         return found
 
-    if not any((state.get("verdict") or {}).keys() & {"asked", "kept"} for state in states.values()):
+    if not any(reading_of(state) or (state.get("verdict") or {}).get("kept") for state in states.values()):
         return
     new = questions(after, kept)
     for key, points in questions(before, states).items():
         if len(points) != 1 or len(new.get(key, ())) != 1:
             continue
-        old, target = points[0], new[key][0]
+        (old, _), (target, rule) = points[0], new[key][0]
         state = states.get(old["id"]) or {}
         verdict = state.get("verdict") or {}
         if (kept.get(target["id"]) or {}).get("verdict") or verdict.get("answer"):
             continue
         moved = {name: state.get(name) for name in ("status", "due_at", "told_at", "settled_at")}
-        if verdict.get("asked") and state["status"] == "due":
+        if verdict.get("asked") and state["status"] == "due" and not rule.next_session:
             kept[target["id"]] = moved | {"verdict": verdict}
         elif (last := verdict.get("kept")) and state["status"] == "waiting":
             named = next((o["key"] for o in target["outcomes"] if o["label"] == last["label"]), None)
-            kept[target["id"]] = moved | {"verdict": verdict | {"kept": last | {"outcome": named}}}
+            last = last | {"outcome": named}
+            if rule.next_session:  # a price from before its first session is no question of its own
+                last.pop("asked", None)
+            kept[target["id"]] = moved | {"verdict": verdict | {"kept": last}}
 
 
 class PriceAsks:
     """The questions of the plans in force that wait for a price, and those the reader has open."""
 
+    rule = staticmethod(rule_for)
+
     def __init__(self, reviews: Any) -> None:
         self.reviews = reviews
         self.app, self.store = reviews.app, reviews.store
-        # A price that has come, while the account is being read: (advisory, event) -> what was read.
-        self._met: dict[tuple[int, str], tuple[dict, dict, market_checks.Rule, dict, datetime]] = {}
-
-    @staticmethod
-    def rule(advisory: dict, point: dict) -> market_checks.Rule | None:
-        rule = market_checks.recurring(point, advisory["symbol"])
-        return rule if rule and rule.asks else None
-
-    @staticmethod
-    def _flat_key(aid: int, step: str) -> str:
-        return f"price-ask:flat:{aid}:{step}"
+        # Prices that have come while the account is being read: by plan and event, the stock, what was
+        # read and since when it waits. On file, because the price may have gone after a restart, which
+        # leaves the account a minute more to be read.
+        soonest = utcnow() - ACCOUNT_WAIT + timedelta(minutes=1)
+        self._met = {
+            key: row | {"since": iso(max(parse_iso(row["since"]), soonest))}
+            for key, row in (self.store.cache_get(_MET) or {}).items()
+        }
+        self._filed = dict(self._met)
 
     @property
     def waiting(self) -> bool:
         """Whether a question is held up by the account."""
         return bool(self._met)
 
-    def listens(self, rule: market_checks.Rule, state: dict, today: str) -> bool:
-        """Whether a pushed price beyond the line could bring the question now. After an answer it
-        cannot before the price has left the line, and never twice in a session."""
+    @staticmethod
+    def listens(rule: market_checks.Rule, state: dict, today: str) -> dict | None:
+        """The line a pushed price is compared with: where it brings the question or, after an answer,
+        where the price leaves first. None once the question cannot come any more that day."""
         kept = (state.get("verdict") or {}).get("kept")
-        return not kept or bool(kept["day"] < today and (rule.clock or kept.get("left")))
+        if kept and not kept.get("left"):
+            return rule.bound(met=False)
+        return rule.bound() if not kept or kept["day"] < today else None
+
+    def _watched(self, advisory: dict, table: dict) -> list[tuple[dict, market_checks.Rule]]:
+        """The questions whose price can still come."""
+        found = (self.reviews.market_questions(advisory, table, basis) for basis in ("touch", "close"))
+        return [(point, rule) for rows in found for point, rule in rows if rule.asks]
+
+    def apart(self, advisory: dict, table: dict, lines: list[dict]) -> list[dict]:
+        """The lines to look at the holding again that no question of the plan speaks for: one that can
+        still come at that price, or was put to the reader at it. A sale has a line of its own."""
+        states = self.store.plan_states(advisory["id"])
+        rules = [rule for _, rule in self._watched(advisory, table) if self.reviews.priced(rule)]
+        for point in plan.events(advisory["analysis"]["plan"]):
+            state = states.get(point["id"]) or {}
+            if reading_of(state) or (state.get("verdict") or {}).get("answer"):
+                rules += filter(None, [rule_for(advisory, point)])
+        spoken_for = set(map(_speaks_for, rules))
+        return [line for line in lines if line["sell_pct"] or _at(line) not in spoken_for]
 
     def observe(self, advisory: dict, point: dict, rule: market_checks.Rule, now: datetime, reading: dict):
         """One price of a question that waits: ``reading`` has the price, when it was made (``at``),
         the session it belongs to (``day``) and its ``source``."""
-        aid, step = advisory["id"], point["id"]
+        aid, symbol, step = advisory["id"], advisory["symbol"], point["id"]
         state = self.store.plan_states(aid).get(step) or {}
         if state.get("status", "waiting") != "waiting":
             return
-        verdict = state.get("verdict") or {}
-        kept = verdict.get("kept")
         if not rule.met(reading["price"]):
-            if kept and rule.basis == "touch" and not kept.get("left"):
-                self.store.mark_step(
-                    aid, advisory["symbol"], step, verdict=verdict | {"kept": kept | {"left": True}}
-                )
+            verdict = state.get("verdict") or {}
+            kept = verdict.get("kept")
+            if kept and rule.returns and not kept.get("left") and _later(reading["at"], kept["at"]):
+                left = {"kept": kept | {"left": reading["at"]}}
+                self.store.mark_step(aid, symbol, step, verdict=verdict | left)
             return
-        if kept and not (
-            reading["day"] > kept["day"] and (rule.basis == "close" or rule.clock or kept.get("left"))
+        key = f"{aid}:{step}"
+        if not _again(rule, state, reading) or (
+            rule.basis == "close" and reading["day"] <= (self.store.cache_get(_FLAT + key) or "")
         ):
-            return
-        if rule.basis == "close" and reading["day"] <= (
-            (self.store.cache_get(self._flat_key(aid, step)) or {}).get("day") or ""
-        ):
-            return  # they held nothing when this session closed: a purchase since is not judged by it
-        key = (aid, step)
-        self._met.setdefault(key, (advisory, point, rule, reading, now))
+            return  # they have said what of this price, or held nothing when that session closed
+        self._met.setdefault(key, {"symbol": symbol, "reading": reading, "since": iso(now)})
         self._ask(key, now)
+        self._file()
+
+    def closed(
+        self,
+        advisory: dict,
+        point: dict,
+        rule: market_checks.Rule,
+        now: datetime,
+        rows: list[dict],
+        start: str,
+    ) -> None:
+        """The last closes of a question that waits, oldest first: the latest that has come to its price
+        is asked about, also where an earlier evening was missed. ``start``: when the question began."""
+        last = rows[-1]
+        for row in sorted(rows, key=lambda row: (not rule.met(row["price"]), row["date"]), reverse=True):
+            if parse_iso(row["session_end"]) < parse_iso(start) or (
+                rule.next_session and row["date"] <= market_day(parse_iso(start)).isoformat()
+            ):
+                continue
+            reading = {"at": row["session_end"], "day": row["date"]}
+            reading |= {"price": row["price"], "source": row["source"]}
+            if row is not last:
+                reading["later"] = {"day": last["date"], "price": last["price"]}
+            self.observe(advisory, point, rule, now, reading)
+
+    def unheld(self, advisory: dict, questions: list[tuple], now: datetime) -> None:
+        """Keep that the account held nothing when a session closed, also while its close is still to
+        come: it asks nothing about shares bought later."""
+        asked = [(point, rule) for point, rule in questions if rule.asks and rule.requires == "held"]
+        if asked and self.reviews.planner._flat(advisory):
+            for point, rule in asked:
+                self._flat_on(f"{advisory['id']}:{point['id']}", rule.spoken_for(now).isoformat())
+
+    def _flat_on(self, key: str, day: str) -> None:
+        if day > (self.store.cache_get(_FLAT + key) or ""):
+            self.store.cache_put(_FLAT + key, day)
 
     def cycle(self, now: datetime) -> None:
         """Take up again the questions the account held up."""
         for key in list(self._met):
             self._ask(key, now)
+        self._file()
 
-    def _open(self, advisory: dict, point: dict, rule: market_checks.Rule) -> bool:
-        """Whether the plan in force still waits for this price, and nobody has dealt with it."""
-        current = self.reviews.planner._current(advisory["symbol"])
-        if not (current and current[0]["id"] == advisory["id"] and self.reviews._current(advisory, point)):
-            return False
-        aid, step = advisory["id"], point["id"]
-        states, sent = self.store.plan_states(aid), self.reviews.visible(advisory)
-        state = states.get(step) or {}
-        return (
-            state.get("status", "waiting") == "waiting"
-            and step not in sent
-            and self.reviews._available(advisory, point, state, observed=True)
-            and rule.valid(current[1], states, sent)
-        )
+    def _file(self) -> None:
+        if self._met != self._filed:
+            self.store.cache_put(_MET, self._met)
+            self._filed = dict(self._met)
+
+    def _open(self, key: str) -> tuple[dict, dict, market_checks.Rule] | None:
+        """The question a price has come for, while the plan in force waits for it and the reader has
+        not dealt with it."""
+        aid, _, step = key.partition(":")
+        symbol, reading = self._met[key]["symbol"], self._met[key]["reading"]
+        current = self.reviews.planner._current(symbol) if self.store.watch(symbol) else None
+        if not current or str(current[0]["id"]) != aid:
+            return None
+        state = self.store.plan_states(current[0]["id"]).get(step) or {}
+        for point, rule in self._watched(*current):
+            if point["id"] == step and _again(rule, state, reading):
+                return current[0], point, rule
+        return None
 
     def _holding(self, advisory: dict, since: datetime, now: datetime) -> tuple[str | None, dict | None]:
         """What the reader holds, ``held``, ``flat`` or ``unknown``, with the account it was read off.
@@ -256,23 +299,23 @@ class PriceAsks:
         watch = self.store.watch(symbol) or {"symbol": symbol}
         return self.reviews.planner._holding(advisory, research.position(watch, None)), None
 
-    def _ask(self, key: tuple[int, str], now: datetime) -> None:
-        advisory, point, rule, reading, since = self._met[key]
-        if not self._open(advisory, point, rule):
+    def _ask(self, key: str, now: datetime) -> None:
+        found, reading = self._open(key), self._met[key]["reading"]
+        if not found:
             del self._met[key]
             return
-        holding, book = self._holding(advisory, since, now)
+        advisory, point, rule = found
+        holding, book = self._holding(advisory, parse_iso(self._met[key]["since"]), now)
         if holding is None and rule.requires == "held":
             return
         del self._met[key]
-        aid, step = key
         if rule.requires == "held" and holding == "flat":
             if rule.basis == "close":
-                self.store.cache_put(self._flat_key(aid, step), {"day": reading["day"]})
+                self._flat_on(key, max(reading["day"], rule.spoken_for(now).isoformat()))
             return
-        symbol, planner = advisory["symbol"], self.reviews.planner
+        symbol, step, planner = advisory["symbol"], point["id"], self.reviews.planner
         self.store.mark_step(
-            aid,
+            advisory["id"],
             symbol,
             step,
             status="due",
@@ -326,14 +369,17 @@ class PriceAsks:
         if holding == "unknown":
             return [wording.say("暂时读不到持仓。没有持股的话，不用处理。")]
         if not book:
-            return []
+            held = (self.app.research.holdings.get(symbol) or {}).get("shares")
+            if holding != "held" or not held:
+                return []
+            return [wording.say("持有 {held} 股。挂单暂时读不到，可卖数量要在下单时核对。", held=f"{held:g}")]
         if book["held"] <= 0:
             return [wording.say("账户当前没有持股。")]
         said = [
             wording.say(
                 "持有 {held} 股，可卖 {sellable} 股",
                 held=f"{book['held']:g}",
-                sellable=f"{book['sellable']:g}",
+                sellable=f"{max(book['sellable'] - book['settling'], 0):g}",
             )
         ]
         if book["puts"]:
@@ -348,22 +394,38 @@ class PriceAsks:
         return lines
 
     def state(self, advisory: dict, point: dict) -> dict | None:
-        """What the page says of a question that waits and cannot be asked yet."""
-        rule = self.rule(advisory, point)
-        if not rule or rule.requires != "held":
+        """What the page says of a question that cannot be asked yet, or needs no answer any more.
+        ``label`` stands for how its price is watched where it is not."""
+        rule, states = rule_for(advisory, point), self.store.plan_states(advisory["id"])
+        state = states.get(point["id"]) or {}
+        if not rule or (state.get("verdict") or {}).get("answer"):
             return None
-        state = self.store.plan_states(advisory["id"]).get(point["id"]) or {}
-        if state.get("status", "waiting") != "waiting" or not self.reviews.planner._flat(advisory):
+        if over := rule.ended(states):
+            return {
+                "at": over.get("settled_at") or over.get("told_at") or iso(utcnow()),
+                "label": wording.say("已停止核价"),
+                "detail": wording.say("计划里的结束条件已出现，不再核对这个价位。"),
+            }
+        if state.get("status", "waiting") != "waiting":
             return None
-        return {
-            "at": self.app.research.account_as_of or iso(utcnow()),
-            "detail": wording.say("当前没有持股，买入后开始核对。"),
-        }
+        table = plan.table(advisory["analysis"]["plan"], plan.happened(advisory["analysis"]["plan"], states))
+        if not rule.valid(table, states, self.reviews.visible(advisory)):
+            return {
+                "at": iso(utcnow()),
+                "label": wording.say("暂停核价"),
+                "detail": wording.say("计划里的结束条件还没有定论，有结果前暂停核对这个价位。"),
+            }
+        if rule.requires == "held" and self.reviews.planner._flat(advisory):
+            return {
+                "at": self.app.research.account_as_of or iso(utcnow()),
+                "detail": wording.say("当前没有持股，买入后开始核对。"),
+            }
+        return None
 
     def reopened(self, advisory: dict, point: dict, state: dict) -> dict:
         """The step once the reader takes an answer back: the question they were asked is open again.
         One they answered before its price came has the price watched."""
-        rule, asked = self.rule(advisory, point), (state.get("verdict") or {}).get("asked")
+        rule, asked = rule_for(advisory, point), reading_of(state)
         if rule and asked:
             question = {"due_at": iso(utcnow()), "verdict": self.question(rule, asked)}
             return {"status": "due", "told_at": iso(utcnow()), "settled_at": None} | question
@@ -372,107 +434,135 @@ class PriceAsks:
     def keep(self, advisory: dict, point: dict, outcome: dict, state: dict, now: datetime) -> dict | None:
         """The step after an answer that has the price watched again. None where the answer settles
         the question: it moves the plan, has shares sold, or says that this is the end of it."""
-        rule = self.rule(advisory, point)
-        if not rule or not plan.comes_back(outcome) or sells(outcome):
+        rule = rule_for(advisory, point)
+        if not rule or not plan.comes_back(outcome) or sale_words.sale(outcome):
             return None
         written, states = advisory["analysis"]["plan"], self.store.plan_states(advisory["id"])
         occurred = [ref for ref in plan.happened(written, states) if ref.partition(".")[0] != point["id"]]
-        change = plan.moves(
-            plan.table(written, occurred), plan.table(written, [*occurred, f"{point['id']}.{outcome['key']}"])
-        )
-        if change["adds"] or change["drops"]:
+        before = plan.table(written, occurred)
+        after = plan.table(written, [*occurred, f"{point['id']}.{outcome['key']}"])
+        change = plan.moves(before, after)
+        if change["adds"] or change["drops"] or before.get("price_checks") != after.get("price_checks"):
             return None
-        asked = (state.get("verdict") or {}).get("asked") or {}
-        label = plan.outcome_named(outcome)
-        if rule.basis == "close":
-            again = wording.say("之后的正式收盘价{line}时，会再次提醒你决定。", line=rule.line())
-        elif rule.clock:
-            again = wording.say(
-                "之后的交易日 {time} ET 报价{line}时，会再次提醒你决定。", time=rule.clock, line=rule.line()
-            )
-        else:
+        if rule.returns:
             again = wording.say(
                 "从下一个交易日起，价格离开后再次{line}时，会重新提醒你决定。", line=rule.line()
             )
-        verdict = {
-            "by": "指标",
-            "from": "evidence",
-            "answer": "",
-            "reasoning": wording.say(
-                "你在 {day} 选择了“{outcome}”。", day=market_day(now).isoformat(), outcome=label
+            if rule.basis == "close":
+                again = wording.say(
+                    "正式收盘价离开这个价位后再次{line}时，会重新提醒你决定。", line=rule.line()
+                )
+        elif rule.basis == "close":
+            again = wording.say("之后的正式收盘价{line}时，会再次提醒你决定。", line=rule.line())
+        else:
+            again = wording.say(
+                "之后的交易日 {time} ET 报价{line}时，会再次提醒你决定。", time=rule.clock, line=rule.line()
             )
-            + again,
-            "rethink": False,
-            "kept": {
-                "outcome": outcome["key"],
-                "label": outcome["label"],
-                "day": max(asked.get("day") or "", rule.spoken_for(now).isoformat()),
-                "at": iso(now),
-                "again": again,
-            },
+        said = wording.say(
+            "你在 {day} 选择了“{outcome}”。",
+            day=market_day(now).isoformat(),
+            outcome=plan.outcome_named(outcome),
+        )
+        asked = reading_of(state)
+        kept = {
+            "outcome": outcome["key"],
+            "label": outcome["label"],
+            "day": max((asked or {}).get("day") or "", rule.spoken_for(now).isoformat()),
+            "at": iso(now),
+            "again": again,
+            **({"asked": asked} if asked else {}),
         }
-        return _WATCHED | {"verdict": verdict}
+        finding = {"by": "指标", "from": "evidence", "answer": "", "reasoning": said + again}
+        return _WATCHED | {"verdict": finding | {"rethink": False, "kept": kept}}
 
     def arrange(
-        self, symbol: str, outcomes: list[dict], state: dict, quote: dict | None, sellable: float, puts: float
+        self,
+        advisory: dict,
+        outcomes: list[dict],
+        occurred: list[str],
+        state: dict,
+        quote: dict | None,
+        shares: Shares | None,
     ) -> None:
-        """Say of each answer whether it has the reader sell, with the ticket for it while there are
-        shares to sell and the plan has no step of its own for that sale. After an answer the ticket is
-        offered until a sale has been sent since."""
+        """Say of each answer whether it has the reader sell, with the ticket for it where the plan has
+        no step of its own for that sale. After an answer it is offered until a sale has been sent since.
+        ``shares`` is None while nobody knows what they hold."""
+        written = advisory["analysis"]["plan"]
         for outcome in outcomes:
-            outcome["sells"] = sells(outcome)
+            sale, ref = sale_words.sale(outcome), outcome["ref"]
+            outcome["sells"] = sale is not None
             if (
-                not outcome["sells"]
-                or any(step["kind"] == "sell" for step in outcome["acts"])
-                or (outcome["happened"] and self._sold(symbol, state["settled_at"]))
+                not sale
+                or any(
+                    ref in (row.get("after") or ()) for row in plan.table(written, [*occurred, ref])["sells"]
+                )
+                or (outcome["happened"] and self._sold(advisory["symbol"], state["settled_at"]))
             ):
                 continue
-            if draft := self.draft(outcome, quote, sellable, puts):
+            if shares and (draft := self.draft(outcome, sale, quote, shares)):
                 outcome["exit"] = draft
+            elif shares:
+                outcome["unsold"] = wording.say("当前没有可以卖出的股份，选定后只更新计划。")
 
-    def _sold(self, symbol: str, since: str | None) -> bool:
-        """Whether a sale of the stock was sent from here after that. One turned down was not."""
-        return any(
-            row["created_at"] >= (since or "")
-            and row["status"] not in ("rejected", "dismissed")
-            and row["request"].get("side") == "sell"
-            and "legs" not in row["request"]
-            for row in self.store.order_history(symbol)
+    def unsent(self, advisory: dict, point: dict, state: dict) -> bool:
+        """Whether the reader's answer has shares sold and no sale has been sent since."""
+        answer = (state.get("verdict") or {}).get("answer")
+        outcome = next((row for row in point["outcomes"] if row["key"] == answer), None)
+        return bool(
+            outcome
+            and rule_for(advisory, point)
+            and sale_words.sale(outcome)
+            and not self._sold(advisory["symbol"], state["settled_at"])
         )
 
+    def _sold(self, symbol: str, since: str | None) -> bool:
+        account = self.app.research.account
+        return bool(account and self.store.sold_since(symbol, account, since or ""))
+
     @staticmethod
-    def draft(outcome: dict, quote: dict | None, sellable: float, puts: float) -> dict | None:
+    def draft(outcome: dict, sale: sale_words.Sale, quote: dict | None, shares: Shares) -> dict | None:
         """The sale an answer calls for, as a ticket for the reader to check and confirm themselves.
-        Nothing is sent, and a quantity the plan does not give is left for them to fill in."""
-        free = math.floor(max(sellable, 0.0))
-        spared = 0
-        if _UNPROTECTED.search(outcome.get("then") or "") or _UNPROTECTED.search(outcome["label"]):
-            spared = min(free, math.floor(max(puts, 0.0)) * LOT)
-            free -= spared
+        Nothing is sent, and a quantity that is in any doubt is left for them to fill in."""
+        spared = min(shares.held, math.floor(max(shares.puts, 0.0)) * LOT) if sale.unprotected else 0
+        free = math.floor(max(shares.free - spared, 0.0))
         if free < 1:
             return None
-        pct = portion(outcome)
-        shares = None if pct is None else min(max(math.floor(free * pct / 100), 1), free)
-        price = finite((quote or {}).get("bid")) or finite((quote or {}).get("price"))
-        basis = [
-            wording.say(
-                "你选了“{outcome}”。按当前可卖的 {free} 股计算。",
-                outcome=plan.outcome_named(outcome),
-                free=free,
+        basis = [wording.say("你选了“{outcome}”。", outcome=plan.outcome_named(outcome))]
+        count, warnings = None, []
+        if not shares.read:
+            warnings.append(wording.say("挂单暂时读不到，请核对可卖数量后填写股数。"))
+        elif sale.percent is None:
+            warnings.append(wording.say("计划没有写明卖出多少股，或写法无法可靠换算，请自行填写。"))
+        elif sale.percent < 100 and shares.selling:
+            warnings.append(wording.say("已有卖单占用一部分持股，请核对后填写股数。"))
+        else:
+            # A part is one of what is held then, as for any other sale of a plan.
+            part = math.floor(round((shares.held - spared) * sale.percent / 100, 6))
+            count = min(max(part, 1), free)
+            basis.append(
+                wording.say("按当前可卖的 {free} 股计算。", free=free)
+                if sale.percent == 100
+                else wording.say("计划要卖出持股的 {percent}%。", percent=f"{sale.percent:.4g}")
             )
-        ]
         if spared:
-            basis.append(wording.say("看跌期权保护着的 {shares} 股不在这张单里。", shares=spared))
-        basis.append(wording.say("限价取当前买一价，避免成交价滑出预期。"))
+            basis.append(wording.say("看跌期权保护着的 {shares} 股不在这张单里。", shares=f"{spared:g}"))
+        bid, last = (finite((quote or {}).get(name)) for name in ("bid", "price"))
+        price = bid or last
+        if bid:
+            basis.append(wording.say("限价取当前买一价，避免成交价滑出预期。"))
+        elif last:
+            warnings.append(wording.say("暂时没有买一价，限价取自最近成交价，提交前请核对。"))
+        else:
+            warnings.append(wording.say("暂时没有报价，请自行填写限价。"))
         return {
             "side": "sell",
             "type": "limit",
             "limit_price": cents(price) if price else None,
             "stop_price": None,
-            "shares": shares,
+            "shares": count,
             "take_profit": None,
             "stop_loss": None,
             "time_in_force": "day",
             "basis": basis,
-            "warnings": [wording.say("计划没有写明卖出多少股，请自行填写。")] if shares is None else [],
+            "warnings": warnings,
         }

@@ -3482,25 +3482,23 @@ class Engine:
         if not directory or in_quiet_hours(self.settings["alerts"], utcnow()):
             return 3600.0
         if (last := await asyncio.to_thread(backup.newest, directory)) is None:
-            if self._backup_news("late", ""):
-                body = wording.say("备份目录里找不到可用的快照。请检查目录是否已挂载、定时任务是否已启用。")
-                await self.raise_alert(level="notice", title=wording.say("数据库每日备份中断"), body=body)
-        elif not backup.current(last[1]) and self._backup_news("late", last[0].name):
-            body = wording.say(
+            said = wording.say("备份目录里找不到可用的快照。请检查目录是否已挂载、定时任务是否已启用。")
+            await self._backup_notice("late", "", wording.say("数据库每日备份中断"), said)
+        elif not backup.current(last[1]):
+            said = wording.say(
                 "最近一份备份于 {when}，此后没有新的。请检查定时任务、备份目录的权限和剩余空间。",
                 when=self._backup_time(last[1]),
             )
-            await self.raise_alert(level="notice", title=wording.say("数据库每日备份中断"), body=body)
+            await self._backup_notice("late", last[0].name, wording.say("数据库每日备份中断"), said)
         if drill := await asyncio.to_thread(backup.last_drill, directory):
             await self._drill_notice(drill)
         return 3600.0
 
     async def _drill_notice(self, drill: dict[str, Any]) -> None:
-        """Say that a drill failed, once for each, or that none has passed for longer than a week."""
+        """Say that a drill failed, once for each, or that none has passed for longer than a week. A time
+        that is still to come proves no recent one either: one of the clocks was wrong."""
         passed, failed = drill["passed_at"], drill["fault"]
-        if not failed and utcnow() - drill["at"] <= timedelta(days=backup.OVERDUE):
-            return
-        if not self._backup_news("drill", iso(drill["at"])):
+        if not failed and abs(utcnow() - drill["at"]) <= timedelta(days=backup.OVERDUE):
             return
         if failed:
             title = wording.say("数据库恢复演练没有通过")
@@ -3516,14 +3514,16 @@ class Engine:
                 wording.say("上次通过是 {when}。", when=self._backup_time(drill["at"])),
                 wording.say("此后没有新的演练结果，请检查演练的定时任务。正在使用的数据库不受影响。"),
             ]
-        await self.raise_alert(level="notice", title=title, body="\n".join(filter(None, said)))
+        await self._backup_notice("drill", iso(drill["at"]), title, *said)
 
-    def _backup_news(self, topic: str, what: str) -> bool:
-        """Whether the reader has yet to be told of this, or was last told a week ago."""
+    async def _backup_notice(self, topic: str, what: str, title: str, *said: str) -> None:
+        """Tell the reader of this once, and again each week while it lasts. One that could not be filed,
+        or that quiet hours came over in the meantime, is told of at the next look."""
         if self.store.cache_get(f"backup:{topic}", BACKUP_REMINDER) == what:
-            return False
-        self.store.cache_put(f"backup:{topic}", what)
-        return True
+            return
+        alert = await self.raise_alert(level="notice", title=title, body="\n".join(filter(None, said)))
+        if "held" not in alert["deliveries"]:
+            self.store.cache_put(f"backup:{topic}", what)
 
     def _backup_time(self, moment: datetime) -> str:
         return f"{moment.astimezone(ZoneInfo(self.settings['alerts']['timezone'])):%Y-%m-%d %H:%M}"

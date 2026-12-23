@@ -5278,6 +5278,18 @@ class Store:
             (symbol, account["id"], int(account["paper"]), since),
         )
 
+    def sold_since(self, symbol: str, account: dict, since: str) -> bool:
+        """Whether a sale of the stock's shares was sent to this account from then on. One that was
+        turned down was not, nor one the reader found never to have arrived."""
+        return bool(
+            self.query(
+                "SELECT id FROM orders WHERE symbol=? AND account_id=? AND paper=? AND created_at>=? "
+                "AND status NOT IN ('rejected','dismissed') AND json_extract(request,'$.side')='sell' "
+                "AND json_extract(request,'$.legs') IS NULL LIMIT 1",
+                (symbol, account["id"], int(account["paper"]), since),
+            )
+        )
+
     def receipt_candidates(self, advisory: dict, account: dict, limit: int) -> list[dict]:
         """Possible receipts, still to be matched to an exact step and verified at the broker."""
         return self.query(

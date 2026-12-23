@@ -4731,12 +4731,10 @@
   "（{0}的判断）": " (judged by {0}) ",
   "选定后只更新计划。卖出和撤单都要你另行确认。": "Choosing only updates the plan. Selling and cancelling each need your own confirmation.",
   "选定后带出卖出单：限价 {0}，{1} 股，由你核对后提交。": "Choosing this drafts a sell order for {1} shares with a limit of {0}. You check and submit it.",
-  "选定后带出卖出单，股数由你填写，核对后提交。": "Choosing this drafts a sell order. You enter the quantity, then check and submit it.",
   "计划写的判断条件": "Conditions in the plan",
   "按你的决定卖出 · {0}": "Sell as you decided · {0}",
   "待下单": "Order to place",
   "限价 {0} 卖出 {1} 股": "Sell {1} shares with a limit of {0}",
-  "计划没有写明卖出多少股，由你在拟单里填写。": "The plan does not say how many shares to sell. Enter the quantity on the ticket.",
   "计划没有写明卖出多少股，请自行填写。": "The plan does not say how many shares to sell. Enter the quantity yourself.",
   "限价取当前买一价，避免成交价滑出预期。": "The limit is the current bid, so that the fill does not slip past what you expect.",
   "核对卖出单": "Review the sell order",
@@ -4747,5 +4745,11 @@
   "股数由你填写，核对后提交。": "You enter the quantity, then check and submit it.",
   "到价只提醒你决定，系统不会替你下单。": "When the price comes you are asked to decide. No order is placed for you.",
   "由你卖出 {0} 股": "You sell {0} shares",
-  "由你卖出": "You sell the shares"
+  "由你卖出": "You sell the shares",
+  "股数由你在拟单里填写。": "Enter the quantity on the ticket.",
+  "卖出 {0} 股，限价由你在拟单里填写。": "Sell {0} shares. Enter the limit on the ticket.",
+  "选定后带出卖出单，由你补全并核对后提交。": "Choosing this drafts a sell order. You complete it, then check and submit it.",
+  "暂时没有买一价，限价取自最近成交价，提交前请核对。": "There is no bid right now. The limit is the last trade price, so check it before you submit.",
+  "暂时没有报价，请自行填写限价。": "There is no quote right now. Enter the limit yourself.",
+  "这个决定已在别处更改，卖出单不再有效。": "This decision was changed elsewhere, so its sell order no longer applies."
 }

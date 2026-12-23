@@ -203,14 +203,18 @@ def dashboard(path: Path, port: int) -> Any:
             aid = e.store.add_advisory(current)
             await e.planner.watch(["NVDA"])
             await drain(e)
-        elif mode == "asked":
-            # A close at a price whose consequences the plan leaves to the reader.
+        elif mode in ("asked", "beside"):
+            # A close at a price whose consequences the plan leaves to the reader. "beside": with another
+            # condition next to it, and every share in a sale that is already working.
             from test_price_asks import question
 
             point = question(what="收盘跌至115美元或以下", question="收盘价不高于115美元时，是否退出？")
             for outcome in point["outcomes"]:
                 outcome.update({k: outcome[k].replace("50美元", "115美元") for k in ("evidence", "then")})
             order = resting("22222222-2222-4222-8222-222222222222", "buy", "limit", 5, limit=100)
+            if mode == "beside":
+                point["outcomes"][0]["evidence"] += "同时市场未同步下跌。"
+                order = resting("33333333-3333-4333-8333-333333333333", "sell", "limit", 100, limit=130)
             broker.working = [order | {"status": "new"}]
             e.research.history.regular_closes = AsyncMock(return_value=[])
             await e.research.refresh_portfolio()

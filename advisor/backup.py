@@ -120,11 +120,13 @@ def restore(snapshot: Path, directory: Path, *, drill: bool = False) -> dict:
 
 
 def newest(directory: Path) -> tuple[Path, datetime] | None:
-    """The latest snapshot published there and when it was begun, by its name alone."""
-    snapshots = sorted(directory.glob("advisor-*.sqlite3"))
-    if not snapshots or not (match := NAME.fullmatch(snapshots[-1].name)):
-        return None
-    return snapshots[-1], datetime.strptime(match[1], STAMP).replace(tzinfo=UTC)
+    """The latest snapshot published there and when it was begun, by its name alone. A file with
+    another name, or a time that is none, is no snapshot."""
+    for snapshot in sorted(directory.glob("advisor-*.sqlite3"), reverse=True):
+        if match := NAME.fullmatch(snapshot.name):
+            with suppress(ValueError):
+                return snapshot, datetime.strptime(match[1], STAMP).replace(tzinfo=UTC)
+    return None
 
 
 def current(begun: datetime, max_age_hours: int = LATE) -> bool:
@@ -145,16 +147,19 @@ def rehearse(directory: Path, max_age_hours: int) -> dict:
 def last_drill(directory: Path) -> dict | None:
     """How the last drill went: when it was (``at``), what ended it (``fault``, None where it passed) and
     when one last passed (``passed_at``). None where no drill has left word."""
+    kept = directory / DRILLED
     try:
-        word = json.loads((directory / DRILLED).read_text(encoding="utf-8"))
-        passed = word["passed_at"]
+        if not stat.S_ISREG(kept.lstat().st_mode):
+            return None  # a pipe would keep whoever reads it waiting
+        word = json.loads(kept.read_text(encoding="utf-8"))
+        fault, passed = word["fault"], word["passed_at"]
         return {
             "at": parse_iso(word["at"]),
-            "fault": word["fault"],
+            "fault": None if fault is None else str(fault),
             "passed_at": parse_iso(passed) if passed else None,
         }
-    except (OSError, ValueError, TypeError, KeyError):
-        return None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None  # none was kept, or what is there was not left by a drill
 
 
 def _leave_word(directory: Path, fault: str | None) -> None:

@@ -150,7 +150,7 @@ _OTHER_BASIS = re.compile(
 )
 
 
-def review_terms_match(text: str, pct: int) -> bool:
+def review_terms_match(text: str, pct: float) -> bool:
     """A review can suggest a fraction of all shares held then, never infer a named lot."""
     if not pct:
         return True
@@ -254,16 +254,18 @@ def goes_on(outcome: dict) -> bool:
 _LOOK = r"(?:复核|核[对实查价]|询问|提醒|跟踪|监测|观察|检查|判断|等待)"
 AGAIN = re.compile(rf"(?:再次?|重新|继续|下次|后续|下一?个?交易日).*{_LOOK}")
 OVER = re.compile(rf"(?:不再|不必|不用|无需|无须|停止|结束|取消).*{_LOOK}")
+PUT_OFF = re.compile(rf"(?:暂缓|暂停|推迟|延后|延迟|延期)(?:本次|立即|全部)*{_DEED}", re.I)
 
 
 def comes_back(outcome: dict) -> bool:
     """Whether a price the reader was asked about is watched again after this answer: the answer says
     so, its name says that they leave things as they are, or it has them do nothing."""
-    name = outcome["label"]
+    label = outcome["label"]
+    name = PUT_OFF.sub("", label)
     clauses = [name, *CLAUSES.split(re.sub(r"\[[^\]]*\]", "", outcome.get("then") or ""))]
     if any(map(OVER.search, clauses)):
         return False
-    left_alone = bool(UNDONE.search(name) or KEPT.search(name)) and not _asks(name)
+    left_alone = bool(name != label or UNDONE.search(name) or KEPT.search(name)) and not _asks(name)
     return left_alone or any(map(AGAIN.search, clauses)) or not any(map(_asks, clauses))
 
 

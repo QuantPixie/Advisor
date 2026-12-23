@@ -895,7 +895,7 @@ class Analyst:
             kept = plan_rules.carried(earlier, result["plan"], states) if "stop" in earlier else {}
             if previous and "stop" in earlier:
                 position_checks.carry(previous["analysis"], result, states, kept)
-                price_asks.carry(symbol, earlier, result["plan"], states, kept)
+                price_asks.carry(symbol, previous["analysis"], result, states, kept)
             places, standing = self._standing_orders(symbol, previous, result, states, kept)
             # How the reader chose to carry out a step goes on while the new plan still puts the
             # same choice before them, and is asked again where it does not (``plan.ways_kept``).

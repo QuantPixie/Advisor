@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-from . import fact_history, position_reviews, uses, wording
+from . import fact_history, position_reviews, price_asks, uses, wording
 from .analytics import checkpoints as timing_rules
 from .analytics import cite, market_checks, overlays, position_checks, stops
 from .analytics import plan as plan_rules
@@ -406,6 +406,12 @@ class Planner:
             point = {key: value for key, value in point.items() if key != "kind"}
         status = _reader_status(point, state)
         if (
+            status == "due"
+            and (state.get("verdict") or {}).get("asked")
+            and market_checks.over(point, advisory["symbol"], self._store.plan_states(advisory["id"]))
+        ):
+            return "waiting", None  # another event has ended the question their price brought them
+        if (
             self.reviews
             and review
             and status in ("due", "waiting")
@@ -567,24 +573,7 @@ class Planner:
         lines = position_checks.levels(advisory, table)
         if not self.reviews or all(line["sell_pct"] for line in lines):
             return lines
-        put = {point["id"] for point in table["checkpoints"]} | {
-            step
-            for step, state in self._store.plan_states(advisory["id"]).items()
-            if (state.get("verdict") or {}).get("answer")
-        }
-        asked = {
-            (rule.value, rule.basis, rule.op in ("≥", ">"))
-            for point in plan_rules.events(advisory["analysis"]["plan"])
-            if point["id"] in put
-            and (rule := self.reviews.asks.rule(advisory, point))
-            and not rule.clock
-            and self.reviews.priced(rule)
-        }
-        return [
-            line
-            for line in lines
-            if line["sell_pct"] or (line["price"], line["basis"], line["kind"] == "review_up") not in asked
-        ]
+        return self.reviews.asks.apart(advisory, table, lines)
 
     def set_multiplier(
         self, watch: dict[str, Any], advisory_id: int, multiplier: int, lots: int = 0, target_shares: int = 0
@@ -879,11 +868,6 @@ class Planner:
         )
         sellable = min(held, free) if free is not None else held - committed - calls
         pending = self.settling(symbol, held)
-        puts = sum(
-            max(opt["contracts"], 0)
-            for opt in self._research.option_holdings.get(symbol, ())
-            if opt["kind"] == "put" and opt["expiry"] >= market_day().isoformat()
-        )
 
         def shown(
             step: dict[str, Any],
@@ -1032,6 +1016,17 @@ class Planner:
             if barrier and to_buy
             else None
         )
+        stock = price_asks.Shares(
+            held=held,
+            free=min(sellable, held - committed - calls) - (pending["shares"] if pending else 0),
+            selling=committed,
+            puts=sum(
+                max(opt["contracts"], 0)
+                for opt in self._research.option_holdings.get(symbol, ())
+                if opt["kind"] == "put" and opt["expiry"] >= market_day().isoformat()
+            ),
+            read=self._research.broker is None or self._research.working is not None,
+        )
         events, previews = [], {}
         for checkpoint in plan_rules.events(written):
             state, outcomes = states.get(checkpoint["id"]) or {}, []
@@ -1077,16 +1072,19 @@ class Planner:
             review = reviews.get(checkpoint["id"])
             due = parse_iso(review["review_at"]) if review else self._due_at(checkpoint, advisory)
             researching = self.reviews and self.reviews.owns(advisory, checkpoint, state)
-            repeat = market_checks.observation(checkpoint, symbol) if researching else None
+            rule = self.reviews.rule(advisory, checkpoint) if self.reviews else None
+            repeat = rule if researching else None
             if repeat and not (review or self.reviews.priced(repeat)):
                 researching, repeat = False, None
+            observation = self.reviews.observed(advisory, checkpoint) if researching and not review else None
             status, proposal = decisions.get(checkpoint["id"], (_reader_status(checkpoint, state), None))
             issuer = (review or {}).get("issuer") or timing_rules.issuer(checkpoint, symbol)
             sourced = self.source_watched(advisory["id"], checkpoint["id"])
-            asks = bool(self.reviews and self.reviews.asks.rule(advisory, checkpoint))
+            asks = rule if rule and rule.asks else None
             if asks:
-                free = sellable - (pending["shares"] if pending else 0) if holding == "held" else 0.0
-                self.reviews.asks.arrange(symbol, outcomes, state, quote, free, puts)
+                self.reviews.asks.arrange(
+                    advisory, outcomes, occurred, state, quote, None if holding == "unknown" else stock
+                )
             events.append(
                 {key: checkpoint[key] for key in ("id", "at", "when", "what", "question", "after")}
                 | {
@@ -1096,12 +1094,12 @@ class Planner:
                     "issuer": issuer,
                     "cross_issuer": issuer != symbol,
                     "proposed_outcome": proposal,
-                    "recurring": repeat.label() if repeat else None,
-                    # Its price only brings the reader the question (``price_asks``).
-                    "asks": asks,
-                    "observation": self.reviews.observed(advisory, checkpoint)
-                    if researching and not review
-                    else None,
+                    "recurring": ((observation or {}).get("label") or repeat.label()) if repeat else None,
+                    # Its price only brings the reader the question (``price_asks``), and may be one of
+                    # several conditions (``partial``): the others are theirs to look at.
+                    "asks": bool(asks),
+                    "partial": bool(asks and asks.partial),
+                    "observation": observation,
                     "followup": None if review else (state.get("verdict") or {}).get("followup"),
                     "review_sources": self.reviews.reader.sources_for(checkpoint, issuer)
                     if self.reviews and (researching or review)
@@ -1140,6 +1138,9 @@ class Planner:
                     "awaited": checkpoint["id"] in awaited,
                     "status": status,
                     "verdict": _as_shown(state.get("verdict")),
+                    "answered_at": state.get("settled_at")
+                    if (state.get("verdict") or {}).get("answer")
+                    else None,
                     "due": iso(due) if due else None,
                 }
             )
@@ -1500,7 +1501,7 @@ class Planner:
             raise ValueError(wording.say("这件事没有这样一个结果"))
         asks = self.reviews.asks if self.reviews and self.reviews.asks.rule(advisory, event) else None
         state = self._store.plan_states(advisory["id"]).get(event_id) or {}
-        asked = (state.get("verdict") or {}).get("asked") if asks else None
+        asked = price_asks.reading_of(state) if asks else None
         kept: dict[str, Any] | None = None
         self._store.void_event_watches(
             symbol, advisory_id=advisory["id"], event_id=event_id, reason=wording.say("这一步已由你处理")
@@ -3021,8 +3022,7 @@ class Planner:
             advisory, _ = current
             states = self._store.plan_states(advisory["id"])
             if not any(
-                ((states.get(point["id"]) or {}).get("verdict") or {}).get("answer")
-                and self.reviews.asks.rule(advisory, point)
+                self.reviews.asks.unsent(advisory, point, states.get(point["id"]) or {})
                 for point in plan_rules.events(advisory["analysis"]["plan"])
             ):
                 continue
@@ -3754,9 +3754,10 @@ class Planner:
         connection after the last one settles nothing by itself.
         """
         # Without shares a price that asks what to do with them asks nothing (``price_asks``).
-        holding = self._research.broker is None or bool(
-            (self._research.holdings.get(symbol) or {}).get("shares")
-        )
+        # An account that cannot be read says nothing of them.
+        shares = finite((self._research.holdings.get(symbol) or {}).get("shares")) or 0.0
+        unread = self._research.account is None or bool(self._research.errors.get("account"))
+        holding = self._research.broker is None or unread or shares > 0
         stamp = (self._store.plan_stamp(symbol), self._research.data_mode, self._protected(symbol), holding)
         stream = getattr(self._research.market, "streaming", None) or {}
         # The stream's state last changed then; today; within the regular session or around it.
@@ -3776,31 +3777,20 @@ class Planner:
             ]
             states = self._store.plan_states(advisory_id) if current else {}
             if current and self.reviews:
-                steps += [
-                    {
-                        "id": point["id"],
-                        "kind": "review_up" if rule.op in ("≥", ">") else "review_down",
-                        "price": rule.value,
-                        "basis": "touch",
-                    }
-                    for point, rule in self.reviews.market_questions(*current, "touch")
-                    if not rule.clock
-                    and not (
-                        rule.asks
-                        and (
-                            (rule.requires == "held" and not holding)
-                            or not self.reviews.asks.listens(
-                                rule, states.get(point["id"]) or {}, hearing[1].isoformat()
-                            )
-                        )
+                for point, rule in self.reviews.market_questions(*current, "touch"):
+                    if rule.clock or (rule.asks and rule.requires == "held" and not holding):
+                        continue
+                    bound = (
+                        self.reviews.asks.listens(rule, states.get(point["id"]) or {}, hearing[1].isoformat())
+                        if rule.asks
+                        else rule.bound()
                     )
-                ]
+                    steps += [bound | {"id": point["id"]}] if bound else []
             if current and self.position_reviews:
-                steps += [
-                    line
-                    for line in self.review_lines(*current)
-                    if line["basis"] == "touch" and position_reviews.waits(states.get(line["id"]) or {})
-                ]
+                for line in self.review_lines(*current):
+                    if line["basis"] == "touch":
+                        bound = position_reviews.listens(line, states.get(line["id"]) or {}, holding)
+                        steps += [bound] if bound else []
             # A crossing under way is of a line where it was: one whose price has moved starts afresh.
             was = {step["id"]: step["price"] for step in kept.steps} if kept else {}
             under_way = kept.since if kept and kept.advisory_id == advisory_id else {}

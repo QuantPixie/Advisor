@@ -8,12 +8,13 @@ only follows the original order receipt and cannot mark a sale filled on the rea
 from __future__ import annotations
 
 import asyncio
+import math
 import uuid
 from datetime import datetime
 from typing import Any
 
 from . import wording
-from .analytics import cite, plan
+from .analytics import cite, market_checks, plan
 from .analytics import position_checks as checks
 from .analytics.ticket import CLOSED
 from .sources import SourceError, execution_quotes
@@ -37,6 +38,26 @@ def waits(state: dict) -> bool:
     if verdict := state.get("verdict"):
         return verdict.get("phase") in ("retreated", "closed")
     return state.get("status", "waiting") == "waiting"
+
+
+def listens(line: dict, state: dict, holding: bool) -> dict | None:
+    """The line a pushed price is compared with: this one while it is still to be reached. One that was
+    reached while the account held nothing has to be left first, once shares are held (``_bought_since``)."""
+    if waits(state):
+        return line
+    if not holding or not _flat(line, state):
+        return None
+    falls = line["kind"] == "review_down"
+    return line | {
+        "kind": "review_up" if falls else "review_down",
+        "price": math.nextafter(line["price"], math.inf if falls else -math.inf),
+    }
+
+
+def _flat(line: dict, state: dict) -> bool:
+    """Whether a line was reached while the account held nothing, and stays as it was then."""
+    phase = (state.get("verdict") or {}).get("phase")
+    return phase == "flat" and state.get("status") == "due" and not line.get("entry_guard")
 
 
 def stale() -> str:
@@ -102,7 +123,7 @@ def _block(store, symbol: str, aid: int, table: dict, states: dict, pending: boo
             if checks.priority_exit(outcome.get("then")):
                 return "exit"
             continue
-        if state.get("status") in {"done", "skipped"}:
+        if state.get("status") in {"done", "skipped"} or market_checks.over(point, symbol, states):
             continue
         if (review.get("review") or {}).get("declined_at") and review.get("status") in {
             "complete",
@@ -502,15 +523,18 @@ class PositionReviews:
             if (held is not None and (aid, sid) not in held) or (not trading and line["basis"] != "close"):
                 continue
             if self._bought_since(symbol, line, states.get(sid, {}), quote, now):
-                self.store.mark_step(aid, symbol, sid, status="waiting", due_at=None, verdict=None)
-                states[sid] = {}
+                again = {"status": "waiting", "due_at": None, "settled_at": quote["as_of"], "verdict": None}
+                self.store.mark_step(aid, symbol, sid, **again)
+                states[sid] = again
                 self.app.hub.publish("plan", {"symbol": symbol})
             if not checks.at_price(line, quote, now, closed=closed):
                 continue
-            start = checks.active_since(advisory, line, states)
-            if not start or parse_iso(quote["as_of"]) < parse_iso(start):
-                continue
             state = states.get(sid, {})
+            start = checks.active_since(advisory, line, states)
+            if not start or parse_iso(quote["as_of"]) < max(
+                parse_iso(start), parse_iso(state.get("settled_at") or start)
+            ):
+                continue
             if (not state.get("verdict") and waits(state)) or (
                 line.get("entry_guard")
                 and (state.get("verdict") or {}).get("phase") == "flat"
@@ -539,16 +563,16 @@ class PositionReviews:
     def _bought_since(self, symbol: str, line: dict, state: dict, quote: dict, now: datetime) -> bool:
         """Whether a line that was reached while the account held nothing waits again: shares are held
         now, and the price has left it since or, for a close, another session has ended."""
-        verdict = state.get("verdict") or {}
-        if verdict.get("phase") != "flat" or line.get("entry_guard") or state.get("status") != "due":
+        held = finite((self.research.holdings.get(symbol) or {}).get("shares")) or 0
+        if held <= 0 or not _flat(line, state):
             return False
-        if (finite((self.research.holdings.get(symbol) or {}).get("shares")) or 0) <= 0:
-            return False
+        at, reached = parse_iso(quote["as_of"]), parse_iso(state["verdict"]["trigger_at"])
         if line["basis"] == "close":
-            return market_day(parse_iso(quote["as_of"])) > market_day(parse_iso(verdict["trigger_at"]))
+            return market_day(at) > market_day(reached)
         price = finite(quote.get("price"))
         return bool(
             price
+            and at > reached
             and checks.timely(quote["as_of"], now)
             and not plan.reached(line, price=price, session_closed=False)
         )

@@ -11,7 +11,7 @@ import re
 from datetime import datetime, time, timedelta
 
 from . import wording
-from .analytics import market_checks, plan, position_checks
+from .analytics import plan, position_checks
 from .analytics.disclosures import Bundle
 from .checkpoint_evidence import EXPECTED
 from .position_reviews import holding_key
@@ -172,7 +172,7 @@ class PlanFacts:
             registered = self.reviews.visible(advisory)
             self.reviews.stops.follow(advisory, table, registered, now, oldest)
             for point in table["checkpoints"]:
-                rule = market_checks.observation(point, symbol)
+                rule = self.reviews.rule(advisory, point)
                 sid = point["id"]
                 if not rule or not self.reviews._available(
                     advisory, point, states.get(sid, {}), observed=True

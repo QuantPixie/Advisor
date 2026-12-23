@@ -8,7 +8,7 @@ import { Cited } from "./cite.js";
 import { ago, dateTime, integer, plain, price as money, usd } from "./format.js";
 import { html, t } from "./i18n.js";
 import { useEffect, useMemo, useRef, useState } from "./lib.js";
-import { itemKey, kept as leftForLater, openLongCard } from "./long-actions.js";
+import { itemKey, keep, kept as leftForLater, openLongCard, putOff } from "./long-actions.js";
 import { Overlays } from "./overlays.js";
 import { AfterEvent, overBudget } from "./risk.js";
 import { asksNow, atOnce, choiceOf, eventStands, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
@@ -1143,6 +1143,19 @@ export const announceable = (event) => Boolean(event.awaited && !event.asks && !
   event.outcomes.every((row) => ["a", "b", "c"].includes(row.key) && row.label?.trim() && (row.evidence || row.then)?.trim()) &&
   !["due", "done", "skipped"].includes(event.status));
 
+/** What the plan says tells the outcomes apart, open where the price that came is only a part of it. */
+export const Conditions = ({ event }) => html`<details class="ticket-basis" open=${event.partial}><summary>计划写的判断条件</summary>
+  ${event.when && html`<div>${event.when}</div>`}
+  ${event.outcomes.filter((row) => row.evidence).map((row) => html`<div key=${row.ref}><b>${row.label}</b> · <${Cited} text=${row.evidence} /></div>`)}</details>`;
+
+/** The sale the reader has to check and send once they choose an outcome, or why there is none. */
+export function Follows({ outcome: { exit, unsold } }) {
+  if (!exit) return unsold ? html`<div class="small muted">${unsold}</div>` : null;
+  return html`<div class="small muted">${exit.shares && exit.limit_price != null
+    ? t`选定后带出卖出单：限价 ${money(exit.limit_price)}，${integer(exit.shares)} 股，由你核对后提交。`
+    : t("选定后带出卖出单，由你补全并核对后提交。")}</div>`;
+}
+
 /**
  * An event or one of its outcomes, opened: what is asked and when; for an outcome, what it calls for -
  * one order at once, lines that come into force, or nothing - and the two things the reader can do
@@ -1171,11 +1184,18 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
   if (outcome) {
     const live = (row) => planSteps(plan).find((candidate) => candidate.id === row.id) || row;  // as the plan has it now, once it has happened
     const quiet = outcome.acts.length + outcome.lines.length + outcome.drops.length === 0;
+    const choosing = event.asks && event.awaited && outcome.open && !outcome.happened;
+    const toSale = () => {
+      keep(symbol, plan.advisory_id, putOff(event.id, event.answered_at), false);  // asked for here, however it was put off
+      openLongCard({ symbol, planId: plan.advisory_id, focus: itemKey("exit", event.id) });
+    };
     return html`<div class="plan-detail">
       <div class="small muted">如果“${event.what}”（${eventWhen(event)}）的结果是</div>
       <div class="row between wrap"><b style="font-size: 15px">${outcome.label}</b>
         ${outcome.probability != null && html`<span class="small muted">${priceAfter(outcome)
           ? t`研判时估计 ${outcome.probability}% · 之后一周股价预计 ${priceAfter(outcome)}` : t`研判时估计 ${outcome.probability}%`}</span>`}</div>
+      ${choosing && html`<div class="small"><${Cited} text=${event.question} /></div>
+        ${asksNow(event) && html`<div class="small">${event.verdict?.reasoning}</div>`}`}
       ${outcome.then && html`<div style="line-height: 1.6"><${Cited} text=${outcome.then} /></div>`}
       ${outcome.acts.map((act) => html`<div class="stack tight plan-act" key=${act.id}>
         <div><span class="small muted">${act.kind === "sell" && plan.holding === "flat" ? t("持有正股时：") : outcome.happened ? t("现在要做的：") : t("到时立刻要做的：")}</span><b>${stepDoes(act)}</b></div>
@@ -1195,10 +1215,10 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
         ${!outcome.happened && html`<div class="small muted">结果出现之后，它们会出现在图上“现在”的下面，每一条都是一张可以直接提交的单。</div>`}</div>`}
       ${outcome.drops.length > 0 && html`<div><div class="label small">这个结果出现后撤下</div>
         <ul class="plan-outcome">${outcome.drops.map((line) => html`<li key=${line}>${line}</li>`)}</ul></div>`}
+      ${choosing && html`<${Follows} outcome=${outcome} /><${Conditions} event=${event} />`}
       ${quiet && !outcome.sells && (outcome.open || outcome.happened) && html`<div class="small muted">这个结果不需要动作：按原来的计划继续。</div>`}
       ${outcome.happened && verdict && html`<div class="small" style="color: var(--ink-2)">${event.asks ? html`<b>你已选定</b>` : html`<b>已经发生</b>（${verdict.by}的判断）`}${verdict.reasoning || ""}</div>`}
-      ${outcome.happened && outcome.exit && html`<div><button type="button" class="btn primary small"
-        onClick=${() => openLongCard({ symbol, planId: plan.advisory_id, focus: itemKey("exit", event.id) })}>核对卖出单</button></div>`}
+      ${outcome.happened && outcome.exit && html`<div><button type="button" class="btn primary small" onClick=${toSale}>核对卖出单</button></div>`}
       ${!outcome.open && !outcome.happened && html`<div class="small muted">这条路已经走不到了。</div>`}
       <div class="row wrap">
         ${event.awaited && !outcome.happened && html`<button data-try type="button" class="btn small" disabled=${busy} onClick=${() => say(outcome.key)}>
@@ -1227,6 +1247,7 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
       onChanged();
       if (selected) openLongCard({ symbol, planId: plan.advisory_id, answered: { event: event.id, key: selected.key, changes } });
     }} />
+    ${event.asks && event.awaited && html`<${Conditions} event=${event} />`}
     <ul class="plan-outcome">${event.outcomes.map((row) => html`<li key=${row.ref}><b>${row.label}</b>${row.probability == null ? ""
       : priceAfter(row) ? t`（${row.probability}%，股价预计 ${priceAfter(row)}）` : t`（${row.probability}%）`}：<${Cited} text=${row.then || t("按原计划继续")} /></li>`)}</ul>
     ${verdict && !verdict.held && !event.followup && !event.evidence_review && html`<div class="small" style="color: var(--ink-2)"><b>结论：${concluded?.label || t("系统判断不了")}</b>（${verdict.by}）${verdict.reasoning || ""}</div>`}

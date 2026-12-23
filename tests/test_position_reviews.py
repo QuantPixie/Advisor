@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -532,8 +533,9 @@ async def test_a_level_reached_without_shares_waits_again_once_some_are_bought(e
     assert result(engine, aid)["phase"] == "flat"
     assert not engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v1'")
 
-    async def quoted(price, shares):
+    async def quoted(price, shares, later=0):
         broker.last_trade, broker.shares["NVDA"] = price, shares
+        broker.quote_age_minutes = -later / 60
         await engine.research.refresh_portfolio()
         await engine.research.refresh_quotes(["NVDA"])
         await engine.planner._price_steps("NVDA", True, False, None)
@@ -543,8 +545,37 @@ async def test_a_level_reached_without_shares_waits_again_once_some_are_bought(e
     assert (await quoted(79, 0.0))["phase"] == "flat"
     assert (await quoted(79, 10.0))["phase"] == "flat"  # bought under it: it has yet to be reached again
     assert (await quoted(85, 0.0))["phase"] == "flat"
-    assert await quoted(85, 10.0) is None
-    assert (await quoted(79, 10.0))["phase"] == "observed"
+    assert await quoted(85, 10.0, later=1) is None
+    assert (await quoted(79, 10.0, later=2))["phase"] == "observed"
+    assert len(engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v1'")) == 1
+
+
+async def test_the_stream_hears_the_price_leave_a_level_reached_without_shares_and_come_back(
+    engine, monkeypatch
+):
+    broker, _, _, aid = await start(engine, normal([DOWN | {"basis": "touch"}]), shares=0.0, price=79)
+    monkeypatch.setattr(planner, "is_market_open", lambda: True)
+    heard = iter(range(0, 100, 4))
+
+    async def stream(price, later=0):
+        """The price twice, far enough apart to count: whether the plan was looked at for it."""
+        for _ in range(2):
+            second = next(heard)
+            quote = {"price": price, "as_of": iso(utcnow() + timedelta(seconds=later))}
+            monkeypatch.setattr(planner, "monotonic", lambda second=second: second)
+            monkeypatch.setattr(engine.research, "quote", lambda symbol, quote=quote: quote)
+            named = engine.planner.pushed({"NVDA": (price, quote["as_of"])})
+        if named:
+            await engine.planner._price_steps("NVDA", True, False, named["NVDA"])
+            await drain(engine)
+        return bool(named)
+
+    assert not await stream(85) and not await stream(79)  # still without shares
+    broker.shares["NVDA"] = 10.0
+    await engine.research.refresh_portfolio()
+    assert not await stream(79)  # bought under it: it has yet to be reached again
+    assert await stream(85, later=1) and not engine.store.plan_states(aid)["v1"]["verdict"]
+    assert await stream(79, later=2) and result(engine, aid)["phase"] == "observed"
     assert len(engine.store.query("SELECT * FROM alerts WHERE plan_step = 'v1'")) == 1
 
 

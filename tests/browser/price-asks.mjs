@@ -20,7 +20,7 @@ async function preview(page, name) {
   if (snapshots) await page.screenshot({ path: resolve(snapshots, name + ".png"), animations: "disabled" });
   console.log("OK", name);
 }
-async function scenario(width, language, theme, send = false) {
+async function visit(width, language, theme, walk) {
   const context = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
@@ -35,13 +35,23 @@ async function scenario(width, language, theme, send = false) {
     if (!req.ok()) throw new Error(await req.text());
     return (await req.json()).items.filter((item) => item.symbol === "NVDA" && item.status === "due");
   };
-  const zh = language === "zh";
   const attention = page.locator(".attention .feed-item").filter({ hasText: "NVDA" });
   const card = page.locator(".long-card");
+  const plan = page.locator("#plan");
   const button = (name) => card.getByRole("button", { name });
-  const suffix = `-${width}-${language}-${theme}`;
-  const before = (await desk()).length;
   try {
+    await walk({ page, seed, attention, card, plan, button, zh: language === "zh", suffix: `-${width}-${language}-${theme}` });
+  } catch (error) {
+    if (snapshots) await page.screenshot({ path: resolve(snapshots, "error.png") });
+    console.error(await page.locator("body").innerText().then((s) => s.slice(0, 1500)), errors);
+    throw error;
+  } finally {
+    await context.close();
+  }
+}
+const scenario = (width, language, theme, send = false) => visit(width, language, theme,
+  async ({ page, seed, attention, card, plan, button, zh, suffix }) => {
+    const before = (await desk()).length;
     assert.deepEqual((await seed("asked")).map((item) => item.step), ["c1"]);
     await page.goto(base + "/");
     assert.match(await attention.first().innerText(), zh ? /正式收盘价 111 美元.*不高于 115 美元/s : /official close.*\$111.*at or below \$115/is);
@@ -59,7 +69,6 @@ async function scenario(width, language, theme, send = false) {
     assert.match(await card.locator(".long-done").innerText(), zh ? /计划不变.*再次提醒/s : /plan is unchanged.*asked again/is);
     await preview(page, "kept" + suffix);
     await page.goto(base + "/#/stock/NVDA?see=plan");
-    const plan = page.locator("#plan");
     await plan.locator(".pg-event").first().click();
     await plan.getByText(zh ? /会再次提醒你决定/ : /asked again when/).first().waitFor();
     assert.doesNotMatch(await plan.innerText(), /不自动核价|Price not checked automatically/);
@@ -121,15 +130,62 @@ async function scenario(width, language, theme, send = false) {
     await draft.click();
     await page.locator(".modal").last().waitFor();
     await preview(page, "warned-ticket" + suffix);
-  } catch (error) {
-    if (snapshots) await page.screenshot({ path: resolve(snapshots, "error.png") });
-    console.error(await page.locator("body").innerText().then((s) => s.slice(0, 1500)), errors);
-    throw error;
-  } finally {
-    await context.close();
-  }
-}
+  });
+/** A sale put off is that of one answer, and an answer taken back takes its ticket with it. */
+const second = (width, theme) => visit(width, "zh", theme, async ({ page, seed, attention, card, plan, button, suffix }) => {
+  const review = button("核对卖出单");
+  const outcome = async () => {
+    await page.goto(base + "/#/stock/NVDA?see=plan");
+    await plan.locator(".pg-event").first().click();
+    await plan.locator(".pg-outcome").first().click();
+  };
+  await seed("asked");
+  await page.goto(base + "/");
+  await attention.first().click();
+  await button("选定 · 确认退出").click();
+  await button("暂不卖出").click();
+  await button("完成").click();
+  await attention.first().waitFor({ state: "detached" });
+  // From the plan the sale is offered again, however it was put off.
+  await outcome();
+  await plan.getByRole("button", { name: "核对卖出单" }).click();
+  await review.waitFor();
+  await button("暂不卖出").click();
+  await button("完成").click();
+  await page.waitForTimeout(1100);  // an answer is told from the one before it by the second it was given in
+  await plan.getByRole("button", { name: "撤回这个结果" }).click();
+  await plan.getByRole("button", { name: "选定这个结果" }).click();
+  await review.waitFor();
+  await preview(page, "offered-again" + suffix);
+  await review.click();
+  await page.locator(".modal").last().waitFor();
+  const { plan: { advisory_id } } = await (await page.request.get(base + "/api/stocks/NVDA?card=true")).json();
+  const taken = await page.request.post(base + "/api/stocks/NVDA/plan/events/c1", { data: { outcome: null, advisory_id } });
+  assert.equal(taken.status(), 200);
+  await page.locator(".modal").last().waitFor({ state: "detached" });
+  await page.getByText("这个决定已在别处更改，卖出单不再有效。").waitFor();
+  await button("选定 · 确认退出").waitFor();
+  await preview(page, "taken-back" + suffix);
+
+  // What else the plan asks for, and that there is nothing to sell, is said wherever it can be chosen.
+  await seed("beside");
+  await outcome();
+  const choice = plan.locator(".plan-detail");
+  await choice.getByText("市场未同步下跌").waitFor();
+  assert.match(await choice.innerText(), /正式收盘价 111 美元.*当前没有可以卖出的股份/s);
+  await preview(page, "beside-outcome" + suffix);
+  await plan.locator(".pg-event").first().click();
+  await choice.getByText("市场未同步下跌").waitFor();
+  await preview(page, "beside-event" + suffix);
+  await page.goto(base + "/");
+  await attention.first().click();
+  await card.getByText("市场未同步下跌").waitFor();
+  assert.match(await card.innerText(), /当前没有可以卖出的股份/);
+  await preview(page, "beside-card" + suffix);
+});
 try {
+  await second(1280, "light");
+  await second(390, "dark");
   await scenario(1280, "zh", "light");
   await scenario(390, "zh", "dark");
   await scenario(390, "en", "light");
