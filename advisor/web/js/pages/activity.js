@@ -61,7 +61,54 @@ export function ActivityTable({ items, compact = false }) {
   </div>`;
 }
 
-export function ActivityPage({ onRead }) {
+function AuditDownload({ locked }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [symbol, setSymbol] = useState("");
+  const [start, setStart] = useState(today);
+  const [end, setEnd] = useState(today);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const download = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setProblem("");
+    try {
+      const params = new URLSearchParams({ symbol, start, end });
+      const response = await fetch(`/api/audit.zip?${params}`, { cache: "no-store" });
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        setProblem(typeof error?.detail === "string" ? error.detail : t("导出失败，请检查股票代码和日期。"));
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = `${symbol}-${start}-${end}.zip`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch {
+      setProblem(t("导出失败，请检查网络连接。"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return html`<${Card} title="导出审计包" icon="doc">
+    ${locked ? html`<form class="stack" onSubmit=${download}>
+      <div class="small muted">按 UTC 日期打包研判、证据、授权、订单和提醒。压缩包含私人交易资料，请妥善保管。</div>
+      <div class="row wrap" style="align-items:end">
+        <label class="field" style="flex:1 1 8rem;min-width:0"><span class="label">股票代码</span>
+          <input class="input" required maxlength="15" value=${symbol} onInput=${(e) => setSymbol(e.target.value.trim().toUpperCase())} /></label>
+        <label class="field" style="flex:1 1 10rem;min-width:0"><span class="label">开始日期</span>
+          <input class="input" type="date" required value=${start} onInput=${(e) => setStart(e.target.value)} /></label>
+        <label class="field" style="flex:1 1 10rem;min-width:0"><span class="label">结束日期</span>
+          <input class="input" type="date" required min=${start} value=${end} onInput=${(e) => setEnd(e.target.value)} /></label>
+        <button class="btn primary" disabled=${busy || !symbol}>${busy ? t("正在打包…") : t("下载审计包")}</button>
+      </div>
+      ${problem && html`<div role="alert">${problem}</div>`}
+    </form>` : html`<a href="#/settings?group=trading">请先设置访问密码，再导出审计包。</a>`}
+  <//>`;
+}
+
+export function ActivityPage({ onRead, locked }) {
   const [filter, setFilter] = useState("all");
   const { data, error, reload } = useAsync(() => api.get("/activity"), []);
   useLive(["activity", "connected"], reload, 300);
@@ -78,6 +125,7 @@ export function ActivityPage({ onRead }) {
       <h1 class="page-title">运行日志</h1>
       <${Segmented} options=${FILTERS} value=${filter} onChange=${setFilter} name=${t("日志级别")} />
     </div>
+    <div style="margin-bottom:16px"><${AuditDownload} locked=${locked} /></div>
     <${Card} flush>
       ${error && html`<div class="banner info" role="alert"><${Icon} name="alert" />
         <div class="grow">${error.message}</div><button type="button" class="btn small" onClick=${reload}>重试</button>

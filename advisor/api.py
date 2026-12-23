@@ -9,7 +9,7 @@ import hmac
 import math
 import os
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from html import escape
 from pathlib import Path
 from time import monotonic
@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 from . import (
     __version__,
     allocation,
+    audit,
     community,
     decision_wire,
     event_policy,
@@ -718,6 +719,30 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     @router.get("/status")
     async def status() -> dict[str, Any]:
         return engine.status()
+
+    @router.get("/audit.zip")
+    async def export_audit(
+        request: Request,
+        start: date,
+        end: date,
+        symbol: str = Query(pattern=r"^[A-Z][A-Z0-9.-]{0,14}$"),
+    ) -> Response:
+        try:
+            data = await asyncio.to_thread(audit.export, engine.store, symbol, start, end)
+        except OverflowError:
+            raise HTTPException(413, wording.say("请缩短导出日期范围，起止日期最多相隔 365 天。")) from None
+        except BlockingIOError:
+            raise HTTPException(429, wording.say("正在导出审计包，请稍后再试。")) from None
+        if not gate.required or not gate.valid(request.cookies.get(SESSION_COOKIE)):
+            raise HTTPException(401, wording.say("需要登录"))
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{symbol}-{start}-{end}.zip"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @router.get("/activity")
     async def activity(limit: int = Query(ACTIVITY_LIMIT, ge=0, le=ACTIVITY_LIMIT)) -> dict[str, Any]:
@@ -3422,7 +3447,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             return JSONResponse(rows, headers=headers)
         if any("qp_read_" in value for value in auth):
             return Response(status_code=403, headers=headers)
-        private = path.startswith("/api/reader-tokens")
+        private = path.startswith("/api/reader-tokens") or path == "/api/audit.zip"
         if private and not gate.required:
             return JSONResponse({"detail": wording.say("需要登录")}, status_code=403, headers=headers)
         if path.startswith("/api/") and path not in OPEN_PATHS:

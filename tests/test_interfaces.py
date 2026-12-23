@@ -1,6 +1,11 @@
 """Reader-only data surfaces. No broker, scheduled loop or model is started."""
 
+import csv
+import hashlib
+import io
+import json
 import re
+import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,8 +40,8 @@ def issue(client):
     return {"Authorization": "Bearer " + issued.json()["token"]}
 
 
-def seed(store):
-    now = iso(utcnow())
+def seed(store, at=None):
+    now = at or iso(utcnow())
     ident = store.add_advisory(
         dict(
             symbol="TEST",
@@ -138,3 +143,110 @@ def test_rule_9_reader_rate_and_fixed_password_change(store):
         restored.read_allowed(token)
     assert not Gate(store, "fixture-new").read_allowed(token)
     assert not Gate(store, "fixture-fixed").read_allowed(token)
+
+
+def test_audit_archive_alone_explains_the_order_and_missing_evidence(reader):
+    client, store = reader
+    now = iso(utcnow())
+    params = dict(symbol="TEST", start=now[:10], end=now[:10])
+    assert client.get("/api/audit.zip", params=params).status_code == 403
+    sign_in(client)
+    ident = seed(store)
+    base = dict(symbol="TEST", paper=True, account_id="ACCT123456")
+    ticket = dict(side="buy", shares=2, limit_price=12)
+    standing = store.add_standing(
+        dict(
+            **base,
+            advisory_id=ident,
+            step_id="b1",
+            branch="due",
+            condition="=price <= 12",
+            expires_at="2099-01-01T00:00:00Z",
+            ticket=ticket,
+        )
+    )
+    key = "test-client-1"
+    assert store.claim_standing(standing, key)
+    assert store.open_order(
+        dict(
+            **base,
+            client_order_id=key,
+            request=dict(**ticket, client_order_id=key, api_key="leaked", nested={"session": "leaked"}),
+        )
+    )
+    assert store.settle_order(key, "submitted", broker_order_id="test-receipt", detail="ACCT123456 accepted")
+    store.settle_standing(standing, "fired", "accepted", key)
+    store.add_alert(
+        dict(
+            symbol="OTHER", created_at=now, level="notice", title="unrelated", body="unrelated", deliveries={}
+        )
+    )
+    response = client.get("/api/audit.zip", params=params)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    # Read only the package from here on. No Store lookups.
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    manifest = json.loads(files.pop("manifest.json"))
+    assert manifest["symbol"] == "TEST" and manifest["start"] == manifest["end"] == now[:10]
+    assert manifest["sha256"] == {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}
+    raw = b"".join(files.values())
+    for forbidden in (b"ACCT123456", b"leaked", b"unrelated", b"https://", b"sig=private"):
+        assert forbidden not in raw
+
+    def rows(name):
+        return json.loads(files[name + ".json"])
+
+    (order,) = rows("orders")
+    (auth,) = [a for a in rows("standing_orders") if a["client_order_id"] == order["client_order_id"]]
+    (plan,) = [a for a in rows("advisories") if a["id"] == auth["advisory_id"]]
+    assert plan["analysis"]["guardrails"] == ["risk cap"] and plan["analysis"]["original_stance"] == "buy"
+    assert (
+        plan["context"]["evidence"]["market"]["price"] == 12
+        and plan["context"]["sources"]["N1"]["title"] == "report"
+    )
+    assert auth["condition"] == "=price <= 12" and auth["account_id"] == "****3456"
+    assert any(
+        e["actor"] == "reader" and e["kind"] == "standing_orders" and e["id"] == auth["id"]
+        for e in rows("timeline")
+    )
+    assert order["request"]["shares"] == auth["ticket"]["shares"] == 2 and order["request"]["side"] == "buy"
+    assert order["broker_order_id"] == "test-receipt" and order["status"] == "submitted"
+    assert [c["after_value"] for c in rows("audit_changes") if c["kind"] == "standing_orders"] == [
+        "firing",
+        "fired",
+    ]
+    assert "event_watches: no records" in rows("missing")
+    assert files["timeline.csv"].startswith(b"\xef\xbb\xbf")
+    assert len(list(csv.DictReader(io.StringIO(files["timeline.csv"].decode("utf-8-sig"))))) == len(
+        rows("timeline")
+    )
+
+
+def test_audit_budget_and_formula_escaping(reader, monkeypatch):
+    from advisor import audit
+
+    client, store = reader
+    sign_in(client)
+    for prefix in "=+-@":
+        assert audit._csv_cell(" " + prefix + "1").startswith("'")
+    assert audit._csv_cell(-1) == -1
+    seed(store)
+    params = dict(symbol="TEST", start="2020-01-01", end="2030-01-01")
+    assert client.get("/api/audit.zip", params=params).status_code == 413
+    params["start"] = params["end"] = iso(utcnow())[:10]
+    monkeypatch.setattr(audit, "_LIMIT", 30)
+    assert client.get("/api/audit.zip", params=params).status_code == 413
+
+
+def test_audit_links_back_to_prior_versions_and_rolls_back_with_the_plan(store):
+    now = iso(utcnow())
+    day = now[:10]
+    original = seed(store, "2001-01-01T00:00:00Z")
+    with pytest.raises(RuntimeError), store.transaction():
+        store.set_plan_multiplier("TEST", original, 9, None, [])
+        raise RuntimeError
+    store.set_plan_multiplier("TEST", original, 2, None, [])
+    rows = store.audit_rows("TEST", day + "T00:00:00Z", "9999-01-01T00:00:00Z")
+    assert rows["advisories"][0]["id"] == original
+    changes = [r for r in rows["audit_changes"] if r["kind"] == "advisories"]
+    assert [(r["before_value"], r["after_value"]) for r in changes] == [("1", "2")]

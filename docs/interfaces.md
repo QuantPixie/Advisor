@@ -21,3 +21,14 @@ Only GET under `/api/open/v1/` works. Each response is a JSON array, newest reco
 | `alerts` | `level` (priority code), `advisory_id` (linked advisory number or null) |
 
 The summaries exclude prose, personal notes, accounts, positions, prices, amounts, orders and credentials. A token cannot open dashboard pages or call dashboard APIs. Responses use `no-store` and grant no cross-origin access. An invalid token returns 401, unsupported methods return 403 and a bad limit returns 400. After 60 requests per token in a rolling minute, wait before retrying (429).
+
+## Export an audit archive
+
+Sign in and open **Logs → Export audit archive**. Enter one stock symbol and inclusive UTC dates, then click **Download archive**. Only a password-protected dashboard session can download it. Keep the ZIP private even with account numbers masked and links removed.
+
+1. Start with `timeline.json` or `timeline.csv` (UTF-8 with BOM). The latter quotes potential spreadsheet formulas as text. Times have one-second resolution. The sequence of events in the same second may be ambiguous.
+2. Find the order request and latest receipt in `orders.json`. A pending record precedes dispatch. A submission alone does not establish a fill. Match `client_order_id` to `standing_orders.json` for the terms the reader confirmed and, where applicable, `watch_id` to `event_watches.json` for the document and result. For parallel strategies follow `portfolio_children` to the position and grant.
+3. Follow `advisory_id` to the version in `advisories.json`. Read `analysis.original_stance` when present, `analysis.guardrails`, the resulting stance and `analysis.plan`. Compare successive versions and check `context.sources`, `context.evidence`, the research memo, plan steps and alerts. The archive includes earlier linked evidence where available. Current rows reflect the snapshot at export, including any later updates. `audit_changes.json` records changes to order, authorisation and step status and plan sizing or execution choices since this feature was installed.
+4. Check `missing.json` for empty categories and missing links. Older overwritten states cannot be recovered. An unlinked order is not attributed to a plan merely because it was nearby in time. Missing receipts leave delivery uncertain. Verify each file against `manifest.json` (SHA-256, excluding the manifest itself). These hashes check file integrity, not authorship.
+
+One export runs at a time. Each covers at most 366 calendar days, 5,000 records, 8 MiB of input and 16 MiB of uncompressed files. The database read has a 10-second budget. Shorten the range if a limit is reached.

@@ -305,7 +305,7 @@ function App() {
     : section === "news" ? { key: JSON.stringify(params), params }
     : section === "alerts" ? { onRead: refreshUnread }
     : section === "models" ? { focusUse: params.use, group: params.group }
-    : section === "activity" ? { onRead: markErrorsSeen }
+    : section === "activity" ? { onRead: markErrorsSeen, locked: session.auth_required }
     : section === "settings" ? { group: params.group, session, onSessionChanged: refreshSession }
     : { params };
   return html`<${Meta.Provider} value=${meta}>

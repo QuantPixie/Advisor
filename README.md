@@ -99,7 +99,7 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 | [From news to a plan](docs/workflow.md) | How evidence becomes a plan and where rules intervene |
 | [Intraday desk (Beta)](docs/intraday.md) | Build and compare workflows, budget model calls, approve a plan or recurring rules and review fills |
 | [Dashboard](docs/dashboard.md) | Overview, stock page, chart, alerts and settings |
-| [Read-only API](docs/interfaces.md) | Create and revoke tokens and read advisory, plan and alert summaries |
+| [Read-only API and audit archive](docs/interfaces.md) | Create and revoke tokens and read advisory, plan and alert summaries |
 | [Choose providers by task](docs/sources.md) | Quotes, charts, streams, options, news, calendars and brokerage support |
 | [Market data and brokerage](docs/connecting.md) | Providers, feeds, credentials and access |
 | [Team](docs/team.md) | Research, planning, the assistant and who can act |
