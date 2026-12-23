@@ -15,12 +15,11 @@ from typing import Any
 import httpx
 import pytest
 import test_service
-from test_service import NO_OPTIONS, an_options_plan, option_held, planned, priced, resting
+from test_service import NO_OPTIONS, an_options_plan, option_held, planned, priced, resting, service_app
 
 from advisor import uses
 from advisor.analytics import overlays
 from advisor.analytics import plan as plan_rules
-from advisor.api import create_app
 from advisor.engine import Engine
 from advisor.trading import MAX_STANDING, TradingRefused
 from advisor.util import iso, market_day, utcnow
@@ -583,7 +582,7 @@ async def test_ways_and_orders_together_are_reached_through_the_doors(engine: En
     quoted(broker, put)
     monkeypatch.setattr("advisor.api.Engine", lambda config: engine)
     stock = "/api/stocks/NVDA"
-    transport = httpx.ASGITransport(app=create_app(engine.config))
+    transport = httpx.ASGITransport(app=service_app(engine.config))
     async with httpx.AsyncClient(transport=transport, base_url="http://advisor.test") as client:
         await client.post("/api/login", json={"password": "correct horse"})
         stale = await client.post(

@@ -9,7 +9,7 @@ import httpx
 import pytest
 from test_event_watch import reading
 from test_sec_litigation import BODY, DOC, release
-from test_service import a_live_plan, asking, engine  # noqa: F401
+from test_service import a_live_plan, asking, engine, service_app  # noqa: F401
 
 from advisor import event_watch
 from advisor.api import create_app
@@ -212,7 +212,7 @@ async def test_dual_watch_from_draft_to_one_verified_order(engine, monkeypatch, 
         return {s: q | {"quote_at": iso(utcnow())} for s, q in (await read(symbols)).items()}
 
     broker.quotes = fresh
-    app = create_app(engine.config)
+    app = service_app(engine.config)
     wire = Wire()
     watcher = engine.event_watcher
     watcher.sources["sec_event"] = SecEventSource(wire)
@@ -469,7 +469,7 @@ async def test_a_headline_alone_sends_the_signed_order_once_and_only_by_the_sign
         return {s: q | {"quote_at": iso(utcnow())} for s, q in (await read(symbols)).items()}
 
     broker.quotes = fresh
-    app = create_app(engine.config)
+    app = service_app(engine.config)
     readers, watcher = Readers(), engine.event_watcher
     monkeypatch.setattr(engine.llm, "answer", readers.answer)
     feed = Rtpr(None, "fake")

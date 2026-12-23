@@ -16,12 +16,11 @@ from typing import Any
 import httpx
 import pytest
 import test_service
-from test_service import Broker, asking, confirmed_for, planned, trading_desk
+from test_service import Broker, asking, confirmed_for, planned, service_app, trading_desk
 
 from advisor.analytics import plan as plan_rules
 from advisor.analytics.market import with_live_quote
 from advisor.analytics.plan import EXTENDED_PAST_PCT, NIGHT_BOOK_SECONDS
-from advisor.api import create_app
 from advisor.engine import Engine
 from advisor.sources import Http, SourceError
 from advisor.sources.alpaca import Alpaca
@@ -784,7 +783,7 @@ async def test_the_night_switch_is_thrown_at_the_settings_door_with_the_orders_i
     await confirmed_for(engine, desk, watch, plan["targets"][0])
     await confirmed_for(engine, desk, watch, plan["stop"], extended_pct=0.5)  # a stop: not the night's
     monkeypatch.setattr("advisor.api.Engine", lambda config: engine)
-    transport = httpx.ASGITransport(app=create_app(engine.config))
+    transport = httpx.ASGITransport(app=service_app(engine.config))
     async with httpx.AsyncClient(transport=transport, base_url="http://advisor.test") as client:
         await client.post("/api/login", json={"password": "correct horse"})
         night = (await client.get("/api/trading/night")).json()

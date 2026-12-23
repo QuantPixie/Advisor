@@ -1739,9 +1739,8 @@ def test_the_page_readers_door_opens_only_to_a_research_run(tmp_path):
             assert noted.status_code == 202 and noted.content == b""
             assert client.post("/mcp/pages", content=b"{not json", headers=key).status_code == 400
             assert client.get("/mcp/pages", headers=key).status_code == 405  # no stream to listen on
-            assert (
-                client.get("/api/prompts", headers=key).status_code == 401
-            )  # and the key opens nothing else
+            # And the key opens nothing else: a bearer token is turned away before any session is read.
+            assert client.get("/api/prompts", headers=key).status_code == 403
         assert client.post("/mcp/pages", json=hello, headers=key).status_code == 401  # the run is over
         assert (
             pages._endpoint == "http://127.0.0.1:0/mcp/pages"

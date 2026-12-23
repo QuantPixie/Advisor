@@ -12,10 +12,9 @@ import httpx
 import pytest
 from test_event_disclosures import BEYOND, ITEM
 from test_event_watch import reading
-from test_service import NO_ANSWER, a_live_plan, asking, engine  # noqa: F401
+from test_service import NO_ANSWER, a_live_plan, asking, engine, service_app  # noqa: F401
 
 from advisor import event_watch
-from advisor.api import create_app
 from advisor.event_bundles import Corroboration, group_risk
 from advisor.event_meter import Meter
 from advisor.event_policy import BUNDLE, IR, PAIR
@@ -130,7 +129,7 @@ async def desk_fixture(engine, monkeypatch, scenario):  # noqa: F811
         return {s: q | {"quote_at": iso(utcnow())} for s, q in (await read(symbols)).items()}
 
     broker.quotes = fresh
-    app = create_app(engine.config)
+    app = service_app(engine.config)
     monkeypatch.setattr(engine, "config", SimpleNamespace(demo=False, public_url=engine.config.public_url))
     engine.newsroom.feeds.append(SimpleNamespace(name="moomoo"))
     calls = []
