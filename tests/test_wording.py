@@ -37,6 +37,7 @@ from advisor.analytics.overlays import NAMES as OPTION_USES
 from advisor.analytics.plan import METRICS, YES_OR_NO
 from advisor.api import create_app
 from advisor.assistant import Assistant
+from advisor.backup import FAULTS
 from advisor.config import Config
 from advisor.connections import PROVIDERS
 from advisor.discussion import KINDS
@@ -248,6 +249,7 @@ def test_what_the_service_says_in_fixed_words_has_its_english(spoken):
         *(label for label in METRICS.values() if CHINESE.search(label)),
         *(label for _, label, _ in YES_OR_NO),  # the two answers of an older plan's question
         *(hint for _, hint in OUTAGE_HINTS),
+        *FAULTS.values(),  # why a backup or a restore drill failed, by the key a drill leaves
         *(text for section in SECTIONS.values() for text in section),  # what a mark on measured data opens
         *ORIGINS_BEFORE,  # and what two of them said before: an advisory keeps the words it was written with
         *get_args(Scenario.model_fields["name"].annotation),  # a scenario's name, as the model gives it

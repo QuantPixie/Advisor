@@ -55,7 +55,9 @@ def test_live_wal_through_cli(tmp_path):
     snapshot = vault / report["snapshot"]
     assert snapshot.stat().st_mode & 0o777 == 0o600
     assert cli("drill", vault) == report | {"command": "drill"}
-    assert list(vault.iterdir()) == [snapshot]
+    word = vault / backup.DRILLED
+    assert set(vault.iterdir()) == {snapshot, word}  # its copy is gone, and it left word of how it went
+    assert word.stat().st_mode & 0o777 == 0o600 and backup.last_drill(vault)["fault"] is None
     assert cli("restore", snapshot, staging) == report | {"command": "restore"}
     copy = staging / "recovered.sqlite3"
     assert copy.read_bytes() == snapshot.read_bytes()
@@ -98,12 +100,25 @@ def test_rehearsal_refuses_corruption_and_staleness(tmp_path):
     source = tmp_path / "db"
     vault = tmp_path / "vault"
     vault.mkdir(mode=0o700)
+    assert backup.last_drill(vault) is None
+    assert "latest snapshot" in cli("drill", vault, success=False)
+    assert backup.last_drill(vault)["fault"] == "missing" and not backup.last_drill(vault)["passed_at"]
     with closing(Store(source)):
         snapshot = vault / backup.create(source, vault, True)["snapshot"]
+    cli("drill", vault)
+    passed = backup.last_drill(vault)["at"]
     assert "stale" in cli("drill", vault, "--max-age-hours", "0", success=False)
+    assert backup.last_drill(vault)["fault"] == "stale"
     snapshot.write_bytes(b"corrupt")
     assert "checksum" in cli("drill", vault, success=False)
-    assert list(vault.iterdir()) == [snapshot]
+    assert set(vault.iterdir()) == {snapshot, vault / backup.DRILLED}
+    word = backup.last_drill(vault)
+    assert (word["fault"], word["passed_at"]) == ("checksum", passed)  # the last one that passed is kept
+    (vault / backup.DRILLED).write_text("[]")
+    assert backup.last_drill(vault) is None
+    vault.chmod(0o500)  # where it cannot leave word, the drill still fails for its own reason
+    assert "0700" in cli("drill", vault, success=False)
+    vault.chmod(0o700)
 
 
 async def test_the_service_says_once_when_the_daily_snapshots_stop_arriving(tmp_path, monkeypatch):
@@ -145,6 +160,53 @@ async def test_the_service_says_once_when_the_daily_snapshots_stop_arriving(tmp_
         assert await told() == []  # the same interruption as before
         engine.store.execute("UPDATE cache SET fetched_at = fetched_at - ?", (8 * 86400,))
         assert await told() == [late]  # and nobody has seen to it for a week
+    finally:
+        await engine.stop()
+
+
+async def test_the_service_says_once_that_a_drill_failed_or_that_none_has_passed_for_a_week(
+    tmp_path, monkeypatch
+):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    engine = Engine(Config("127.0.0.1", 0, tmp_path, "", "http://advisor.test", demo=True, backup_dir=vault))
+    begun = (datetime.now(UTC) - timedelta(hours=1)).strftime(backup.STAMP)
+    (vault / f"advisor-{begun}-{'0' * 64}.sqlite3").touch()
+
+    def drilled(fault=None, **ago):
+        monkeypatch.setattr(backup, "utcnow", lambda: datetime.now(UTC) - timedelta(**ago))
+        backup._leave_word(vault, fault)
+
+    async def told():
+        before = engine.store.scalar("SELECT COUNT(*) FROM alerts")
+        assert await engine._backup_cycle() == 3600
+        return engine.store.query("SELECT title, body, deliveries FROM alerts ORDER BY id")[before:]
+
+    try:
+        assert await told() == []  # no drill has left word: the reader may not have set any up
+        drilled(days=8, hours=1)
+        [late] = await told()
+        assert "没有按时" in late["title"] and "上次通过" in late["body"] and await told() == []
+        drilled(days=7)
+        assert await told() == []
+        drilled("checksum", minutes=5)
+        [failed] = await told()
+        assert "没有通过" in failed["title"] and "校验和不符" in failed["body"]
+        assert "上次通过" in failed["body"] and await told() == []
+        drilled("checksum")
+        assert len(await told()) == 1  # another drill, and it failed as well
+        drilled()
+        assert await told() == []
+
+        # Found in the reader's quiet hours, it is said once they are over.
+        drilled("database", minutes=1)
+        engine.settings.update(
+            {"alerts": {"quiet_enabled": True, "quiet_start": "00:00", "quiet_end": "23:59"}}
+        )
+        monkeypatch.setattr("advisor.engine.in_quiet_hours", lambda rules, moment: rules["quiet_enabled"])
+        assert await told() == []
+        engine.settings.update({"alerts": {"quiet_enabled": False}})
+        assert "无法读取" in (await told())[0]["body"]
     finally:
         await engine.stop()
 

@@ -53,8 +53,13 @@ A failed drill never silently selects an older copy.
 
 After a first manual backup you can set `ADVISOR_BACKUP_DIR` to the backup directory in the service's
 environment and restart it. The service then looks at the newest snapshot's filename every hour. It
-raises a notice once nothing has arrived for 36 hours and repeats it weekly while that lasts. This check
-never reads a snapshot, so look in the journal for the result of a drill.
+raises a notice once nothing has arrived for 36 hours and repeats it weekly while that lasts.
+
+Every drill leaves its result in `last-drill.json` in the backup directory, which the service reads too.
+A failed drill raises a notice with the reason and the time of the last one that passed. So does a last
+pass more than 8 days old with no newer result. Either is repeated weekly while it lasts, and anything
+found during quiet hours is raised when they end. Without a result file there is no notice, so run a
+drill by hand after enabling the timers. The service never reads a snapshot. The journal has the details.
 
 When a backup or a drill fails, preserve suspect files and check the mount, permissions, free space for
 a full extra copy and database locks.

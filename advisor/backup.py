@@ -18,21 +18,43 @@ from tempfile import TemporaryDirectory
 
 from . import wording
 from .store import check_snapshot, isolate_recovery, online_backup
+from .util import iso, parse_iso, utcnow
 
 STAMP = "%Y%m%dT%H%M%S%fZ"
 NAME = re.compile(r"advisor-(\d{8}T\d{12}Z)-([a-f0-9]{64})\.sqlite3")
 LATE = 36  # hours: with one snapshot a day, the last one is then half a day overdue
+DRILLED = "last-drill.json"  # beside the snapshots: how the last drill went, for the service to read
+OVERDUE = 8  # days: with one drill a week, the last one that passed is then a day overdue
+
+# Why a copy was not made or could not be read back. A drill leaves the key, and the service says it in
+# the reader's language, whatever the drill itself was run in.
+FAULTS = {
+    "private": "请用当前用户拥有的目录（0700）和普通文件（0600），不要用符号链接。",
+    "device": "备份目录与源库在同一设备上，请检查加密备份盘是否已挂载。",
+    "name": "请选择本工具生成的独立快照，保留原文件名。",
+    "occupied": "请将副本恢复到单独的空目录，保留原库。",
+    "checksum": "快照校验和不符，请检查备份盘并另选已验证的快照。",
+    "missing": "找不到最新快照，请检查挂载点和每日备份日志。",
+    "stale": "最新快照已过期或时间异常，请检查系统时钟和每日备份日志。",
+    "platform": "此工具需要支持 Unix 权限和硬链接的文件系统。",
+    "files": "请检查路径、权限、可用空间、硬链接支持和锁等待。",
+    "database": "无法读取或验证数据库，请检查源库、锁和备份完整性。",
+}
 
 
 class BackupError(ValueError):
-    """An operator-facing diagnostic that contains no database contents."""
+    """An operator-facing diagnostic that contains no database contents, by its key in ``FAULTS``."""
+
+    def __init__(self, fault: str) -> None:
+        super().__init__(wording.say(FAULTS[fault]))
+        self.fault = fault
 
 
 def _private(path: Path, directory: bool = False) -> None:
     info = path.lstat()
     expected = stat.S_IFDIR | 0o700 if directory else stat.S_IFREG | 0o600
     if info.st_uid != os.getuid() or info.st_mode != expected:
-        raise BackupError(wording.say("请用当前用户拥有的目录（0700）和普通文件（0600），不要用符号链接。"))
+        raise BackupError("private")
 
 
 def _digest(path: Path) -> str:
@@ -60,7 +82,7 @@ def create(source: Path, directory: Path, allow_same_device: bool = False) -> di
             _private(Path(f"{source}{suffix}"))
     _private(directory, directory=True)
     if not allow_same_device and source.stat().st_dev == directory.stat().st_dev:
-        raise BackupError(wording.say("备份目录与源库在同一设备上，请检查加密备份盘是否已挂载。"))
+        raise BackupError("device")
     stamp = datetime.now(UTC).strftime(STAMP)
     with TemporaryDirectory(dir=directory) as scratch:
         copy = Path(scratch) / "copy"
@@ -78,16 +100,16 @@ def restore(snapshot: Path, directory: Path, *, drill: bool = False) -> dict:
     _private(directory, directory=True)
     match = NAME.fullmatch(snapshot.name)
     if not match or any(Path(f"{snapshot}{s}").exists() for s in ("-wal", "-shm", "-journal")):
-        raise BackupError(wording.say("请选择本工具生成的独立快照，保留原文件名。"))
+        raise BackupError("name")
     if not drill and any(directory.iterdir()):
-        raise BackupError(wording.say("请将副本恢复到单独的空目录，保留原库。"))
+        raise BackupError("occupied")
     with TemporaryDirectory(dir=directory) as scratch:
         copy = Path(scratch) / "copy"
         copy.touch(mode=0o600, exist_ok=False)
         shutil.copyfile(snapshot, copy)
         _private(copy)
         if _digest(copy) != match[2]:
-            raise BackupError(wording.say("快照校验和不符，请检查备份盘并另选已验证的快照。"))
+            raise BackupError("checksum")
         report = check_snapshot(copy)
         isolate_recovery(copy)
         if check_snapshot(copy) != report:
@@ -113,11 +135,42 @@ def current(begun: datetime, max_age_hours: int = LATE) -> bool:
 def rehearse(directory: Path, max_age_hours: int) -> dict:
     _private(directory, directory=True)
     if (last := newest(directory)) is None:
-        raise BackupError(wording.say("找不到最新快照，请检查挂载点和每日备份日志。"))
+        raise BackupError("missing")
     snapshot, begun = last
     if not current(begun, max_age_hours):
-        raise BackupError(wording.say("最新快照已过期或时间异常，请检查系统时钟和每日备份日志。"))
+        raise BackupError("stale")
     return restore(snapshot, directory, drill=True)
+
+
+def last_drill(directory: Path) -> dict | None:
+    """How the last drill went: when it was (``at``), what ended it (``fault``, None where it passed) and
+    when one last passed (``passed_at``). None where no drill has left word."""
+    try:
+        word = json.loads((directory / DRILLED).read_text(encoding="utf-8"))
+        passed = word["passed_at"]
+        return {
+            "at": parse_iso(word["at"]),
+            "fault": word["fault"],
+            "passed_at": parse_iso(passed) if passed else None,
+        }
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _leave_word(directory: Path, fault: str | None) -> None:
+    """Keep how a drill went, replacing the word of the one before. Where it cannot be kept, the drill
+    stands as it went, and the service finds none that passed for too long."""
+    now, before = utcnow(), last_drill(directory) or {"passed_at": None}
+    passed = before["passed_at"] if fault else now
+    word = {"at": iso(now), "fault": fault, "passed_at": iso(passed) if passed else None}
+    with suppress(OSError), TemporaryDirectory(dir=directory) as scratch:
+        draft = Path(scratch) / DRILLED
+        draft.touch(mode=0o600, exist_ok=False)
+        with draft.open("w", encoding="utf-8") as stream:
+            stream.write(json.dumps(word))
+            stream.flush()
+            os.fsync(stream.fileno())
+        draft.replace(directory / DRILLED)
 
 
 def main() -> int:
@@ -141,7 +194,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if os.name != "posix":
-            raise BackupError(wording.say("此工具需要支持 Unix 权限和硬链接的文件系统。"))
+            raise BackupError("platform")
         if args.command == "create":
             report = create(args.source, args.directory, args.allow_same_device)
         elif args.command == "drill":
@@ -150,13 +203,15 @@ def main() -> int:
             report = restore(args.snapshot, args.directory)
     except (OSError, sqlite3.Error, ValueError, OverflowError) as error:
         if isinstance(error, BackupError):
-            message = str(error)
-        elif isinstance(error, OSError):
-            message = wording.say("请检查路径、权限、可用空间、硬链接支持和锁等待。")
+            fault = error.fault
         else:
-            message = wording.say("无法读取或验证数据库，请检查源库、锁和备份完整性。")
-        print(f"{type(error).__name__}: {message}", file=sys.stderr)
+            fault = "files" if isinstance(error, OSError) else "database"
+        if args.command == "drill":
+            _leave_word(args.directory, fault)
+        print(f"{type(error).__name__}: {wording.say(FAULTS[fault])}", file=sys.stderr)
         return 1
+    if args.command == "drill":
+        _leave_word(args.directory, None)
     print(json.dumps({"command": args.command, **report}))
     return 0
 

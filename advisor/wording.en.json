@@ -3200,5 +3200,11 @@
   "这份事件狙击授权绑定当前判读模型。更换模型后，需重新确认。": "This Event Sniper authorization is tied to the current assessment model. Confirm it again if you change the model.",
   "这份原文须直接证实所选走向，且初判与独立复核一致。过时、修订或缺失的材料不补发。": "This document must directly establish the outcome and both readings must agree. Stale, revised or missing material cannot trigger a later order.",
   "重启前的判读未完成，未补发委托。请重新核对。": "The reading was interrupted by a restart. No order was replayed. Check again.",
-  "预授权列明的事件证据到齐": "The evidence required by a signed event arrives"
+  "预授权列明的事件证据到齐": "The evidence required by a signed event arrives",
+  "数据库恢复演练没有通过": "Database restore drill failed",
+  "数据库恢复演练没有按时进行": "Database restore drill overdue",
+  "{when} 的恢复演练没有通过。": "The restore drill on {when} did not pass.",
+  "上次通过是 {when}。": "The last drill to pass was on {when}.",
+  "正在使用的数据库不受影响。处理后请重新演练一次。": "The database in use is not affected. Run the drill again once this is fixed.",
+  "此后没有新的演练结果，请检查演练的定时任务。正在使用的数据库不受影响。": "No drill has reported since, so check the timer that runs it. The database in use is not affected."
 }
