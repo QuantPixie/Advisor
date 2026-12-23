@@ -10,6 +10,7 @@ import { html, t } from "./i18n.js";
 import { useEffect, useMemo, useRef, useState } from "./lib.js";
 import { kept as leftForLater, openLongCard } from "./long-actions.js";
 import { Overlays } from "./overlays.js";
+import { PlanShare } from "./plan-share.js";
 import { AfterEvent, overBudget } from "./risk.js";
 import { atOnce, choiceOf, eventStands, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Account, Confirm, Notes, Prepared, PreparedStanding, SIDE, StandingConfirm, StandingRow, TYPE, useAuthorise, useSubmit } from "./ticket.js";
@@ -1456,6 +1457,7 @@ export function PlanCard({ symbol, analysis, plan: written, trading, working, un
         : html`<div style="font-size: 15px; line-height: 1.65"><${LiveInstructions} plan=${plan} text=${plan.summary} /></div>`}
       <div class="row wrap small muted" style="gap: 4px 12px">
         <span>第 ${plan.versions.length} 版 · ${ago(plan.written_at)}更新</span>
+        <${PlanShare} key=${written.advisory_id} symbol=${symbol} plan=${written} />
         ${plan.change && plan.change !== analysis?.change_from_previous && plan.change !== "首版计划" && html`<span><b>这一版改了：</b><${Cited} text=${plan.change} /></span>`}
       </div>
       ${(plan.moved?.length > 0 || kept.length > 0) && html`<div class="row wrap" style="gap: 6px">${(plan.moved || []).map((line) => html`<${Chip} key=${line} icon="refresh" wraps>${line}<//>`)}

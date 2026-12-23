@@ -85,6 +85,7 @@ CONVERTED = {
     "model-workflow.js",
     "overlays.js",
     "plan.js",
+    "plan-share.js",
     "plangraph.js",
     "pricechart.js",
     "progress.js",

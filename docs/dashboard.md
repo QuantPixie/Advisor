@@ -86,6 +86,8 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
 
 ## Stock page
 
+**Create share image.** In the plan, choose a pending event. The original names stay beside the editor. Replace the generic labels with short public names and check the preview. Only the picture is downloaded or passed to the system share sheet. Advisor renders the 1080 × 1350 PNG locally, in the page language, on a light or dark background. Dates use New York time. The date shown for an event is its scheduled check, which may differ from the release. A missing stop is shown as a dash. The image summarises stock steps, not orders.
+
 - **Stock** shows **What to do now** on the right, including the advice for your position, the stop and preauthorizations.
   While waiting, it shows the nearest price level and its distance from the latest price. Select **Review now** or **Arrange in advance** to inspect the next action. Use **Summarize** or **View rationale** for more context.
   In Simple view the separate ticket starts folded for a plan, except when there are working orders, submissions or an unresolved order status.
