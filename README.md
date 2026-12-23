@@ -72,8 +72,9 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-Open [http://127.0.0.1:8600](http://127.0.0.1:8600).
-Open **Settings → Markets & news** to connect providers, save your choices and
+Open [http://127.0.0.1:8600](http://127.0.0.1:8600). On a first visit the overview guides you through
+picking stocks, connecting a model, and connecting market data and a broker.
+To set these up yourself, open **Settings → Markets & news** to connect providers, save your choices and
 test each task. Connect your broker separately. Under **Models → Tasks & prompts**, set the primary
 and [fallback](docs/models.md#fallback-models) and their reasoning efforts independently. Automatic
 routing prefers direct OpenAI and Anthropic subscriptions. By default, a failed step can send its

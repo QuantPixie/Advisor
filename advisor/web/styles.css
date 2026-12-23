@@ -3005,3 +3005,36 @@ textarea.key-text, .key-shown { font-family: ui-monospace, SFMono-Regular, Menlo
   .event-rate { grid-template-columns: 1fr auto; }
   .event-rate b { grid-column: 1 / -1; }
 }
+
+/* The first visit: three steps, then the first plan. */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.guide { border-color: color-mix(in oklab, var(--accent) 40%, var(--border)); }
+.guide h2, .guide h3 { margin: 0; color: var(--ink-title); }
+.guide h2 { font-size: 17px; }
+.guide h3 { font-size: 15px; scroll-margin-top: 72px; }
+.guide-head { align-items: flex-start; flex-wrap: nowrap; }
+.guide-head .btn { flex: none; }
+.guide-steps { list-style: none; margin: 12px 0 0; padding: 0; }
+.guide-step { display: flex; gap: 12px; padding: 14px 0; border-top: 1px solid var(--border); }
+.guide-mark {
+  flex: none; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border-ring-hover);
+  display: grid; place-items: center; font-size: 13px; font-weight: 600; color: var(--ink-muted);
+}
+.guide-step.current .guide-mark { background: var(--brand-bg); border-color: var(--brand-bg); color: var(--brand-fg); }
+.guide-step.done .guide-mark { border-color: var(--good); color: var(--good); }
+.guide-done { color: var(--good); }
+.guide-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; line-height: 1.6; overflow-wrap: anywhere; }
+.guide-body .add-symbol { flex: none; width: 100%; max-width: 340px; }
+.guide-code { display: block; padding: 9px 11px; border-radius: var(--r-box); background: var(--bg-metric); overflow-wrap: anywhere; user-select: all; }
+.guide-plan { border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.example-outcomes { list-style: none; margin: 0; padding: 0; }
+.example-outcomes li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--border); }
+.example-outcomes li > span { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.example-outcomes .down svg { color: var(--down); }
+.example-outcomes .up svg { color: var(--up); }
+@media (max-width: 600px) {
+  .guide-step { gap: 10px; }
+  .guide .btn { min-height: 40px; }
+  .guide-body .add-symbol { max-width: none; }
+  .example-outcomes li { grid-template-columns: minmax(0, 1fr); }
+}

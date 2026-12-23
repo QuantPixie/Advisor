@@ -190,6 +190,10 @@ class Opencodex:
         self.closed: Callable[[], str] | None = None
         self.configure(config)
 
+    def forget(self) -> None:
+        """Look again at the next question: the reader has just signed in or started a proxy."""
+        self._found_port = self._catalog = None
+
     def configure(self, config: dict[str, Any]) -> None:
         mode = config["mode"] if config["mode"] in MODES else "shared"
         port = int(config["port"] or 0)

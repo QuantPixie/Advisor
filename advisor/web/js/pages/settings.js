@@ -5,7 +5,7 @@ import { useAppearance } from "../appearance.js";
 import { dateTime } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useState } from "../lib.js";
-import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, Segmented, Switch, toast, useAsync, useFold, useLive, useMeta, ViewSwitch } from "../ui.js";
+import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, PasswordLink, Segmented, Switch, toast, useAsync, useFold, useLive, useMeta, ViewSwitch } from "../ui.js";
 import { Field, Outcome, Text, Toggle } from "../settings-form.js";
 import { ActivityTable } from "./activity.js";
 
@@ -397,7 +397,7 @@ function Robinhood({ provider, state, locked, selected, onChanged }) {
       ${selected ? provider.broker.offers : t("助理可以查询授权范围内的资料，供你研究。选中并保存 Robinhood 后，看板使用授权范围内唯一启用且允许代理交易的 Agentic 账户。该账户是实盘，没有模拟盘。")}
       ${selected && html`<br />${provider.broker.limits}。`}</div>
     ${state?.detail && html`<div class="note"><${Icon} name="alert" /><div>${state.detail}</div></div>`}
-    ${!locked && !state?.connected && html`<div class="small muted">登录后看板能读取你在 Robinhood 的所有账户。请先 <a href="#/settings?group=trading">设置访问密码</a>。</div>`}
+    ${!locked && !state?.connected && html`<div class="small muted">登录后看板能读取你在 Robinhood 的所有账户。请先 <${PasswordLink}>设置访问密码<//>。</div>`}
     <div class="row wrap">
       <button type="button" class="btn small primary" disabled=${busy || !locked} onClick=${begin}><${Icon} name="link" size=${13} />${state?.connected ? t("重新登录并授权") : t("登录 Robinhood 并授权")}</button>
       ${state?.connected && html`<button type="button" class="btn small danger" disabled=${busy} onClick=${leave}>断开</button>`}
@@ -482,7 +482,7 @@ function BrokerOAuth({ name, provider, role, state, locked, onChanged }) {
       : html`<div class="small muted">访问令牌会自动续期。刷新令牌最长有效 7 天，到期后必须重新登录 Schwab。</div>`}
     ${ts && state?.connected && html`<div class="small muted">${state.environment === "live" ? t("已授权实盘环境") : t("已授权模拟盘环境")}</div>`}
     ${state?.connected && state.refresh_until && html`<div class="small muted">重新授权期限：${dateTime(state.refresh_until)}</div>`}
-    ${!locked ? html`<div class="small muted"><a href="#/settings?group=trading">${ts ? t("先给看板设置访问密码，再接入 TradeStation。") : t("先给看板设置访问密码，再接入 Charles Schwab。")}</a></div>` : html`
+    ${!locked ? html`<div class="small muted"><${PasswordLink}>${ts ? t("先给看板设置访问密码，再接入 TradeStation。") : t("先给看板设置访问密码，再接入 Charles Schwab。")}<//></div>` : html`
       ${edit && !url && html`<div class="form-grid">
         <${Field} label="App Key"><input class="input" value=${draft.app_key || ""} onInput=${change("app_key")} autocomplete="off" /><//>
         <${Field} label="App Secret"><input class="input" type="password" value=${draft.app_secret || ""} onInput=${change("app_secret")}
@@ -561,7 +561,7 @@ function WebullVerification({ save, refresh }) {
   </div>`;
 }
 
-function Broker({ settings, onSaved, status, reloadStatus, session }) {
+export function Broker({ settings, onSaved, status, reloadStatus, session }) {
   const meta = useMeta();
   const form = useSection(settings, "broker", onSaved);
   const [result, setResult] = useState(null);

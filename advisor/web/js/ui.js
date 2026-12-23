@@ -205,6 +205,13 @@ export function ViewSwitch() {
   </div>`;
 }
 
+/** Set where the first dashboard password can be asked for on the spot: called instead of going to Settings for it. */
+export const AskPassword = createContext(null);
+export function PasswordLink({ children }) {
+  const ask = useContext(AskPassword);
+  return html`<a href="#/settings?group=trading" onClick=${ask && ((event) => { event.preventDefault(); ask(); })}>${children}</a>`;
+}
+
 /** Where a card may not fold whatever the view: inside a drawer that was opened to show it. */
 export const Unfolded = createContext(false);
 

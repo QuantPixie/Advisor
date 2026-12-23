@@ -682,6 +682,15 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             },
         }
 
+    @router.get("/setup")
+    async def setup(fresh: bool = False) -> dict[str, Any]:
+        """Whether a model is there to use, for the first-visit guide. It asks no model anything."""
+        if engine.llm.samples:
+            return {"verified": False, "proxy": None}
+        if fresh:
+            engine.llm.opencodex.forget()
+        return {"verified": engine.llm.status()["verified"], "proxy": await engine.llm.proxy_status()}
+
     @router.get("/events")
     async def events(request: Request) -> StreamingResponse:
         token = request.cookies.get(SESSION_COOKIE)

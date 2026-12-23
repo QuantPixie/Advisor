@@ -4,6 +4,7 @@ import { useQuoteFeed, visitor } from "../visitor.js";
 import { api } from "../api.js";
 import { Suggestions } from "../allocation.js";
 import { AssistantEntry } from "../assistant.js";
+import { ExamplePlan, Guide, STARTERS, useGuide } from "../first-run.js";
 import { ago, dateTime, integer, pct, plain, price } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useRef, useState } from "../lib.js";
@@ -16,7 +17,6 @@ import {
   volatilityLabel, severity,
 } from "../ui.js";
 
-const STARTERS = ["NVDA", "AAPL", "MSFT", "TSLA", "AMZN", "GOOGL"];
 const JOB_LABEL = { onboarding: t("正在回补新闻"), queued: t("排队分析中"), running: t("正在分析") };
 // How prices reach the page: pushed as they trade, or asked for every few minutes when the push is not up.
 // The lines of a plan are judged the same way: within seconds of a touch, or at the next refresh.
@@ -537,7 +537,7 @@ export function DemoNotice({ portfolio, samples }) {
     <a class="btn small" href="#/settings">接入行情数据</a></div>`;
 }
 
-export function OverviewPage() {
+export function OverviewPage({ params = {}, session, onSessionChanged }) {
   const snapshot = useAsync(() => api.get("/overview"), []);
   const { data, error, reload, at } = snapshot;
   useLive(["quotes", "advisory", "news", "job", "alert", "alerts-read", "settings", "plan", "acted", "orders"], reload);
@@ -546,9 +546,12 @@ export function OverviewPage() {
   const ticks = useTicks();
   const feed = useQuoteFeed(data);
   const [view] = useView();
+  const guide = useGuide(data, params.guide);
   if (error && !data) return html`<${Empty} icon="alert" title=${error.message}><button class="btn" onClick=${reload}>重试</button><//>`;
   if (!data) return html`<div class="empty"><span class="spinner"></span></div>`;
   const { stats, watchlist, triage } = data;
+  const connecting = guide.open && !guide.done.model;  // what fails for want of a model is what the guide is on
+  const waiting = guide.open && guide.current !== "plan";  // and what is owed for it is asked for again at the guide's end
   const { stream } = feed;
   const fresh = (symbol) => ticks(symbol, at);  // a price pushed since this page's data arrived
   const index = data.benchmark && fresh(data.benchmark.symbol);
@@ -565,7 +568,7 @@ export function OverviewPage() {
       note=${stats.unread_alerts ? html`<a href="#/alerts">去查看</a>` : t("没有待处理的提醒")} />
   </div>`;
   const list = watchlist.length ? html`<${Watchlist} key="list" rows=${watchlist} fresh=${fresh} full=${view === "full"} queue=${data.queue} />`
-    : html`<${Card} flush title="自选股" icon="layers" class="watchlist-card"><${Empty} icon="plus" title="先添加你关心的股票">
+    : !guide.picking && html`<${Card} flush title="自选股" icon="layers" class="watchlist-card"><${Empty} icon="plus" title="先添加你关心的股票">
       <div class="stack" style="align-items:center">
         <div>输入股票代码，或从下方选择。</div>
         <div class="row wrap" style="justify-content:center">${STARTERS.map((symbol) => html`
@@ -589,12 +592,14 @@ export function OverviewPage() {
         ${stream && ["busy", "refused", "down"].includes(stream.state) && html`<div class="small muted" style="margin-top: 6px; max-width: 720px">
           ${stream.detail}。在那之前价格仍按设置里的间隔定时刷新，计划里的价位线是否到价也按这个间隔判断。</div>`}
       </div>
-      <div class="top-controls"><${ViewSwitch} /><${Suggestions} onAdded=${reload} /><${AddSymbol} onAdded=${reload} /></div>
+      <div class="top-controls"><${ViewSwitch} /><${Suggestions} onAdded=${reload} />${!guide.picking && html`<${AddSymbol} onAdded=${reload} />`}</div>
     </div>
+    ${guide.open && html`<${Guide} data=${data} guide=${guide} session=${session} onSessionChanged=${onSessionChanged} reload=${reload}
+      add=${html`<${AddSymbol} onAdded=${reload} />`} />`}
     <div class="banners">
     ${visitor && html`<${visitor.Notice} data=${feed} />`}
     ${data.data_mode === "simulated" && html`<${DemoNotice} portfolio=${data.portfolio} samples=${data.sample_answers} />`}
-    ${data.data_mode === "none" && html`<div class="banner"><${Icon} name="alert" />
+    ${data.data_mode === "none" && !guide.open && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>尚未接入行情：</b>新闻与财报照常工作，但没有价格、走势图和期权分析。</div>
       <a class="btn small" href="#/settings">接入行情数据</a></div>`}
     ${data.market_error && html`<div class="banner"><${Icon} name="alert" />
@@ -603,7 +608,7 @@ export function OverviewPage() {
     ${data.account_error && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>券商账户读取失败：</b>${data.account_error}</div>
       <a class="btn small" href="#/settings?group=broker">检查券商账户</a></div>`}
-    ${(triage?.failed || triage?.told) ? html`<div class="banner model" role="status"><${Icon} name="alert" />
+    ${(triage?.failed || triage?.told) && !connecting ? html`<div class="banner model" role="status"><${Icon} name="alert" />
       <div class="grow"><b>${!triage.failed ? t("标准初筛等待恢复确认") : triage.failures >= 2 ? t("标准初筛连续失败") : t("部分新闻待重试")}</b>
         <div>${t`共 ${triage.stories} 件新闻待初筛，其中 ${triage.failed} 件调用失败。`}</div>
         <div class="small muted">${[
@@ -612,13 +617,15 @@ export function OverviewPage() {
           triage.retry_at && data.llm_ready && t`下次重试 ${new Date(triage.retry_at).toLocaleTimeString()}`,
         ].filter(Boolean).join(" · ")}</div></div>
       <a class="btn small" href="#/models?group=channel">查看模型通道</a></div>` : null}
-    ${data.analysis_outage && html`<div class="banner model"><${Icon} name="alert" />
+    ${data.analysis_outage && !guide.open && html`<div class="banner model"><${Icon} name="alert" />
       <div class="grow"><b>研判中断：</b>${data.analysis_outage.hint || t("模型调用接连失败。")}
         <div class="small muted">已连续失败 ${data.analysis_outage.failures} 次，第一次在${ago(data.analysis_outage.since)}：${data.analysis_outage.error}</div>
         <div class="small muted">恢复后会补齐队列中的研判。点“重新研判”可立即重试。</div></div>
       <a class="btn small" href="#/models?group=channel">查看模型通道</a></div>`}
-    ${!data.advisories.length && html`<${ModelStatus} data=${data} />`}
+    ${!data.advisories.length && !guide.open && html`<${ModelStatus} data=${data} />`}
     </div>
+
+    ${!visitor && !data.advisories.length && html`<${ExamplePlan} />`}
 
     <div class=${`daily-board ${view}`}>
       <${Attention} plan=${data.plan || []} urgent=${data.urgent || []} unattended=${data.unattended || []} stepIds=${data.unattended_steps} arrangements=${data.arrangements || []}
@@ -631,7 +638,7 @@ export function OverviewPage() {
     <${Stress} stamp=${data} />
     ${data.advisories.length > 0 && (!data.llm_ready || data.queue?.rows?.length > 0 || data.last_model_task?.ok === false)
       && html`<${ModelStatus} data=${data} />`}
-    <${QueueCard} queue=${data.queue} at=${at} />
+    ${!waiting && html`<${QueueCard} queue=${data.queue} at=${at} />`}
 
     <${AssistantEntry} />
     <div class="grid two">
@@ -639,6 +646,7 @@ export function OverviewPage() {
         ${data.advisories.length ? html`<div class="feed">${data.advisories.map((advisory) => html`<${AdvisoryItem} key=${advisory.id} advisory=${advisory} />`)}</div>`
           : html`<${Empty} icon="spark" title="还没有研判">${!watchlist.length ? t("添加自选股后，系统会安排首次研判。")
             : !data.llm_ready ? t("已添加自选股，请配置模型通道。")
+            : waiting ? t("完成上面三步，就会写出第一份研判。")
             : data.queue?.rows?.length ? t("首份研判尚未完成，请查看研判队列。") : t("打开自选股，可查看研判进度或发起研判。")}<//>`}
       <//>
       <${Scorecard} />

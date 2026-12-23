@@ -101,7 +101,8 @@ function Sidebar({ find, current, unread, newErrors, dataMode, samples, open, on
           title="和助理对话：选股、查账户、改提示词"><${Icon} name="chat" size=${14} />助理</button>
       </nav>
       <div class="nav-divider" aria-hidden="true"></div>
-      <nav class="nav-group" aria-label="系统管理">${SYSTEM_NAV.map(navLink)}</nav>
+      <nav class="nav-group" aria-label="系统管理">${SYSTEM_NAV.map(navLink)}
+        ${!visitor && !api.readOnly && html`<a class="nav-link" href="#/?guide=1" onClick=${onClose}><${Icon} name="info" size=${14} width=${1.75} />使用引导</a>`}</nav>
       <a href=${PROJECT} class="nav-link repo-link" target="_blank" rel="noopener noreferrer">
         <${Icon} name="star" size=${15} />${STAR}<${Icon} name="external" size=${12} />
       </a>
@@ -307,7 +308,7 @@ function App() {
     : section === "models" ? { focusUse: params.use, group: params.group }
     : section === "activity" ? { onRead: markErrorsSeen }
     : section === "settings" ? { group: params.group, session, onSessionChanged: refreshSession }
-    : { params };
+    : { params, session, onSessionChanged: refreshSession };
   return html`<${Meta.Provider} value=${meta}>
     <div class="mobile-bar">
       <button class="mobile-menu-btn" type="button" aria-label=${`QuantPixie · ${t("打开导航菜单")}`} aria-controls="sidebar"

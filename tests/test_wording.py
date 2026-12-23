@@ -79,6 +79,7 @@ CONVERTED = {
     "discuss.js",
     "longcard.js",
     "long-actions.js",
+    "first-run.js",
     "format.js",
     "markdown.js",
     "model-usage.js",
