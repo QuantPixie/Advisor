@@ -663,7 +663,7 @@ export function OverviewPage({ params = {}, session, onSessionChanged }) {
     ${!data.advisories.length && !guide.open && html`<${ModelStatus} data=${data} />`}
     </div>
 
-    ${!visitor && !data.advisories.length && html`<${ExamplePlan} />`}
+    ${visitor ? html`<${visitor.Plans} data=${data} />` : !data.advisories.length && html`<${ExamplePlan} />`}
 
     <div class=${`daily-board ${view}`}>
       <${Attention} plan=${data.plan || []} urgent=${data.urgent || []} unattended=${data.unattended || []} stepIds=${data.unattended_steps} arrangements=${data.arrangements || []}

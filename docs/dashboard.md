@@ -124,6 +124,19 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     are written. A line under the verdict says the step it is on. None of this is kept afterwards.
     Models called through opencodex speak as they write, whether through Codex or Claude Code; other
     channels show the steps only.
+  - **Three sentences open the plan**: beside the price now they answer three questions with nothing to
+    unfold. Whether to act: what waits for you, each a press away from its step. What it waits for: the
+    next event and its date, or the nearest price where there is no event. What falling to the stop
+    would cost: one figure from your purchase cost and one from the price now, each with its share of the
+    account. Gains or losses on options are left out, and a gap down can cost more. A tranche an option
+    order already stands for is not among the prices waited for, and under a put spread the stop's
+    price is the one where the protection ends.
+    With no shares, no stop, or a cost or account value that could not be read, it says so and gives no
+    figure. Rules work all three out from the plan, never a model. The graph comes next, the sizing
+    under it, and the long explanation and the editions last.
+  - **Tap a word you do not know**: conviction, manipulation risk, holdability, the invalidation level,
+    the position ceiling and preauthorization each open one line of explanation and an example in place.
+    Press anywhere else, or Escape, to close it.
   - **Operating plan**: the advice as lines you can follow, each an "if", drawn as one graph. At the
     top is "now" with the price lines in force - sell so much if it rises to here, buy so much if it
     falls back to there, sell everything if it breaks that - set above and below the price now, each
@@ -149,7 +162,7 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     on the graph; any trades it calls for have their own steps. When the stance is Watch and you hold
     no shares, Now omits hypothetical targets and stops. Lines with an order already resting or confirmed
     in advance remain visible, and the exits return when you hold shares.
-    Above the graph you choose what the plan is carried out with: "Shares, by multiple", the default,
+    In the sizing under the graph you choose what the plan is carried out with: "Shares, by multiple", the default,
     or "Options, by lot". By multiple, the multiplier multiplies the money: each tranche's dollars are multiplied and then brought down to whole
     shares at its own price. Tranches of 180, 210 and 210 dollars at 110, 100 and 90 buy 1, 2 and 2
     shares; at 5× they are 900, 1050 and 1050 dollars and buy 8, 10 and 11 - not five times 1, 2 and

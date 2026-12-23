@@ -395,6 +395,12 @@ async def test_a_tranche_is_bought_one_way_in_shares_or_through_the_option_chose
         put["legs"][0]["contract"],
     )
     assert plan["ways"]["arrange"] == [] and plan["entries"][0]["in_options"] is None
+    # What the head of the plan says is waited for is what the planner watches: this tranche no more.
+    waited = [line["id"] for line in plan["brief"]["watching"]]
+    current = engine.planner._current("NVDA")
+    assert "b2" not in waited and "b1" in waited
+    # Nothing is held here, so the sales the planner also goes through are no price to wait for.
+    assert waited == [step["id"] for step in engine.planner._waiting(*current) if step["kind"] == "buy"]
     assert all(
         "第 2 批" not in line
         for line in [*engine.planner.unattended()[0]["rest"], *engine.planner.unattended()[0]["arrange"]]

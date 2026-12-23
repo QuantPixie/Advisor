@@ -406,6 +406,67 @@ def test_existing_contract_and_settlement_details_are_separate_from_new_market_i
         assert edit(fact) == fact
 
 
+# Names a plan gives its events and outcomes. None of them says anything about the reader.
+OUTCOMES = """成交量放大 放量跌破支撑 跌破止损位 触及止损 机构持股比例下降 大股东持股下降 机构仓位拥挤
+公司现金流转负 公司现金余额下降 自由现金流超预期 毛利率低于70% 财报超预期且指引上调 财报不及预期
+订单增长放缓 订单取消 订单超预期 交付推迟 限制落地且影响收入 许可获批 融资成本上升 公司宣布融资
+公司回购股票 内部人减持 规则未落地 维持现状 结果不明确""".split()
+CANCELLED = """客户撤单 大客户撤单 下游客户砍单 主要客户撤单或推迟交付 中国客户撤单 云厂商撤单 云厂商削减订单
+主要客户削减AI芯片订单 出口许可收紧导致客户撤单 限制落地并引发客户撤单 限制落地，客户撤单
+未见客户撤单""".split()
+
+
+@pytest.mark.parametrize("field", ["label", "what", "question", ""])
+def test_common_event_and_outcome_names_are_not_taken_for_the_readers_own(field):
+    for name in OUTCOMES:
+        assert edit({field: name})[field] == name
+    # The local classifier cannot hide a customer's cancelled order either, which has a named subject.
+    for name in CANCELLED:
+        assert edit({field: name})[field] == name
+        assert edit({field: name}, score=1)[field] in (name, name.removeprefix("限制落地，"))
+
+
+@pytest.mark.parametrize("score", [0, 1])
+@pytest.mark.parametrize(
+    "personal",
+    """撤单 我的撤单 我撤单 已撤单 全部撤单 账户撤单 客户账户撤单 我的客户撤单 替客户撤单 券商客户撤单
+客户撤单300股 挂单已撤 手里的卖单已撤 我的仓位下降 我持股200股 持仓成本91.5美元 现有仓位占净值30%
+账户净值下跌""".split(),
+)
+def test_the_readers_orders_holdings_and_cost_stay_hidden(personal, score):
+    assert edit(personal, score=score) == MASK
+    # The customer's cancelled order is no longer told apart from the reader's: both go.
+    for joined in (f"客户撤单，{personal}", f"{personal}，客户撤单", f"{personal}。客户撤单。"):
+        assert "客户撤单" not in edit(joined, score=score)
+
+
+@pytest.mark.parametrize("score", [0, 1])
+@pytest.mark.parametrize("field", ["label", "why", "holders", "summary", ""])
+def test_a_customers_cancelled_order_beside_the_readers_own_order_is_hidden(field, score):
+    """The same words can be about the reader's order as soon as a broker, an order or a fill is near."""
+    for text in (
+        "你的卖单未成交，客户撤单",
+        "卖单未成交，客户撤单",
+        "客户撤单，委托已失效",
+        "限价单没有成交；客户撤单",
+        "券商通知，客户撤单",
+        "券商回执显示：客户撤单",
+        "委托状态更新。客户撤单。",
+        "客户撤单。订单部分成交。",
+        "订单\u200b状态，客户撤单",
+        "Broker notice，客户撤单",
+        "这笔订单，客户撤单",
+        "挂单到期，大客户撤单",
+    ):
+        assert "撤单" not in edit({field: text}, score=score)[field], text
+    assert edit({field: "你的卖单未成交，客户撤单"}, score=score)[field] == MASK
+
+
+def test_a_customers_cancelled_order_stays_beside_other_public_news():
+    for text in ("出口限制升级，客户撤单", "财报不及预期，主要客户撤单", "毛利率下滑。下游客户砍单。"):
+        assert edit({"label": text})["label"] == text
+
+
 def test_whole_sentence_review_cannot_be_omitted_after_a_clause_pass():
     from public_research.disclosure import collect_units
 

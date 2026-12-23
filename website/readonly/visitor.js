@@ -91,19 +91,22 @@ function Review() {
     : tr("Update under review", "新内容待复核");
   const synced = notice.pending ? tr("Last verified edition", "上次核验版本")
     : notice.counts ? tr("Other content synced", "其余内容同步") : tr("Verified research", "已核验研判");
-  return html`<div class="banner info" role="status" data-review-pending>
-    <div class="review-title"><${Icon} name="info" />
+  // One line, and the times behind it. What changes is in the summary, so a screen reader hears it folded.
+  return html`<div class="banner info" role="status" data-review-pending><details>
+    <summary class="review-title"><${Icon} name="info" />
       <strong>${title}</strong>
-      <span>${tr("ET", "美东时间")}</span>
-    </div>
-    ${notice.pending && html`<span>${tr("New edition under review", "新一批内容复核中")}</span>`}
+      ${notice.pending && html`<span>${tr("New edition under review", "新一批内容复核中")}</span>`}
+      ${!notice.prices && html`<span>${tr("Quotes paused", "行情暂停")}</span>`}
+      <span class="review-more">${tr("Times", "看时间")}<${Icon} name="chevron" size=${12} /></span>
+    </summary>
     <dl>
       ${notice.first && html`<div><dt>${tr("First flagged", "最早提交")}</dt><dd>${notice.first}</dd></div>`}
       <div><dt>${synced}</dt><dd>${notice.research}</dd></div>
       <div><dt>${tr("Market sync", "行情同步")}</dt>
         <dd>${notice.prices || tr("Paused", "暂停")}</dd></div>
     </dl>
-  </div>`;
+    <div class="review-zone">${tr("Times in ET", "以上为美东时间")}</div>
+  </details></div>`;
 }
 
 function Footer() {
