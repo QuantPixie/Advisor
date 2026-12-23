@@ -563,6 +563,7 @@ class Reply(NamedTuple):
     research_state: str = ""
     assignment: str = ""  # actual fallback writer, also used for same-model corrections
     retry_reason: str = ""  # a failed research run can still leave partial evidence
+    page_checks: tuple[dict[str, str], ...] = ()  # the memo's quotations held against their pages
 
 
 class Receipt(NamedTuple):
@@ -579,6 +580,7 @@ class Receipt(NamedTuple):
     pages_read: tuple[str, ...] = ()
     draft_verified: bool = False
     research_state: str = ""
+    page_checks: tuple[dict[str, str], ...] = ()
 
 
 # Account-specific rules return measured facts and any definite refusals for this draft.
@@ -1303,6 +1305,7 @@ class OpencodexBackend:
             tokens=reply.tokens + research.tokens + (door.tokens if door else 0),
             memo=research.memo,
             memo_at=research.memo_at,
+            page_checks=research.page_checks,
             research_state=research.research_state,
             researcher=research.researcher,
             pages_read=tuple(sorted(door.pages_read)) if direct_search and door else (),
@@ -1353,12 +1356,17 @@ class OpencodexBackend:
             lookups = _lookups_of(ran)
             searches = tuple(dict.fromkeys(lookup["what"] for lookup in lookups if not lookup["who"]))
             memo_at = ""
+            page_checks: tuple[dict[str, str], ...] = ()
             try:
                 reply = _reply_of(ran, model)
                 validated = Memo.model_validate_json(_json_text(reply.text))
                 found, tokens, state = validated.model_dump_json(), reply.tokens + reading, "complete"
                 if searches:
                     memo_at = iso(utcnow())
+                if door:
+                    from .pagereader import checked
+
+                    page_checks = await asyncio.to_thread(checked, door, validated.findings)
             except LLMUnavailable:
                 raise
             except (LLMError, ValidationError) as error:
@@ -1385,6 +1393,7 @@ class OpencodexBackend:
             memo_at=memo_at,
             research_state=state,
             retry_reason=retry_reason,
+            page_checks=page_checks,
         )
 
     async def _codex_run(
@@ -3229,6 +3238,7 @@ class LLM:
         correction, memo, researcher, searches, tokens, advice = "", "", "", (), 0, ()
         memo_at = research_state = ""
         pages_read = ()
+        page_checks: tuple[dict[str, str], ...] = ()
         repair = None
         original_model = ""
         switched_to = None
@@ -3289,6 +3299,7 @@ class LLM:
             memo_at = memo_at or reply.memo_at
             research_state = research_state or reply.research_state
             pages_read = pages_read or reply.pages_read
+            page_checks = page_checks or reply.page_checks
             advice += reply.advice
             try:
                 with stage("validation", attempt=attempt + 1) as validation:
@@ -3342,6 +3353,7 @@ class LLM:
                 memo_at,
                 pages_read,
                 research_state=research_state,
+                page_checks=page_checks,
             )
         if repair is None and basis_task:
             note_skip(self.jev, "plan_basis", "no_repair")

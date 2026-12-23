@@ -42,7 +42,7 @@ try {
   for (const width of [1280, 390]) {
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, colorScheme: width === 390 ? "dark" : "light" });
     const calls = [], errors = [];
-    let polls = 0;
+    let polls = 0, wait = false;
     const currentCalls = [], headlineCalls = [];
     let rows = [], partOpen = true, blocked = disabledReason;
     const snapOutcomes = outcomes.map((o) => ({ key: o.key, label: o.label, criteria: o.evidence || o.then }));
@@ -65,7 +65,7 @@ try {
         const id = url.searchParams.get("event_id");
         assert.equal(url.searchParams.get("advisory_id"), "13");
         return r.fulfill({ json: {
-          source: id === "c1" ? "sec_filing" : "sec_event", spec: current[id] || input, days: 1, fresh_seconds: 180, extended: false,
+          source: id === "c1" ? "sec_filing" : "sec_event", spec: current[id] || input, days: 1, fresh_seconds: 180, extended: false, wait_seconds: 90,
           wire_ready: id === "c4", headline_ready: id === "c4", names: ["NVIDIA"],
           notes: [], orders: { a: { side: "buy", shares: 2, limit_price: width === 390 && id === "c1" ? null : 120 },
             b: { side: "sell", sell_pct: 25, limit_price: 100 } },
@@ -123,13 +123,13 @@ try {
       }
       if (path === base + "/confirmation") {
         assert.deepEqual(body, { advisory_id: 13, event_id: "c1", source: "sec_filing", spec: input, replace_conflicts:true, checks_id: "sheet-ticket",
-          days: 1, fresh_seconds: 180, extended: false, orders: { a: { side: "buy", type: "limit", shares: 2, limit_price: 120 },
+          days: 1, fresh_seconds: 180, extended: false, wait_review: wait, orders: { a: { side: "buy", type: "limit", shares: 2, limit_price: 120 },
             b: { side: "sell", type: "limit", sell_pct: 25, limit_price: 100 }, c: null } });
-        return r.fulfill({ json: { paper: true, account: "1234", confirmation: "filing-only", watch: terms, checks, rehearsal, orders: branches, replaces:[{id:47,symbol:"NVDA",condition:"先前授权",summary:"旧单"}], cautions: ["只在已授权的时段提交。"] } });
+        return r.fulfill({ json: { paper: true, account: "1234", confirmation: "filing-only", watch: { ...terms, wait_review: wait }, checks, rehearsal, orders: branches, replaces:[{id:47,symbol:"NVDA",condition:"先前授权",summary:"旧单"}], cautions: ["只在已授权的时段提交。"] } });
       }
       if (path === base + "/authorise") {
         assert.deepEqual(body, { confirmed: true, confirmation: "filing-only" });
-        rows = [{ ...terms, id: 9, advisory_id: 13, event_id: "c1", paper: true, status: "armed", checks, outcomes: snapOutcomes,
+        rows = [{ ...terms, wait_review: wait, id: 9, advisory_id: 13, event_id: "c1", paper: true, status: "armed", checks, outcomes: snapOutcomes,
           orders: branches.slice(0,2).map((o,i) => ({ id: i+41, branch: o.key, summary: o.summary, status: "armed", correction_available: false })) }];
         return r.fulfill({ json: { watches: rows } });
       }
@@ -222,7 +222,15 @@ try {
     await dialog.getByText("只在已授权的时段提交。").waitFor(); await snap("authorize");
     assert.deepEqual(calls, [base+"/checks",base+"/confirmation", base+"/checks", base + "/confirmation"]);
     await dialog.getByRole("button", { name: "返回修改" }).click();
-    await button("核对事件狙击").click(); await button("确认事件狙击").click();
+    // Signing for both readings: the choice says what waiting costs, and the dialog repeats what was chosen.
+    assert.equal(await page.getByLabel("何时提交").inputValue(), "first");
+    await page.getByLabel("何时提交").selectOption("agreed"); wait = true;
+    await page.getByText(/最多多等约 90 秒/).waitFor();
+    await page.getByLabel("何时提交").scrollIntoViewIfNeeded(); await snap("wait-review");
+    await button("核对事件狙击").click();
+    await dialog.getByText("初判和复核一致后", { exact: true }).waitFor();
+    await dialog.getByText(/初判和独立复核一致才提交/).waitFor();
+    await button("确认事件狙击").click();
     await page.getByText("等待公告", { exact: true }).waitFor();
     Object.assign(rows[0], { status: "decided", disagreement: true,
       doc_id: "0001045810-26-000013", url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000013/nvda-10k.htm",
@@ -269,6 +277,7 @@ try {
     assert.deepEqual(currentCalls, [[base + "/checks", "8-K"], [base + "/confirmation", "8-K"]]);
     await snap("8k-review");
     await dialog.getByRole("button", { name: "返回修改" }).click();
+    assert.equal(await page.getByLabel("何时提交").count(), 0);
     await page.getByLabel("公告类型").selectOption("RTPR+8-K");
     await page.getByText(/请在设置中开启 RTPR 入库与提醒/).waitFor();
     assert.equal(await button("生成核对清单").isDisabled(), true);

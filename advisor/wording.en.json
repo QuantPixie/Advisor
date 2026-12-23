@@ -3208,5 +3208,15 @@
   "请核对账户别名和凭据。别名不能重复，最多添加 5 个只读账户。": "Check the account name and credentials. Use a distinct name for each of up to five read-only accounts.",
   "账户已更换，请重新读取。": "Accounts changed. Refresh to read them again.",
   "按美东自然日和 API 标价估算，达到预算每天提醒一次。可在模型页设置暂停。填 0 关闭预算。": "One reminder per Eastern calendar day when estimates at API list prices reach the budget. Choose whether to pause routine analyses on the Models page. Set to 0 to disable the budget.",
-  "美东时间 {day} 按 API 标价估算已用 ${cost}，预算 ${limit}。另有 {missing} 次调用未报告用量、{unknown} tokens 无法计价。实际账单可能不同。": "On {day} (ET), estimated usage at API list prices reached ${cost} against a ${limit} budget. Calls without usage data: {missing}. Unpriced tokens: {unknown}. Actual charges may differ."
+  "美东时间 {day} 按 API 标价估算已用 ${cost}，预算 ${limit}。另有 {missing} 次调用未报告用量、{unknown} tokens 无法计价。实际账单可能不同。": "On {day} (ET), estimated usage at API list prices reached ${cost} against a ${limit} budget. Calls without usage data: {missing}. Unpriced tokens: {unknown}. Actual charges may differ.",
+  "这类公告本来就要两次判读一致才提交，不用另选。": "This kind of disclosure already needs both readings to agree. There is nothing to choose.",
+  "你选了「一致后再提交」：{judge}按上面的核对清单读原文，更强的模型同时独立复核。两边认定同一走向才提交。复核没完成、没有结论、出错或与初判不同，订单都不提交，看板会告诉你原因。": "You chose “Submit once both agree”. {judge} reads the original against the checklist above while a stronger model reviews it independently. The order is sent only if both find the same outcome. If the review does not finish, reaches no conclusion, fails or disagrees, nothing is sent and the dashboard tells you why.",
+  "等复核最多多花约 {wait} 秒，这段时间价格可能变化。从公告发布算起的 {seconds} 秒时限不变，超时不提交。": "Waiting for the review adds up to about {wait} seconds, and the price may move meanwhile. The {seconds}-second limit from publication still applies. Nothing is sent after it.",
+  "你选了「一致后再提交」，但没有收到独立复核的结果。": "You chose “Submit once both agree”, but no independent review arrived.",
+  "独立复核在 {seconds} 秒内没有完成。": "The independent review did not finish within {seconds} seconds.",
+  "独立复核出错，没有结果。": "The independent review failed and gave no result.",
+  "独立复核没能确认走向。": "The independent review could not confirm an outcome.",
+  "独立复核与初判的走向不同。": "The independent review and the initial reading found different outcomes.",
+  "服务在两次判读完成前重启，订单没有提交，这份授权已作废，不会补发。": "The service restarted before both readings finished. No order was sent, this authorization is void and nothing will be sent later.",
+  "两次判读的结果没能通过核对，订单没有提交，这份授权已作废。": "The two readings did not pass the final checks. No order was sent and this authorization is void."
 }

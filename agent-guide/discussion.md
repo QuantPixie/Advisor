@@ -20,7 +20,16 @@
     A finding may quote the passage it rests on (`Finding.quote`), and only whoever read the page may
     quote it: when a separate research run did the reading, `cite.quoted` keeps a quote only if that
     run's memo (`Receipt.memo`) carries those words. The page always says the passage is the model's
-    copy; nothing here fetches the source to check it.
+    copy. `pagereader.checked` then holds each passage of the memo against the page it names, as
+    `read_page` fetched it for that run (`Door.opened`): nothing is fetched for the check, and the page
+    goes when the run ends. Kept are the verdict, the address, the time and the passage
+    (`context.research.page_checks`), and a memo used again keeps its own. `analytics/pagecheck.py`
+    forgives spacing, quotation marks, case and full-width forms, never a digit, sign, decimal point,
+    percent sign, currency or unit, and finds nothing in a passage that begins or ends inside a figure.
+    It is given `Page.plain` only, since a link's address written into the text can hide a missing unit.
+    A page that was cut passes nothing, whatever was found in it.
+    A page not fetched, fetched in part or without the passage is said as what it is; an excerpt with
+    no verdict, as in every analysis from before this, reads 未核对 and never as a pass.
     Verify a quotation with its source, URL and original passage. Preserve numeric punctuation,
     signs, currency, percentages and units. A textual match does not establish factual truth.
 15. **The reader may reword any prompt, so nothing may rest on one.** Every prompt in

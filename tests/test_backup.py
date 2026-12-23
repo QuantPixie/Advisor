@@ -299,7 +299,7 @@ def test_a_snapshot_cannot_recreate_consent_or_prove_an_attempt_was_unsent(tmp_p
 
 
 def test_schema_is_stamped_after_upgrade_and_newer_files_are_left_untouched(tmp_path):
-    from advisor.store import SCHEMA_VERSION
+    from advisor.store import NEWEST_SCHEMA, SCHEMA_VERSION
 
     path = tmp_path / "example"
     with closing(sqlite3.connect(path)) as legacy:
@@ -311,7 +311,7 @@ def test_schema_is_stamped_after_upgrade_and_newer_files_are_left_untouched(tmp_
         assert upgraded.load_settings()["example"] == {}
     with closing(sqlite3.connect(path)) as db:
         db.execute("PRAGMA journal_mode=DELETE")
-        db.execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
+        db.execute(f"PRAGMA user_version={NEWEST_SCHEMA + 1}")
     before = path.read_bytes()
     with pytest.raises(sqlite3.DatabaseError):
         Store(path)

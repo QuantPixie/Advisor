@@ -106,6 +106,7 @@ For example, a new option order touches the desk, providers, plans, options and 
    interpretation alone cannot trigger an advance order. Preserve admission slots, retry accounting
    and cleanup across failures and New York midnight. Track triage failure and recovery
    independently of analysis. Missing results do not establish that a story was immaterial.
+   A 10-Q or 10-K signed to wait for both readings sends only when they agree, and says why not.
    Event monitoring observes and wakes a check. It never sends or ends an order, and it alerts
    the reader only where there is something for them to decide.
 5. **One process, one SQLite file.** Keep work local to the service. Protect the data directory,
@@ -136,7 +137,8 @@ For example, a new option order touches the desk, providers, plans, options and 
 13. **Discussion cannot edit advice.** Preserve stated personal constraints as user notes.
     Reanalysis still passes all guardrails. A handoff to the assistant requires the reader's click.
 14. **Every citation resolves.** Verify marks against evidence actually supplied, retain the
-    evidence snapshot, check quotations against the research memo and strip marks in plain text.
+    evidence snapshot, check quotations against the research memo and the page that run fetched, and
+    strip marks in plain text. Say when a page was not checked. Store verdicts, never whole pages.
     Keep signs, decimals, percentages and currency units significant in every quotation.
 15. **Prompts are editable.** Resolve the effective task prompt through the designated API.
     Enforce required behavior in code and schemas independently of prompt wording.
@@ -158,6 +160,7 @@ For example, a new option order touches the desk, providers, plans, options and 
 21. **Slow indicators are evidence only.** Preserve source, measurement date, coverage and missing
     readings. Respect reader overrides. Advisory metrics must never trigger orders.
     Separate current prices, fixed horizons, retained trigger times and recorded verdicts.
+    Score an event's probabilities only as stored before the official release, by an independent verdict.
 22. **Imported copies stay private and separate.** Preserve legacy callers and eligible undo.
     No forum bridge, export to the public website or trading authority follows an import.
 23. **Suggestions are ephemeral.** Bound comparisons, recheck holdings and plan identity, deduct

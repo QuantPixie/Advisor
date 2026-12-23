@@ -360,8 +360,15 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     its link and any excerpt. A match requires the same source name, URL and complete passage from one
     memo entry. Only spacing and quotation style can differ. Signs, decimal points, currency and percent
     symbols must match. A mismatch hides the passage but keeps the link. Without a memo or with only
-    interrupted search results, displayed excerpts are unverified leads. Advisor does not recheck the
-    page or validate the model's interpretation of the figures. Marks with no destination are removed.
+    interrupted search results, displayed excerpts are unverified leads. These checks compare
+    wording only and do not validate the model's interpretation of the figures.
+    **Checked against the page.** When the research run opened the page, Advisor looks for the excerpt
+    in its text, word for word, on your machine. Open a citation to see the result. A match reads
+    "Checked against the page". Otherwise it reads "Could not be checked against the page" and says
+    whether the page was not fetched, was incomplete or has different wording. An incomplete page never passes. Spacing,
+    quotation style, letter case and full-width forms are ignored. Digits, signs, decimal points,
+    percent signs, currencies and units must match exactly. The check fetches nothing extra and keeps
+    only the result, address, time and excerpt, never the whole page. Older analyses read "Not checked". Marks with no destination are removed.
   - **Conviction** is a subjective score, not a win probability. Expand the analysis details to see
     the model score, any rule cap and the final score. The default position is the per-stock ceiling
     times the final score divided by 100. The score cannot raise that ceiling. Missing original scores
@@ -523,7 +530,18 @@ The scorecard covers 180 days of advice and compares each stock with the S&P 500
 - **Calendar.** The history provider's session schedule accounts for early closes when available. Otherwise the page estimates closes at 4 pm New York time on dates seen in settled bars across the series. A missing date across all series or a short session can shift the window. With no dates at all, timing is unknown.
 - **Stop and first target.** Compare the original stop and lowest target only when both have distinct trigger times after that version was written and before replacement or a split pause. Single-sided records are listed separately. Ties within a second and unreliable times give no ordering. Manual marks, reminders, daily extremes and current quotes do not establish a trigger. Resets can erase or replace times, so these records cannot establish first market touches or fills.
 - **Event probabilities and recorded verdicts.** Count each event once per plan version, using the two or three normalized probabilities on file summing to 100%. Missing or invalid distributions are listed separately. Among valid distributions, unanswered events (including branches never reached), unclear verdicts and exclusions receive no score. Use only the current matching verdict with a known source and time inside that version. Exclusions include inherited earlier verdicts and unmet branch conditions. Repeat reviews add no observations. Counts distinguish reader, model, indicator, disclosure and two-report verdicts.
-- **Brier score.** For each event, sum squared differences between probabilities on a 0–1 scale and the verdict (1 for the selected outcome, 0 for the others). Average over scored events for a score from 0 to 2. The equal-probability reference uses the same events. Lower scores indicate closer agreement with the record. A warning appears below 20 scored events. Verdicts lack independent verification, probabilities can be written after the event and events may recur across versions. Real-world predictive accuracy remains unknown.
+  This item only says how many answers are on record and where they came from. Some are the model's own, so there is no score here.
+
+**AI probability record.** This card, below the suggestion review, shows how accurate the probabilities in the AI's plans have been.
+
+- **Storage.** When a plan is saved, each outcome's probability is stored with the time, the plan version and a fingerprint of the event definition, and cannot be changed. Plans from before the upgrade have nothing stored and are not scored.
+- **Last one before the release.** Only probabilities stored before the official release count. An event that appears in several plans or for several stocks counts once, by the last probabilities stored before the release. Questions about one company's disclosures for one reporting period, or answered by one official document, are one event however they are titled, represented by the first of them in that plan. If one plan says 2031Q1 and another gives only the date the period ended, they are joined once something on file links the two.
+- **Official release time.** It comes from an official document the dashboard read, such as an SEC filing, a release on the company's own site or a government agency's publication. RTPR headlines and media reports are not official documents. When a headline came before the company's 8-K, the time of the headline is used. Without an official release time an event is not scored, including events settled by an indicator or by you. Neither the time of the verdict nor the date a plan expected is used instead.
+- **Verdict sources.** Rule, official document and reader verdicts are counted separately. Official documents count only as read by the decision model. A standard model may be the one that wrote the probabilities, so its verdicts are not scored, and neither are media reports. Reader verdicts that followed the system's suggestion are listed separately.
+- **Score.** Scores appear from 50 events. Below that only progress is shown. The Brier score puts probabilities on a 0 to 1 scale, takes 1 for the outcome that happened and 0 for the others, sums the squared errors and averages over events. It runs from 0 to 2 and lower is better. The equal-probability reference uses the same events with equal chances. A poor score is shown as well.
+- **Probability bands.** Each band spans 20 percentage points and lists the number of outcomes, the average forecast (**Average**) and how often they came true (**Actual**). An event has two or three outcomes and each counts once.
+- **Events not scored.** Counts are listed by reason, including no result yet, no official release time, nothing stored before the release, wording changed after the release and conflicting verdicts.
+- **Export.** **Export summary JSON** contains only totals and the scoring method, with no stocks, event details or account data.
 
 The stop card estimates the gain or loss against purchase cost for the unprotected shares available to sell now, assuming a fill at the stop price. A fully protected holding has no current stop ticket. Portfolio risk separately measures a change from current stock and option values; an unavailable mark or mismatched expiry prevents a dollar estimate.
 

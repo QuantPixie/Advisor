@@ -61,6 +61,7 @@ from .event_watch import (
     EVENT_FORMS,
     FORMS,
     SOURCE_JUDGES,
+    WAIT_SECONDS,
     EventWatcher,
     day,
     headline_names,
@@ -82,7 +83,7 @@ from .sources.moomoo import keypair
 from .sources.rtpr import HEADLINE_FORM, HEADLINE_SOURCE, WIRE_FORM
 from .sources.rtpr import article as wire_article
 from .sources.webull import Webull
-from .store import ACTIVITY_LIMIT, COMPARISON_FIELDS, SCHEMA_VERSION, comparison_source
+from .store import ACTIVITY_LIMIT, COMPARISON_FIELDS, comparison_source
 from .trading import Desk, TradingRefused
 from .util import finite, iso, market_day, utcnow
 from .watch_draft import draft as watch_draft
@@ -427,6 +428,8 @@ class WatchRequest(BaseModel, extra="forbid"):
     extended: bool = False
     replace_conflicts: bool = False
     fresh_seconds: int = Field(ge=15, le=600)
+    # A 10-Q or 10-K only: send once the independent review agrees, and not on the quick reading alone.
+    wait_review: bool = Field(False, strict=True)
 
 
 class ChecksRequest(BaseModel, extra="forbid"):
@@ -680,7 +683,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def meta(compact: bool = False) -> dict[str, Any]:
         return {
             "version": __version__,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": store.schema_version(),
             "languages": wording.LANGUAGES,
             "stances": wording.labels(STANCES),
             "event_types": wording.labels(EVENT_TYPES),
@@ -803,6 +806,13 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     @router.get("/scorecard")
     async def scorecard() -> dict[str, Any]:
         return await engine.scorecard()
+
+    @router.get("/scorecard/forecasts.json")
+    async def forecast_summary() -> JSONResponse:
+        return JSONResponse(
+            await engine.forecast_summary(),
+            headers={"Content-Disposition": 'attachment; filename="quantpixie-forecasts.json"'},
+        )
 
     @router.get("/team")
     async def team() -> dict[str, Any]:
@@ -1364,7 +1374,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             except (SourceError, ValueError, KeyError):
                 pass  # A partial draft stays editable; no guessed date or authorization.
         awaited_event(watch["symbol"], advisory_id, event_id, cross=discovery)
-        draft = watch_draft(
+        draft: dict[str, Any] = {"wait_seconds": WAIT_SECONDS} | watch_draft(
             event,
             rows,
             plan.get("price"),
@@ -3129,6 +3139,11 @@ def _page_build(directory: Path) -> str:
     return digest.hexdigest()[:12]
 
 
+def _reviewed_outcome(engine: Engine, watch_id: int) -> str:
+    """What the independent review on file found; empty where there is none."""
+    return str(((engine.store.event_watch(watch_id) or {}).get("review") or {}).get("outcome") or "")
+
+
 def create_app(config: Config | None = None) -> FastAPI:
     config = config or Config.from_env()
     engine = Engine(config)
@@ -3145,7 +3160,10 @@ def create_app(config: Config | None = None) -> FastAPI:
         """A reading of the primary document an event waits for. The desk writes it down and sends
         what was signed for that outcome; the plan then moves on by the same outcome."""
         result = await desk.on_verdict(watch["id"], stage, receipt)
-        if not result.get("recorded") or (watch.get("source") == BUNDLE and stage == "review"):
+        # Where both readings are waited for, the reader hears of them together, with what came of it.
+        if not result.get("recorded") or (
+            (watch.get("source") == BUNDLE or watch.get("wait_review")) and stage == "review"
+        ):
             return result
         symbol, outcome = watch["symbol"], receipt.get("outcome")
         named = {row["key"]: row["label"] for row in watch.get("outcomes") or []}
@@ -3176,6 +3194,11 @@ def create_app(config: Config | None = None) -> FastAPI:
             else wording.say("公告初判｜{outcome}", outcome=named.get(outcome) or wording.say("判断不了"))
             if stage == "fast"
             else wording.say("独立复核：{outcome}", outcome=named.get(outcome) or wording.say("判断不了")),
+            *(
+                [wording.say("独立复核：{outcome}", outcome=named.get(reviewed) or wording.say("判断不了"))]
+                if watch.get("wait_review") and (reviewed := _reviewed_outcome(engine, watch["id"]))
+                else []
+            ),
             *(
                 [
                     wording.say("已按你的预授权向券商提交：{order}", order=result.get("summary") or "")
@@ -3257,6 +3280,14 @@ def create_app(config: Config | None = None) -> FastAPI:
         if engine.store.record_watch_shadow(arm["id"], receipt):
             engine.hub.publish("plan", {"symbol": arm["symbol"]})
 
+    def source_read(arm: dict[str, Any], receipt: dict[str, Any]) -> None:
+        """Both readings of a report signed to wait for them are over. A watch still armed heard neither:
+        the desk could not take them for the text it waits for, and the reader is told so."""
+        engine.store.event_attempt(arm["id"], receipt["doc_id"], "read")
+        reason = wording.say("两次判读的结果没能通过核对，订单没有提交，这份授权已作废。")
+        if engine.store.stop_event_watch(arm["id"], "void", reason):
+            engine._spawn(engine.readings_ended(arm, reason))
+
     desk.bundles = engine.bundles = Bundles(engine, source_result, source_outage)
     desk.wire = engine.wire_source
     engine.event_watcher = EventWatcher(
@@ -3272,6 +3303,8 @@ def create_app(config: Config | None = None) -> FastAPI:
         wire=engine.wire_source,
         history=engine.store.wire_headlines,
         due=source_due,
+        begin=lambda arm, receipt: engine.store.claim_event_attempts([arm["id"]], receipt["doc_id"]),
+        finish=source_read,
     )
 
     desk.portfolios = portfolio.Board(engine.store, engine.config.data_dir, utcnow(), clock=utcnow)

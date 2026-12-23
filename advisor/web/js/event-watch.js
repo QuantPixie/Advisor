@@ -68,7 +68,7 @@ const finiteNumber = (value) => value.trim() && Number.isFinite(Number(value)) ?
 const between = (value, min, max) => Number.isInteger(finiteNumber(value)) && +value >= min && +value <= max;
 const validLimit = (value) => /^(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(value) && finiteNumber(value) >= 0.01;
 
-function SourceScope({ form }) {
+function SourceScope({ form, wait }) {
   if (Object.hasOwn(BUNDLES, form)) return html`<div class="small muted stack tight">
     ${form === "MEDIA-2" ? html`<div>两家可信机构须在首篇发布后 5 分钟内各自直接证实同一事实。逐篇初判与复核一致才可触发，判定时限从首篇起算。同源转载、匿名消息和改稿均不采纳。</div>`
       : html`<div>只按选定的官方原文判定。原文须在签署后发布，90 秒内发现，初判和独立复核一致才可触发。</div>`}
@@ -79,6 +79,7 @@ function SourceScope({ form }) {
     <div>预告、日程、疑问句和律所征集类标题由规则略过。同一稿件改写标题后重新推送的，不再判读。</div>
     <div>初判和独立复核一致才可触发。同一事件只提交一次。推送中断或服务重启期间发布的稿件不补发。</div>
   </div>`;
+  if (sourceFor(form) === "sec_filing" && wait) return html`<div class="small muted">初判和独立复核一致才提交。复核没完成、没有结论、出错或与初判不同，都不提交，系统会告诉你原因。</div>`;
   if (sourceFor(form) === "sec_filing") return html`<div class="small muted">定期报告的初判可能先触发订单。独立复核若随后给出不同结论，系统会通知你，由你决定是否纠偏。</div>`;
   if (sourceFor(form) !== "sec_event") return null;
   return html`<div class="small muted stack tight">
@@ -105,6 +106,7 @@ function Times({ monitor }) {
     <dt>交易时段</dt><dd>${sessionText(monitor.sessions)}</dd>
     <dt>预授权到期</dt><dd>${fullDate(monitor.expires_at)}</dd>
     ${monitor.fresh_seconds != null && html`<dt>公告发布后的判定时限</dt><dd>${t`${monitor.fresh_seconds} 秒`}</dd>`}
+    ${periodic && monitor.wait_review != null && html`<dt>何时提交</dt><dd>${monitor.wait_review ? t("初判和复核一致后") : t("初判得出走向后，可能早于复核")}</dd>`}
     ${monitor.judge && html`<dt>判读模型</dt><dd>${judges[monitor.judge] || monitor.judge}</dd>`}
   </dl>`;
 }
@@ -226,7 +228,7 @@ function ConfirmWatch({ symbol, prepared, row, onClose, done }) {
     <${Account} prepared=${prepared} />
     ${correcting ? html`<div class="advice"><b>${prepared.summary}</b><div class="small muted">
       ${t`首单实际成交 ${integer(prepared.correction.filled)} 股；本次纠偏 ${integer(prepared.correction.shares)} 股。`}</div></div>` :
-      html`<div class="stack tight"><b>${symbol} · ${prepared.watch.what}</b><div>${prepared.watch.question}</div><${Times} monitor=${prepared.watch} /><${SourceScope} form=${prepared.watch.spec?.form} />
+      html`<div class="stack tight"><b>${symbol} · ${prepared.watch.what}</b><div>${prepared.watch.question}</div><${Times} monitor=${prepared.watch} /><${SourceScope} form=${prepared.watch.spec?.form} wait=${prepared.watch.wait_review} />
         ${prepared.exposure && html`<div class="event-quote stack tight">
           <b>${t`同一事件最多占用 ${usd(prepared.exposure.max_buy)} 购买力`}</b>
           <div>${prepared.exposure.sequence.map((r, n) => `${n + 1}. ${r.symbol} · ${usd(r.max_buy)}`).join(" → ")}</div>
@@ -285,6 +287,7 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
   const [period, setPeriod] = useState(spec.period || ""), [due, setDue] = useState(spec.due || "");
   const [days, setDays] = useState(String(draft.days ?? "")), [fresh, setFresh] = useState(String(draft.fresh_seconds ?? ""));
   const [extended, setExtended] = useState(Boolean(draft.extended));
+  const [wait, setWait] = useState(false);
   const [legs, setLegs] = useState(() => Object.fromEntries(event.outcomes.map((o) => {
     const leg = draft.orders?.[o.key];
     return [o.key, { side: leg?.side || "", qty: String(leg?.shares ?? leg?.sell_pct ?? ""), limit: String(leg?.limit_price ?? "") }];
@@ -394,7 +397,8 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
     const stillHere = () => active.current && showing.current.bindingKey === bindingKey && !showing.current.blocked;
     try {
       const checked = await api.post(pathFor(symbol) + "/confirmation", { ...binding, replace_conflicts: true,
-        checks_id: checks.checks_id, days: +days, fresh_seconds: +fresh, extended, orders });
+        checks_id: checks.checks_id, days: +days, fresh_seconds: +fresh, extended, orders,
+        ...(periodic ? { wait_review: wait } : {}) });
       if (!checked?.confirmation || !checked.watch?.spec || !Array.isArray(checked.orders) ||
           checked.orders.length !== event.outcomes.length || !event.outcomes.every((outcome) =>
             checked.orders.some((row) => row.key === outcome.key && row.label && row.criteria && (!beyond.has(row.key) || row.summary == null)))) {
@@ -434,7 +438,11 @@ function WatchForm({ symbol, plan, event, draft, blocked: held, noCik, embedded 
         ${event.outcomes.map((o) => html`<li key=${o.key}><b>${o.label}</b><span><${DraftOrder} leg=${legs[o.key]} excluded=${beyond.has(o.key)} /></span></li>`)}
       </ul>
       ${headline && html`<dl class="event-facts"><dt>标题须出现的公司名称</dt><dd>${names.join(" / ") || "—"}</dd></dl>`}
-      <${SourceScope} form=${form} />
+      <${SourceScope} form=${form} wait=${wait} />
+      ${periodic && html`<label class="field"><span>何时提交</span>
+        <select class="input" disabled=${waiting} value=${wait ? "agreed" : "first"} onChange=${(e) => { edited(); setWait(e.currentTarget.value === "agreed"); }}>
+          <option value="first">初判得出走向就提交</option><option value="agreed">一致后再提交</option></select>
+        ${draft.wait_seconds && html`<span class="small muted">${t`选「一致后再提交」，最多多等约 ${draft.wait_seconds} 秒，等待时价格可能变化。公告发布后的判定时限不变，超时不提交。`}</span>`}</label>`}
       ${bundle && html`<div class="small muted stack tight">
         <div>演练和复核占用订阅额度。快模初判计入监测的取证预算，额度不足不触发。</div>
         ${fees?.uses_decision_judge && fees.decision_10k_usd != null && html`<div>${t`初判每万输入词元约 ${usd(fees.decision_10k_usd)}，全部签署事件每日共用取证上限 ${usd(fees.verification_usd)}。`}</div>`}
@@ -597,7 +605,7 @@ function Monitor({ symbol, monitor, changed, onCorrection }) {
         ? t("纠偏单已有记录，系统不会重复提交。") : t("目前没有可纠偏的成交，建议暂缓追加操作。")}</div>`}
     </div></div>`}
     <details class="plan-more"><summary>查看预授权和订单记录</summary>
-      <div class="stack tight"><${Times} monitor=${monitor} /><${SourceScope} form=${monitor.spec?.form} /><${Checklist} checks=${monitor.checks} outcomes=${monitor.outcomes} />
+      <div class="stack tight"><${Times} monitor=${monitor} /><${SourceScope} form=${monitor.spec?.form} wait=${monitor.wait_review} /><${Checklist} checks=${monitor.checks} outcomes=${monitor.outcomes} />
         ${monitor.outcomes.map((o) => html`<${Leg} key=${o.key} leg=${{ ...o, ...monitor.orders?.find((order) => order.branch === o.key) }} />`)}
       </div></details>
     ${monitor.status === "armed" && html`<div><button type="button" class="btn small" disabled=${busy} onClick=${revoke}>撤销事件狙击</button></div>`}

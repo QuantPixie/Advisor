@@ -187,6 +187,9 @@ class FakeLLM:
         self.consolidation = Consolidation(brief="", notes=[])
         self.advice: tuple[dict[str, str], ...] = ()  # advisors the next answers pretend to have consulted
         self.memo = ""  # the research a separate run handed the next answers, when it pretends one did
+        self.page_checks: tuple[
+            dict[str, str], ...
+        ] = ()  # what that run found of its quotations on their pages
         # What it says to a checkpoint's question, and to the reader in a discussion.
         self.verdict = {
             "checks": [{"key": "a", "holds": "yes"}],
@@ -250,6 +253,7 @@ class FakeLLM:
             self.advice,
             reused_research.memo if reused_research else self.memo,
             iso(utcnow()) if research and self.memo else "",
+            page_checks=() if reused_research else self.page_checks,
             draft_verified=draft_check is not None,  # this fake supplies already accepted downstream fixtures
         )
         if schema_model.__name__ == "Shortlist":

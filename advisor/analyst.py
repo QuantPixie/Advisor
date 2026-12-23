@@ -805,8 +805,10 @@ class Analyst:
             result = guard(analysis)
             # A passage quoted from a source must have been read, and every marker in the text must
             # point at something that was in front of the analyst.
+            # A memo used again keeps the check its pages had when it was written.
+            page_checks = reuse_log.get("page_checks") or list(getattr(first_receipt, "page_checks", ()))
             result["research"] = cite.quoted(
-                result["research"], receipt.memo, state=first_receipt.research_state
+                result["research"], receipt.memo, state=first_receipt.research_state, checks=page_checks
             )
             shown = [int(item["ref"][1:]) for item in (*context["trigger_news"], *context["recent_news"])]
             evidence = {section: context[key] for section, key in EVIDENCE.items() if context.get(key)}
@@ -953,6 +955,7 @@ class Analyst:
                             "searches": list(receipt.searches),
                             "model": receipt.researcher,
                             **({"memo_at": receipt.memo_at} if receipt.memo_at else {}),
+                            **({"page_checks": page_checks} if page_checks else {}),
                             **reuse_log,
                         },
                         "cost": {"seconds": receipt.seconds, "tokens": receipt.tokens},
@@ -1101,11 +1104,13 @@ class Analyst:
             return None, {}
         memo_at, hours, chain = clock
         hours = round(hours, 1)
+        checks = (previous["context"].get("research") or {}).get("page_checks")
         return ReusedResearch(memo, hours), {
             "reused_from": previous["id"],
             "reused_hours": hours,
             "memo_at": memo_at,
             "reuse_chain": chain + 1,
+            **({"page_checks": checks} if checks else {}),
         }
 
     def _standing_orders(

@@ -38,6 +38,7 @@ from . import (
     comparison,
     decision_cutoffs,
     fact_history,
+    forecasts,
     health,
     riskbook,
     spending,
@@ -972,11 +973,34 @@ class Engine:
             and self.llm.ready
         )
 
+    async def readings_ended(self, arm: dict[str, Any], reason: str) -> None:
+        """A watch that waits for both readings went out of service without its order: the reader is
+        told at once, with the reason."""
+        self.store.log(
+            "trade",
+            wording.say("{symbol} 事件狙击未提交订单。{reason}", symbol=arm["symbol"], reason=reason),
+            "warning",
+        )
+        self.hub.publish("plan", {"symbol": arm["symbol"]})
+        await self.raise_alert(
+            level="urgent",
+            symbol=arm["symbol"],
+            advisory_id=arm["advisory_id"],
+            plan_step=arm["event_id"],
+            prompt=True,
+            title=wording.say("{symbol}｜事件狙击已停止", symbol=arm["symbol"]),
+            body=reason,
+        )
+
     async def _recover_reviews(self) -> None:
         # A restart can interrupt the independent reader after an order has left the desk.
         # Recover only its missing opinion, from the identical document, never the fast decision.
         if not self.event_watcher:
             return
+        # A report signed to wait for both readings, and the service stopped before both were in.
+        reason = wording.say("服务在两次判读完成前重启，订单没有提交，这份授权已作废，不会补发。")
+        for arm in self.store.end_interrupted_readings(reason):
+            await self.readings_ended(arm, reason)
         for arm in self.store.event_reviews_due():
             self.position_reviews.prepare_context(arm["symbol"])
             try:
@@ -4145,14 +4169,28 @@ class Engine:
             ][::-1],
         }
 
+    async def forecast_summary(self) -> dict[str, Any]:
+        """The record of the plans' probabilities as totals alone, to be kept or published."""
+        mode, now = self._record_mode(), utcnow()
+
+        def collect() -> dict[str, Any]:
+            with self.store.calibration_snapshot() as reader:
+                return forecasts.score(*reader.forecast_ledger(mode), now)
+
+        return forecasts.summary(await asyncio.to_thread(collect), mode, now)
+
+    def _record_mode(self) -> str:
+        mode, history = self.research.data_mode, self.research.history
+        if mode == "none" and history is not None:
+            # Fixed horizons need only settled sessions. Do not turn the latest close into a quote.
+            return "simulated" if history.name == "demo" else "live"
+        return mode
+
     async def scorecard(self) -> dict[str, Any]:
         """How past advice has aged: against simply holding the benchmark to this day (``groups``),
         and over the same number of sessions for every view taken (``views``, ``analytics/track.py``)."""
         history, revision = self.research.history, self.research.market_revision
-        mode = self.research.data_mode
-        if mode == "none" and history is not None:
-            # Fixed horizons need only settled sessions. Do not turn the latest close into a quote.
-            mode = "simulated" if history.name == "demo" else "live"
+        mode = self._record_mode()
         now = utcnow()
         since = now - timedelta(days=SCORECARD_DAYS)
 
@@ -4161,9 +4199,10 @@ class Engine:
             with self.store.calibration_snapshot() as reader:
                 rows = [r for r in reader.advisory_ledger(iso(since)) if r.pop("data_mode") == mode]
                 plans = reader.plan_ledger(iso(since), mode)
-            return rows, track.plan_record(plans, now)
+                locked = reader.forecast_ledger(mode)
+            return rows, track.plan_record(plans, now), forecasts.score(*locked, now)
 
-        ledger, plans = await asyncio.to_thread(collect)
+        ledger, plans, forecast = await asyncio.to_thread(collect)
         if history is not self.research.history or revision != self.research.market_revision:
             raise SourceChanged()
         series: dict[str, list[list[Any]]] = {}
@@ -4253,6 +4292,7 @@ class Engine:
             "benchmark": BENCHMARK,
             "calendar_available": calendar_available,
             "plan_record": plans,
+            "forecasts": forecast,
             "coverage": {n: track.tally(began, n) for n in track.HORIZONS},
             "groups": [
                 group("看多建议（买入 / 逢低分批）", [r for r in ledger if r["direction"] > 0]),
