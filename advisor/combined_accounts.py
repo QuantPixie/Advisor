@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from copy import copy
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -18,6 +19,7 @@ from .util import finite, iso, market_day, parse_iso, utcnow
 
 if TYPE_CHECKING:
     from .engine import Engine
+    from .research import Research
 
 SECTION = "read_accounts"
 MAX_ACCOUNTS = 5
@@ -91,6 +93,48 @@ def remove(store: Store, key: str) -> None:
         store.save_settings(SECTION, saved)
 
 
+async def _display_account(research: Research) -> Research:
+    """Refresh an expired reading for this display only, without publishing an account observation.
+
+    An ordinary refresh adopts positions and can retire sell authorizations. Keep this snapshot
+    out of that path and keep adapter scratch fields (in particular held options) separate too.
+    """
+    at, account, broker = research.account_as_of, research.account, research.broker
+    if (
+        broker is None
+        or not account
+        or not at
+        or research.account_mode == "simulated"
+        or utcnow() - parse_iso(at) < FRESH
+    ):
+        return research
+    try:
+        reader = copy(broker)
+        async with asyncio.timeout(15):
+            balances = await reader.account()
+            if balances.get("id") != account["id"] or balances.get("paper") is not account["paper"]:
+                return research
+            positions = await reader.positions()
+            options: list[dict] = getattr(reader, "held_options", list)()
+            listed_orders = getattr(reader, "open_orders", None)
+            working = await listed_orders("") if listed_orders else None
+        if research.account is not account or research.account_as_of != at or research.broker is not broker:
+            return research  # a regular read superseded this one
+        if any(not row.get("symbol") or finite(row.get("shares")) is None for row in positions):
+            return research
+        display = copy(research)
+        display.account, display.account_as_of = balances, iso(utcnow())
+        display.errors = {k: v for k, v in research.errors.items() if k != "account"}
+        display.working = working
+        display.holdings = {row["symbol"]: row for row in positions}
+        display.option_holdings = {}
+        for row in options:
+            display.option_holdings.setdefault(row["underlying"], []).append(row)
+        return display
+    except Exception:
+        return research  # still expired, never substitute zeros or publish a broker error
+
+
 async def combined(engine: Engine) -> dict[str, Any]:
     saved = accounts(engine.store)
     if not saved:
@@ -98,7 +142,9 @@ async def combined(engine: Engine) -> dict[str, Any]:
     research = engine.research
     broker = research.broker
     answers = await asyncio.gather(*(Reader(engine.http, row).read() for row in saved.values()))
-    if saved != accounts(engine.store) or broker is not research.broker:
+    if broker is research.broker and saved == accounts(engine.store):
+        research = await _display_account(research)
+    if saved != accounts(engine.store) or broker is not engine.research.broker:
         raise ValueError(wording.say("账户已更换，请重新读取。"))
     primary = research.account or {}
     inputs = [

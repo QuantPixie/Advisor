@@ -1,6 +1,7 @@
 """Additional accounts have no path into Research, plan budgets, or broker writes."""
 
 from datetime import timedelta
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -65,11 +66,12 @@ async def test_combined_display_only_reads_and_never_changes_the_trading_account
 
 
 @pytest.mark.parametrize("reason", ["stale", "duplicate", "unavailable", "mode"])
-async def test_missing_or_stale_accounts_never_contribute_zero(dashboard, reason):
+async def test_missing_or_stale_accounts_never_contribute_zero(dashboard, reason, monkeypatch):
     client, engine, calls = dashboard
     await client.post("/api/read-accounts", json=FOUR)
     if reason == "stale":
         engine.research.account_as_of = iso(utcnow() - timedelta(minutes=6))
+        monkeypatch.setattr(engine.research.broker, "positions", AsyncMock(side_effect=TimeoutError))
     elif reason == "duplicate":
         await client.post("/api/read-accounts", json=FOUR | {"label": "Same"})
     elif reason == "mode":
@@ -141,3 +143,32 @@ async def test_tradier_alongside_alpaca_counts_only_the_selected_accounts(dashbo
         assert data["equity"] == engine.research.account["equity"] + 7900
     finally:
         await alpaca.close()
+
+
+async def test_combining_refreshes_stale_trading_positions_without_adopting_them(dashboard, monkeypatch):
+    client, engine, _ = dashboard
+    await client.post("/api/read-accounts", json=FOUR)
+    research = engine.research
+    research.account_as_of = old = iso(utcnow() - timedelta(minutes=10))
+    before = riskbook.account_stress(engine.planner, research, engine.store, engine.settings)
+    research.broker.shares["NVDA"] = 21
+
+    def reject_adoption(*args):
+        pytest.fail("the combined display must not record a position observation or retire an order")
+
+    monkeypatch.setattr(research, "adopt", reject_adoption)
+    data = (await client.get("/api/read-accounts/combined")).json()
+    assert data["complete"] and data["positions"]["NVDA"] == 25
+    assert data["accounts"][0]["as_of"] > old
+    assert research.account_as_of == old and research.holdings["NVDA"]["shares"] == 40
+    assert riskbook.account_stress(engine.planner, research, engine.store, engine.settings) == before
+    assert not research.broker.sent
+
+
+async def test_refresh_cannot_display_a_different_account_under_the_existing_plan(dashboard):
+    client, engine, _ = dashboard
+    await client.post("/api/read-accounts", json=FOUR)
+    engine.research.account_as_of = iso(utcnow() - timedelta(minutes=6))
+    engine.research.broker.account_id = "changed"
+    data = (await client.get("/api/read-accounts/combined")).json()
+    assert not data["complete"] and data["stress"] is data["equity"] is None

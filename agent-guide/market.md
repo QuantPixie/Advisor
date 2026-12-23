@@ -138,5 +138,7 @@
     Read balances and positions on explicit request only, without adopting them or calling a broker
     write. Calculate stress on separate lines per account. Additional holdings never inherit plan
     stops, commitments or sizing. Withhold totals for missing, stale, duplicate or incompatible
-    accounts and discard replies after configuration changes. Never feed the display into a budget,
+    accounts and discard replies after configuration changes. Refresh an expired trading account
+    reading only for this display, pinned to the same identity. Never call Research.adopt or
+    record a position observation from this path. Never feed the display into a budget,
     a model, a plan, a confirmation or the desk.
