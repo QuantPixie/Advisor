@@ -933,6 +933,8 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
   background: color-mix(in oklab, var(--warning) 12%, var(--surface)); border: 1px solid color-mix(in oklab, var(--warning) 45%, var(--line));
 }
 .note svg { flex: none; margin-top: 2px; }
+.note.good { background: color-mix(in oklab, var(--good) 9%, var(--surface)); border-color: color-mix(in oklab, var(--good) 45%, var(--line)); }
+.note.good svg { color: var(--good); }
 /* Something the reader should not read past: more at stake than they meant to put there. */
 .note.serious { background: color-mix(in oklab, var(--down) 9%, var(--surface)); border-color: color-mix(in oklab, var(--down) 55%, var(--line)); }
 .note.serious svg { color: var(--down); }

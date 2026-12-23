@@ -284,3 +284,18 @@ async def test_opencodex_with_existing_memo_only_runs_the_answer_and_keeps_it_th
     )
     assert len(runs) == len(parts(Analysis)) + 1
     assert receipt.memo == MEMO and receipt.searches == ()
+
+
+async def test_a_memo_used_again_keeps_what_was_found_on_its_pages(engine):
+    engine.analyst._jev = Judge()
+    engine.llm.page_checks = (
+        {key: FINDING[key] for key in ("source", "url", "quote")} | {"status": "page", "at": "2026-12-01"},
+    )
+    first = await seed(engine)
+    second = await run(engine, news_ids=[engine.store.add_news(article("new", "Board vote reported again"))])
+    assert second["context"]["research"]["reused_from"] == first["id"]
+    for row in (first, second):
+        kept = engine.store.advisory(row["id"])
+        found, invented = kept["analysis"]["research"]
+        assert found["page_check"]["status"] == "page" and "page_check" not in invented
+        assert kept["context"]["research"]["page_checks"][0]["at"] == "2026-12-01"

@@ -136,7 +136,8 @@ For example, a new option order touches the desk, providers, plans, options and 
 13. **Discussion cannot edit advice.** Preserve stated personal constraints as user notes.
     Reanalysis still passes all guardrails. A handoff to the assistant requires the reader's click.
 14. **Every citation resolves.** Verify marks against evidence actually supplied, retain the
-    evidence snapshot, check quotations against the research memo and strip marks in plain text.
+    evidence snapshot, check quotations against the research memo and the page that run fetched, and
+    strip marks in plain text. Say when a page was not checked. Store verdicts, never whole pages.
     Keep signs, decimals, percentages and currency units significant in every quotation.
 15. **Prompts are editable.** Resolve the effective task prompt through the designated API.
     Enforce required behavior in code and schemas independently of prompt wording.

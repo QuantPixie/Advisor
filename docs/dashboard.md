@@ -356,8 +356,15 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     its link and any excerpt. A match requires the same source name, URL and complete passage from one
     memo entry. Only spacing and quotation style can differ. Signs, decimal points, currency and percent
     symbols must match. A mismatch hides the passage but keeps the link. Without a memo or with only
-    interrupted search results, displayed excerpts are unverified leads. Advisor does not recheck the
-    page or validate the model's interpretation of the figures. Marks with no destination are removed.
+    interrupted search results, displayed excerpts are unverified leads. These checks compare
+    wording only and do not validate the model's interpretation of the figures.
+    **Checked against the page.** When the research run opened the page, Advisor looks for the excerpt
+    in its text, word for word, on your machine. Open a citation to see the result. A match reads
+    "Checked against the page". Otherwise it reads "Could not be checked against the page" and says
+    whether the page was not fetched, was fetched only in part or has different wording. Spacing,
+    quotation style, letter case and full-width forms are ignored. Digits, signs, decimal points,
+    percent signs, currencies and units must match exactly. The check fetches nothing extra and keeps
+    only the result, address, time and excerpt, never the whole page. Older analyses read "Not checked". Marks with no destination are removed.
   - **Conviction** is a subjective score, not a win probability. Expand the analysis details to see
     the model score, any rule cap and the final score. The default position is the per-stock ceiling
     times the final score divided by 100. The score cannot raise that ceiling. Missing original scores

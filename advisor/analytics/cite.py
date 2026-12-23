@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from ..schemas import Memo
@@ -98,13 +99,24 @@ def _text(text: str) -> str:
     return " ".join(text.split()).translate(QUOTATION)
 
 
-def quoted(findings: list[dict[str, Any]], memo: str, *, state: str = "") -> list[dict[str, Any]]:
+def quoted(
+    findings: list[dict[str, Any]], memo: str, *, state: str = "", checks: Iterable[dict[str, str]] = ()
+) -> list[dict[str, Any]]:
     """Match one complete excerpt at its own source. Never attest to the underlying page.
+
+    What was found on that page is ``checks``' to say (``pagereader.checked``), and only for the very
+    excerpt and source it was found for. A finding without one says nothing of its page.
 
     Even substring matches can drop a leading minus or a trailing percent sign. Only spacing
     and typographic quotation marks may differ. Raw results and direct reads remain leads.
     """
     passages = set()
+    pages = {
+        (check["source"], check["url"], _text(check["quote"])): {
+            key: check[key] for key in ("status", "url", "at")
+        }
+        for check in checks
+    }
     if state in ("", "complete", "reused") and "{" in memo:
         try:
             # Older memos omitted the list of unverified leads.
@@ -132,7 +144,9 @@ def quoted(findings: list[dict[str, Any]], memo: str, *, state: str = "") -> lis
                 status = "unverified"
             else:
                 status = "mismatch"
-        return finding | {
+        page = pages.get((*source_link(finding["source"], finding["url"]), words))
+        return {key: value for key, value in finding.items() if key != "page_check"} | {
+            **({"page_check": page} if page and status == "memo" else {}),
             "quote": quote[:QUOTE_CHARS] if status in ("memo", "unverified") else "",
             "quote_status": status,
         }
@@ -190,7 +204,9 @@ def settle(
     }
     # A literal [r1] in an excerpt or URL is source text, never a generated marker.
     for original, kept in zip(findings, settled.get("research") or [], strict=True):
-        kept.update({key: original[key] for key in ("quote", "source", "url") if key in original})
+        kept.update(
+            {key: original[key] for key in ("quote", "source", "url", "page_check") if key in original}
+        )
     sources: dict[str, dict[str, Any]] = {}
     for ref in sorted(used):
         if ref.startswith("n"):

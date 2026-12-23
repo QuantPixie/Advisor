@@ -59,14 +59,30 @@ function Records({ items }) {
   </table></div>`;
 }
 
+const UNMATCHED = {
+  unfetched: t("没取到这个网页。"),
+  partial: t("网页只取到一部分，取到的部分里没有这段摘录。"),
+  different: t("取到了网页，但摘录和网页文字对不上。"),
+};
+
+/** Whether the passage was found on the page itself, as the dashboard fetched it. Analyses from before
+ *  that was looked at have no answer, and say so. */
+function PageCheck({ check }) {
+  if (check?.status === "page") return html`<div class="note good"><${Icon} name="check" /><div class="stack tight"><b>已和原网页核对</b>
+    <div class="small">${t`${dateTime(check.at)} 取到的网页里有这段原文。只核对文字，不判断说法是否属实。`}</div></div></div>`;
+  if (UNMATCHED[check?.status]) return html`<div class="note"><${Icon} name="alert" /><div class="stack tight"><b>没能和原网页核对</b>
+    <div class="small">${UNMATCHED[check.status]}</div></div></div>`;
+  return html`<div class="note"><${Icon} name="info" /><div><b>未核对</b></div></div>`;
+}
+
 /** A matched passage supports only a transcription check. Older reports have no such receipt. */
 export function Excerpt({ source }) {
-  const status = source.quote_status;
-  if (!source.quote) return status === "mismatch"
+  const status = source.quote_status, check = html`<${PageCheck} check=${source.quote && source.page_check} />`;
+  if (!source.quote) return html`${check}${status === "mismatch"
     ? html`<div class="small muted">摘录或出处与材料不符，已隐去摘录。请核对原文。</div>`
-    : html`<div class="small muted">没有可核对的摘录，请查阅原文。</div>`;
-  return html`<details class="ticket-basis"><summary>${status === "memo"
-    ? t("模型摘录与同一出处的备忘一致，未核对网页")
+    : html`<div class="small muted">没有可核对的摘录，请查阅原文。</div>`}`;
+  return html`${check}<details class="ticket-basis"><summary>${status === "memo"
+    ? source.page_check ? t("模型摘录，和同一出处的备忘一致") : t("模型摘录与同一出处的备忘一致，未核对网页")
     : t("模型摘录待核实，未与同一出处的备忘核对")}</summary>
     <blockquote class="excerpt">${source.quote}</blockquote>
   </details>`;
