@@ -27,7 +27,13 @@ try {
       await route.fulfill({ response, json });
     });
     await page.goto(base + "/#/stock/NVDA?see=plan");
-    await page.getByRole("button", { name: /生成分享图|Create share image/ }).first().click();
+    const open = page.getByRole("button", { name: /生成分享图|Create share image/ }).first();
+    await open.waitFor();
+    const writes = [];
+    page.on("request", (request) => {
+      if (request.method() !== "GET") writes.push(request.url());
+    });
+    await open.click();
     const modal = page.getByRole("dialog", { name: /分享图预览|Image preview/ });
     await modal.getByText(/PrivateAccount/).first().waitFor();
     const input = modal.locator("input:not([type=checkbox])").first();
@@ -46,6 +52,16 @@ try {
     assert.match(text, lang === "zh" ? /财报/ : /Earnings/);
     assert.doesNotMatch(text, /Account|98467|5346|成本/);
     assert.ok(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    assert.deepEqual(writes, []);
+    await page.goto(base + "/#/activity");
+    const review = page.locator(".card").filter({ hasText: /按没按计划做|How orders matched/ }).first();
+    await review.locator(".card-toggle").click();
+    await review.getByRole("button", { name: /触发|Triggered/ }).click();
+    await review.locator("summary").first().click();
+    await review.getByText(/原计划 #|Original plan #/).first().waitFor();
+    assert.ok(await review.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await review.locator("input").fill("2020-02");
+    await review.getByRole("button", { name: /触发 · 0|Triggered · 0/ }).waitFor();
     await page.close();
   }
 } finally {

@@ -41,7 +41,7 @@ from . import (
 )
 from .access import SESSION_SECONDS, Gate, TooManyAttempts
 from .analyst import TRIGGERS
-from .analytics import checkpoints
+from .analytics import checkpoints, execution
 from .analytics.credibility import TIER_LABELS, flags_said
 from .analytics.intraday import Combination, LiveFunds, Study, reported, track_key
 from .analytics.peers import MAX_PEERS
@@ -707,6 +707,41 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def activity(limit: int = Query(ACTIVITY_LIMIT, ge=0, le=ACTIVITY_LIMIT)) -> dict[str, Any]:
         latest_error_id = store.latest_activity_error()
         return {"items": store.activity(limit) if limit else [], "latest_error_id": latest_error_id}
+
+    @router.get("/execution-review")
+    async def execution_review(month: str = Query("", pattern=r"^([12][0-9]{3}-(0[1-9]|1[0-2]))?$")) -> dict:
+        research = engine.research
+        month = month or market_day().strftime("%Y-%m")
+        start, end = execution.bounds(month)
+        account, mode, session = research.account, research.data_mode, research.pricing_session
+
+        def account_scope() -> str:
+            current, broker = research.account, research.broker
+            if not current or not current.get("id") or current.get("paper") is None or not broker:
+                return ""
+            return community.account_key(broker.name, current)
+
+        scope = account_scope()
+        connected = bool(scope)
+        fills = await research.fills() if connected and research.account_mode == "live" else []
+        if session is not research.pricing_session or scope != account_scope():
+            raise HTTPException(409)
+
+        def collect():
+            with store.calibration_snapshot() as reader:
+                return reader.execution_ledger(
+                    iso(start - timedelta(days=10)),
+                    iso(end + timedelta(days=10)),
+                    mode,
+                    account if connected else {},
+                    scope,
+                )
+
+        triggers, orders = await asyncio.to_thread(collect)
+        if session is not research.pricing_session or scope != account_scope():
+            raise HTTPException(409)
+        days = research.recorded_sessions({row["symbol"] for row in triggers})
+        return execution.monthly(month, utcnow(), triggers, orders, fills, days, connected)
 
     @router.get("/scorecard")
     async def scorecard() -> dict[str, Any]:

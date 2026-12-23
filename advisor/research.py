@@ -656,6 +656,13 @@ class Research:
             "day_change_pct": quote["change_pct"],
         }
 
+    def recorded_sessions(self, symbols: set[str]) -> dict[str, set[str]]:
+        """Dates with positive volume in existing history. No refresh or provisional quote."""
+        return {
+            symbol: {bar[0] for bar in self._daily(symbol)[1] if len(bar) > 5 and (finite(bar[5]) or 0) > 0}
+            for symbol in symbols | {BENCHMARK}
+        }
+
     def _daily(self, symbol: str) -> tuple[str, list[list[Any]]]:
         """(market day the history was fetched on, daily bars), parsed from SQLite once per process."""
         self._check_series()

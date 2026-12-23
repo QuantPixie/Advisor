@@ -487,6 +487,14 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
 
 ## Logs and settings
 
+**How orders matched the plan.** Pick a New York month under Logs. Select a count for original plan and step IDs, levels and receipts. The review reports counts without ratings. It cannot change plans or send orders.
+
+- Count each retained stock step with a trigger timestamp once, in its trigger month. Include price triggers and immediate actions following event outcomes. The market data mode and account must match. Cleared records, old unscoped plans and inherited steps without timestamps may be missing. With no account, only unscoped triggers appear and orders cannot be checked.
+- Look from the trigger through the next three sessions with positive SPY volume. Use original advance links and automatic completion records first. Infer a manual match only when one step fits the symbol and time. Coincidences remain possible. Overlaps, splits, refusals and uncertain receipts are inconclusive. If seven calendar days do not supply three sessions, consider orders within those seven days only and never infer inaction. “No order seen” requires stock volume on all three dates. Daily data cannot identify brief trading halts.
+- Count stock orders placed here, excluding separate intraday and parallel strategies. List unmatched ordinary orders separately by submission month. Trades or edits at the broker may be missing. Use the first draft tranche for buys and the original holding times the sale percentage for exits (all shares for stops). These numbers can differ at trigger time. Leave unavailable quantities unknown.
+- Matching direction, submitted quantity within 10% and a fill price (or submitted limit without fills) no worse than the plan count as following it. A stop trigger is no minimum sale price. Completed same-direction advance orders count too. Other directions, sizes or worse prices, confirmed price changes and modified attached stops or targets count as changes. Submission does not establish a fill.
+- For buys subtract the fill from the plan price, reversing this for sales. Multiply by each actual fill quantity and sum before fees. Compare only same-direction executions matched by broker order ID. This measures price differences on filled shares only. It cannot measure the effect of changing size. Missing history, absent prices and opposite directions contribute nothing to the comparable total.
+
 - **Logs** shows recent activity with timestamps, the affected area and details. Choose **Errors only**
   to find failures. The navigation shows a red warning when a new error is logged. Opening the log
   clears the warning in that browser and keeps the record in the log.

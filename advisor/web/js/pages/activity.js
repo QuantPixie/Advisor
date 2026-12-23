@@ -5,6 +5,7 @@ import { dateTime } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useState } from "../lib.js";
 import { Card, Empty, Icon, Segmented, useAsync, useLive, useMeta } from "../ui.js";
+import { visitor } from "../visitor.js";
 
 const LEVELS = {
   error: { label: t("错误"), tone: "critical", icon: "alert" },
@@ -78,6 +79,7 @@ export function ActivityPage({ onRead }) {
       <h1 class="page-title">运行日志</h1>
       <${Segmented} options=${FILTERS} value=${filter} onChange=${setFilter} name=${t("日志级别")} />
     </div>
+    ${!visitor && html`<${ExecutionReview} />`}
     <${Card} flush>
       ${error && html`<div class="banner info" role="alert"><${Icon} name="alert" />
         <div class="grow">${error.message}</div><button type="button" class="btn small" onClick=${reload}>重试</button>
@@ -87,4 +89,71 @@ export function ActivityPage({ onRead }) {
         : !error && html`<div class="empty"><span class="spinner"></span></div>`}
     <//>
   </div>`;
+}
+
+const executionLabels = {
+  all: t("触发"), followed: t("照计划做"), changed: t("临时改动"), idle: t("未见下单"),
+  unknown: t("无法判断"), waiting: t("仍在观察"), outside: t("计划外"),
+};
+const direction = { buy: t("买入"), sell: t("卖出"), stop: t("止损"), target: t("止盈") };
+const receiptStatus = {
+  submitted: t("已提交到券商"), rejected: t("没有提交"), awaiting_approval: t("等待券商 App 审批"),
+  pending: t("正在提交"), unfilled: t("未成交"), replaced: t("已替换"), failed: t("失败"),
+};
+
+function Receipt({ row }) {
+  return html`<div class="stack tight" style="overflow-wrap:anywhere">
+    <div>${t`回执 #${row.id} · ${dateTime(row.at)} · ${direction[row.side]} ${row.qty ?? "—"} 股 · 限价 ${row.limit ?? "—"}`}</div>
+    ${row.replaced && html`<b>已申请改价</b>`}
+    ${row.linked && html`<b>${t("预授权")}</b>`}
+    ${(row.stop || row.target) && html`<div>${t`止损 ${row.stop ?? "—"} · 目标 ${row.target ?? "—"}`}</div>`}
+    <div>${receiptStatus[row.status] || t("结果未知")} · ${row.broker_order_id || "—"}</div>
+    ${row.fills.map((f) => html`<div>${t`${dateTime(f.at)} 成交 ${f.shares} 股，成交价 ${f.price}`}</div>`)}
+  </div>`;
+}
+
+function ExecutionReview() {
+  const [month, setMonth] = useState("");
+  const [group, select] = useState("all");
+  const read = useAsync(() => api.get("/execution-review?month=" + encodeURIComponent(month)), [month]);
+  useLive(["orders", "plan", "connected", "connections"], read.reload, 600);
+  const data = !read.error && (!month || read.data?.month === month) && read.data;
+  const rows = data?.triggers || [];
+  const groups = { all: rows, outside: data?.outside || [] };
+  for (const key of Object.keys(executionLabels)) groups[key] ||= rows.filter((row) => row.result === key);
+  const compared = groups.changed.filter((row) => row.difference != null);
+  const total = compared.reduce((sum, row) => sum + row.difference, 0);
+  const summary = data ? t`${data.month} · 触发 ${rows.length} 次，照计划做 ${groups.followed.length} 次，临时改动 ${groups.changed.length} 次` : read.error?.message;
+  return html`<${Card} title="按没按计划做" fold="monthly-execution" summary=${summary}>
+    <div class="stack">
+      <div class="row wrap"><input type="month" aria-label="复盘月份" value=${month || data?.month || ""}
+        onChange=${(e) => { setMonth(e.target.value); select("all"); }} />
+        <button class="btn small" onClick=${read.reload}>刷新</button></div>
+      ${read.error && html`<div role="alert">${read.error.message}</div>`}
+      ${data && html`
+        <div class="small muted">按美东月份统计当前行情模式下保留的触发记录，只核对当前账户在这里提交的正股订单。同股三日内只有一个候选步骤时才推断关联。未见下单不代表没有在别处交易。</div>
+        ${!data.connected && html`<div>未连接账户，无法核对订单。</div>`}
+        <div class="row wrap">${Object.entries(executionLabels).map(([key, label]) => html`
+          <button class=${group === key ? "btn primary small" : "btn small"} aria-pressed=${group === key} onClick=${() => select(key)}>${label} · ${groups[key].length}</button>`)}</div>
+        <button class="btn small" style="height:auto;white-space:normal;align-self:flex-start" onClick=${() => select("changed")}>
+          ${compared.length ? t`改动后成交价差额合计 ${total.toFixed(2)} 美元（可比 ${compared.length} 步）` : t("改动后差额：无法比较")}
+        </button>
+        <div class="small muted">正数表示按实际成交股数少付或多收，未扣费用。没有成交价或原计划价时无法比较。点击数字查看步骤和回执。</div>
+        ${groups[group].map((row) => html`<details class="ticket-basis">
+          <summary>${row.symbol} · ${dateTime(row.due_at || row.at)} · ${executionLabels[row.result || "outside"]}
+            ${row.result && html` · ${row.difference == null ? t("无法比较") : t`差额 ${row.difference} 美元`}`}</summary>
+          ${row.result ? html`<div class="stack tight">
+            <b>${t`原计划 #${row.advisory_id} · ${row.step_id} · ${direction[row.kind]} ${row.shares ?? "—"} 股 · 价位 ${row.price ?? "—"}`}</b>
+            ${(row.stop || row.target) && html`<span>${t`止损 ${row.stop ?? "—"} · 目标 ${row.target ?? "—"}`}</span>`}
+            ${row.split_at && html`<span>涉及拆股或合股，价格不可比。</span>`}
+            ${row.ambiguous && html`<span>同一笔订单可能对应多个步骤。</span>`}
+            ${row.blocked && html`<span>预授权未能执行或结果待核对。</span>`}
+            <span>${t`观察至 ${row.end || "—"}（美东）`}</span>
+            ${!row.receipts.length && html`<div>没有可关联的回执。</div>`}
+            ${row.receipts.map((receipt) => html`<${Receipt} row=${receipt} />`)}
+          </div>` : html`<${Receipt} row=${row} />`}
+        </details>`)}
+      `}
+    </div>
+  <//>`;
 }

@@ -4853,6 +4853,39 @@ class Store:
             (symbol, iso(utcnow())),
         )
 
+    def execution_ledger(
+        self, start: str, end: str, mode: str, account: dict, scope: str
+    ) -> tuple[list[dict], list[dict]]:
+        """Retained price and immediate-action triggers. Ignore inherited dates before a plan existed."""
+        triggers = self.query(
+            "SELECT p.advisory_id,p.step_id,p.symbol,p.status,p.due_at,p.done_by,a.split_at,"
+            "json_extract(a.analysis,'$.plan') AS analysis,json_extract(a.context,'$.ticket') AS ticket,"
+            "json_extract(a.context,'$.position.shares') AS held, "
+            "EXISTS (SELECT 1 FROM standing_orders s WHERE s.symbol=p.symbol AND s.advisory_id=a.id "
+            "AND s.step_id=p.step_id "
+            "AND s.status IN ('failed','unknown','firing','awaiting_approval')) AS blocked "
+            "FROM plan_steps p JOIN advisories a ON p.advisory_id=a.id AND p.symbol=a.symbol "
+            "WHERE p.due_at>=? AND p.due_at<? AND p.due_at>=a.created_at "
+            "AND p.step_id GLOB '[bstr][0-9]*' AND json_extract(a.context,'$.data_mode')=? "
+            "AND coalesce(json_extract(a.context,'$.share_scope'),'')=? "
+            "ORDER BY p.due_at,p.advisory_id,p.step_id",
+            (start, end, mode, scope),
+        )
+        if not account.get("id") or account.get("paper") is None:
+            return triggers, []
+        orders = self.query(
+            "SELECT o.id,o.created_at,o.symbol,o.client_order_id,o.broker_order_id,o.status,o.request,"
+            "s.advisory_id AS origin,s.step_id AS linked,s.status AS standing_status,s.settled_at "
+            "FROM orders o LEFT JOIN standing_orders s ON s.client_order_id=o.client_order_id "
+            "AND s.account_id=o.account_id AND s.paper=o.paper AND s.symbol=o.symbol "
+            "WHERE o.account_id=? AND o.paper=? AND o.created_at>=? AND o.created_at<? "
+            "AND o.step_kind IS NULL AND o.client_order_id NOT GLOB 'day-*' "
+            "AND NOT EXISTS (SELECT 1 FROM portfolio_children c "
+            "WHERE c.client_order_id=o.client_order_id) ORDER BY o.id",
+            (account["id"], int(account["paper"]), start, end),
+        )
+        return triggers, orders
+
     def plan_states(self, advisory_id: int) -> dict[str, dict[str, Any]]:
         """What has become of each step of one advisory's plan, by step id."""
         rows = self.query("SELECT * FROM plan_steps WHERE advisory_id = ?", (advisory_id,))
