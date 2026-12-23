@@ -4,9 +4,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-const require = createRequire(new URL("../../website/package.json", import.meta.url));
-const { chromium } = require("playwright");
-const sharp = require("sharp");
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
+const sharp = createRequire(new URL("../../website/package.json", import.meta.url))("sharp");
 
 const [port, langs, out] = process.argv.slice(2);
 const words = {

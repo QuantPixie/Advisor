@@ -74,7 +74,7 @@ export function downloadPage(ctx) {
       <div class="needs-list">${need.map(([symbol, name, text]) => `<article>${icon(symbol)}<h3>${name}</h3><p>${text}</p></article>`).join("")}</div>
       <p class="note">${t("These come from other companies, and whether they charge is up to them. QuantPixie itself is free.", "这些服务由第三方提供，是否收费以各家说明为准。QuantPixie 本身免费。")}</p></section>
     <section id="verify"><h2>${t("Checking the file", "核对文件")}</h2>
-      <p>${t("Run the command for your system and compare the result with the value published for the same file.", "运行对应系统的命令，把结果与公布的校验值对照，须一字不差。")}${direct ? ` <a href="${repo}/releases/download/${release}/SHA256SUMS.txt">${t("See the published values", "查看公布的校验值")}</a>` : ""}</p>
+      <p>${t("Run the command for your system and compare the result with the value published for the same file.", "运行对应系统的命令，把结果与公布的校验值对照，须一字不差。")}${direct ? `${t(" ", "")}<a href="${repo}/releases/download/${release}/SHA256SUMS.txt">${t("See the published values", "查看公布的校验值")}</a>` : ""}</p>
       <dl class="commands">${[["macOS", "shasum -a 256 QuantPixie-Advisor-mac-arm64.dmg"], ["Windows PowerShell", "Get-FileHash -Algorithm SHA256 QuantPixie-Advisor-windows-x64.exe"], ["Linux", "sha256sum QuantPixie-Advisor-linux-amd64.deb"]].map(([name, line]) => `<div><dt>${name}</dt><dd><code>${line}</code></dd></div>`).join("")}</dl></section>
     <section id="get-started"><h2>${t("Installing from source", "从源码安装")}</h2>
       <p>${t(

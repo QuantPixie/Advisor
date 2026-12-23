@@ -28,7 +28,26 @@ FIXTURES = {
 }
 
 
-def serve(module, fd):
+def environment(home):
+    """A disposable home, and none of this computer's settings, sign-ins or keys."""
+    env = {
+        key: os.environ[key] for key in ("PATH", "CHROMIUM", "PLAYWRIGHT_BROWSERS_PATH") if key in os.environ
+    }
+    env.update(
+        HOME=home,
+        TMPDIR=home,
+        PYTHONPATH=str(ROOT),
+        PYTHON_DOTENV_DISABLED="1",
+        PLAYWRIGHT_MODULE=str(HERE / "offline.js"),
+        PLAYWRIGHT_SOURCE=os.environ.get(
+            "PLAYWRIGHT_MODULE", str(ROOT / "website/node_modules/playwright/index.mjs")
+        ),
+    )
+    env.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path.home() / ".cache/ms-playwright"))
+    return env
+
+
+def serve(module, fd, *more):
     # The fake API only needs to accept connections, never make them or launch a model.
     def offline(event, args):
         if event in {"socket.connect", "socket.getaddrinfo", "subprocess.Popen"}:
@@ -40,7 +59,7 @@ def serve(module, fd):
     dashboard = __import__(module).dashboard
     with socket.socket(fileno=fd) as sock:
         port = sock.getsockname()[1]
-        app = dashboard(Path.cwd(), port)
+        app = dashboard(Path.cwd(), port, *more)
         uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, log_level="warning")).run(sockets=[sock])
 
 
@@ -65,43 +84,30 @@ def child(command, env, **options):
 
 
 @contextmanager
-def fixture(name, env, port):
-    if name not in FIXTURES:
-        yield []
-        return
+def served(module, env, port, *more):
+    """The dashboard of ``module`` on this port, for as long as the block runs."""
     # Bind before starting the server. Never probe or reuse someone else's dashboard.
     with socket.socket() as sock:
         sock.bind((HOST, port))
         fd = sock.fileno()
-        command = [sys.executable, __file__, "--serve", FIXTURES[name], str(fd)]
+        command = [sys.executable, str(HERE / "run.py"), "--serve", module, str(fd), *more]
         with child(command, env, pass_fds=(fd,)) as server:
             deadline = time.monotonic() + 30
             while not sock.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN):
                 if server.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError(f"{name}: fixture failed to start")
+                    raise RuntimeError(f"{module}: fixture failed to start")
                 time.sleep(0.05)
-            yield [str(port)]
+            yield
 
 
 def run(script, port):
     with TemporaryDirectory() as home:
-        env = {
-            key: os.environ[key]
-            for key in ("PATH", "CHROMIUM", "PLAYWRIGHT_BROWSERS_PATH")
-            if key in os.environ
-        }
-        env.update(
-            HOME=home,
-            TMPDIR=home,
-            PYTHONPATH=str(ROOT),
-            PYTHON_DOTENV_DISABLED="1",
-            PLAYWRIGHT_MODULE=str(HERE / "offline.js"),
-            PLAYWRIGHT_SOURCE=os.environ.get(
-                "PLAYWRIGHT_MODULE", str(ROOT / "website/node_modules/playwright/index.mjs")
-            ),
-        )
-        env.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path.home() / ".cache/ms-playwright"))
-        with fixture(script.stem, env, port) as args, child(["node", str(script), *args], env) as test:
+        env = environment(home)
+        command = ["node", str(script)]
+        if script.stem not in FIXTURES:
+            with child(command, env) as test:
+                return test.wait(timeout=180) == 0
+        with served(FIXTURES[script.stem], env, port), child([*command, str(port)], env) as test:
             return test.wait(timeout=180) == 0
 
 
@@ -129,7 +135,7 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--serve"]:
-        serve(sys.argv[2], int(sys.argv[3]))
+        serve(sys.argv[2], int(sys.argv[3]), *sys.argv[4:])
     else:
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
         main()

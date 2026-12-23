@@ -275,12 +275,25 @@ async function check(width, height, lang, light) {
 // Everything a reader needs is on the page without scripts.
 async function checkWithoutScripts() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, javaScriptEnabled: false });
+  const heights = (selector) => page.locator(selector).evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height));
   await page.goto(base + "/zh/");
-  assert.equal(await page.locator(".outcome .slip p:visible").count(), 3);
+  const slips = await heights(".outcome .slip");
+  assert.ok(slips.length === 3 && slips.every((height) => height > 20), "outcomes open without scripts " + slips);
+  const cards = await page.locator(".outcome").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect()).map(({ top, bottom }) => [top, bottom]));
+  assert.ok(cards.every(([top], i) => !i || top >= cards[i - 1][1]), "outcomes stay apart " + cards);
   assert.equal(await page.locator(".flow .shot:visible").count(), 5);
-  assert.equal(await page.locator(".replay:visible").count(), 0);
+  assert.equal(await page.locator(":is(.replay, .motion, .theme, .menu, .keys):visible").count(), 0);
   await page.goto(base + "/zh/plan/");
   assert.equal(await page.locator(".case .detail:visible").count(), 3);
+  assert.equal(await page.locator(".acts:visible").count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const path of ["/", "/zh/", "/zh/plan/", "/privacy/"]) {
+    await page.goto(base + path);
+    assert.equal(await page.locator("#nav a:not(.button):visible").count(), 5);
+    const [bar, text] = [await page.locator(".nav-bar").boundingBox(), await page.locator("h1").boundingBox()];
+    assert.ok(bar.y + bar.height <= text.y, "the menu row leaves the heading clear on " + path);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
   await page.close();
 }
 
@@ -315,7 +328,8 @@ async function checkWidths() {
         for (const label of document.querySelectorAll(".flag, .outcome")) {
           const { left, top, right, bottom } = box(label);
           if (left < 0 || right > innerWidth) issues.push("clipped label");
-          if (words.some((w) => w.left < right && w.right > left && w.top < bottom && w.bottom > top)) issues.push("label over text " + label.className);
+          const others = label.matches(".flag") ? [...document.querySelectorAll(".outcome")].map(box) : [];
+          if ([...words, ...others].some((w) => w.left < right && w.right > left && w.top < bottom && w.bottom > top)) issues.push("label over text " + label.className);
         }
         return issues;
       });

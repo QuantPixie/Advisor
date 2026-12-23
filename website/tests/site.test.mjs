@@ -328,6 +328,19 @@ test("visits are daily totals per page, and only the private token reads them", 
   for (const [headers, query] of [[{}, ""], [{ Authorization: "Bearer " + token.replace("a", "b") }, ""], [{ Authorization: "Bearer " + token }, "?days=0"], [{ Authorization: "Bearer " + token }, "?days=1000"]])
     assert.equal((await ask(headers, query)).status, 404);
   assert.equal(await report(new Request(base + "/_visits", { headers: { Authorization: "Bearer " + token } }), { ...env, VISITS_SHA256: undefined }), null);
+  // Writes thin out as a day fills up. At 50,000 they stop until the next UTC day.
+  const add = async (n, on = day) => (await (await object.fetch(new Request("https://visits/", { method: "POST", body: JSON.stringify({ [on]: { "/": n } }) }))).json()).gap;
+  records.clear();
+  assert.equal(await add(1_999), 10_000);
+  assert.equal(await add(1), 60_000);
+  assert.equal(await add(8_000), 600_000);
+  const midnight = await add(40_000);
+  assert.ok(midnight > 0 && midnight <= 86400e3);
+  await add(5);
+  assert.deepEqual(records.get(day), { "/": 50_000 });
+  // What a Worker held over midnight still goes to its own day and leaves the new day's pace alone.
+  assert.equal(await add(3, "2026-12-01"), 10_000);
+  assert.deepEqual(records.get("2026-12-01"), { "/": 3 });
   // The privacy page states what is kept.
   assert.match(read("/privacy/index.html"), /one total per page/);
   assert.match(read("/zh/privacy/index.html"), /只有每页的总数/);

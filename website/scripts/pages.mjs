@@ -158,8 +158,8 @@ export function pageList(ctx) {
           "我们按天统计每个页面被打开的次数，记下的只有每页的总数。这项统计不设 Cookie，不保存 IP 地址，也看不出某位访客先后读了哪几页。网站没有广告跟踪，也没有第三方的访问分析脚本。",
         ),
         t(
-          "The example plan runs on made-up figures inside your browser. The live demo shows quotes, charts, news and redacted research on selected stocks. The positions, returns and fills in it belong to a separate paper account. What you search for and how you set the display stay in your browser. You need no login and no brokerage credentials.",
-          "示例计划用的是虚构数字，全在浏览器里运行。在线演示展示部分股票的行情、K 线、新闻和脱敏后的研判，其中的持仓、收益与成交来自一个独立的模拟账户。你搜索了什么、怎样设置显示，都留在本机浏览器。浏览无须登录，也不必提供券商凭据。",
+          "The example plan runs on made-up figures inside your browser. The live demo shows quotes, charts, news and redacted research on selected stocks. The positions, returns and fills in it belong to a separate paper account. What you search for and how you set the display stay in your browser. When you open a stock or a story, or change a chart’s interval or the language, your browser asks this site for that content, so the request names the stock or the story. The page count does not record these requests. You need no login and no brokerage credentials.",
+          "示例计划用的是虚构数字，全在浏览器里运行。在线演示展示部分股票的行情、K 线、新闻和脱敏后的研判，其中的持仓、收益与成交来自一个独立的模拟账户。搜索的内容和显示设置只留在你的浏览器里。打开某只股票、某篇新闻，或切换图表周期、语言时，浏览器要向本站取相应的内容，请求里因此带有股票代码或新闻编号，访问统计不记录这些请求。浏览无须登录，也不必提供券商凭据。",
         ),
         t(
           "GitHub and the data, model and brokerage services you choose handle information under their own policies. In Advisor, check what goes to the model you chose, and read an export before you share it.",

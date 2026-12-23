@@ -23,7 +23,7 @@ function brokers({ t }) {
   const read = rows.filter((row) => row.steps.account).length;
   const traded = rows.filter((row) => steps.slice(1).some(([key]) => row.steps[key])).length;
   return [t(
-    `${rows.length} brokers can be connected. The account of ${read} has been read successfully, and ${traded || "none"} ${traded === 1 ? "has" : "have"} a numbered record of a test order. The table is written from those records.`,
+    `${rows.length} brokers can be connected. We have verified account access at ${read}, and ${traded || "none"} ${traded === 1 ? "has" : "have"} a numbered record of a test order. The table is written from those records.`,
     `可以接入 ${rows.length} 家券商。其中 ${read} 家核对过账户，${traded ? `${traded} 家的测试订单留有编号记录` : "测试订单还没有一家留下编号记录"}。下表由这些记录直接生成。`,
   ), "connecting", `<div class="trials" tabindex="0" role="region" aria-label="${t("Broker trials", "券商实测")}"><table><thead><tr><th scope="col">${t("Broker", "券商")}</th>${steps.map(([, en, zh]) => `<th scope="col">${t(en, zh)}</th>`).join("")}</tr></thead>
       <tbody>${rows.map((row) => `<tr><th scope="row">${escapeText(row.name)}</th>${steps.map(([key]) => cell(row.steps[key])).join("")}</tr>`).join("")}</tbody></table></div>
@@ -49,7 +49,7 @@ export function proPage(ctx) {
       "股票只认两种，Alpaca 实时 SIP 和 Tradier 实盘合并行情。延时行情、单一交易所的报价和覆盖范围未经核实的报价仅供参考，既不能核价，也不能触发预授权。",
     ), "sources", facts([
       [t("Options", "期权"), t("Alpaca OPRA or live Tradier contract quotes, where the broker supports the order", "Alpaca OPRA 或 Tradier 实盘合约报价，券商也须支持这类委托")],
-      [t("Checked tick by tick", "逐笔判断到价"), t("Alpaca only. Other sources are read at the refresh interval", "目前只有 Alpaca。其他行情源按刷新间隔读取")],
+      [t("Checked as trades arrive", "随成交判断到价"), t("Alpaca only. Trades are read in batches once a second, and a price must stay past the line for at least 3 seconds. The hours before the open and after the close have to be chosen when you sign. Other sources are read at the refresh interval", "目前只有 Alpaca。成交每秒汇总一批，价格越线后停留至少 3 秒才算。盘前盘后也要触发的，须在签署时选定。其他行情源按刷新间隔读取")],
     ])],
     ["receipts", t("What happens when a receipt is unclear?", "回执不明怎么办"), t(
       "An order is written to the local database before it is sent, and it is sent once. If the broker does not answer, the order is marked as unknown and looked up at the same account under its original record. Not finding it does not prove it never filled.",
@@ -82,7 +82,7 @@ export function proPage(ctx) {
       "These apply until you change them. A limit you change later does not alter plans or approvals already on file.",
       "以下是默认值，可以自行调整。调整之后，已有的计划和授权不受影响。",
     ), "orders", facts([
-      [t("Loss at the stop, one stock", "单只股票跌到止损价"), t("At most 5% of the account", "最多亏账户的 5%")],
+      [t("Loss at the stop, one stock", "单只股票跌到止损价"), t("A risk budget of 5% of the account, worked out at the stop price. A gap can make the real loss larger", "风险预算为账户的 5%，按止损价估算。遇到跳空，实际亏损可能更大")],
       [t("Position, one stock", "单只股票的仓位"), t("At most 20% of the account, less for weaker companies", "最多占账户的 20%，底子较弱的公司更低")],
       [t("One buy order", "单笔买入"), t("At most 25% of the account", "最多为账户净值的 25%")],
       [t("Time to act", "操作时间"), t("Weekdays at 3:30 PM Eastern", "工作日美东 15:30")],
@@ -93,13 +93,14 @@ export function proPage(ctx) {
       "有两个数字专业投资者很看重，我们还给不出来。测出之后会登在这里，好坏都登。",
     ), "limits", facts([
       [t("Filing speed and errors", "公告的速度与误差"), t("How long from publication to discovery, and how many are misread or missed. The rules allow up to 90 seconds to find a filing. The real time is unmeasured", "从发布到发现要多久，误读和漏掉的各有多少。规则允许的上限是 90 秒，实际用时还没有测过")],
-      [t("The AI’s odds", "AI 的概率准不准"), t("Scored only when the odds were on file before the news. No score is shown until 50 events have an answer", "只给消息公布之前就存档的概率打分。满 50 个有结果的事件，才显示分数")],
+      [t("The AI’s odds", "AI 的概率准不准"), t("Whether outcomes given 30% come true about three times in ten. There are no results to publish yet", "标为 30% 的结果，是否十次里约有三次成真。目前还没有可以公布的结果")],
     ])],
     ["beta", t("What is still in beta?", "仍在测试的功能"), t(
       "Two functions are experimental and need their own approval. Either can miss a move or lose money.",
       "有两项功能仍是测试版，须单独授权。它们可能错过行情，也可能亏损。",
     ), "intraday", list([
       t("Orders triggered by an official filing. You sign the exact filing, conditions, price and deadline in advance.", "由官方公告触发的订单。事先签好认哪份公告、什么条件、什么价格、何时截止。"),
+      t("In the current installers, a 10-Q or 10-K can trigger such an order on the first reading. The body of an 8-K, an SEC litigation release and an RTPR press-release headline each need two matching readings. An exhibit to an 8-K cannot trigger one.", "目前的安装包里，季报和年报凭初判即可提交。8-K 正文、SEC 诉讼公告和 RTPR 新闻稿标题，须两次判读一致。8-K 的附件不能触发。"),
       t("Intraday strategies. They are backtested first, and a strategy trades on its own only after a separate approval.", "日内策略。先回测，另行授权之后才能自动交易。"),
     ])],
     ["next", t("What is on the development branch?", "开发分支里已有，安装包里还没有"), t(
@@ -110,14 +111,16 @@ export function proPage(ctx) {
       t("Read-only tokens for your own programs", "供自己程序使用的只读令牌"),
       t("One view across several brokerage accounts, read only", "多个券商账户合并查看，只读"),
       t("A choice to wait for two matching readings of a 10-Q or 10-K before an order goes out", "季报和年报可选两次判读一致后再提交订单"),
+      t("More releases that can trigger a signed order, among them an 8-K’s exhibit 99.1", "可以触发订单的公告更多，包括另行签署的 8-K 附件 99.1"),
+      t("A score for the AI’s odds. It counts only odds filed before the news and appears after 50 events have an answer", "给 AI 的概率打分，只算消息公布之前存档的，满 50 个有结果的事件才显示"),
       t("A pause on routine analysis when the day’s model budget is reached", "当天的模型预算用完后，暂停日常研判"),
     ])}<p>${outside(icon, `${repo}/tree/dev`, t("The dev branch on GitHub", "在 GitHub 查看 dev 分支"))}</p>`],
   ];
   return `<div class="wrap probe"><header><p class="overline">${t("For professionals", "专业投资者")}</p>
       <h1>${phrases(t("What is tested, and what is not.", "测过什么，|还差什么。"))}</h1>
       <p>${t(
-        "This page is for people who intend to rely on it. What has been tested carries a date and a record number. What has not is marked as such.",
-        "写给要认真用它的人。测过的，附日期和编号。没测过的，写明未测。",
+        "This page is for people who intend to rely on it. What has been tested comes with its record, and a missing date or number is noted. What has not is marked as such.",
+        "写给要认真用它的人。测过的，列出记录，缺日期或编号的也注明。没测过的，写明未测。",
       )}</p></header>
     <nav class="toc" aria-label="${t("On this page", "页内导航")}"><ol role="list">${sections.map(([id, title]) => `<li><a href="#${id}">${title}</a></li>`).join("")}</ol></nav>
     <div class="answers">${sections.map(([id, title, text, doc, body = ""]) => `<section id="${id}"><h2>${title}</h2><p>${text}</p>${body}${doc && `<p class="source">${outside(icon, guide(t, doc), t("Read the documentation", "查看文档"))}</p>`}</section>`).join("")}</div>

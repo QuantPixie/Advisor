@@ -132,7 +132,14 @@ node scripts/visits.mjs 7
 ```
 
 The last command prints the totals of the past seven days and three ratios between them. The ratios
-compare totals, so they do not follow one visitor from page to page.
+compare totals, so they do not follow one visitor from page to page. GitHub reports installer
+downloads as a running total. The script keeps the first reading of each UTC day in
+`downloads.json` beside the token, and counts downloads and visits from the same day. The third ratio
+therefore appears from the second day on. Run the script daily for an even record.
+
+The counter writes every 10 seconds at most. The interval grows to a minute after 2,000 visits in a
+UTC day and to ten minutes after 10,000. At 50,000 the day's total stops, so read a figure near that
+as a minimum. This keeps the counter within the free plan's daily limit for Durable Objects.
 
 ### Preserve the demo connection
 

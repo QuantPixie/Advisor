@@ -14,7 +14,7 @@ function flow(ctx) {
       t("The headline says blowout quarter. The filing itself cuts next quarter’s guidance.", "标题说业绩大超预期。翻开公告原文，下季指引却下调了。"),
       t("A recommendation with its evidence. The quoted filing expects next-quarter revenue of $4.1 to $4.3 billion, below the earlier outlook.", "一条建议和它的依据。引用的公告原文写明，下季收入预计为 41 亿至 43 亿美元，低于先前的指引。")],
     ["match", "git-fork", t("Match", "对照"),
-      t("Your plan already says what to do if guidance is cut.", "“指引下调”该怎么办，计划里早有一笔。"),
+      t("If the company cuts guidance, the plan already says what to do.", "如果公司下调指引，计划里已写明该怎么做。"),
       t("The plan’s three outcomes. Guidance cut is established and leads to selling eight shares.", "计划里的三种结果。“指引下调”已经成立，对应的操作是卖出 8 股。")],
     ["check", "shield-check", t("Check", "核验"),
       t("Code checks your shares, open orders and the quote, then works out how many to sell.", "程序逐项核对持仓、挂单和报价，再算出该卖几股。"),
@@ -103,7 +103,7 @@ function compare({ lang, t, icon }) {
   const { columns, rows, checked, until, current } = comparison();
   if (!current) return "";
   const cell = (value) => phrases(escapeText(value));
-  const day = new Date(checked).toLocaleDateString(t("en-US", "zh-CN"), { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+  const day = `<span class="keep">${new Date(checked).toLocaleDateString(t("en-US", "zh-CN"), { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })}</span>`;
   return `<section class="wrap section" id="compare" data-until="${until.toISOString().slice(0, 10)}">
     ${head(t("How is this different?", "同是 AI，|有何不同？"), t(`Compared by type of product, from each company’s own pages, checked on ${day}.`, `按产品类型比较，依据各家官方说明，${day}核对。`))}
     <div class="compare" tabindex="0" role="region" aria-label="${t("Product comparison", "产品对比")}"><table>
@@ -119,8 +119,8 @@ function professionals({ t, icon, home }) {
     [t("Which quotes can trigger an order?", "什么报价可以触发订单？"), t("For stocks, only live Alpaca SIP and live Tradier consolidated quotes. Delayed quotes are for reference.", "股票只认 Alpaca 实时 SIP 和 Tradier 实盘合并行情。延迟报价仅供参考。"), home + "pro/#quotes"],
     [t("What if a receipt goes missing?", "回执丢了怎么办？"), t("The order is marked unknown and checked with the broker under its original ID. Until that is settled, no new order goes out for the same stock.", "标为未知，按原单向券商核对。结果查明之前，同一只股票不会再发新单。"), home + "pro/#receipts"],
     [t("How are different approaches compared?", "不同做法如何比较？"), t("Shares, calls and protected shares are each sized to the same dollar risk budget.", "正股、看涨期权、持股加保护，按同一笔美元风险预算算出各自的数量。"), home + "pro/#budget"],
-    [t("What prices does a stop review use?", "止损复盘按什么价格算？"), t("Sells at the bid, buys at the ask, less 5 basis points a side. Only quotes received at the time count, and gaps stay blank.", "卖按买一，买按卖一，每边再扣 5 个基点。只用当时实际收到的报价，缺了就留空。"), home + "pro/#review"],
-    [t("What leaves this computer?", "哪些数据会离开这台电脑？"), t("The database stays on your device. During analysis, holdings and account details may go to the model you chose.", "数据库保存在你的设备上。分析时，持仓和账户信息可能发给你选用的模型。"), home + "pro/#data"],
+    [t("What prices does a stop review use?", "止损复盘按什么价格算？"), t("Sells at the bid less 5 basis points, buys at the ask plus 5. Only quotes received at the time count, and gaps stay blank.", "卖出按买一价减 5 个基点，买入按卖一价加 5 个基点。只用当时实际收到的报价，缺了就留空。"), home + "pro/#review"],
+    [t("What leaves this computer?", "哪些数据会离开这台电脑？"), t("The database stays on the computer or server that runs Advisor. During analysis, holdings and account details may go to the model you chose.", "数据库保存在运行 Advisor 的电脑或服务器上。分析时，持仓和账户信息可能发给你选用的模型。"), home + "pro/#data"],
   ];
   return `<section class="pro" id="pro"><div class="wrap">
     ${head(t("The questions professionals ask, answered up front.", "行家要问的，|我们先答。"), t("The professional page goes into each one, including what is not done yet.", "专业页逐条细说，尚未做到的也写在里面。"))}
@@ -152,12 +152,12 @@ function questions({ t, icon, home }) {
       "没有人能保证。它替你在消息之前把计划写好，在下单之前把风险算清。研判可能出错，请自行核对。",
     )],
     ["", t("Can it place orders on its own?", "它会擅自下单吗？"), t(
-      `No. Orders are off by default. Once you turn them on, you can confirm each order on the spot or sign its exact conditions in advance. When they are met, the account and the quote are checked again, and the order goes out only if both pass. You can withdraw an approval any time before it is used. Automated intraday strategies need an authorization of their own. ${link(guide(t, "orders"), "How orders work")}`,
-      `不会。下单默认关闭。开启之后，你可以逐笔当场确认，也可以事先签好一笔订单的具体条件。条件满足时，系统会再核对账户和报价，通过了才提交。尚未触发的授权随时可以撤销。日内策略要自动交易，须另行授权。${link(guide(t, "orders"), "详见下单说明")}`,
+      `No. Orders are off by default. Once you turn them on, you confirm each order on the spot. Signing an order’s exact conditions in advance is a separate switch, and conditions judged by a model need one more. When they are met, the account and the quote are checked again, and the order goes out only if both pass. You can withdraw an approval any time before it is used. Automated intraday strategies need an authorization of their own. ${link(guide(t, "orders"), "How orders work")}`,
+      `不会。下单默认关闭。开启之后，每一笔都由你当场确认。想事先签好具体条件，须另外开启预授权。条件要靠模型判断的，还须再单独允许。条件满足时，系统会再核对账户和报价，通过了才提交。尚未触发的授权随时可以撤销。日内策略要自动交易，须另行授权。${link(guide(t, "orders"), "详见下单说明")}`,
     )],
     ["", t("What if news breaks that the plan did not foresee?", "突发消息不在计划里，怎么办？"), t(
-      "Important news starts a new analysis. Where the original can be found, it is checked first, and you are alerted once there is a conclusion. It can miss things or arrive late, so do not rely on it alone. A new plan replaces the old one only after it passes the rules and the review.",
-      "重要消息会触发重新分析。能找到原文的，先核对原文，有了结论再提醒你。它可能漏掉消息，也可能来不及，请不要只依赖它。新计划通过规则和复核之后，才会替换旧计划。",
+      "It first asks whether the news affects your plan, and starts a new analysis when it does. Where the original can be found, it is checked first, and you are alerted once there is a conclusion. It can miss things or arrive late, so do not rely on it alone. A new plan replaces the old one only after it passes the rules and the review.",
+      "系统先判断消息会不会影响现有计划，有影响的才重新分析。能找到原文的，先核对原文，有了结论再提醒你。它可能漏掉消息，也可能来不及，请不要只依赖它。新计划通过规则和复核之后，才会替换旧计划。",
     )],
     ["", t("How is it different from asking ChatGPT?", "与直接问 ChatGPT 有何不同？"), t(
       "QuantPixie keeps watching your list, keeps the plan on file and checks the AI’s advice against fixed rules. The analysis can run on the ChatGPT subscription you already have.",
@@ -168,8 +168,8 @@ function questions({ t, icon, home }) {
       "关机或休眠期间，监测和到价检查都会停下，其间错过的价位不会补单。已经挂在券商的订单仍然有效。想让它昼夜运行，请装在一台常开的电脑上。",
     )],
     ["free", t("Is it really free?", "真的免费吗？"), t(
-      `Yes. The code is public under the MIT License, downloading and using it costs nothing, and there is no paid version. The analysis can run on an AI subscription you already have. Several data providers have free plans, while live quotes for the whole market are usually charged for by the provider. <a href="${home}sources/">Compare data sources</a>`,
-      `是。代码以 MIT 许可公开，下载和使用都不收费，目前没有付费版。分析可以用你已有的 AI 订阅。行情有几家提供免费档，全市场的实时行情通常由服务商另行收费。<a href="${home}sources/">比较数据源</a>`,
+      `Yes. QuantPixie is open source under the MIT License, and downloading and using it costs nothing. What may cost money are services from other companies. The analysis can run on an AI subscription you already have. Several data providers have free plans, while live quotes for the whole market are usually charged for by the provider. <a href="${home}sources/">Compare data sources</a>`,
+      `真的。QuantPixie 以 MIT 许可开源，下载和使用都不收费。可能花钱的是第三方服务。分析可以用你已有的 AI 订阅，行情有几家提供免费档，全市场的实时行情通常由服务商另行收费。<a href="${home}sources/">比较数据源</a>`,
     )],
     ["", t("Which markets does it cover?", "支持哪些市场？"), t(
       "Mainly US stocks. Coverage and delay depend on the data source you choose.",

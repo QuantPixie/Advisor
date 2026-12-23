@@ -104,7 +104,7 @@ export function planPage(ctx) {
   const cases = ["cut", "keep", "raise"].map((key) => {
     const o = cards[key], d = detail[key];
     return `<article class="case" data-outcome="${key}"${key === "cut" ? " data-on" : ""}>
-      <h2><button class="pick" type="button" aria-expanded="true" aria-controls="case-${key}"><span class="name">${o.name}</span><span class="odds">${t("AI estimate", "AI 估计")} ${o.odds}%</span>
+      <h2><button class="pick" type="button" aria-expanded="true" aria-controls="case-${key}"><span class="name">${o.name}</span><span class="odds"><span class="keep">${t("AI estimate", "AI 估计")}</span> ${o.odds}%</span>
         <strong>${o.act}</strong><span class="limit">${o.limit}${o.asks ? `<i>${o.asks}</i>` : ""}</span>${icon("caret-down")}</button></h2>
       <div class="detail" id="case-${key}">
         <section><h3>${t("How it is judged", "如何判定")}</h3><p>${d.test}</p>
@@ -114,28 +114,29 @@ export function planPage(ctx) {
       </div></article>`;
   }).join("");
   return `<div class="wrap plan">
-    <header><p class="overline">${t("Example plan", "示例计划")}<i></i>${t("Fictional company, simulated figures", "虚构公司，数字均为模拟")}</p>
+    <header><p class="overline">${t("Example plan", "示例计划")}<i></i>${t("Fictional company and figures", "虚构公司，数字均为模拟")}</p>
       <h1>${t("One plan. Three outcomes.", "一份计划，三种应对。")}</h1>
       <p class="holding"><b>${symbol}</b>${t(`${shares} shares held in a ${usd(company.equity, 0)} account, now at ${usd(price)}`, `账户共 ${usd(company.equity, 0)}，持有 ${shares} 股，现价 ${usd(price)}`)}</p></header>
     <dl class="brief">${brief.map(([name, value, note]) => `<div><dt>${name}</dt><dd>${value}${note && `<small>${note}</small>`}</dd></div>`).join("")}</dl>
     <div class="cases">${cases}</div>
-    <p class="note">${t("The odds are the AI’s own estimate, there for you to weigh. The rules work out the share counts from the position and loss ceilings.", "概率是 AI 的估计，供你权衡。股数由规则按仓位和亏损的上限算出。")}</p>
+    <p class="note">${t("The odds are the AI’s own estimate, there for you to weigh. The rules work out the share counts from the position and loss ceilings.", "概率是 AI 的估计，供你权衡。股数由规则按仓位和亏损的上限算出。")}${t(` Every order in this example waits for you to check and confirm it. The professional page lists <a href="${home}pro/#beta">which filings can trigger an order signed in advance</a>.`,
+        `示例里的订单，都要由你核对之后当场确认。<a href="${home}pro/#beta">哪些公告可以触发事先签好的订单</a>，专业页另有说明。`)}</p>
   </div>
   <section class="wrap section levels"><header class="head"><h2>${t("Four prices to know.", "四个价位，一目了然。")}</h2><p>${t(
     "Each one comes with an action. Between them, you wait.",
     "每个价位各有对应的操作。未到之前，只管等。",
   )}</p></header>${scale(ctx)}</section>
   <section class="wrap section leave"><header class="head"><h2>${t("The way out is written first.", "未谋进，先谋退。")}</h2><p>${t(
-    "Two things end this plan. Both were on paper before the first share was bought.",
-    "有两种情形会了结这份计划，买入之前便已写明。",
+    "When to leave and when to think again were both on paper before the first share was bought.",
+    "何时离场，何时重新研判，买入之前便已写明。",
   )}</p></header>
     <div class="exits"><article>${icon("arrow-down-right")}<h3>${t(`The price falls to ${usd(stop)}`, `股价跌到 ${usd(stop)}`)}</h3><p>${t(
       "Sell every remaining share. The dashboard alerts you when it happens, or you can sign this order in advance.",
       "剩下的股份全部卖出。到价时看板会提醒你，也可以事先签好这一笔。",
     )}</p></article>
     <article>${icon("scales")}<h3>${t("The reason for owning it is gone", "买入的理由不复成立")}</h3><p>${t(
-      "The largest customer declines to renew. Once that is confirmed, the whole plan is void and the stock is analyzed again.",
-      "最大的客户不再续约。消息一经证实，整份计划作废，重新分析。",
+      "The largest customer declines to renew. Once that is confirmed, buys still waiting are withdrawn and the stock is analyzed again.",
+      "最大的客户不再续约。消息一经证实，待买的步骤随即撤下，这只股票重新研判。",
     )}</p></article></div></section>
   <section class="closing"><div class="wrap"><h2>${t("Now with real stocks.", "再看真实的股票。")}</h2><p>${t(
     "Nothing on this page sent an order. The live demo shows saved research on real companies, and you can look around without an account.",

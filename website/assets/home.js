@@ -195,6 +195,8 @@ if (compared && new Date().toISOString().slice(0, 10) >= compared.dataset.until)
     play(0);
   }, { threshold: 0.6 }).observe(flow);
   wide.addEventListener("change", stop);
+  reduced.addEventListener("change", stop);
+  document.addEventListener("visibilitychange", () => document.hidden && stop());
 }
 
 // The AI's "buy" is crossed out as the section arrives.

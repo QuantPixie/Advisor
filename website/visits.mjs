@@ -7,13 +7,13 @@ const store = (env) => env.STORE.get(env.STORE.idFromName("visits-v1"));
 const today = () => new Date().toISOString().slice(0, 10);
 
 // Totals wait in memory and are written together, so a busy hour costs a few writes. What a Worker
-// still holds when it stops is lost, and the figures are therefore a little low.
-let waiting = {}, next = 0, gap = 10_000;
+// still holds when it stops is lost, and so is a failed write. The figures are therefore a little low.
+let waiting = {}, next = 0;
 async function write(env) {
   const batch = waiting;
   waiting = {};
   const response = await store(env).fetch("https://visits/", { method: "POST", body: JSON.stringify(batch) });
-  if (response.ok) gap = (await response.json()).busy ? 60_000 : 10_000;
+  if (response.ok) next = Date.now() + (await response.json()).gap;
 }
 export function count(request, status, env, ctx, delay = 10_000) {
   const page = new URL(request.url).pathname, { headers } = request, agent = headers.get("User-Agent");
@@ -22,7 +22,7 @@ export function count(request, status, env, ctx, delay = 10_000) {
   const day = (waiting[today()] ??= {});
   day[page] = (day[page] || 0) + 1;
   if (Date.now() < next) return;
-  next = Date.now() + gap;
+  next = Date.now() + 600_000; // until the write has answered with a shorter wait
   ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, delay)).then(() => write(env)).catch(() => {}));
 }
 
@@ -36,6 +36,13 @@ export async function report(request, env) {
   return store(env).fetch("https://visits/?days=" + days);
 }
 
+// The free plan allows 100,000 requests to the Durable Object a day. Every write carries at least one
+// visit, so writes thin out as a day fills up and stop until the next day once it holds this many.
+const most = 50_000;
+const pause = (opened) =>
+  opened < 2_000 ? 10_000 : opened < 10_000 ? 60_000 : opened < most ? 600_000 : Date.parse(today()) + 86400e3 - Date.now();
+const sum = (totals) => Object.values(totals).reduce((a, b) => a + b, 0);
+
 // Inside the Durable Object. Each day is one record, and its input gate keeps two writes apart.
 export async function storedVisits({ storage }, request) {
   if (request.method === "GET") {
@@ -46,9 +53,11 @@ export async function storedVisits({ storage }, request) {
   let opened = 0;
   for (const [day, added] of Object.entries(await request.json())) {
     const totals = (await storage.get(day)) || {};
-    for (const [page, n] of Object.entries(added)) totals[page] = (totals[page] || 0) + n;
-    await storage.put(day, totals);
-    opened = Object.values(totals).reduce((sum, n) => sum + n, 0);
+    if (sum(totals) < most) {
+      for (const [page, n] of Object.entries(added)) totals[page] = (totals[page] || 0) + n;
+      await storage.put(day, totals);
+    }
+    if (day === today()) opened = sum(totals);
   }
-  return Response.json({ busy: opened > 2000 });
+  return Response.json({ gap: pause(opened) });
 }

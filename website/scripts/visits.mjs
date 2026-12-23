@@ -23,19 +23,23 @@ for (const pages of Object.values(visits))
   }
 console.table(totals);
 
-// GitHub gives a running total. Keeping each reading turns it into downloads over the same days.
-const releases = await read("https://api.github.com/repos/QuantPixie/Advisor/releases?per_page=50", { "User-Agent": "quantpixie-website" });
-const installers = releases.flatMap((r) => r.assets).filter((a) => /\.(?:dmg|exe|deb|tar\.gz)$/.test(a.name));
-const total = installers.reduce((sum, a) => sum + a.download_count, 0);
-const readings = existsSync(history) ? JSON.parse(readFileSync(history, "utf8")) : [];
-const start = new Date(Date.now() - days * 86400e3).toISOString();
-const before = readings.findLast(([time]) => time <= start);
-writeFileSync(history, JSON.stringify([...readings, [new Date().toISOString(), total]]) + "\n", { mode: 0o600 });
+// GitHub gives a running total. The first reading of each UTC day is kept, so that downloads and
+// visits can be counted from the same day.
+const names = ["mac-arm64.dmg", "mac-x64.dmg", "windows-x64.exe", "linux-amd64.deb", "linux-x64.tar.gz"].map((suffix) => "QuantPixie-Advisor-" + suffix);
+const releases = await read("https://api.github.com/repos/QuantPixie/Advisor/releases?per_page=100", { "User-Agent": "quantpixie-website" });
+const total = releases.flatMap((r) => r.assets).filter((a) => names.includes(a.name)).reduce((sum, a) => sum + a.download_count, 0);
+const day = (time) => new Date(time).toISOString().slice(0, 10);
+const today = day(Date.now()), first = day(Date.now() - (days - 1) * 86400e3);
+const readings = existsSync(history) ? JSON.parse(readFileSync(history, "utf8")) : {};
+readings[today] ??= total;
+writeFileSync(history, JSON.stringify(readings, null, 2) + "\n", { mode: 0o600 });
+const since = Object.keys(readings).sort().find((date) => date >= first);
 
-const sum = (name) => (totals[name] ? totals[name].en + totals[name].zh : 0);
+const opened = (name, from = first) => Object.entries(visits).filter(([date]) => date >= from)
+  .reduce((sum, [, pages]) => sum + (pages[`/${name}`] || 0) + (pages[`/zh/${name}`] || 0), 0);
 const ratio = (a, b) => (b ? `${((a / b) * 100).toFixed(1)}% (${a} of ${b})` : "no visits yet");
-console.log("Example plan against homepage   ", ratio(sum("plan"), sum("home")));
-console.log("Download page against plan      ", ratio(sum("download"), sum("plan")));
-console.log("Installers against download page", before
-  ? ratio(total - before[1], sum("download"))
-  : `${total} downloads in all. Run this again in ${days} days to compare the same period.`);
+console.log("Example plan against homepage   ", ratio(opened("plan/"), opened("")));
+console.log("Download page against plan      ", ratio(opened("download/"), opened("plan/")));
+console.log("Installers against download page", since < today
+  ? `${ratio(total - readings[since], opened("download/", since))} since ${since}`
+  : `${total} downloads in all. Run this again on another day to compare the same days.`);

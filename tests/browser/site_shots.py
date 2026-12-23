@@ -1,19 +1,17 @@
 """The dashboard behind the screenshots on the website: one fictional company, from a headline to an order.
 
 A stand-in broker, a fake model, a clock of its own and temporary data. No background loops, no real
-broker and no calls outside this computer. The articles, the filing and the order all go through the
+broker and no calls outside this computer: it runs as the browser tests do, with none of the settings
+or keys of whoever starts it (``run.py``). The articles, the filing and the order all go through the
 service's own code, so a page that changes looks different here too. Take the screenshots again with
 ``uv run python tests/browser/site_shots.py``, which needs the Node packages of ``website/``.
 """
 
 import argparse
 import json
-import os
-import subprocess
+import signal
 import sys
-import time
-import urllib.error
-import urllib.request
+from contextlib import ExitStack
 from datetime import date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -39,16 +37,15 @@ class Clock:
 CLOCK = Clock()
 util.utcnow = lambda: CLOCK.now.astimezone(util.UTC)  # before any module that takes it by name
 
-import uvicorn  # noqa: E402
 from conftest import FakeLLM  # noqa: E402
 from test_service import Broker, asking, connect, planned  # noqa: E402
 
 import advisor.planner  # noqa: E402
+import advisor.timing  # noqa: E402
 from advisor.analytics.disclosures import Bundle  # noqa: E402
 from advisor.api import create_app  # noqa: E402
 from advisor.checkpoint_reviews import Reading  # noqa: E402
 from advisor.config import Config  # noqa: E402
-from advisor.settings import ENV_OVERRIDES  # noqa: E402
 
 SYMBOL, NAME, CIK = "XMPL", "Example Corp", "0000000001"
 PASSWORD = "demo"
@@ -358,9 +355,8 @@ async def seed(e: Any, w: dict[str, Any], model: Model) -> None:
 
 
 def dashboard(path: Path, port: int, lang: str) -> Any:
-    for name in ENV_OVERRIDES.values():
-        os.environ.pop(name, None)
     advisor.planner.is_market_open = lambda *_: True
+    advisor.timing.version = lambda: "fixture"  # it would ask git
     app = create_app(Config("127.0.0.1", port, path, PASSWORD, f"http://127.0.0.1:{port}", demo=False))
     e = app.state.engine
     model = Model()
@@ -395,46 +391,35 @@ def dashboard(path: Path, port: int, lang: str) -> Any:
     e.start = start
 
     @app.get("/test-only/site-shots")
-    def marker() -> dict[str, Any]:
-        return {"now": util.iso(util.utcnow()), "items": e.planner.pending()}
+    def clock() -> dict[str, Any]:
+        return {"now": util.iso(util.utcnow())}
 
     return app
 
 
 def main() -> None:
+    from run import child, environment, served
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serve", choices=WORDS, help="only run the dashboard, in this language")
     parser.add_argument("--port", type=int, default=18190)
     parser.add_argument("--out", type=Path, default=ROOT / "website/assets/shots")
     options = parser.parse_args()
-    if options.serve:
-        with TemporaryDirectory() as directory:
-            app = dashboard(Path(directory), options.port, options.serve)
-            uvicorn.run(app, host="127.0.0.1", port=options.port, log_level="warning")
-        return
-    servers = []
-    try:
-        for offset, lang in enumerate(WORDS):
-            command = [sys.executable, __file__, "--serve", lang, "--port", str(options.port + offset)]
-            servers.append(subprocess.Popen(command))
-        for offset in range(len(WORDS)):
-            address = f"http://127.0.0.1:{options.port + offset}/test-only/site-shots"
-            for _ in range(120):
-                try:
-                    urllib.request.urlopen(address, timeout=2).close()
-                    break
-                except (urllib.error.URLError, OSError):
-                    time.sleep(0.5)
-        script = Path(__file__).with_suffix(".js")
-        subprocess.run(
-            ["node", str(script), str(options.port), ",".join(WORDS), str(options.out)],
-            check=True,
-            cwd=ROOT / "website",
-        )
-    finally:
-        for server in servers:
-            server.terminate()
+    languages = [options.serve] if options.serve else list(WORDS)
+    with ExitStack() as running:
+        for offset, lang in enumerate(languages):
+            env = environment(running.enter_context(TemporaryDirectory()))
+            running.enter_context(served("site_shots", env, options.port + offset, lang))
+        if options.serve:
+            print(f"http://127.0.0.1:{options.port}, password {PASSWORD}", flush=True)
+            signal.pause()
+        script = str(Path(__file__).with_suffix(".js"))
+        command = ["node", script, str(options.port), ",".join(languages), str(options.out.resolve())]
+        env = environment(running.enter_context(TemporaryDirectory()))
+        if running.enter_context(child(command, env)).wait(timeout=900):
+            sys.exit("The screenshots were not all taken")
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     main()

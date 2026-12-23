@@ -49,5 +49,5 @@ export function brandPage({ t, home }) {
         "Light flows along the three paths, and the one to the chosen card is the brightest. It can be paused at any time. When the system asks for reduced motion, the picture stays still. The cards work by touch and by keyboard.",
         "光沿三条路流动，选中的一条最亮。动效随时可以暂停。系统开启“减少动态效果”后，画面默认静止。三张卡片都可以用触屏或键盘操作。",
       )}</p>
-      <p class="note">${t("Use these assets to identify QuantPixie. The code license grants no trademark rights.", "这些素材供指称 QuantPixie 时使用。代码许可不授予商标权。")} <a href="${home}terms/">${t("Terms of use", "使用说明")}</a></p></section>`;
+      <p class="note">${t("Use these assets to identify QuantPixie. The code license grants no trademark rights.", "这些素材供指称 QuantPixie 时使用。代码许可不授予商标权。")}${t(" ", "")}<a href="${home}terms/">${t("Terms of use", "使用说明")}</a></p></section>`;
 }

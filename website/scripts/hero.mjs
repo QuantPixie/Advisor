@@ -32,7 +32,7 @@ export function contours() {
 export function hero({ t, icon, home }) {
   const cards = outcomes(t), label = buttons(t);
   const card = ([key, o]) => `<article class="outcome" data-outcome="${key}"${key === "cut" ? " data-on" : ""}>
-      <button class="pick" aria-pressed="${key === "cut"}"><span class="name">${o.name}</span><span class="odds">${t("AI estimate", "AI 估计")} ${o.odds}%</span>
+      <button class="pick" aria-pressed="${key === "cut"}"><span class="name">${o.name}</span><span class="odds"><span class="keep">${t("AI estimate", "AI 估计")}</span> ${o.odds}%</span>
         <strong>${o.act}</strong><span class="limit">${o.limit}${o.asks ? `<i>${o.asks}</i>` : ""}</span></button>
       <div class="slip"><div><p>${o.note}</p>${o.asks ? `<div class="keys" aria-hidden="true"><b>${label.check}</b><span>${label.skip}</span></div>` : ""}</div></div>
     </article>`;
