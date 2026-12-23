@@ -14,9 +14,9 @@ export function PaperPosition({row}) {
 }
 
 /**
- * Why the paper account holds nothing, from its own record: the state of the account first, then the
- * targets of the last ranking (`paper_demo/model.py` gives a stock no weight unless its expected return
- * outweighs its risk) and the reason on the last decision. Nothing on file is said as that.
+ * What the public record says of an account that holds nothing: its state first, then the last decision
+ * and the target weights. A weight of zero can have several causes (`paper_demo/model.py`) and the record
+ * does not tell which, so none is given.
  */
 export function whyFlat(paper, state) {
   if (state === "paused") return tr("The operator has paused orders, so no position can be opened for now.", "模拟盘已暂停下单，现在不会建仓。");
@@ -25,10 +25,10 @@ export function whyFlat(paper, state) {
   if (!at) return tr("The operator has not made a decision yet.", "启用以来还没有做过决策。");
   const picks = paper.picks || [];
   const when = dateTime(iso(at));
-  if (action === "hold" && picks.length && picks.every(([, weight]) => !weight)) return tr(
-    `Last decision ${when}: wait. The rules rank 16 large US stocks and funds by the return expected over five sessions, less a charge for volatility. None came out positive, so every target is 0% and the account stays in cash.`,
-    `最近一次决策（${when}）是观望。规则估算 16 只美股大盘股和基金未来五个交易日的收益，再扣掉波动风险。这次没有一只结果为正，目标仓位都是 0%，所以留着现金。`);
-  if (action === "hold") return tr(`Last decision ${when}: wait. No trade met the rules.`, `最近一次决策（${when}）是观望，没有符合规则的交易。`);
+  const empty = picks.length > 0 && picks.every(([, weight]) => !weight);
+  if (action === "hold") return empty
+    ? tr(`Last decision ${when}: wait. Every published target weight is 0%.`, `最近一次决策（${when}）是观望，公开的目标仓位都是 0%。`)
+    : tr(`Last decision ${when}: wait.`, `最近一次决策（${when}）是观望。`);
   const said = [actions[action], reasons[reason]].filter(Boolean).join(" · ");
   return tr(`Last decision ${when}: ${said}.`, `最近一次决策（${when}）是${said}。`);
 }

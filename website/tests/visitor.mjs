@@ -109,7 +109,9 @@ async function checkPlans({page, at, fixture, home, width, url, fit, snap, label
   Object.assign(demo, {holdings:[], picks:[["AAPL",0],["NVDA",0]],
     decisions:[[demo.asof-32,"hold",null,0,null]], asof:demo.asof+1});
   await refresh();
-  await portfolio.getByText(english?/None came out positive/:/没有一只结果为正/).waitFor();
+  await portfolio.getByText(english?/Every published target weight is 0%/:/公开的目标仓位都是 0%/).waitFor();
+  // The weights are all the page can see. Why the rules gave them is not on file.
+  assert.doesNotMatch(await portfolio.innerText(), /positive|score|为正|得分/);
   await fit();
   await snap("nothing-held");
   Object.assign(demo, kept, {asof:kept.asof+2});
