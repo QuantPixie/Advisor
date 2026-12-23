@@ -11,7 +11,7 @@ import { useTicks } from "./live.js";
 import { Act, Advance, ClosingStop, EventDecision, PositionCheck, ReviewInfo, ReviewInventory, SettlementCheck, announceable, looseLines, planSteps, restingFor, restsAsSale, standingOpen } from "./plan.js";
 import { choiceOf, EVENT_STATE, eventState, eventWhen, inOrder, lineState, lineWhen, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Confirm, StandingRow, WorkingOrders, OrderTicket, orderFromDraft, prepareChange } from "./ticket.js";
-import { Chip, Delta, Icon, Modal, Snapshot, SyncNotice, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
+import { Chip, Delta, Icon, isSample, Modal, SampleTag, Snapshot, SyncNotice, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
 import { OptionOrder, prepareTogether, TogetherConfirm, topicAsks, topics, unarranged, WaysWindow } from "./ways.js";
 
 import { keep, kept, itemKey, LEVEL_ICON, LEVEL_TONE } from "./long-actions.js";
@@ -599,7 +599,7 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
   const cited = { sources: context?.sources || {}, open: (_, picked) => setSource(picked) };
   return html`<${Snapshot.Provider} value=${view}><${Sheet} title=${t`${symbol} 操作卡片`} onClose=${onClose}>
     <header class="long-head">
-      <div class="grow"><b class="long-symbol">${symbol}</b><span class="muted clip">${data?.name}</span></div>
+      <div class="grow"><b class="long-symbol">${symbol}</b><span class="muted clip">${data?.name}</span>${isSample(data?.advisory?.model) && html` <${SampleTag} />`}</div>
       ${reading?.price != null && html`<b class="num">${money(reading.price)}</b>`}
       ${reading?.change_pct != null && html`<${Delta} value=${reading.change_pct} />`}
       ${plan && html`<button type="button" class="btn small ghost" onClick=${() => { onClose(); seePlan(symbol); }}>完整计划<${Icon} name="chevron" size=${13} /></button>`}
