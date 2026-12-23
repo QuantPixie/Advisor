@@ -1,6 +1,9 @@
 5. **One process, one SQLite file.** No queue, cache server or second service. If a feature seems to
    need one, the feature is probably too big for this product.
    Check `user_version` before applying schema changes and stamp only a successful migration.
+   A file is stamped 1 until the first watch signed with `wait_review`, which raises it to 2 in the
+   transaction that files it (`Store.add_event_watch`) and for good. Releases that would ignore the
+   term accept only 1. A new signed term an older release would ignore needs the same treatment.
    Use `advisor.backup` for online snapshots of committed WAL data. Verify the snapshot
    independently. The isolated recovery copy disables writes, retires permissions and
    holds uncertain deliveries. Never infer non-delivery from a missing record in a copy.
@@ -26,3 +29,7 @@
    section, which the Settings API does not read. Do not add it to `Settings` or to any response.
    Store only the digest of a dashboard session with its expiry. Logout revokes the session
    on the server and a password change revokes all. A restored copy accepts no old session.
+   A signed-in reader can mint a read-only token once. Keep only its keyed digest and
+   management metadata outside Settings. Revoke on password change, removal and recovery.
+   Never fall back to a cookie with a reader token. Allow only three rate- and size-limited
+   GET feeds under `/api/open/v1/`, with explicit columns, no prose, no cache or CORS.

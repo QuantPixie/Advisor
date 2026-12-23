@@ -38,6 +38,8 @@ export function buildViewer() {
   return (head, t, repo) => template
     .replace('<html lang="zh-CN">', `<html lang="${t("en", "zh-Hans")}">`)
     .replace("<title>QuantPixie Advisor</title>", head)
+    // The installed app's icon and manifest belong to a dashboard on the reader's own host.
+    .replace(/\s*<link rel="(?:manifest|apple-touch-icon)"[^>]*>/g, "")
     .replace(/<script>[\s\S]+?<\/script>/, '<link rel="stylesheet" href="/assets/visitor.css">\n  <script src="/assets/theme.js" data-viewer></script>\n  <script src="/static/boot.js"></script>')
     .replace('<div id="app"></div>', `<div id="app"></div>
       <noscript><h1>QuantPixie Advisor</h1>

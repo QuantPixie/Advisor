@@ -6,9 +6,13 @@ Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to t
 
 ## Overview and pending actions
 
-**First analysis.** In Settings, enter and save the data provider’s credentials. A manual test uses quota and verifies only the selected task. Under **Models → Connection**, check the account, including any shared service. The overview uses the last completed model task since startup or reconfiguration. A configured backend without a result is unverified. A success applies only to the named task. A failure need not mean a connection problem. Opening the overview runs no test. Check **Tasks & prompts** for details. A manual model test saves the current settings and may incur charges.
+**First visit.** A guide on the overview has three steps, picking stocks, connecting a model, and connecting market data and a broker. Finishing one leads to the next. The third can be skipped. Market data alone is enough. Without a broker you get analyses and alerts, and cannot place orders. Every step happens on the overview with the same forms as Settings, and a dashboard password is asked for on the spot when one is needed. The guide never switches orders on, and OpenCodex's consent prompts are yours to answer. Until there is an analysis, the overview shows an example plan for XMPL, a made-up company. Close the guide at any time and reopen it from **Setup guide** in the navigation. It does not appear by itself once there is an analysis, or once there are stocks and a working model.
 
-**Local demo.** Simulated prices can appear with fictional holdings, a paper account or a live account. Check the account label separately. An unknown account type offers no assurance of simulation. News and filings can be real, and model calls can still cost money.
+**First analysis.** To set things up without the guide, open Settings, enter and save the data provider’s credentials. A manual test uses quota and verifies only the selected task. Under **Models → Connection**, check the account, including any shared service. The overview uses the last completed model task since startup or reconfiguration. A configured backend without a result is unverified. A success applies only to the named task. A failure need not mean a connection problem. Opening the overview runs no test. Check **Tasks & prompts** for details. A manual model test saves the current settings and may incur charges.
+
+**Local demo.** Simulated prices can appear with fictional holdings, a paper account or a live account. Check the account label separately. An unknown account type offers no assurance of simulation. News and filings can be real. Analyses and answers are built-in samples marked as such, and no model is called unless you start with `ADVISOR_DEMO_MODELS=1`. The page says which of the two is running. Samples are written on simulated prices only. To analyse real prices, restart without `ADVISOR_DEMO`. The demo places no orders, with real models too, even if a broker is connected. You cannot submit, change or cancel an order, or authorize one in advance. Its database and sign-ins are in the `demo` folder inside the data directory. It ignores broker, market data and model keys set in the environment, and the real service never reads its data.
+
+**On your phone.** Open the [private HTTPS dashboard](always-on.md) in Safari on iPhone or Chrome on Android. Choose Add to Home Screen from Share or the browser menu. On supported devices it opens in its own window and needs a connection. Follow an alert link and sign in if asked. The card opens the matching step only if the saved alert, stock, plan and step agree. A stale link asks you to choose again. Opening a link never submits or preauthorizes an order.
 
 **Reading an analysis.** The stock page highlights changes and exit conditions. In Simple view expand the supporting data to read the full rationale. An identical plan explanation can be expanded in place. Orders, approvals and historical versions retain their own records.
 
@@ -86,6 +90,8 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
 
 ## Stock page
 
+**Create share image.** In the plan, choose a pending event. The original names stay beside the editor. Replace the generic labels with short public names and check the preview. Only the picture is downloaded or passed to the system share sheet. Advisor renders the 1080 × 1350 PNG locally, in the page language, on a light or dark background. Dates use New York time. The event date and scheduled review are shown separately. Either may still be pending. A missing stop is shown as a dash. The image summarises stock steps, not orders.
+
 - **Stock** shows **What to do now** on the right, including the advice for your position, the stop and preauthorizations.
   While waiting, it shows the nearest price level and its distance from the latest price. Select **Review now** or **Arrange in advance** to inspect the next action. Use **Summarize** or **View rationale** for more context.
   In Simple view the separate ticket starts folded for a plan, except when there are working orders, submissions or an unresolved order status.
@@ -118,6 +124,19 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     are written. A line under the verdict says the step it is on. None of this is kept afterwards.
     Models called through opencodex speak as they write, whether through Codex or Claude Code; other
     channels show the steps only.
+  - **Three sentences open the plan**: beside the price now they answer three questions with nothing to
+    unfold. Whether to act: what waits for you, each a press away from its step. What it waits for: the
+    next event and its date, or the nearest price where there is no event. What falling to the stop
+    would cost: one figure from your purchase cost and one from the price now, each with its share of the
+    account. Gains or losses on options are left out, and a gap down can cost more. A tranche an option
+    order already stands for is not among the prices waited for, and under a put spread the stop's
+    price is the one where the protection ends.
+    With no shares, no stop, or a cost or account value that could not be read, it says so and gives no
+    figure. Rules work all three out from the plan, never a model. The graph comes next, the sizing
+    under it, and the long explanation and the editions last.
+  - **Tap a word you do not know**: conviction, manipulation risk, holdability, the invalidation level,
+    the position ceiling and preauthorization each open one line of explanation and an example in place.
+    Press anywhere else, or Escape, to close it.
   - **Operating plan**: the advice as lines you can follow, each an "if", drawn as one graph. At the
     top is "now" with the price lines in force - sell so much if it rises to here, buy so much if it
     falls back to there, sell everything if it breaks that - set above and below the price now, each
@@ -143,7 +162,7 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     on the graph; any trades it calls for have their own steps. When the stance is Watch and you hold
     no shares, Now omits hypothetical targets and stops. Lines with an order already resting or confirmed
     in advance remain visible, and the exits return when you hold shares.
-    Above the graph you choose what the plan is carried out with: "Shares, by multiple", the default,
+    In the sizing under the graph you choose what the plan is carried out with: "Shares, by multiple", the default,
     or "Options, by lot". By multiple, the multiplier multiplies the money: each tranche's dollars are multiplied and then brought down to whole
     shares at its own price. Tranches of 180, 210 and 210 dollars at 110, 100 and 90 buy 1, 2 and 2
     shares; at 5× they are 900, 1050 and 1050 dollars and buy 8, 10 and 11 - not five times 1, 2 and
@@ -356,8 +375,15 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
     its link and any excerpt. A match requires the same source name, URL and complete passage from one
     memo entry. Only spacing and quotation style can differ. Signs, decimal points, currency and percent
     symbols must match. A mismatch hides the passage but keeps the link. Without a memo or with only
-    interrupted search results, displayed excerpts are unverified leads. Advisor does not recheck the
-    page or validate the model's interpretation of the figures. Marks with no destination are removed.
+    interrupted search results, displayed excerpts are unverified leads. These checks compare
+    wording only and do not validate the model's interpretation of the figures.
+    **Checked against the page.** When the research run opened the page, Advisor looks for the excerpt
+    in its text, word for word, on your machine. Open a citation to see the result. A match reads
+    "Checked against the page". Otherwise it reads "Could not be checked against the page" and says
+    whether the page was not fetched, was incomplete or has different wording. An incomplete page never passes. Spacing,
+    quotation style, letter case and full-width forms are ignored. Digits, signs, decimal points,
+    percent signs, currencies and units must match exactly. The check fetches nothing extra and keeps
+    only the result, address, time and excerpt, never the whole page. Older analyses read "Not checked". Marks with no destination are removed.
   - **Conviction** is a subjective score, not a win probability. Expand the analysis details to see
     the model score, any rule cap and the final score. The default position is the per-stock ceiling
     times the final score divided by 100. The score cannot raise that ceiling. Missing original scores
@@ -485,6 +511,16 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
 
 ## Logs and settings
 
+**How orders matched the plan.** Pick a New York month under Logs. Select a count for original plan and step IDs, levels and receipts. The review reports counts without ratings. It cannot change plans or send orders.
+
+- Count each stock price trigger or immediate event action by New York month, market data mode and account. Returning an unfilled advance order’s step to waiting preserves the original trigger. A later trigger counts again. If you take an event outcome back or correct it, the triggers it caused no longer count unless an order went out or you marked the step done. Previously erased records cannot be recovered. With no account, only unscoped triggers appear and orders cannot be checked.
+- Match advance receipts to the original plan and step or event outcome. Infer a manual match only for a single candidate with the same symbol and time window. Show unmatched ordinary orders separately by submission month. Intraday and parallel strategies are excluded. Trades or changes made directly at the broker may be missing.
+- Look through the next three sessions with positive SPY volume. If seven calendar days do not supply three sessions, consider orders within those seven days only and never infer inaction. “No order seen” requires stock volume on all three dates. Daily data cannot identify brief halts.
+- Use the account reading and plan in force at the trigger, including the multiplier, lots or share target. Each target uses the shares still held at its own trigger. Missing historical sizes stay unknown. Neither the original position nor the first draft substitutes for a trigger size.
+- A matching direction, filled quantity within 10% and price no worse than the planned limit count as following the plan. If filled quantity is verified but the price is missing, the order limit can establish price compliance only. A stop is no minimum sale price. Fully filled same-direction advance orders within the window count too. Other directions, sizes or worse prices, confirmed price changes and modified attached stops or targets count as changes.
+- **Check order status** reads original broker receipts, up to 12 lookups and five seconds per check. Canceled remainders add no shares. Partial fills, unfilled orders and rejected or unsent orders have separate categories. Missing evidence, unresolved receipts, ambiguous matches and splits are inconclusive. Submission alone never proves compliance. Reviewing receipts cannot update desk order status.
+- For buys subtract the fill from the plan price, reversing this for sales. Multiply by each actual fill quantity and sum before fees. Compare only same-direction executions matched by broker order ID. This measures price differences on filled shares only. It cannot measure the effect of changing size. Missing history, absent prices and opposite directions contribute nothing to the comparable total.
+
 - **Logs** shows recent activity with timestamps, the affected area and details. Choose **Errors only**
   to find failures. The navigation shows a red warning when a new error is logged. Opening the log
   clears the warning in that browser and keeps the record in the log.
@@ -509,7 +545,18 @@ The scorecard covers 180 days of advice and compares each stock with the S&P 500
 - **Calendar.** The history provider's session schedule accounts for early closes when available. Otherwise the page estimates closes at 4 pm New York time on dates seen in settled bars across the series. A missing date across all series or a short session can shift the window. With no dates at all, timing is unknown.
 - **Stop and first target.** Compare the original stop and lowest target only when both have distinct trigger times after that version was written and before replacement or a split pause. Single-sided records are listed separately. Ties within a second and unreliable times give no ordering. Manual marks, reminders, daily extremes and current quotes do not establish a trigger. Resets can erase or replace times, so these records cannot establish first market touches or fills.
 - **Event probabilities and recorded verdicts.** Count each event once per plan version, using the two or three normalized probabilities on file summing to 100%. Missing or invalid distributions are listed separately. Among valid distributions, unanswered events (including branches never reached), unclear verdicts and exclusions receive no score. Use only the current matching verdict with a known source and time inside that version. Exclusions include inherited earlier verdicts and unmet branch conditions. Repeat reviews add no observations. Counts distinguish reader, model, indicator, disclosure and two-report verdicts.
-- **Brier score.** For each event, sum squared differences between probabilities on a 0–1 scale and the verdict (1 for the selected outcome, 0 for the others). Average over scored events for a score from 0 to 2. The equal-probability reference uses the same events. Lower scores indicate closer agreement with the record. A warning appears below 20 scored events. Verdicts lack independent verification, probabilities can be written after the event and events may recur across versions. Real-world predictive accuracy remains unknown.
+  This item only says how many answers are on record and where they came from. Some are the model's own, so there is no score here.
+
+**AI probability record.** This card, below the suggestion review, shows how accurate the probabilities in the AI's plans have been.
+
+- **Storage.** When a plan is saved, each outcome's probability is stored with the time, the plan version and a fingerprint of the event definition, and cannot be changed. Plans from before the upgrade have nothing stored and are not scored.
+- **Last one before the release.** Only probabilities stored before the official release count. An event that appears in several plans or for several stocks counts once, by the last probabilities stored before the release. Questions about one company's disclosures for one reporting period, or answered by one official document, are one event however they are titled, represented by the first of them in that plan. If one plan says 2031Q1 and another gives only the date the period ended, they are joined once something on file links the two.
+- **Official release time.** It comes from an official document the dashboard read, such as an SEC filing, a release on the company's own site or a government agency's publication. RTPR headlines and media reports are not official documents. When a headline came before the company's 8-K, the time of the headline is used. If several plans waited for the event, the earliest release time any of them has on file counts, even one that reached no verdict. Without an official release time an event is not scored, including events settled by an indicator or by you. Neither the time of the verdict nor the date a plan expected is used instead.
+- **Verdict sources.** Rule, official document and reader verdicts are counted separately. Official documents count only as read by the decision model. A standard model may be the one that wrote the probabilities, so its verdicts are not scored, and neither are media reports. Reader verdicts that followed the system's suggestion are listed separately.
+- **Score.** Scores appear from 50 events. Below that only progress is shown. The Brier score puts probabilities on a 0 to 1 scale, takes 1 for the outcome that happened and 0 for the others, sums the squared errors and averages over events. It runs from 0 to 2 and lower is better. The equal-probability reference uses the same events with equal chances. A poor score is shown as well.
+- **Probability bands.** Each band spans 20 percentage points and lists the number of outcomes, the average forecast (**Average**) and how often they came true (**Actual**). An event has two or three outcomes and each counts once.
+- **Events not scored.** Counts are listed by reason, including no result yet, no official release time, nothing stored before the release, wording changed after the release and conflicting verdicts.
+- **Export.** **Export summary JSON** contains only totals and the scoring method, with no stocks, event details or account data.
 
 The stop card estimates the gain or loss against purchase cost for the unprotected shares available to sell now, assuming a fill at the stop price. A fully protected holding has no current stop ticket. Portfolio risk separately measures a change from current stock and option values; an unavailable mark or mismatched expiry prevents a dollar estimate.
 
@@ -518,6 +565,9 @@ In **Settings → Analysis & plans → Advanced analysis and sizing settings**, 
 New advisories record the base position cap and the factors used to calculate it. For instance, a 40% base with a 0.6 volatility factor and no manipulation discount gives 24%. Existing reports retain their recorded results. The optional news age threshold only applies to new material considered against the current plan and still respects the daily quota. Retellings are skipped; with the threshold off, a finding of no impact updates only the last check and its reason.
 
 Where a plan has a stop, the risk budget caps the position ceiling: the position times the distance to the stop is never more than the risk budget you set for one stock. A stop far under the buy price brings the ceiling under the figure in the grade table; for shares already held above every tranche, the distance is measured from today's price. A plan with no stop uses the grade table. When an account budget is set, its remaining room also limits this plan using the assumed decline and gap. If account equity or other exposures cannot be estimated, the budget leaves no additional room. The rule applies to advisories written from now on: the ceiling of an existing advisory, a multiple or whole lots you chose, and orders already resting or confirmed in advance are left as they are. Under the plan's size the card says by how much the stop would cost more than the budget at the current size, and whether that comes from the rule's size, the shares already held or the multiple you chose. Two choices under "Position sizing" in the advanced settings are off by default: a risk budget for the whole account (once set, the ceiling of a new advisory is also held to what the stress of every other holding leaves of it, and no position is given once it is spent), and counting the gap under the stop and the slippage into the stop distance of a plan that waits for a dated event.
+
+After adding [read-only accounts](connecting.md), choose **Read and combine** on Overview for read times, combined equity, net shares and option contracts, and combined stress. The trading account uses its latest reading, plan stops and buy commitments. If that reading has expired, the dashboard reads it again for this display alone, leaving scheduled refreshes, authorizations and order checks unchanged. Other accounts are read on request. Stress is computed separately for each account, using only positions and the assumed decline without a stop for extra accounts.
+Readings expire after five minutes. Duplicate, unreadable, stale or non-USD accounts prevent a total. Paper and live accounts cannot mix, and demo accounts are excluded. Missing valuations prevent a full stress result. This display never changes sizing, risk budgets, advance confirmations or order checks.
 
 The "Account under stress" card on the overview estimates one assumption: every holding falls to its stop on the same day (an assumed fall where there is no stop), the price gaps further down, each stop's sale slips, buy orders working at the broker and buys confirmed in advance fill on the way and fall too, and puts sold settle at that price. Each part has its own amount and share of equity, followed by the total, each stock's part, what the stocks beside one sector fund come to together, and what the buys that are only in a plan would add once filled. What could not be read - no price, options on different expiries or without a value, a settlement still unverified - is listed under "left out" and never counted as zero. The gap, the slippage and the fall assumed without a stop can be changed in the advanced settings. The card reads the account and the plans, and changes no order.
 
@@ -540,7 +590,7 @@ clears the warning in this browser. Check for a later successful reading to conf
 | An order has no receipt or needs approval | Do not resubmit. Check the original broker account and approval request. Follow [missing receipts](orders.md#missing-receipts-and-broker-approval) before trying another order. |
 | A strategy ran but no order appeared | A [backtest](intraday.md#read-the-report) simulates results. Check the watch and [approval scope](intraday.md#choose-how-to-approve-entries). Advance approval can allow future orders under its terms. |
 | A chart stopped updating | Check the selected source, feed, timestamp and session. Compare with [intraday history](#live-charts) and the main quote. A chart gap gives no evidence of a fill. |
-| No analysis or unexpected usage | Check **Models → Connection** and [usage and cost](models.md#usage-and-cost). Shared local models can run even in demo mode. Verify actual charges with the provider before repeating a task. |
+| No analysis or unexpected usage | Check **Models → Connection** and [usage and cost](models.md#usage-and-cost). The demo calls no model unless it was started with `ADVISOR_DEMO_MODELS=1`. Verify actual charges with the provider before repeating a task. |
 | The service fails after an upgrade | Stop the failed instance. Keep its data and logs private. Recover the previous version with its matching [backup](backup.md) in isolation. Verify records offline and reconcile outstanding orders with the broker before resuming. |
 
 ## Live charts

@@ -1,11 +1,13 @@
 # QuantPixie™ Advisor
 
-[中文](README.zh.md) · [Website](https://quantpixie.com/) · [Paper portfolio](https://quantpixie.com/demo/) · [Star on GitHub](https://github.com/QuantPixie/Advisor) · [Quick start](#quick-start) · [Guides](#guides)
+[中文](README.zh.md) · [Website](https://quantpixie.com/) · [Example plan](https://quantpixie.com/plan/) · [Live demo](https://quantpixie.com/demo/) · [Download](https://quantpixie.com/download/) · [Quick start](#quick-start) · [Guides](#guides) · [Star on GitHub](https://github.com/QuantPixie/Advisor)
 
-**Follow the news that can change what you do about a stock.** QuantPixie™ Advisor
-tracks the US stocks on your watchlist, checks news and filings against prices,
-options and fundamentals, and shows what changed, what to watch next and what
-action your plan calls for.
+**Know your move before the news.** AI drafts. Rules check. You decide.
+
+QuantPixie™ Advisor watches the US stocks you follow. Before an earnings report or a filing
+comes out, your plan already lists the likely outcomes and what to do about each. When the
+news lands, it compares what was said with the plan and shows the next step with the evidence
+beside it. It is free and open source under the MIT License.
 
 Open a stock's news history to trace a claim back to its source and read later corrections. Before an event, compare shares and options for a dollar risk budget, check portfolio stress on the overview and choose whether an advance stop should wait for a sustained breach that day. The stock's Reasons tab shows recoveries and compares decisions using recorded quotes.
 
@@ -39,7 +41,7 @@ Open a stock's news history to trace a claim back to its source and read later c
   Price-only feeds leave volume blank. Finished candles are checked against your intraday history provider.
   See the [chart guide](docs/dashboard.md#live-charts).
 - **Plan before you trade.** Review entries, exits and the outcomes that would
-  change the plan. Connect one brokerage account at a time: Alpaca, moomoo, Tradier,
+  change the plan. You can also view combined holdings and stress with up to five read-only Alpaca or Tradier accounts. Choose one trading account: Alpaca, moomoo, Tradier,
   Public.com, tastytrade, Charles Schwab, Webull (US), TradeStation or an eligible Robinhood Agentic account.
   Supported instruments and order types depend on the broker.
 - **[Review a recommendation](docs/workflow.md).** Advisor looks for a release ahead of time and checks the issuer, quarter and evidence at the scheduled time. For missing earnings Q&A it can look up a third-party transcript with named speakers. The card leads with the finding and the proposed action. Gaps and the next check stay visible while research continues.
@@ -53,14 +55,14 @@ Open a stock's news history to trace a claim back to its source and read later c
 
 The Rust desktop app uses your system WebView. Connect directly to a server or install the local Advisor runtime in the app. OpenCodex and Codex CLI are optional downloads. Download preview installers from
 [GitHub Releases](https://github.com/QuantPixie/Advisor/releases):
-macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz). Check the release's SHA-256 file before opening a package. The macOS
-preview is signed ad hoc and not notarized. The Windows preview has no
-publisher certificate. See [desktop setup](docs/desktop.md).
+macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz). Check the release's SHA-256 file before opening a package. Check signing status in the release notes. Without credentials, Mac builds are ad hoc and unnotarized, and Windows builds are unsigned. See [desktop setup](docs/desktop.md).
 
-**Trying the demo?** You can start without entering credentials. Even with an empty data directory,
-Advisor can use an already connected local model through shared OpenCodex. News triage, analyses
-and assistant replies can use subscription quota or incur charges. To explore without running
-local models, open the [read-only dashboard](https://quantpixie.com/demo/).
+**Trying the demo?** `ADVISOR_DEMO=1` needs no credentials and calls no model, so it uses none of your
+quota. Analyses and answers are built-in samples worked out from simulated prices, and the pages mark
+them as samples. It also works offline. The demo places no orders. It keeps its data in a `demo` folder
+inside the data directory and leaves your real records, settings and keys alone. To try your own models
+on the simulated prices, add `ADVISOR_DEMO_MODELS=1`, which does use quota. To only look around, open the
+[read-only dashboard](https://quantpixie.com/demo/).
 
 To run from source with Python 3.12+ and [uv](https://docs.astral.sh/uv/), run these commands from
 the repository on macOS or Linux. On Windows, use `$env:ADVISOR_DEMO = "1"` in
@@ -71,8 +73,9 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-Open [http://127.0.0.1:8600](http://127.0.0.1:8600).
-Open **Settings → Markets & news** to connect providers, save your choices and
+Open [http://127.0.0.1:8600](http://127.0.0.1:8600). On a first visit the overview guides you through
+picking stocks, connecting a model, and connecting market data and a broker.
+To set these up yourself, open **Settings → Markets & news** to connect providers, save your choices and
 test each task. Connect your broker separately. Under **Models → Tasks & prompts**, set the primary
 and [fallback](docs/models.md#fallback-models) and their reasoning efforts independently. Automatic
 routing prefers direct OpenAI and Anthropic subscriptions. By default, a failed step can send its
@@ -96,13 +99,15 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 | Guide | What it covers |
 | --- | --- |
 | [Desktop](docs/desktop.md) | Installers, local mode and server connections |
+| [Always on](docs/always-on.md) | Run on a spare computer, NAS or cloud host and check plans on your phone |
 | [From news to a plan](docs/workflow.md) | How evidence becomes a plan and where rules intervene |
 | [Intraday desk (Beta)](docs/intraday.md) | Build and compare workflows, budget model calls, approve a plan or recurring rules and review fills |
 | [Dashboard](docs/dashboard.md) | Overview, stock page, chart, alerts and settings |
+| [Read-only API and audit archive](docs/interfaces.md) | Create and revoke tokens and read advisory, plan and alert summaries |
 | [Choose providers by task](docs/sources.md) | Quotes, charts, streams, options, news, calendars and brokerage support |
 | [Market data and brokerage](docs/connecting.md) | Providers, feeds, credentials and access |
 | [Team](docs/team.md) | Research, planning, the assistant and who can act |
-| [Models and OpenCodex](docs/models.md) | Model routing, prompts, research and usage |
+| [Models and OpenCodex](docs/models.md) | Model routing, prompts, research, usage and optional daily budget pause |
 | [Analysis evidence](docs/analysis-evidence.md) | The data the analyst sees and how to check it |
 | [Assistant](docs/assistant.md) | Questions, tools and proposals |
 | [Public paper portfolio](docs/paper-demo.md) | Read-only charts, news, redacted reports and separate paper trades |

@@ -6,6 +6,8 @@ Anyone can view the shortlist, targets, positions, returns, decisions and fills.
 
 The regular Advisor service, the fictional local demo started with `ADVISOR_DEMO=1` and this operator are separate programs. Neither a branch checkout nor a visit to the site enables trading. Only the isolated operator in `paper_demo/` can approve its own simulated tickets. It is excluded from the desktop wheel. Live Advisor orders still require the reader’s confirmation.
 
+The demo's overview opens with the plans that call for a trade: the event, how likely each result is and what it would have you do, one click from the plan. When no plan calls for a trade, the next events take their place. When the paper account holds nothing, the page states its last decision and the published target weights. Position sizing in a plan starts folded. While content is under review the notice takes one line, and opens to show when each part was updated.
+
 ## Read-only prices, news and analysis
 
 Open [a stock page](https://quantpixie.com/demo/#/stock/NVDA) to change candle intervals, include extended hours, add indicators, inspect event branches and follow citations back to the news. The website uses the same pages and chart components as Advisor. It follows NVDA, AAPL and TSLA, with SPY as the benchmark. This list is independent of account activity. Removing a stock from the watchlist removes it from the display on synchronization. Prices, history and options come from the running product. Only publish news and market data authorized for display to site visitors.

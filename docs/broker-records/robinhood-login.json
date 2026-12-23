@@ -1,0 +1,8 @@
+{
+  "id": "robinhood-login",
+  "date": null,
+  "environment": "login",
+  "broker": "Robinhood",
+  "source": "connecting.md",
+  "steps": {"account": {"status": "read_only"}}
+}

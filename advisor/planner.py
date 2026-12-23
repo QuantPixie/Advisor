@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-from . import fact_history, position_reviews, price_asks, uses, wording
+from . import community, fact_history, position_reviews, price_asks, uses, wording
 from .analytics import checkpoints as timing_rules
 from .analytics import cite, market_checks, overlays, position_checks, stops
 from .analytics import plan as plan_rules
@@ -1012,7 +1012,9 @@ class Planner:
         barrier = full["stop"] if holding == "flat" else None
         to_buy = any(entry["status"] in ("waiting", "due") for entry in full["entries"])
         invalidation = (
-            {key: barrier.get(key) for key in ("id", "price", "basis", "why", "label")} | {"crossed": spoken}
+            {key: barrier.get(key) for key in ("id", "price", "basis", "why", "label")}
+            # ``projected``: what the shares lose there once every tranche is bought.
+            | {"crossed": spoken, "projected": barrier["projected_stock_only"]}
             if barrier and to_buy
             else None
         )
@@ -1145,6 +1147,18 @@ class Planner:
                     "due": iso(due) if due else None,
                 }
             )
+        checks = [
+            position_reviews.shown(line, states.get(line["id"], {}))
+            for line in self.review_lines(advisory, plan)
+        ]
+        brief = {
+            "watching": self._watching(advisory, plan, full | live, checks),
+            "stop": self._stop_brief(
+                advisory, live["stop"], held, position, quote, today, sellable, committed
+            )
+            if holding == "held"
+            else None,
+        }
         cards = self._overlays(advisory, today | live, position, quote, states)
         versions = self._versions(symbol)
         return {
@@ -1172,10 +1186,9 @@ class Planner:
                 shown(checkpoint, "checkpoint", today, {}) for checkpoint in today["checkpoints"]
             ],
             "graph": {"happened": occurred, "events": events, "previews": previews},
-            "price_checks": [
-                position_reviews.shown(line, states.get(line["id"], {}))
-                for line in self.review_lines(advisory, plan)
-            ],
+            "price_checks": checks,
+            # What the head of the plan says, by the same judgment as the watch over its lines.
+            "brief": brief,
             # Puts past the bell of their last day that nothing has accounted for: their shares are
             # nobody's to sell until that is known (``settling``). None where there are none.
             "settling": pending,
@@ -1510,6 +1523,11 @@ class Planner:
         self._store.void_event_watches(
             symbol, advisory_id=advisory["id"], event_id=event_id, reason=wording.say("这一步已由你处理")
         )
+        try:
+            self._store.withdraw_executions(advisory["id"], event_id, outcome)
+        except Exception:
+            # A reporting failure cannot keep the reader from correcting an outcome.
+            log.warning("Execution review withdrawal unavailable")
         changes = []
         if asks and outcome is None:
             # Their answer taken back: the question is open again, or its price is watched as before.
@@ -1566,6 +1584,47 @@ class Planner:
         before = plan_rules.table(written, [done for done in occurred if done != ref])
         return plan_rules.moves(before, plan_rules.table(written, occurred))
 
+    def _execution_sizes(self, advisory: dict, plan: dict | None = None) -> dict[str, float]:
+        """Size at the trigger, before dispatch can change the account. Evidence only."""
+        try:
+            research, symbol = self._research, advisory["symbol"]
+            if not research.account or not research.broker or research.errors.get("account"):
+                return {}
+            if community.account_key(research.broker.name, research.account) != advisory["context"].get(
+                "share_scope"
+            ):
+                return {}
+            plan = plan or self.table(advisory)
+            if not plan:
+                return {}
+            quote = research.quote(symbol)
+            position = research.holdings.get(symbol)
+            sizes = self._sizes(advisory, position)
+            sized = plan_rules.sized(plan, **sizes)
+            result = {}
+            for step in plan_rules.steps(sized):
+                if step["kind"] == "checkpoint" or step["id"] in sizes["settled"]:
+                    continue
+                if step["kind"] == "stop" and research.option_holdings.get(symbol):
+                    continue  # don't guess how many shares a put protects
+                ticket = plan_rules.step_order(step, sized, quote=quote, position=position, due=True)
+                shares = finite((ticket or {}).get("shares"))
+                if shares and shares > 0:
+                    result[step["id"]] = shares
+            return result
+        except Exception:
+            log.warning("Execution review size unavailable")
+            return {}
+
+    def _observe_execution(
+        self, advisory: dict, step: dict, due: str, sizes: dict, ref: str | None, client: str | None
+    ) -> None:
+        try:
+            self._store.remember_execution(advisory, step["id"], due, sizes.get(step["id"]), ref, client)
+        except Exception:
+            # A reporting failure cannot interrupt a reminder or order.
+            log.warning("Execution review trigger unavailable")
+
     def _enact(
         self,
         advisory: dict[str, Any],
@@ -1573,6 +1632,7 @@ class Planner:
         sent: bool = False,
         client_order_id: str | None = None,
         mark: Callable[..., None] | None = None,
+        execution_sizes: dict | None = None,
     ) -> list[str]:
         """An outcome is on record: bring the plan to the steps the analyst wrote for it.
 
@@ -1608,7 +1668,10 @@ class Planner:
                     if sent
                     else {"status": "due"}
                 )
+                if execution_sizes is None:
+                    execution_sizes = {} if sent else self._execution_sizes(advisory)
                 mark(advisory["id"], symbol, step["id"], due_at=now, told_at=now, **dealt)
+                self._observe_execution(advisory, step, now, execution_sizes, ref, client_order_id)
             step_said = plan_rules.describe(step)
             if step["kind"] == "checkpoint":
                 lines.append(wording.say("接下来要等的事：{step}", step=step_said))
@@ -3839,6 +3902,69 @@ class Planner:
         shares = (self._research.holdings.get(symbol) or {}).get("shares")
         return listed, shares, market_day(), self._bell_rung()
 
+    def _watching(
+        self,
+        advisory: dict[str, Any],
+        plan: dict[str, Any],
+        shown: dict[str, Any],
+        checks: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """The prices the plan in force waits for, as the watch over them reads them: the steps of
+        ``_waiting`` (a tranche an option order stands for is not one, nor any once the stop has
+        spoken), a stop at the price it comes into effect at (``_line``), and the prices at which the
+        holding is checked again. Only lines of the plan as ``shown``: with nothing held, no sale."""
+        rows = [*shown["entries"], shown["stop"], *shown["targets"], *shown["sells"]]
+        listed = {row["id"] for row in rows if row}
+        waiting = [
+            self._line(advisory, step)
+            for step in self._waiting(advisory, plan)
+            if step["id"] in listed and step.get("price") is not None
+        ]
+        waiting += [
+            line
+            for line in checks
+            if line["status"] == "waiting" or (line["result"] or {}).get("phase") in ("retreated", "closed")
+        ]
+        return [{key: line.get(key) for key in ("id", "kind", "price", "basis")} for line in waiting]
+
+    def _stop_brief(
+        self,
+        advisory: dict[str, Any],
+        stop: dict[str, Any] | None,
+        held: float,
+        position: dict[str, Any] | None,
+        quote: dict[str, Any] | None,
+        table: dict[str, Any],
+        sellable: float,
+        committed: float,
+    ) -> dict[str, Any] | None:
+        """What falling to the stop costs in the shares it would sell there: from the cost, and from
+        the price now. The price is the one the stop comes into effect at (``_line``) - under a spread
+        its lower strike, ``protected_to`` - and the shares are those no put answers for at it. The
+        options' own gain or loss is not in it. A figure whose basis is not known is None."""
+        if not stop:
+            return None
+        price = self._line(advisory, stop)["price"]
+        count = math.floor(stop_sellable(sellable, committed, self._cover(advisory, held, stop, price)))
+        equity = table["budget"]["equity"]
+
+        def loss_from(basis: float | None) -> dict[str, Any] | None:
+            if not basis or basis <= 0 or count <= 0:
+                return None
+            loss = round(count * (price - basis), 2)
+            share = round(loss / equity * 100, 2) if equity and equity > 0 else None
+            return {"loss": loss, "loss_pct_of_equity": share}
+
+        return {
+            "price": price,
+            "basis": stop.get("basis"),
+            "shares": count,
+            "held": held,
+            "from_cost": loss_from(finite((position or {}).get("cost_basis"))),
+            "from_now": loss_from(finite((quote or {}).get("price"))),
+            "protected_to": price if price != stop["price"] else None,
+        }
+
     def _line(self, advisory: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
         """A step as pushed prices are compared with it. A stop the account's puts stand in for,
         for every share, down to a lower price - a spread's lower strike (``overlays.stands_in``) -
@@ -3879,6 +4005,7 @@ class Planner:
             self._record_stop(advisory, step, quote)
         if night is None and not touch:
             self._store.mark_step(advisory["id"], symbol, step["id"], **due)
+        execution_sizes = self._execution_sizes(advisory, plan)
         outcome = await self._report_due(advisory, step["id"], "due", night=night)
         if self._store.last_split(symbol) == advisory["id"] and not (outcome or {}).get("fired"):
             # The desk's account read was newer. No trigger or follow-up on the old unit.
@@ -3945,6 +4072,9 @@ class Planner:
             elif not outcome:
                 return
         sent, attempted, fired = self._came_of(advisory, step["id"], outcome)
+        self._observe_execution(
+            advisory, step, now, execution_sizes, None, (outcome or {}).get("client_order_id")
+        )
         if step["kind"] == "stop":
             record_followup(self._store, advisory, step, "due", quote, now=utcnow())
             if outcome and outcome.get("fired"):
@@ -5100,6 +5230,7 @@ class Planner:
         answer = verdict.get("answer")
         outcome = next((row for row in checkpoint["outcomes"] if row["key"] == answer), None)
         dispatch = None
+        execution_sizes = self._execution_sizes(advisory) if outcome else {}
         if research_only or plan_rules.advisory(checkpoint):
             # Read off an indicator of the slower kind: the reader is told, and nobody who sends orders
             # is. None is on file for it (``_nothing_waits_on`` has seen to that, on this very round).
@@ -5118,6 +5249,7 @@ class Planner:
                 f"{checkpoint['id']}.{answer}",
                 sent=fired,
                 client_order_id=(dispatch or {}).get("client_order_id"),
+                execution_sizes=execution_sizes,
             )
             if outcome
             else []

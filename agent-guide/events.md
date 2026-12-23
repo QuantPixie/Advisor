@@ -262,7 +262,16 @@
    the holding it was signed for, and not at night. The stronger model reads the whole document
    beside it (task `event_review`). For periodic reports, if it speaks first and disagrees, it stops the order. If it speaks later,
    it is told to the reader and sends nothing - an order that undoes what filled is the reader's
-   to confirm (`Desk.prepare_correction`). While a watch is armed nothing else settles its event
+   to confirm (`Desk.prepare_correction`). A 10-Q or 10-K
+   can be signed to wait for both (`event_watches.wait_review`, off by default, shown with the terms
+   and changed by nothing afterwards, which a trigger on the table holds; a source of `CURRENT_SOURCES` refuses it, needing both anyway).
+   `EventWatcher._agreed` then hands the desk neither finding before both are in and the original has
+   been read once more, the review first. Anything short of the same outcome from both stands the
+   watch down with the reason (`Desk._not_agreed`), and `_place_watch` checks everything afresh after
+   the wait. The reading is on file before it starts (`event_attempts`): one that a restart cut short
+   ends the watch and alerts (`Store.end_interrupted_readings`), and is never taken up again. The
+   seconds the reader is told of are `WAIT_SECONDS`, the sum of the limits in force.
+   While a watch is armed nothing else settles its event
    (`Planner.source_watched`): not the news, not the clock's model, not an ordinary order
    confirmed in advance. The reader's own hand on the event, a new plan, other keys or any of its
    switches (`trading.standing_on_source`, off by default; `standing_on_wire` for a headline

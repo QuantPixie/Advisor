@@ -176,7 +176,7 @@ def tally(views: list[dict[str, Any]], sessions: int | None = None) -> dict[str,
     }
 
 
-def _probabilities(event: dict) -> dict[str, float]:
+def probabilities(event: dict) -> dict[str, float]:
     """Use only the distribution on file. Never reconstruct a missing forecast."""
     options = event.get("outcomes")
     if not isinstance(options, list) or len(options) not in (2, 3):
@@ -194,7 +194,7 @@ def _probabilities(event: dict) -> dict[str, float]:
     return chances if abs(sum(chances.values()) - 1) < 1e-9 else {}
 
 
-def _recorded(row: dict, step: dict, now: datetime) -> datetime | None:
+def recorded(row: dict, step: dict, now: datetime) -> datetime | None:
     """Only the retained due time, strictly inside this version. A reader's mark is not a trigger."""
     stamp = step.get("due_at")
     if not isinstance(stamp, str):
@@ -240,7 +240,7 @@ def plan_record(rows: list[dict], now: datetime) -> dict:
         ):
             lines["count"] += 1
             left, right = states.get("s1", {}), states.get("t1", {})
-            a, b = _recorded(row, left, now), _recorded(row, right, now)
+            a, b = recorded(row, left, now), recorded(row, right, now)
             if a and b and a != b:
                 lines["stop_first" if a < b else "target_first"] += 1
             elif a and not right.get("due_at"):
@@ -263,7 +263,7 @@ def plan_record(rows: list[dict], now: datetime) -> dict:
             state = states.get(key, {})
             verdict = state.get("verdict") or {}
             answer = verdict.get("answer")
-            chances = _probabilities(event)
+            chances = probabilities(event)
             if not chances:
                 events["invalid"] += 1
                 continue
@@ -278,7 +278,7 @@ def plan_record(rows: list[dict], now: datetime) -> dict:
                 or not isinstance(answer, str)
                 or answer not in chances
                 or f"{key}.{answer}" not in occurred
-                or not _recorded(row, state, now)
+                or not recorded(row, state, now)
             ):
                 events["excluded"] += 1
             else:

@@ -2,7 +2,7 @@
 
 [English](../website.md) · [返回项目首页](../../README.zh.md)
 
-[英文首页](https://quantpixie.com/)和[中文首页](https://quantpixie.com/zh/)使用同一套模板。首页的研究案例采用模拟数据，在浏览器中运行，不读取本地 Advisor。[公开模拟盘](paper-demo.md)沿用 Advisor 看板，展示精选研判和 Agent 管理的独立账户。
+[英文首页](https://quantpixie.com/)和[中文首页](https://quantpixie.com/zh/)使用同一套模板。首页用一家虚构公司讲完从消息到订单的全过程，示例计划页把这份计划完整展开，专业页列出测过和没测过的内容，下载页说明第一次怎样打开。这些页面都不读取正在运行的 Advisor。[公开模拟盘](paper-demo.md)沿用 Advisor 看板，展示精选研判和 Agent 管理的独立账户。
 
 ## 修改与预览
 
@@ -32,12 +32,25 @@ npm run test:browser
 
 也可以将 `CHROMIUM` 设为已有的 Chrome 可执行文件路径。将 `BROWSER` 设为 `webkit` 或 `firefox` 可验证已安装的其他 Playwright 浏览器引擎。设置 `SCREENSHOTS` 时请指定 `dist/` 以外的目录。
 
-- `scripts/build.mjs` 生成双语页面、网页元数据和站点地图。两种语言的文案放在 `scripts/hero.mjs`、`scripts/product.mjs` 和 `scripts/pages.mjs`。保留原站的功能、产品界面、下单确认、数据源和使用指南锚点。
+- `scripts/build.mjs` 生成双语页面、网页元数据和站点地图。同一句话的中英文并排写在 `scripts/hero.mjs`、`home.mjs`、`plan.mjs`、`pro.mjs`、`download.mjs` 和 `pages.mjs` 里。保留原站的功能、产品界面、下单确认、数据源和使用指南锚点。
+- `scripts/example.mjs` 集中存放虚构公司的数字，首页、示例计划和分享图都从这里取。测试会拿其中的上限、按钮文字和操纵风险规则与看板代码对照，修改时两边一起改。
+- `scripts/compare.json` 是按产品类型做的对比，每一格都附官方出处。`checked` 所记日期满 120 天后，构建不再输出这张表，已经上线的页面也会自动隐藏。改日期之前，请逐条重新打开出处核对。
+- 专业页的券商实测表读取 `docs/broker-trials.json`，由 `tests/support/broker_table.py` 根据实测记录生成。
 - `scripts/demo.mjs` 从相邻的 `advisor/web/` 构建只读演示。页面、字体和样式与正式产品共用。演示专用的会话、数据读取和展示组件位于 `readonly/`，不连接正式 API。本地浏览器测试注入虚构快照，线上检查读取已发布的快照。
 - `scripts/sources.en.json` 和 `scripts/sources.zh.json` 保存原站的服务商对照资料。核验结果变化时，同步更新两份资料与核验日期。
-- `scripts/views.mjs` 以首页的虚构案例绘制产品 SVG。概览和个股图在窄屏上分块排列，截图只供文档使用。发布目录中不得放入账户数据、凭据、Advisor 数据库或私有项目文件。
+- `assets/shots/` 是首页五步流程的截图，来自真实看板，配的是虚构公司、替身券商和假模型。截图里的页面有改动时，按[下文的办法](#重做截图)重新生成。发布目录中不得放入账户数据、凭据、Advisor 数据库或私有项目文件。
 - [品牌资源页](https://quantpixie.com/zh/brand/)提供 SVG 标志和分享图。`assets/mark.svg` 中的 Q、星芒与已转曲的 `assets/wordmark.svg` 同为黑色或白色。看板、桌面连接页和应用图标需同步更新标志。主要操作和链接用蓝色。字体、颜色和动效定义在 `assets/style.css`。
-- 构建时，`scripts/terrain.mjs` 生成两种宽度的粒子山图。`scripts/hero.mjs` 沿同一条模拟价格路径绘制 K 线、移动光点和漂浮粒子。主视觉离开屏幕或标签页切入后台时，动画暂停。开启系统的减少动态效果选项后，页面默认静止。暂停动效，分别用触控和键盘检查三个事件入口。修改主视觉后，在有中文字体的环境中运行 `npm run social`，再构建并检查中英文分享图。
+- 构建时，`scripts/terrain.mjs` 生成两种宽度的粒子山图。`assets/home.js` 绘制从山顶流向三种结果的光。主视觉离开屏幕或标签页切入后台时，动画暂停。开启系统的减少动态效果选项后，页面默认静止。暂停动效，分别用触控和键盘检查三种结果。修改主视觉或主标题后，在有中文字体的环境中运行 `npm run social`，再构建并检查中英文分享图。
+
+### 重做截图
+
+先装好官网的 Node 依赖，再到仓库根目录运行下面的命令。Playwright 没有自带浏览器时，把 `CHROMIUM` 设为已安装的 Chrome 路径。
+
+```sh
+uv run python tests/browser/site_shots.py
+```
+
+脚本在本机按中英文各启动一次看板，使用临时数据和固定时钟。新闻、公告和订单都走服务自己的代码，不调用任何模型、券商或数据源。它会写出 40 张图和一份 `shots.json`，后者记下每张图里的文字。少了图、出现虚构公司以外的股票代码，或数字与示例计划对不上，`npm test` 都会报错。提交之前，请把两种语言、两种主题、两种宽度的图都看一遍。
 
 ## 发布与验证
 
@@ -51,7 +64,26 @@ npm run deploy
 SITE_URL=https://quantpixie.com npm run test:browser
 ```
 
-检查中英文首页、移动导航、跳转、静态文件、404 页面和模拟盘。中英文旧社区、定价和云服务地址都返回 410。核实导航、个股详情、切换语言和视图，确认受限操作仅弹出下载入口，并实际点击验证。
+检查中英文首页、移动导航、跳转、静态文件、404 页面和模拟盘。核实导航、个股详情、切换语言和视图，确认受限操作仅弹出下载入口，并实际点击验证。
+
+旧版官网的地址在两种语言下都会跳转。`/open-source` 转到下载页，`/pricing` 和 `/cloud` 转到首页关于收费和关机的问答，`/community` 转到首页。
+
+### 访问统计
+
+Worker 按天统计每个页面被打开的次数，每页只记一个总数，存在已有的 Durable Object 里，名称为 `visits-v1`。这项统计不设 Cookie，不保存地址，也看不出某位访客读了哪几页。爬虫和预取不计入。隐私页写的是同一套规则，修改时两边一起改。
+
+只有持私有令牌的人能读取这些数字。生成一个令牌，存成仅自己可读的文件，再把它的 SHA-256 作为变量 `VISITS_SHA256` 交给 Worker。
+
+```sh
+mkdir -p ~/.config/quantpixie-website
+(umask 077 && openssl rand -hex 32 > ~/.config/quantpixie-website/visits-token)
+npx wrangler deploy --var VISITS_SHA256:$(tr -d '\n' < ~/.config/quantpixie-website/visits-token | sha256sum | cut -d ' ' -f 1)
+node scripts/visits.mjs 7
+```
+
+最后一条命令打印最近七天的总数，以及三个比值。比值由总数相除得出，不追踪任何一位访客先后看了哪些页面。GitHub 只给安装包的累计下载数，脚本把每个 UTC 日的第一次读数记进令牌旁边的 `downloads.json`，下载和访问从同一天算起。第三个比值因此要到第二天才有。想要连续的记录，请每天运行一次。
+
+统计最多每 10 秒写入一次。一个 UTC 日满 2,000 次访问后改为每分钟一次，满 10,000 次后改为每 10 分钟一次。满 50,000 次后当天不再累加，看到接近这个数的读数，请当作下限。这样写入次数不会超过 Durable Object 免费档的每日上限。
 
 ### 保留演示数据连接
 

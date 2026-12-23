@@ -69,6 +69,13 @@ export function eventWhen(event) {
   return `${event.evidence_review ? reviewTime(event.due) : dateTime(event.due)}${state === "awaited" || state === "later" ? ` · ${until(event.due)}` : ""}`;
 }
 
+/** The same in a word or two, for a line of its own: an event with no day says so, without the reasons why,
+ * and a price the reader is asked about says that they are, or what its watch waits for. */
+export const eventDay = (event) => (event.asks && !event.due && eventState(event) === "awaited"
+  ? event.observation?.label || (event.observation ? t("买入后开始核对") : t("到价提醒你"))
+  : event.due || event.followup || event.evidence_review || event.proposed_outcome ? eventWhen(event)
+  : event.unwatched ? t("请自己盯价") : t("日期待定", "label"));
+
 /** The steps of a table that wait for a price, from the highest down; and those an outcome called for at once. */
 export const priceLines = (plan) => [...plan.targets, ...plan.entries, plan.stop].filter((step) => step && step.price != null)
   .sort((left, right) => right.price - left.price);
@@ -153,6 +160,7 @@ export function stepDoes(step, play = null) {
   if (step.kind === "stop" && step.action) {
     if (!step.action.shares && step.covered?.settling) return t("交割待核实，暂不卖出");
     if (step.action.shares > 0) return step.covered ? t`卖出没有被保护的 ${integer(step.action.shares)} 股` : t`卖出 ${integer(step.action.shares)} 股`;
+    if (step.action.held === 0) return t("全部卖出");  // whether anything is held is not known: what the plan says
     return step.covered?.left_out === 0 ? t("全部持股受保护，暂不卖出") : t("当前没有可卖股数");
   }
   const does = step.kind === "buy" ? (step.price == null ? t`按市价买入计划仓位的 ${step.weight_pct}%` : t`买入计划仓位的 ${step.weight_pct}%`)
@@ -246,7 +254,7 @@ export function PlanGraph({ plan, now, resting, loose, picked, onPick, detail = 
         <span class="pg-top"><b>${outcome.happened && html`<${Icon} name="check" size=${13} />`}${outcome.label}</b>
           ${outcome.probability != null && html`<span class="num muted">${outcome.probability}%</span>`}</span>
         ${outcome.probability != null && html`<span class="pg-bar" aria-hidden="true"><i style=${`width:${outcome.probability}%`}></i></span>`}
-        <span class=${`pg-call ${outcome.acts.length ? "act" : ""}`}>${outcomeCalls(outcome)}</span>
+        <span class=${`pg-call ${outcome.acts.length ? "act" : ""}`}>${shut ? event.ended ? t("不再询问") : event.asks ? t("没有选这个") : t("不会发生了") : outcomeCalls(outcome)}</span>
         ${outcome.then && html`<span class="pg-then">${bare(outcome.then)}</span>`}
       </button>
       ${after.map((then) => html`<button type="button" class="pg-also" key=${then.id} onClick=${() => onPick(then.id)}>

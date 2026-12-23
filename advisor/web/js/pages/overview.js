@@ -1,9 +1,11 @@
 // Overview: what needs attention today, across the whole watchlist.
 
 import { useQuoteFeed, visitor } from "../visitor.js";
+import { Combined } from "../combined-accounts.js";
 import { api } from "../api.js";
 import { Suggestions } from "../allocation.js";
 import { AssistantEntry } from "../assistant.js";
+import { ExamplePlan, Guide, STARTERS, useGuide } from "../first-run.js";
 import { ago, dateTime, integer, pct, plain, price } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useRef, useState } from "../lib.js";
@@ -12,11 +14,10 @@ import { alertLink, cardLink, itemKey, kept, putOff } from "../long-actions.js";
 import { brief, QueueCard } from "../queue.js";
 import { Stress } from "../risk.js";
 import {
-  Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, Segmented, Snapshot, Sparkline, StanceBadge, SyncNotice, toast, useAsync, useClock, useLive, useView, ViewSwitch,
+  Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, SampleTag, Segmented, Snapshot, Sparkline, StanceBadge, SyncNotice, toast, useAsync, useClock, useLive, useMeta, useView, ViewSwitch,
   volatilityLabel, severity,
 } from "../ui.js";
 
-const STARTERS = ["NVDA", "AAPL", "MSFT", "TSLA", "AMZN", "GOOGL"];
 const JOB_LABEL = { onboarding: t("正在回补新闻"), queued: t("排队分析中"), running: t("正在分析") };
 // How prices reach the page: pushed as they trade, or asked for every few minutes when the push is not up.
 // The lines of a plan are judged the same way: within seconds of a touch, or at the next refresh.
@@ -300,6 +301,7 @@ export function AdvisoryItem({ advisory, onClick }) {
     <div class="stack tight">
       <div class="row wrap" style="gap:8px">
         <span class="symbol">${advisory.symbol}</span><${StanceBadge} stance=${advisory.stance} />
+        ${advisory.sample && html`<${SampleTag} />`}
         ${advisory.stance_changed_from && html`<${Chip} icon="refresh">观点变化<//>`}
         ${advisory.guarded && html`<${Chip} icon="shield" title="模型的建议被风控规则下调">规则已干预<//>`}
         <span class="grow"></span><span class="small muted">${ago(advisory.created_at)}</span>
@@ -339,7 +341,7 @@ function ScoreDetails() {
   <//>`;
   const judged = data.groups.reduce((total, group) => total + (group.leaned || 0), 0);
   const taken = (data.views || []).reduce((total, view) => total + view.count, 0);
-  return html`<${Card} title="建议复盘" icon="scale" sub=${t`过去 180 天的建议放到今天看对了多少，对照同期持有 ${data.benchmark}`}>
+  return html`<div class="stack"><${Card} title="建议复盘" icon="scale" sub=${t`过去 180 天的建议放到今天看对了多少，对照同期持有 ${data.benchmark}`}>
     <p class="small muted">从建议发出后的首个收盘起，再过一个交易日，按写入价和最新报价逐份统计。方向按未舍入的超额判断，中性建议和平局不计入正确率。基准与自身相比算平局。</p>
     ${taken > 0 && data.calendar_available === false && html`<p class="note">交易日历不可用。按已有日线日期和美东 16 时估算，可能遗漏缺失的交易日或提前收市。</p>`}
     <div class="table-wrap score-table" role="region" aria-label=${t("建议复盘")} tabindex="0">
@@ -378,6 +380,43 @@ function ScoreDetails() {
       </div>`)}
     </div>`}
     ${data.plan_record && html`<${PlanRecord} ...${data.plan_record} />`}
+  <//>
+  ${data.forecasts && html`<${Forecasts} ...${data.forecasts} />`}</div>`;
+}
+
+/** The probabilities on file before an official release, against what an independent source then said. */
+export function Forecasts({ scored, needed, enough, brier, uniform, bands, judges, suggested, gaps, events }) {
+  const left = [
+    gaps.pending && t`还没有结果 ${gaps.pending}`, gaps.dependent && t`只有标准模型或媒体给的答案 ${gaps.dependent}`,
+    gaps.untimed && t`缺官方发布时间 ${gaps.untimed}`, gaps.late && t`发布前没有存档 ${gaps.late}`,
+    gaps.changed && t`裁决对应的问法已改 ${gaps.changed}`, gaps.disputed && t`裁决互相矛盾 ${gaps.disputed}`,
+  ].filter(Boolean).join(t("，"));
+  return html`<${Card} title="AI 概率成绩单" icon="scale" fold="forecasts"
+    summary=${enough ? t`${scored} 个事件，Brier 分 ${brier}，等概率参照 ${uniform}` : t`已计分 ${scored}/${needed} 个事件，还不能下结论`}>
+    <div class="stack tight">
+      ${enough ? html`
+        <div class="minis">
+          <div class="mini"><span>计分事件</span><b>${scored}</b></div>
+          <div class="mini"><span>Brier 分</span><b>${brier}</b></div>
+          <div class="mini"><span>等概率参照</span><b>${uniform}</b></div>
+        </div>
+        <div>${brier < uniform ? t("AI 给的概率比平均分配更接近结果。") : brier > uniform ? t("AI 给的概率还不如平均分配接近结果。") : t("AI 给的概率和平均分配一样接近结果。")}
+          <span class="small muted"> Brier 分越低越好，范围 0 到 2。</span></div>
+        <div class="table-wrap" role="region" aria-label=${t("按概率分档")} tabindex="0"><table class="data">
+          <thead><tr><th>预估概率</th><th class="right">结果数</th><th class="right">平均预估</th><th class="right">实际发生</th></tr></thead>
+          <tbody>${bands.map((band) => html`<tr key=${band.from_pct}><td class="num" style="white-space:nowrap">${band.from_pct}–${band.to_pct}%</td>
+            <td class="right num">${band.count}</td><td class="right num">${band.count ? `${band.expected_pct}%` : "—"}</td>
+            <td class="right num">${band.count ? `${band.actual_pct}%` : "—"}</td></tr>`)}</tbody>
+        </table></div>`
+      : html`<div>已计分 ${scored} 个事件，满 ${needed} 个才显示分数。样本太少，还看不出概率准不准。</div>
+        <progress max=${needed} value=${scored} aria-label=${t("已计分事件")} style="width:100%"></progress>`}
+      ${scored > 0 && html`<div class="small muted">裁决来源：规则判定 ${judges.rule} 个，官方原文 ${judges.official} 个，读者确认 ${judges.reader} 个。</div>`}
+      ${suggested > 0 && html`<div class="small muted">读者确认中有 ${suggested} 个采用了系统建议。</div>`}
+      ${left && html`<div class="small muted">共存档 ${events} 个事件，未计分的有：${left}。</div>`}
+      <div class="small muted">计划保存时，每种结果的概率随即存档，之后不能改。计分只用官方发布前最后一次存档，同一事件只算一次。以前的计划没有存档，不计分。</div>
+      <div class="row wrap"><a class="btn small" download href="/api/scorecard/forecasts.json"><${Icon} name="download" size=${14} />导出汇总 JSON</a>
+        <span class="small muted">只有汇总数字，不含股票、事件内容和账户。</span></div>
+    </div>
   <//>`;
 }
 
@@ -393,10 +432,8 @@ function PlanRecord({ lines: l, events: e }) {
         <div class="small muted">仅有止损记录 ${l.stop_only} 份，仅有目标记录 ${l.target_only} 份，其余 ${l.unknown} 份无记录或先后不明。只比较同版计划保留的触发时间，不能还原盘中走势或成交。</div>
         <div class="label">事件概率与已记录裁决</div>
         <div>概率有效的事件共 ${e.count} 个，可评分 ${e.scored} 个。无答复 ${e.pending} 个，结论不明 ${e.unclear} 个，另排除 ${e.excluded} 个。缺少有效概率 ${e.invalid} 个。</div>
-        ${e.scored > 0 && html`<div class="small muted">评分依据来自人工 ${j.reader} 个、模型 ${j.model} 个、指标 ${j.indicator} 个、公告判定 ${j.source} 个、双媒体核实 ${j.media || 0} 个。</div>
-          <div>Brier 分数 ${e.brier}，同一批事件按等概率估算为 ${e.uniform}。越低越接近裁决。</div>`}
-        ${e.scored < 20 && html`<div class="small muted">可评分事件不足 20 个，样本较少。</div>`}
-        <div class="small muted">同一事件可能出现在多版计划中。裁决未经独立核实，概率也可能写于事后，不能据此推算实际命中率。</div>
+        ${e.scored > 0 && html`<div class="small muted">评分依据来自人工 ${j.reader} 个、模型 ${j.model} 个、指标 ${j.indicator} 个、公告判定 ${j.source} 个、双媒体核实 ${j.media || 0} 个。</div>`}
+        <div class="small muted">同一事件可能出现在多版计划中，裁决也包括模型自己的判断。概率准不准，看「AI 概率成绩单」。</div>
       </div>
     <//>
   </div>`;
@@ -514,7 +551,7 @@ function accountKind(portfolio) {
 }
 
 export function ModelStatus({ data }) {
-  if (api.readOnly || data.analysis_outage) return null;
+  if (api.readOnly || data.analysis_outage || data.sample_answers) return null;
   const last = data.last_model_task;
   const status = !data.llm_ready ? t("尚未配置模型通道，无法初筛与研判。")
     : !last ? t("后台已配置模型通道，尚无任务结果。请核对账号，手动测试可能消耗额度。")
@@ -529,14 +566,17 @@ export function ModelStatus({ data }) {
   </div>`;
 }
 
-export function DemoNotice({ portfolio }) {
+export function DemoNotice({ portfolio, samples, demo = false, simulated = true }) {
   return html`<div class="banner demo"><${Icon} name="alert" />
-    <div class="grow"><b>模拟行情</b> · ${accountKind(portfolio)}
-      <div>新闻和财报可能来自真实来源。模型调用可能消耗额度或产生费用。请勿依据模拟行情投资。</div></div>
-    <a class="btn small" href="#/settings">接入行情数据</a></div>`;
+    <div class="grow"><b>${simulated ? t("模拟行情") : t("演示模式")}</b> · ${accountKind(portfolio)}
+      ${demo && html`<div><b>演示模式不下单。</b></div>`}
+      <div>${samples ? t("研判和回答都是内置示例，不调用模型，也不花额度。新闻可能来自真实来源，但没有人评估过。请勿据此投资。")
+        : t("新闻和财报可能来自真实来源。你打开了真模型，调用会消耗额度或产生费用。请勿依据模拟行情投资。")}</div></div>
+    ${simulated && html`<a class="btn small" href="#/settings">接入行情数据</a>`}</div>`;
 }
 
-export function OverviewPage() {
+export function OverviewPage({ params = {}, session, onSessionChanged }) {
+  const { demo } = useMeta();
   const snapshot = useAsync(() => api.get("/overview"), []);
   const { data, error, reload, at } = snapshot;
   useLive(["quotes", "advisory", "news", "job", "alert", "alerts-read", "settings", "plan", "acted", "orders"], reload);
@@ -545,9 +585,12 @@ export function OverviewPage() {
   const ticks = useTicks();
   const feed = useQuoteFeed(data);
   const [view] = useView();
+  const guide = useGuide(data, params.guide);
   if (error && !data) return html`<${Empty} icon="alert" title=${error.message}><button class="btn" onClick=${reload}>重试</button><//>`;
   if (!data) return html`<div class="empty"><span class="spinner"></span></div>`;
   const { stats, watchlist, triage } = data;
+  const connecting = guide.open && !guide.done.model;  // what fails for want of a model is what the guide is on
+  const waiting = guide.open && guide.current !== "plan";  // and what is owed for it is asked for again at the guide's end
   const { stream } = feed;
   const fresh = (symbol) => ticks(symbol, at);  // a price pushed since this page's data arrived
   const index = data.benchmark && fresh(data.benchmark.symbol);
@@ -564,7 +607,7 @@ export function OverviewPage() {
       note=${stats.unread_alerts ? html`<a href="#/alerts">去查看</a>` : t("没有待处理的提醒")} />
   </div>`;
   const list = watchlist.length ? html`<${Watchlist} key="list" rows=${watchlist} fresh=${fresh} full=${view === "full"} queue=${data.queue} />`
-    : html`<${Card} flush title="自选股" icon="layers" class="watchlist-card"><${Empty} icon="plus" title="先添加你关心的股票">
+    : !guide.picking && html`<${Card} flush title="自选股" icon="layers" class="watchlist-card"><${Empty} icon="plus" title="先添加你关心的股票">
       <div class="stack" style="align-items:center">
         <div>输入股票代码，或从下方选择。</div>
         <div class="row wrap" style="justify-content:center">${STARTERS.map((symbol) => html`
@@ -588,12 +631,14 @@ export function OverviewPage() {
         ${stream && ["busy", "refused", "down"].includes(stream.state) && html`<div class="small muted" style="margin-top: 6px; max-width: 720px">
           ${stream.detail}。在那之前价格仍按设置里的间隔定时刷新，计划里的价位线是否到价也按这个间隔判断。</div>`}
       </div>
-      <div class="top-controls"><${ViewSwitch} /><${Suggestions} onAdded=${reload} /><${AddSymbol} onAdded=${reload} /></div>
+      <div class="top-controls"><${ViewSwitch} /><${Suggestions} onAdded=${reload} />${!guide.picking && html`<${AddSymbol} onAdded=${reload} />`}</div>
     </div>
+    ${guide.open && html`<${Guide} data=${data} guide=${guide} session=${session} onSessionChanged=${onSessionChanged} reload=${reload}
+      add=${html`<${AddSymbol} onAdded=${reload} />`} />`}
     <div class="banners">
     ${visitor && html`<${visitor.Notice} data=${feed} />`}
-    ${data.data_mode === "simulated" && html`<${DemoNotice} portfolio=${data.portfolio} />`}
-    ${data.data_mode === "none" && html`<div class="banner"><${Icon} name="alert" />
+    ${(demo || data.data_mode === "simulated") && html`<${DemoNotice} portfolio=${data.portfolio} samples=${data.sample_answers} demo=${demo} simulated=${data.data_mode === "simulated"} />`}
+    ${data.data_mode === "none" && !guide.open && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>尚未接入行情：</b>新闻与财报照常工作，但没有价格、走势图和期权分析。</div>
       <a class="btn small" href="#/settings">接入行情数据</a></div>`}
     ${data.market_error && html`<div class="banner"><${Icon} name="alert" />
@@ -602,7 +647,7 @@ export function OverviewPage() {
     ${data.account_error && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>券商账户读取失败：</b>${data.account_error}</div>
       <a class="btn small" href="#/settings?group=broker">检查券商账户</a></div>`}
-    ${(triage?.failed || triage?.told) ? html`<div class="banner model" role="status"><${Icon} name="alert" />
+    ${(triage?.failed || triage?.told) && !connecting ? html`<div class="banner model" role="status"><${Icon} name="alert" />
       <div class="grow"><b>${!triage.failed ? t("标准初筛等待恢复确认") : triage.failures >= 2 ? t("标准初筛连续失败") : t("部分新闻待重试")}</b>
         <div>${t`共 ${triage.stories} 件新闻待初筛，其中 ${triage.failed} 件调用失败。`}</div>
         <div class="small muted">${[
@@ -611,13 +656,15 @@ export function OverviewPage() {
           triage.retry_at && data.llm_ready && t`下次重试 ${new Date(triage.retry_at).toLocaleTimeString()}`,
         ].filter(Boolean).join(" · ")}</div></div>
       <a class="btn small" href="#/models?group=channel">查看模型通道</a></div>` : null}
-    ${data.analysis_outage && html`<div class="banner model"><${Icon} name="alert" />
+    ${data.analysis_outage && !guide.open && html`<div class="banner model"><${Icon} name="alert" />
       <div class="grow"><b>研判中断：</b>${data.analysis_outage.hint || t("模型调用接连失败。")}
         <div class="small muted">已连续失败 ${data.analysis_outage.failures} 次，第一次在${ago(data.analysis_outage.since)}：${data.analysis_outage.error}</div>
         <div class="small muted">恢复后会补齐队列中的研判。点“重新研判”可立即重试。</div></div>
       <a class="btn small" href="#/models?group=channel">查看模型通道</a></div>`}
-    ${!data.advisories.length && html`<${ModelStatus} data=${data} />`}
+    ${!data.advisories.length && !guide.open && html`<${ModelStatus} data=${data} />`}
     </div>
+
+    ${visitor ? html`<${visitor.Plans} data=${data} />` : !data.advisories.length && html`<${ExamplePlan} />`}
 
     <div class=${`daily-board ${view}`}>
       <${Attention} plan=${data.plan || []} urgent=${data.urgent || []} unattended=${data.unattended || []} stepIds=${data.unattended_steps} arrangements=${data.arrangements || []}
@@ -628,9 +675,10 @@ export function OverviewPage() {
     ${visitor && html`<${visitor.Portfolio} data=${data} full=${view === "full"} />`}
     ${data.portfolio && html`<${Portfolio} full=${view === "full"} portfolio=${data.portfolio} onChanged=${reload} fresh=${fresh} />`}
     <${Stress} stamp=${data} />
+    ${!api.readOnly && html`<${Combined} />`}
     ${data.advisories.length > 0 && (!data.llm_ready || data.queue?.rows?.length > 0 || data.last_model_task?.ok === false)
       && html`<${ModelStatus} data=${data} />`}
-    <${QueueCard} queue=${data.queue} at=${at} />
+    ${!waiting && html`<${QueueCard} queue=${data.queue} at=${at} />`}
 
     <${AssistantEntry} />
     <div class="grid two">
@@ -638,6 +686,7 @@ export function OverviewPage() {
         ${data.advisories.length ? html`<div class="feed">${data.advisories.map((advisory) => html`<${AdvisoryItem} key=${advisory.id} advisory=${advisory} />`)}</div>`
           : html`<${Empty} icon="spark" title="还没有研判">${!watchlist.length ? t("添加自选股后，系统会安排首次研判。")
             : !data.llm_ready ? t("已添加自选股，请配置模型通道。")
+            : waiting ? t("完成上面三步，就会写出第一份研判。")
             : data.queue?.rows?.length ? t("首份研判尚未完成，请查看研判队列。") : t("打开自选股，可查看研判进度或发起研判。")}<//>`}
       <//>
       <${Scorecard} />

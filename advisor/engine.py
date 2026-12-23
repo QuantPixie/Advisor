@@ -38,8 +38,10 @@ from . import (
     comparison,
     decision_cutoffs,
     fact_history,
+    forecasts,
     health,
     riskbook,
+    sample_answers,
     spending,
     timing,
     tuning,
@@ -256,6 +258,7 @@ SHARED_PUSH = {
     if provider.supports("shared_news_push")
 }
 FEED_POLLS = {f"{name}_news": name for name in polled_news()}
+DEMO_LOOKUP_SECONDS = 3.0  # what the demo waits for the SEC's list before it uses its own few names
 POLLED_NEWS = (*FEED_POLLS, "google_news", "sec_filings")
 OPTION_REFRESHES_PER_CYCLE = 3
 REVIEWS_PER_CYCLE = 1
@@ -362,7 +365,7 @@ class Engine:
         self.hub = Hub()
         self.store = Store(config.data_dir / "advisor.sqlite3", lambda: self.hub.publish("activity", {}))
         timing.record(self.store.interrupt_analysis_timings)
-        self.settings = Settings(self.store, channel_defaults())
+        self.settings = Settings(self.store, channel_defaults(), demo=config.demo)
         wording.use(self.settings["reader"]["language"])
         self._sending_notices: set[tuple[str, int, str]] = set()
         self.store.alert_targets = self._alert_targets
@@ -371,9 +374,10 @@ class Engine:
         self.http = Http("QuantPixie-Advisor/1.0")
         self._jev_http = httpx.AsyncClient(trust_env=False)
         self.jev = Jev(self._jev_http, self.settings, self.store)
+        self.jev.closed = config.sample_answers
         self.sec = Sec(self.http, self.store, self.settings["sources"]["sec_user_agent"])
         self.sec.policy = lambda: self.settings["tuning"]
-        self.llm = LLM(self.settings["llm"], config.data_dir)
+        self.llm = LLM(self.settings["llm"], config.data_dir, samples=config.sample_answers)
         self.llm.tuning = lambda: self.settings["tuning"]
         self.llm.resize_tuned_lanes()
         self.llm.jev = self.jev
@@ -482,6 +486,7 @@ class Engine:
         self._news_poll_started: dict[str, float] = {}  # monotonic starts of the independent polls
         self._session_open = is_market_open()
         self.event_watcher: EventWatcher | None = None
+        self._budget_cache: tuple[datetime, int, dict] | None = None
         self._budget_start: datetime | None = None
         self.discovery = Discovery(self)
         self.plan_checks = PlanChecks(self)
@@ -981,11 +986,34 @@ class Engine:
             and self.llm.ready
         )
 
+    async def readings_ended(self, arm: dict[str, Any], reason: str) -> None:
+        """A watch that waits for both readings went out of service without its order: the reader is
+        told at once, with the reason."""
+        self.store.log(
+            "trade",
+            wording.say("{symbol} 事件狙击未提交订单。{reason}", symbol=arm["symbol"], reason=reason),
+            "warning",
+        )
+        self.hub.publish("plan", {"symbol": arm["symbol"]})
+        await self.raise_alert(
+            level="urgent",
+            symbol=arm["symbol"],
+            advisory_id=arm["advisory_id"],
+            plan_step=arm["event_id"],
+            prompt=True,
+            title=wording.say("{symbol}｜事件狙击已停止", symbol=arm["symbol"]),
+            body=reason,
+        )
+
     async def _recover_reviews(self) -> None:
         # A restart can interrupt the independent reader after an order has left the desk.
         # Recover only its missing opinion, from the identical document, never the fast decision.
         if not self.event_watcher:
             return
+        # A report signed to wait for both readings, and the service stopped before both were in.
+        reason = wording.say("服务在两次判读完成前重启，订单没有提交，这份授权已作废，不会补发。")
+        for arm in self.store.end_interrupted_readings(reason):
+            await self.readings_ended(arm, reason)
         for arm in self.store.event_reviews_due():
             self.position_reviews.prepare_context(arm["symbol"])
             try:
@@ -1064,8 +1092,12 @@ class Engine:
         if not SYMBOL_PATTERN.match(symbol):
             raise ValueError(wording.say("股票代码格式不正确"))
         entry = None
-        with contextlib.suppress(SourceError):
-            entry = await self.sec.lookup(symbol) or await self.sec.lookup(symbol.replace(".", "-"))
+        listed = self._demo_symbols.get(symbol)  # the demo knows a few without asking anyone
+        with contextlib.suppress(SourceError, TimeoutError):
+            async with asyncio.timeout(DEMO_LOOKUP_SECONDS if listed else None):
+                entry = await self.sec.lookup(symbol) or await self.sec.lookup(symbol.replace(".", "-"))
+        if entry is None and listed:
+            return {"symbol": symbol, "name": listed, "cik": None}
         if entry is None:
             # Not an SEC registrant: accept only if a real market source can actually quote it.
             quotes = {}
@@ -1081,6 +1113,21 @@ class Engine:
             "name": entry["name"] if entry else symbol,
             "cik": entry["cik"] if entry else None,
         }
+
+    @property
+    def _demo_symbols(self) -> dict[str, str]:
+        simulated = self.config.demo and self.research.data_mode == "simulated"
+        return sample_answers.SYMBOLS if simulated else {}
+
+    async def search_symbols(self, text: str) -> list[dict[str, str]]:
+        try:
+            async with asyncio.timeout(DEMO_LOOKUP_SECONDS if self._demo_symbols else None):
+                found = await self.sec.search(text)
+        except (SourceError, TimeoutError):
+            found = []
+        known = {row["symbol"] for row in found}
+        listed = sample_answers.search(text) if self._demo_symbols else []
+        return found + [row for row in listed if row["symbol"] not in known]
 
     async def add_symbol(self, raw_symbol: str) -> dict[str, Any]:
         symbol = raw_symbol.strip().upper()
@@ -1113,6 +1160,8 @@ class Engine:
             await self.research.refresh_quotes([symbol])
             since = utcnow() - timedelta(days=self.settings["sources"]["backfill_days"])
             await self.newsroom.collect([watch], since=since)
+            if self.llm.samples and self._demo_symbols and not self.store.has_news(symbol):
+                self.newsroom.ingest_watched(sample_answers.news(symbol, utcnow()))
             self.hub.publish("news", {"symbol": symbol})
             for _ in range(self.settings["tuning"]["triage_rounds"]):
                 if not await self.newsroom.triage(on_judged=judged):
@@ -1132,6 +1181,7 @@ class Engine:
             self.hub.publish("rtpr", {"reset": True})
         self.store.cache_drop(f"draft-review:{symbol}:")
         self.store.cache_drop(f"plan-check:{symbol}")
+        self.store.forget_first_plan(symbol)
         self.store.purge_symbol_news(symbol)
         self.plan_checks.forget(symbol)
         self._asking.pop(symbol, None)
@@ -1231,6 +1281,37 @@ class Engine:
         stories = sorted(leads.values(), key=lambda row: -row["importance"])
         return [row["id"] for row in _told_once(stories)[:limit]]
 
+    def first_plans(self) -> list[str]:
+        """Ask for the first analysis of every stock without one, for the first-visit guide.
+
+        Once for each stock, whatever page asks and however often: after that a failed analysis
+        keeps to its own waits (``_owe``) until the reader asks for it by hand. One under way is
+        not asked for a second time, and what it comes to is waited for before this counts.
+
+        Nobody clicked for it, so it is the analysis a stock gets on being added: the day's ceiling
+        and the model budget apply. One the budget holds back is left to go ahead by itself. One that
+        failed and waits is tried now, as what it was and with its failures still counted.
+        """
+        asked = []
+        for watch in self.store.watchlist():
+            symbol = watch["symbol"]
+            if self.job_state(symbol) or self.store.latest_advisory(symbol):
+                continue
+            job = self._queue.get(symbol)
+            if job and self._budget_holds({symbol: job}):
+                continue
+            if not self.store.claim_first_plan(symbol):
+                continue
+            if job is None:
+                self.request_analysis(symbol, trigger="initial", delay=0)
+            else:
+                job.pop("owed", None)
+                job.pop("reserved", None)  # it asks for its place in the day's allowance once more
+                job["due"] = time.monotonic()
+                self.hub.publish("job", {"symbol": symbol, "state": "queued"})
+            asked.append(symbol)
+        return asked
+
     def request_analysis(
         self,
         symbol: str,
@@ -1277,6 +1358,13 @@ class Engine:
             job = self._queue[symbol] = self._new_job(trigger, note, now + wait)
         # Requests merge under the foremost trigger; one that may not be skipped keeps the merged job alive.
         job["uncapped"] = job["uncapped"] or trigger in UNCAPPED
+        # Backfill is handled by the first review itself. Do not confuse its ordinary
+        # background stories with fresh, unanswered news that independently merits analysis.
+        if trigger == "initial" and any(
+            row["source"] not in MONITORED and symbol in self.newsworthy(row)
+            for row in self.store.news_by_ids(news_ids)
+        ):
+            job["material_news"] = True
         if trigger == "manual":
             job["checked_split"] = self.store.split_hold(symbol)
         if TRIGGER_PRIORITY.index(trigger) < TRIGGER_PRIORITY.index(job["trigger"]):
@@ -1359,7 +1447,7 @@ class Engine:
             "running"
             if symbol in self._running
             else "queued"
-            if waiting and "owed" not in waiting
+            if waiting and "owed" not in waiting and not self._budget_holds({symbol: waiting})
             else "onboarding"
             if symbol in self._onboarding
             else None
@@ -1423,6 +1511,40 @@ class Engine:
         owed while the model channel is taken to be at fault, not before the channel is next tried."""
         return max(job["due"], self._retry_at) if "owed" in job else job["due"]
 
+    def model_budget(self) -> dict[str, Any]:
+        start = utcnow().astimezone(MARKET_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+        revision = self.store.receipt_revision
+        cached = self._budget_cache
+        if cached is None or cached[:2] != (start, revision):
+            cached = self._budget_cache = start, revision, spending.budget_usage(self.store, start)
+        usage = cached[2]
+        alerts = self.settings["alerts"]
+        limit = alerts["daily_model_budget_usd"]
+        reached = limit > 0 and usage["cost"] is not None and usage["cost"] >= limit
+        return usage | {
+            "limit": limit,
+            "reached": reached,
+            "pause": alerts["pause_routine"],
+            "until": iso(start + timedelta(days=1)),
+        }
+
+    def _budget_holds(self, waiting: dict[str, dict[str, Any]]) -> dict[str, str]:
+        alerts = self.settings["alerts"]
+        if not alerts["pause_routine"] or not alerts["daily_model_budget_usd"]:
+            return {}
+        routine = [
+            s
+            for s, job in waiting.items()
+            if job["trigger"] in {"initial", "scheduled", "anomaly"}
+            and not job.get("material_news")
+            and not job.get("incoming_news")
+            and not job.get("read_along")
+            and s not in self._follow_ups
+        ]
+        if routine and (budget := self.model_budget())["reached"]:
+            return dict.fromkeys(routine, budget["until"])
+        return {}
+
     def _lined_up(self) -> list[str]:
         """The queued analyses whose time has come, in the order they are started.
 
@@ -1431,11 +1553,15 @@ class Engine:
         is out of the line while its own clock runs, and so never stands in front of the others.
         """
         now, waiting = time.monotonic(), self._waiting()
+        held = self._budget_holds(waiting)
         return sorted(
             (
                 symbol
                 for symbol, job in waiting.items()
-                if symbol not in self._running and symbol not in self._asking and self._ready_at(job) <= now
+                if symbol not in held
+                and symbol not in self._running
+                and symbol not in self._asking
+                and self._ready_at(job) <= now
             ),
             key=lambda symbol: (
                 TRIGGER_PRIORITY.index(waiting[symbol]["trigger"]),
@@ -1708,6 +1834,8 @@ class Engine:
         if self._queue.get(symbol) is job:
             # An owed retry already owns the admitted news; unread arrivals still go through the gate.
             job["incoming_news"] = incoming
+            if absorbed:
+                job["material_news"] = True  # survives subsequent retries even after absorbed_news is drained
         elif (news := incoming + ([] if saved else absorbed)) and self.store.watch(symbol):
             self.request_analysis(symbol, trigger="news", news_ids=news)
 
@@ -1910,8 +2038,12 @@ class Engine:
             ahead = 0 if place < free else place + len(self._running)
             rows.append(queued(symbol, waits="turn" if self.llm.ready else "model", ahead=ahead))
         later = [symbol for symbol in waiting if symbol not in ready and symbol not in self._running]
+        held = self._budget_holds(waiting)
         for symbol in sorted(later, key=lambda symbol: self._ready_at(waiting[symbol])):
             job = waiting[symbol]
+            if symbol in held:
+                rows.append(queued(symbol, waits="budget", until=held[symbol]))
+                continue
             its_own = "owed" not in job or job["due"] > self._retry_at
             waits = "settling" if "owed" not in job else "retry" if its_own else "channel"
             until = iso(moment + timedelta(seconds=max(self._ready_at(job) - now, 0.0)))
@@ -2055,7 +2187,7 @@ class Engine:
         self.hub.publish("job", {"symbol": symbol, "state": "done"})
         if self.planner.reviews:
             self.reviews.changed()
-        if self.dossier.due(symbol):
+        if self.dossier.due(symbol) and not self.llm.samples:
             self._spawn(self.consolidate(symbol))  # the advisory is out; the tidying need not hold it up
         with timing.stage("alert"):
             await self._alert_for_advisory(advisory, watch)
@@ -3111,6 +3243,8 @@ class Engine:
             link = f"{self.config.public_url}/#/intraday?tab=parallel&position={quote(position, safe='')}"
         elif symbol:
             link = f"{self.config.public_url}/#/stock/{symbol}?act=1&alert={alert_id}"
+            if alert.get("advisory_id") and alert.get("plan_step"):
+                link += f"&plan={alert['advisory_id']}&step={quote(alert['plan_step'], safe='')}"
         message = Message(
             f"[{wording.say(LEVELS[level])}] {alert['title']}", alert["body"], link, level, symbol
         )
@@ -3461,7 +3595,7 @@ class Engine:
                     "body": wording.say(
                         "美东时间 {day} 按 API 标价估算已用 ${cost}，预算 ${limit}。"
                         "另有 {missing} 次调用未报告用量、{unknown} tokens 无法计价。"
-                        "实际账单可能不同。模型继续运行。",
+                        "实际账单可能不同。",
                         day=day,
                         cost=f"{usage['cost']:.4f}",
                         limit=f"{limit:g}",
@@ -3634,6 +3768,7 @@ class Engine:
             "range_pct": analysis["short_term"]["range_pct"],
             "stance_changed_from": analysis.get("stance_changed_from"),
             "guarded": bool(analysis.get("guardrails")),
+            "sample": str(advisory["model"] or "").startswith(f"{sample_answers.NAME}:"),
         }
         # An advisory keeps its fixed labels as they were written, in Chinese: what set it off, how
         # high the risk, how well it holds. They are said in the language the reader has now.
@@ -3754,6 +3889,7 @@ class Engine:
                 "unread_alerts": self.store.unread_alerts(),
             },
             "llm_ready": self.llm.ready,
+            "sample_answers": self.llm.samples,
             "last_model_task": (
                 {"label": wording.say(TASKS[last["task"]].label), "ok": last["ok"], "at": last["at"]}
                 if (last := getattr(self.llm, "last_task", None)) and last["task"] in TASKS
@@ -4131,14 +4267,28 @@ class Engine:
             ][::-1],
         }
 
+    async def forecast_summary(self) -> dict[str, Any]:
+        """The record of the plans' probabilities as totals alone, to be kept or published."""
+        mode, now = self._record_mode(), utcnow()
+
+        def collect() -> dict[str, Any]:
+            with self.store.calibration_snapshot() as reader:
+                return forecasts.score(*reader.forecast_ledger(mode), now)
+
+        return forecasts.summary(await asyncio.to_thread(collect), mode, now)
+
+    def _record_mode(self) -> str:
+        mode, history = self.research.data_mode, self.research.history
+        if mode == "none" and history is not None:
+            # Fixed horizons need only settled sessions. Do not turn the latest close into a quote.
+            return "simulated" if history.name == "demo" else "live"
+        return mode
+
     async def scorecard(self) -> dict[str, Any]:
         """How past advice has aged: against simply holding the benchmark to this day (``groups``),
         and over the same number of sessions for every view taken (``views``, ``analytics/track.py``)."""
         history, revision = self.research.history, self.research.market_revision
-        mode = self.research.data_mode
-        if mode == "none" and history is not None:
-            # Fixed horizons need only settled sessions. Do not turn the latest close into a quote.
-            mode = "simulated" if history.name == "demo" else "live"
+        mode = self._record_mode()
         now = utcnow()
         since = now - timedelta(days=SCORECARD_DAYS)
 
@@ -4147,9 +4297,10 @@ class Engine:
             with self.store.calibration_snapshot() as reader:
                 rows = [r for r in reader.advisory_ledger(iso(since)) if r.pop("data_mode") == mode]
                 plans = reader.plan_ledger(iso(since), mode)
-            return rows, track.plan_record(plans, now)
+                locked = reader.forecast_ledger(mode)
+            return rows, track.plan_record(plans, now), forecasts.score(*locked, now)
 
-        ledger, plans = await asyncio.to_thread(collect)
+        ledger, plans, forecast = await asyncio.to_thread(collect)
         if history is not self.research.history or revision != self.research.market_revision:
             raise SourceChanged()
         series: dict[str, list[list[Any]]] = {}
@@ -4239,6 +4390,7 @@ class Engine:
             "benchmark": BENCHMARK,
             "calendar_available": calendar_available,
             "plan_record": plans,
+            "forecasts": forecast,
             "coverage": {n: track.tally(began, n) for n in track.HORIZONS},
             "groups": [
                 group("看多建议（买入 / 逢低分批）", [r for r in ledger if r["direction"] > 0]),

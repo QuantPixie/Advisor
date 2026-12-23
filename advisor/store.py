@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -16,10 +17,11 @@ from pathlib import Path
 from statistics import median, quantiles
 from typing import Any
 
-from . import fact_history, metering, timing, wording
+from . import fact_history, forecasts, metering, notice_timing, timing, wording
 from .analytics import intraday as day_rules
 from .analytics.credibility import JEV_UNRELATED
 from .analytics.ticket import describe_standing
+from .event_policy import OFFICIAL
 from .util import iso, parse_iso, utcnow
 
 # Watches for a new text in a signed window (``event_watch.CURRENT_SOURCES``, which a test holds
@@ -30,10 +32,27 @@ log = logging.getLogger("advisor")
 
 # Version zero covers databases from before schema numbering. Never migrate a newer file backwards.
 SCHEMA_VERSION = 1
+# A file that has held an order signed to wait for both readings (``event_watches.wait_review``). A
+# release that knows only version 1 would ignore the term and send on the first reading, so it must not
+# open the file. A file without such an order stays at 1, and the release before can still open it.
+WAITING_SCHEMA = NEWEST_SCHEMA = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
     section TEXT PRIMARY KEY,
     value   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_changes (
+    id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL,
+    record_id INTEGER NOT NULL, advisory_id INTEGER, previous_advisory_id INTEGER,
+    step_id TEXT, previous_step_id TEXT, before_value TEXT, after_value TEXT, detail TEXT
+);
+CREATE INDEX IF NOT EXISTS audit_by_symbol ON audit_changes(symbol,at);
+CREATE INDEX IF NOT EXISTS audit_by_record ON audit_changes(kind,record_id,id);
+
+CREATE TABLE IF NOT EXISTS reader_tokens (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, digest TEXT UNIQUE NOT NULL,
+    created_at TEXT NOT NULL, last_used_at TEXT, binding TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS dashboard_sessions (
@@ -424,6 +443,34 @@ CREATE TABLE IF NOT EXISTS plan_steps (
     PRIMARY KEY (advisory_id, step_id)
 ) WITHOUT ROWID;
 
+-- Observations only. Restoring a price line to waiting does not erase a previous trigger. An outcome
+-- the reader takes back was never one: ``withdrawn_at``.
+CREATE TABLE IF NOT EXISTS execution_triggers (
+    id INTEGER PRIMARY KEY,
+    advisory_id INTEGER NOT NULL REFERENCES advisories(id) ON DELETE CASCADE,
+    step_id TEXT NOT NULL, due_at TEXT NOT NULL, trigger_qty REAL,
+    plan_multiplier INTEGER, plan_lots INTEGER, event_ref TEXT, done_by TEXT, withdrawn_at TEXT
+);
+CREATE INDEX IF NOT EXISTS execution_due ON execution_triggers(advisory_id,step_id,due_at);
+
+-- The probabilities each plan gave its events, as they stood when it was saved. Written once: what a
+-- later plan or the reader says of the event never reaches back to them (``forecasts.py``).
+CREATE TABLE IF NOT EXISTS forecast_locks (
+    advisory_id INTEGER NOT NULL,
+    event_id    TEXT NOT NULL,
+    symbol      TEXT NOT NULL,
+    locked_at   TEXT NOT NULL,
+    data_mode   TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    position    INTEGER NOT NULL,       -- where in the plan the event stands
+    fact        TEXT NOT NULL,          -- the same event in any plan
+    definition  TEXT NOT NULL,          -- a fingerprint of what was asked and of its outcomes
+    chances     TEXT NOT NULL,          -- {outcome: 0 to 1}
+    PRIMARY KEY (advisory_id, event_id)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS forecast_locks_stand BEFORE UPDATE ON forecast_locks
+BEGIN SELECT RAISE(ABORT, 'a forecast on file is not rewritten'); END;
+
 -- One evidence review per plan/version and event. A requested review can outlive a plan,
 -- but its receipt never restores the plan, confers authority or becomes an order receipt.
 CREATE TABLE IF NOT EXISTS checkpoint_reviews (
@@ -538,6 +585,17 @@ CREATE TABLE IF NOT EXISTS event_monitors (
     health TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_event_monitors ON event_monitors(status,expires_at);
+CREATE TABLE IF NOT EXISTS notice_timings (
+    source       TEXT NOT NULL,
+    document     TEXT NOT NULL,
+    published_at TEXT,
+    detected_at  TEXT NOT NULL,
+    judged_at    TEXT,
+    backlog      INTEGER NOT NULL,
+    missing_added INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(source,document)
+);
+CREATE INDEX IF NOT EXISTS notice_detected ON notice_timings(detected_at);
 CREATE TABLE IF NOT EXISTS event_observations (
     id INTEGER PRIMARY KEY, monitor_id TEXT NOT NULL, revision INTEGER NOT NULL,
     source TEXT NOT NULL, doc_key TEXT NOT NULL, at TEXT NOT NULL, published_at TEXT,
@@ -599,7 +657,8 @@ CREATE TABLE IF NOT EXISTS event_watches (
     decided_at    TEXT,
     disagreement  INTEGER NOT NULL DEFAULT 0,
     judge         TEXT NOT NULL DEFAULT 'jev',  -- who reads the text for the quick finding, as signed
-    shadow        TEXT                 -- another reader's finding on the same text: recorded, never acted on
+    shadow        TEXT,                -- another reader's finding on the same text: recorded, never acted on
+    wait_review   INTEGER NOT NULL DEFAULT 0  -- as signed: the order waits for the review to agree
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_watch_event ON event_watches (advisory_id, event_id)
     WHERE status = 'armed';
@@ -780,6 +839,7 @@ STANDING_REPLACED = "计划已更新，这条预授权随旧计划一起作废"
 # Columns added after their table first shipped. CREATE TABLE covers a new database; these bring an
 # existing file up to date.
 ADDED_COLUMNS = (
+    ("notice_timings", "missing_added", "INTEGER NOT NULL DEFAULT 0"),
     ("advisories", "split_at", "TEXT"),
     ("alerts", "plan_step", "TEXT"),
     ("alerts", "portfolio_id", "TEXT"),
@@ -836,6 +896,8 @@ ADDED_COLUMNS = (
     # only one there was. And which one gave each recorded answer, so a week's tally is per model.
     ("event_watches", "decision_model", "TEXT NOT NULL DEFAULT ''"),
     ("jev_decisions", "model", "TEXT NOT NULL DEFAULT ''"),
+    # Signed to send only once the independent review agrees. What was signed before the choice keeps 0.
+    ("event_watches", "wait_review", "INTEGER NOT NULL DEFAULT 0"),
     # The news a finding was filed as, and what became of it against the plan (``event_checks.py``).
     ("event_observations", "news_id", "INTEGER"),
     ("event_observations", "result", "TEXT NOT NULL DEFAULT ''"),
@@ -924,7 +986,7 @@ def online_backup(source: Path, target: Path) -> None:
 
 def _version(db: sqlite3.Connection) -> int:
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if not 0 <= version <= SCHEMA_VERSION:
+    if not 0 <= version <= NEWEST_SCHEMA:
         raise sqlite3.DatabaseError(wording.say("数据库版本不兼容，请用创建该库的版本或更高版本。"))
     return version
 
@@ -935,6 +997,8 @@ def isolate_recovery(path: Path) -> None:
         db.execute("PRAGMA trusted_schema=OFF")
         _version(db)
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "reader_tokens" in tables and db.execute("SELECT 1 FROM reader_tokens LIMIT 1").fetchone():
+            db.execute("DELETE FROM reader_tokens")
         if (
             "dashboard_sessions" in tables
             and db.execute("SELECT 1 FROM dashboard_sessions LIMIT 1").fetchone()
@@ -1046,6 +1110,8 @@ class Store:
         self._plan_stamps: dict[str, int] = {}  # symbol -> how often what its plan reads as was written
         self._standing_written = 0  # how often an order confirmed in advance was put on file or taken off
         self._model_calls_written = 0
+        self._opened_at = iso(utcnow())
+        self.receipt_revision = 0
         self._last_news_id = 0  # the highest there was when articles were last deleted
         self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
@@ -1067,6 +1133,36 @@ class Store:
             "CREATE INDEX IF NOT EXISTS advisories_by_split ON advisories (symbol, id) "
             "WHERE split_at IS NOT NULL"
         )
+        # Capture overwritten state atomically, including recovery and bulk cancellations.
+        # Triggers use only ordinary scalar columns and are installed after legacy migrations.
+        for table, key, plan, step, field, detail in (
+            ("standing_orders", "id", "advisory_id", "step_id", "status", "detail"),
+            ("event_watches", "id", "advisory_id", "event_id", "status", "detail"),
+            ("orders", "id", None, None, "status", "detail"),
+            ("plan_steps", "advisory_id", "advisory_id", "step_id", "status", None),
+            ("advisories", "id", "id", None, "plan_multiplier", None),
+            ("advisories", "id", "id", None, "plan_lots", None),
+            ("advisories", "id", "id", None, "plan_target_shares", None),
+            ("advisories", "id", "id", None, "plan_ways", None),
+        ):
+            aid, old_aid = (f"NEW.{plan}", f"OLD.{plan}") if plan else ("NULL", "NULL")
+            sid, old_sid = (f"NEW.{step}", f"OLD.{step}") if step else ("NULL", "NULL")
+            self._conn.execute(
+                f"CREATE TRIGGER IF NOT EXISTS audit_{table}_{field} AFTER UPDATE ON {table} "
+                f"WHEN OLD.{field} IS NOT NEW.{field} OR {old_aid} IS NOT {aid} OR {old_sid} IS NOT {sid} "
+                "BEGIN INSERT INTO audit_changes(symbol,at,kind,record_id,advisory_id,previous_advisory_id,"
+                "step_id,previous_step_id,before_value,after_value,detail) "
+                f"VALUES(NEW.symbol,strftime('%Y-%m-%dT%H:%M:%SZ','now'),'{table}',NEW.{key},"
+                f"{aid},{old_aid},{sid},{old_sid},OLD.{field},NEW.{field},"
+                + (f"NEW.{detail}" if detail else f"'{field}'")
+                + "); END"
+            )
+        # After the columns, so that a file from before this one has it to guard.
+        self._conn.execute(
+            "CREATE TRIGGER IF NOT EXISTS event_watches_wait_stands BEFORE UPDATE OF wait_review "
+            "ON event_watches WHEN NEW.wait_review IS NOT OLD.wait_review "
+            "BEGIN SELECT RAISE(ABORT, 'whether an order waits is as it was signed'); END"
+        )
         self._backfill_versions()
         # A release from before the review list may have revised an article on it. The revision is new.
         self._conn.execute(
@@ -1074,8 +1170,9 @@ class Store:
             "(SELECT max(v.id) FROM news_versions v WHERE v.news_id = triage_gaps.news_id)"
         )
         self._backfill_answers()
-        if version < SCHEMA_VERSION:
-            self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        waits = self._conn.execute("SELECT 1 FROM event_watches WHERE wait_review = 1 LIMIT 1").fetchone()
+        if version < (needed := WAITING_SCHEMA if waits else SCHEMA_VERSION):
+            self._conn.execute(f"PRAGMA user_version={needed}")
         if path != ":memory:":
             # The file keeps the credentials entered on the Settings page, and so do the two SQLite
             # writes beside it: nobody but the owner reads them, whatever the umask was.
@@ -1085,6 +1182,10 @@ class Store:
 
     def close(self) -> None:
         self._conn.close()
+
+    def schema_version(self) -> int:
+        """What this file is marked with, which can be higher than a new file's (``NEWEST_SCHEMA``)."""
+        return _version(self._conn)
 
     # --- primitives -----------------------------------------------------------------
 
@@ -1912,6 +2013,223 @@ class Store:
 
     def clear_dashboard_sessions(self) -> None:
         self.execute("DELETE FROM dashboard_sessions")
+        self.execute("DELETE FROM reader_tokens")
+
+    def audit_rows(self, symbol: str, start: str, stop: str) -> dict[str, list[dict[str, Any]]]:
+        """A bounded read transaction. Follow explicit references back across the start date."""
+        result: dict[str, list[dict[str, Any]]] = {}
+        with self.calibration_snapshot() as reader:
+            db = reader._conn
+            deadline = time.monotonic() + 10
+            remaining, budget = 5000, 8 * 1024 * 1024
+            old_limit = db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, budget)
+            db.set_progress_handler(lambda: int(time.monotonic() > deadline), 5000)
+
+            def take(table: str, where: str, params: tuple = (), columns: str = "*") -> list[dict]:
+                nonlocal remaining, budget
+                rows: list[dict[str, Any]] = []
+                for row in db.execute(f"SELECT {columns} FROM {table} WHERE {where}", params):
+                    budget -= sum(len(v.encode()) if isinstance(v, str) else 8 for v in row)
+                    remaining -= 1
+                    if remaining < 0 or budget < 0:
+                        raise OverflowError
+                    rows.append(_decode(row))
+                result.setdefault(table, []).extend(rows)
+                return result[table]
+
+            def within(*fields: str) -> str:
+                return "(" + " OR ".join(f"({k}>=?2 AND {k}<?3)" for k in fields) + ")"
+
+            scope = (symbol, start, stop)
+            try:
+                changes = take("audit_changes", "symbol=?1 AND " + within("at"), scope)
+                indexed = {
+                    kind: json.dumps([r["record_id"] for r in changes if r["kind"] == kind])
+                    for kind in ("standing_orders", "event_watches", "orders", "advisories")
+                }
+
+                def selected(kind: str, *times: str) -> list[dict]:
+                    return take(
+                        kind,
+                        "symbol=?1 AND (" + within(*times) + " OR id IN (SELECT value FROM json_each(?4)))",
+                        (*scope, indexed[kind]),
+                    )
+
+                orders = selected("orders", "created_at", "updated_at")
+                keys = json.dumps([r["client_order_id"] for r in orders])
+                standing = take(
+                    "standing_orders",
+                    "symbol=?1 AND ("
+                    + within("created_at", "settled_at")
+                    + " OR id IN (SELECT value FROM json_each(?4))"
+                    " OR client_order_id IN (SELECT value FROM json_each(?5))"
+                    " OR correction_id IN (SELECT value FROM json_each(?5)))",
+                    (*scope, indexed["standing_orders"], keys),
+                    # The current plan may even postdate the export window. Read the original
+                    # signature from the first recorded transition, in insertion order.
+                    "*, (SELECT previous_advisory_id FROM audit_changes WHERE kind='standing_orders' "
+                    "AND record_id=standing_orders.id AND symbol=?1 ORDER BY id LIMIT 1) "
+                    "AS signed_advisory_id,"
+                    "(SELECT previous_step_id FROM audit_changes WHERE kind='standing_orders' "
+                    "AND record_id=standing_orders.id AND symbol=?1 ORDER BY id LIMIT 1) AS signed_step_id",
+                )
+                for row in standing:
+                    row["signed_advisory_id"] = row["signed_advisory_id"] or row["advisory_id"]
+                    row["signed_step_id"] = row["signed_step_id"] or row["step_id"]
+                watches = take(
+                    "event_watches",
+                    "symbol=?1 AND ("
+                    + within("armed_at", "decided_at")
+                    + " OR id IN (SELECT value FROM json_each(?4))"
+                    " OR id IN (SELECT value FROM json_each(?5)))",
+                    (*scope, indexed["event_watches"], json.dumps([r["watch_id"] for r in standing])),
+                )
+                alerts = take(
+                    "alerts",
+                    "symbol=?1 AND " + within("created_at"),
+                    scope,
+                    "id,created_at,level,symbol,advisory_id,plan_step,title,body",
+                )
+                steps = take(
+                    "plan_steps",
+                    "symbol=?1 AND ("
+                    + within("due_at", "reminded_at", "told_at", "settled_at")
+                    + " OR advisory_id IN (SELECT id FROM advisories WHERE symbol=?1 AND "
+                    + within("created_at")
+                    + ") OR done_by IN (SELECT value FROM json_each(?4))"
+                    " OR advisory_id||'/'||step_id IN (SELECT value FROM json_each(?5)))",
+                    (
+                        *scope,
+                        keys,
+                        json.dumps(
+                            [f"{r['record_id']}/{r['step_id']}" for r in changes if r["kind"] == "plan_steps"]
+                        ),
+                    ),
+                )
+                # All that is on record of the state of just these records, whenever it changed: how an
+                # authorisation came down from its signing, and whether a state in between is missing.
+                # Charge every additional row to the same budget.
+                take(
+                    "audit_changes",
+                    "symbol=?1 AND NOT (at>=?2 AND at<?3) AND ("
+                    "(kind='standing_orders' AND record_id IN (SELECT value FROM json_each(?4)))"
+                    " OR (kind='orders' AND record_id IN (SELECT value FROM json_each(?5)))"
+                    " OR (kind='event_watches' AND record_id IN (SELECT value FROM json_each(?6)))"
+                    " OR (kind='plan_steps' AND record_id||'/'||step_id IN "
+                    "(SELECT value FROM json_each(?7))))",
+                    (
+                        *scope,
+                        *(json.dumps([r["id"] for r in rows]) for rows in (standing, orders, watches)),
+                        json.dumps([f"{r['advisory_id']}/{r['step_id']}" for r in steps]),
+                    ),
+                )
+                changes.sort(key=lambda r: r["id"])
+                reviews = take(
+                    "checkpoint_reviews", "symbol=?1 AND " + within("checked_at", "started_at"), scope
+                )
+                aids = {
+                    r["advisory_id"]
+                    for rows in (standing, watches, alerts, steps, reviews, changes)
+                    for r in rows
+                    if r["advisory_id"]
+                }
+                aids.update(r["previous_advisory_id"] for r in changes if r["previous_advisory_id"])
+                aids.update(r["signed_advisory_id"] for r in standing)
+                versions = take(
+                    "advisories",
+                    "symbol=?1 AND ("
+                    + within("created_at", "split_at")
+                    + " OR id IN (SELECT value FROM json_each(?4))"
+                    " OR id IN (SELECT value FROM json_each(?5)))",
+                    (*scope, indexed["advisories"], json.dumps(sorted(aids))),
+                )
+                created = {r["id"]: r["created_at"] for r in versions}
+                for row in standing:
+                    # A legacy order may have been inherited before transitions were logged.
+                    # Its earliest surviving reference cannot be the signature if it came later.
+                    if created.get(row["signed_advisory_id"], "") > row["created_at"]:
+                        row["signed_advisory_id"] = row["signed_step_id"] = None
+                trades = take(
+                    "intraday_live",
+                    "symbol=?1 AND ("
+                    + within("updated_at")
+                    + " OR (day>=substr(?2,1,10) AND day<substr(?3,1,10)))",
+                    scope,
+                )
+                grants = json.dumps([r["context"].get("mandate_id") for r in trades])
+                for table in ("intraday_tracks", "intraday_mandates"):
+                    take(
+                        table,
+                        "id IN (SELECT value FROM json_each(?))",
+                        (grants,),
+                        "id,run_id,account_id,paper,terms,funding,signed_at,revoked_at"
+                        + (",track,member,automatic,revision" if table == "intraday_tracks" else ",revision"),
+                    )
+                positions = take(
+                    "portfolio_positions",
+                    "symbol=?1 AND ("
+                    + within("updated_at")
+                    + " OR id IN (SELECT position_id FROM portfolio_children "
+                    "WHERE client_order_id IN (SELECT value FROM json_each(?4))))",
+                    (*scope, keys),
+                )
+                take(
+                    "portfolio_children",
+                    "position_id IN (SELECT value FROM json_each(?))",
+                    (json.dumps([r["id"] for r in positions]),),
+                )
+                take(
+                    "portfolio_grants",
+                    "id IN (SELECT value FROM json_each(?))",
+                    (json.dumps([r["grant_id"] for r in positions]),),
+                    "id,strategy,account_id,paper,terms,funding,context,signed_at,paused_at,revoked_at",
+                )
+            except sqlite3.Error as error:
+                if error.sqlite_errorcode in (sqlite3.SQLITE_INTERRUPT, sqlite3.SQLITE_TOOBIG):
+                    raise OverflowError from error
+                raise
+            finally:
+                db.set_progress_handler(None, 0)
+                db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, old_limit)
+        return result
+
+    def reader_binding(self) -> str:
+        return self.scalar("SELECT binding FROM reader_tokens LIMIT 1") or ""
+
+    def retire_reader_tokens(self, binding: str) -> None:
+        self.execute("DELETE FROM reader_tokens WHERE binding != ?", (binding,))
+
+    def reader_tokens(self) -> list[dict[str, Any]]:
+        return self.query("SELECT id,name,created_at,last_used_at FROM reader_tokens ORDER BY rowid DESC")
+
+    def add_reader_token(self, ident: str, name: str, digest: str, binding: str) -> None:
+        self.execute(
+            "INSERT INTO reader_tokens VALUES (?,?,?,?,NULL,?)", (ident, name, digest, iso(utcnow()), binding)
+        )
+
+    def revoke_reader_token(self, ident: str) -> None:
+        self.execute("DELETE FROM reader_tokens WHERE id=?", (ident,))
+
+    def reader_token_active(self, digest: str) -> bool:
+        return bool(self.scalar("SELECT 1 FROM reader_tokens WHERE digest=?", (digest,)))
+
+    def use_reader_token(self, digest: str) -> bool:
+        return bool(
+            self.execute(
+                "UPDATE reader_tokens SET last_used_at=? WHERE digest=?", (iso(utcnow()), digest)
+            ).rowcount
+        )
+
+    def reader_feed(self, kind: str, limit: int) -> list[dict[str, Any]]:
+        # No text written by a reader, model, broker or publisher crosses this boundary.
+        queries = {
+            "advisories": "SELECT id,symbol,created_at,stance,conviction,importance FROM advisories",
+            "plans": "SELECT id,symbol,created_at,split_at IS NOT NULL AS suspended,"
+            "(SELECT COUNT(*) FROM plan_steps WHERE advisory_id=a.id AND status='due') AS due_steps "
+            "FROM advisories a WHERE id=(SELECT MAX(id) FROM advisories WHERE symbol=a.symbol)",
+            "alerts": "SELECT id,symbol,created_at,level,advisory_id FROM alerts",
+        }
+        return self.query(queries[kind] + " ORDER BY id DESC LIMIT ?", (min(100, max(1, limit)),))
 
     def cache_get(self, key: str, max_age_seconds: float | None = None) -> Any | None:
         row = self.one("SELECT value, fetched_at FROM cache WHERE key = ?", (key,))
@@ -1976,6 +2294,17 @@ class Store:
 
     def cache_drop(self, prefix: str) -> None:
         self.execute("DELETE FROM cache WHERE key LIKE ?", (prefix + "%",))
+
+    def claim_first_plan(self, symbol: str) -> bool:
+        """Whether the guide's one request for a stock's first analysis is still to be made; it now is."""
+        claimed = self.execute(
+            "INSERT OR IGNORE INTO cache (key, value, fetched_at) VALUES (?, 'true', ?)",
+            (f"first-plan:{symbol}", time.time()),
+        )
+        return claimed.rowcount > 0
+
+    def forget_first_plan(self, symbol: str) -> None:
+        self.execute("DELETE FROM cache WHERE key = ?", (f"first-plan:{symbol}",))
 
     # --- watchlist --------------------------------------------------------------------
 
@@ -2424,6 +2753,14 @@ class Store:
                 self._refresh_news(item)
                 return None
             news_id = int(cursor.lastrowid)
+            if item["source"] == "sec":
+                self.notice_seen(
+                    "sec",
+                    item["uid"].removeprefix("sec:"),
+                    item.get("accepted_at", item["published_at"]),
+                    received,
+                    symbols=item["symbols"],
+                )
             self._record_version(item | {"id": news_id}, received)
             self._conn.executemany(
                 "INSERT OR IGNORE INTO news_symbols (symbol, news_id) VALUES (?, ?)",
@@ -3030,6 +3367,9 @@ class Store:
             (symbol, since, limit),
         )
 
+    def has_news(self, symbol: str) -> bool:
+        return bool(self.scalar("SELECT 1 FROM news_symbols WHERE symbol = ? LIMIT 1", (symbol,)))
+
     def purge_symbol_news(self, symbol: str) -> None:
         """Drop articles that only concerned a symbol the user stopped watching. After a restart the number of
         one that is gone may be given to another article, so no finding goes on pointing at it."""
@@ -3340,6 +3680,25 @@ class Store:
                 ),
             )
             advisory_id = int(cursor.lastrowid)
+            self._conn.executemany(
+                "INSERT INTO forecast_locks (advisory_id, event_id, symbol, locked_at, data_mode, model, "
+                "position, fact, definition, chances) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        advisory_id,
+                        lock["event_id"],
+                        symbol,
+                        now,  # the clock, never the time the record gives itself
+                        record["context"].get("data_mode") or "",
+                        record.get("model", ""),
+                        lock["position"],
+                        lock["fact"],
+                        lock["definition"],
+                        json.dumps(lock["chances"]),
+                    )
+                    for lock in forecasts.locks(symbol, record["analysis"])
+                ],
+            )
             for standing_id, place in (standing or {}).items():
                 if isinstance(place, str):
                     self._conn.execute(
@@ -3508,6 +3867,75 @@ class Store:
                 row["states"] = states[row["id"]]
             return rows
 
+    def forecast_ledger(self, mode: str) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+        """Every forecast on file, and of each plan that has one what became of its events: the state of
+        each, the text that decided it and the official documents its review read. ``released`` is when any
+        official text about an event came out, by all that plan knows, whether or not it decided anything.
+        A source is official only by being named here or in ``event_policy.OFFICIAL``. A headline and the
+        media are not."""
+        with self._lock:
+            locks = self.query(
+                "SELECT * FROM forecast_locks WHERE data_mode=? ORDER BY advisory_id, position", (mode,)
+            )
+            for lock in locks:
+                if isinstance(lock["chances"], str):
+                    lock["chances"] = json.loads(lock["chances"])
+            plans = {
+                row["id"]: row | {"states": {}, "watches": {}, "released": {}, "originals": {}}
+                for row in self.query(
+                    "WITH versions AS (SELECT id, "
+                    "lead(created_at) OVER (PARTITION BY symbol ORDER BY id) AS replaced FROM advisories) "
+                    "SELECT a.id, a.created_at, a.split_at, v.replaced, "
+                    "json_extract(a.analysis, '$.plan.checkpoints') AS checkpoints "
+                    "FROM versions v JOIN advisories a ON a.id=v.id "
+                    "WHERE a.id IN (SELECT advisory_id FROM forecast_locks WHERE data_mode=?)",
+                    (mode,),
+                )
+            }
+            for row in plans.values():
+                if isinstance(row["checkpoints"], str):
+                    row["checkpoints"] = json.loads(row["checkpoints"])
+            wanted = (json.dumps(list(plans)),)
+            for step in self.query(
+                "SELECT advisory_id, step_id, status, due_at, verdict FROM plan_steps "
+                "WHERE advisory_id IN (SELECT value FROM json_each(?)) AND substr(step_id,1,1)='c'",
+                wanted,
+            ):
+                plans[step["advisory_id"]]["states"][step["step_id"]] = step
+            for watch in self.query(
+                "SELECT advisory_id, event_id, status, published_at, judge, doc_id, "
+                "json_extract(fast,'$.wire.published_at') AS headline_at FROM event_watches "
+                "WHERE advisory_id IN (SELECT value FROM json_each(?)) "
+                "AND published_at IS NOT NULL AND (source IN ('sec_filing','sec_event') "
+                "OR (source='event_bundle' AND json_extract(spec,'$.form') "
+                "IN (SELECT value FROM json_each(?)))) ORDER BY id",
+                (*wanted, json.dumps(OFFICIAL)),
+            ):
+                plan = plans[watch["advisory_id"]]
+                # A headline sent out before the filing it announced had made the outcome public already.
+                known = plan["released"].setdefault(watch["event_id"], [])
+                known += filter(None, (watch["published_at"], watch["headline_at"]))
+                if watch["status"] == "decided":
+                    plan["watches"][watch["event_id"]] = watch
+            for read in self.query(
+                "SELECT r.advisory_id, r.step_id, "
+                "min(json_extract(d.value,'$.published_at')) AS published_at, "
+                "json_group_array(DISTINCT coalesce(json_extract(d.value,'$.accession'), "
+                "json_extract(d.value,'$.url') || ' ' || json_extract(d.value,'$.published_at'))) "
+                "AS originals "
+                "FROM checkpoint_reviews r, json_each(r.review,'$.documents') d "
+                "WHERE r.advisory_id IN (SELECT value FROM json_each(?)) AND r.review IS NOT NULL "
+                "AND json_extract(d.value,'$.source') "
+                "IN ('SEC EDGAR','Investor Relations','BLS','US District Court') "
+                "GROUP BY r.advisory_id, r.step_id",
+                wanted,
+            ):
+                plan = plans[read["advisory_id"]]
+                if read["published_at"]:
+                    plan["released"].setdefault(read["step_id"], []).append(read["published_at"])
+                plan["originals"][read["step_id"]] = json.loads(read["originals"])
+            return locks, plans
+
     def split_boundaries(self, mode: str) -> dict[str, str]:
         """Recheck a small partial index after the scorecard has finished its slower reads."""
         return {
@@ -3565,6 +3993,7 @@ class Store:
                 tuple(values.get(column) for column in columns),
             )
             self._model_calls_written += 1
+            self.receipt_revision += 1
             if self._model_calls_written % MODEL_CALLS_PRUNE_EVERY == 0:
                 cutoff = iso(utcnow() - timedelta(days=MODEL_CALLS_KEEP_DAYS))
                 self._conn.execute("DELETE FROM model_calls WHERE at < ?", (cutoff,))
@@ -3577,6 +4006,7 @@ class Store:
                 "UPDATE model_calls SET routed = ? WHERE id = ?",
                 (json.dumps(served, separators=(",", ":")), called),
             )
+            self.receipt_revision += 1
 
     def set_model_requests(self, called: int, requests: list[dict[str, Any]]) -> None:
         """One atomic snapshot, including any separately billed unsuccessful attempts."""
@@ -3585,6 +4015,7 @@ class Store:
                 "UPDATE model_calls SET model_requests = ? WHERE id = ?",
                 (json.dumps(requests, separators=(",", ":")), called),
             )
+            self.receipt_revision += 1
 
     def advisory_usage_job(self, advisory_id: int) -> str | None:
         return self.scalar(
@@ -4859,6 +5290,102 @@ class Store:
             (symbol, iso(utcnow())),
         )
 
+    def remember_execution(
+        self,
+        advisory: dict,
+        step_id: str,
+        due_at: str,
+        qty: float | None,
+        event_ref: str | None,
+        client: str | None,
+    ) -> None:
+        """A historical observation only. The planner and desk never act on these rows. A step an outcome
+        calls for is observed once for as long as that outcome stands, however often it is said."""
+        self.execute(
+            "INSERT INTO execution_triggers(advisory_id,step_id,due_at,trigger_qty,plan_multiplier,"
+            "plan_lots,event_ref,done_by) SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE NOT EXISTS ("
+            "SELECT 1 FROM execution_triggers WHERE advisory_id=?1 AND step_id=?2 AND event_ref=?7 "
+            "AND withdrawn_at IS NULL)",
+            (
+                advisory["id"],
+                step_id,
+                due_at,
+                qty,
+                advisory.get("plan_multiplier"),
+                advisory.get("plan_lots"),
+                event_ref,
+                client,
+            ),
+        )
+
+    def withdraw_executions(self, advisory_id: int, event_id: str, outcome: str | None) -> None:
+        """The reader takes back how an event turned out, or names another outcome (``outcome``, None: it
+        is open again). What the other outcomes called for was no trigger of the plan, unless an order
+        went out for it or the reader has marked it done. The rows stay on file, so that the record of
+        the step is not taken for one from before there were any."""
+        self.execute(
+            "UPDATE execution_triggers SET withdrawn_at=?1 WHERE advisory_id=?2 AND withdrawn_at IS NULL "
+            "AND done_by IS NULL AND event_ref GLOB ?3||'.*' AND event_ref IS NOT ?3||'.'||?4 "
+            "AND NOT EXISTS (SELECT 1 FROM plan_steps p WHERE p.advisory_id=?2 "
+            "AND p.step_id=execution_triggers.step_id AND p.status='done')",
+            (iso(utcnow()), advisory_id, event_id, outcome),
+        )
+
+    def execution_ledger(
+        self, start: str, end: str, mode: str, account: dict, scope: str
+    ) -> tuple[list[dict], list[dict]]:
+        """Each observed trigger, plus retained pre-upgrade dates without inferred sizes."""
+        triggers = self.query(
+            "WITH observed AS ("
+            "SELECT id,advisory_id,step_id,due_at,trigger_qty,plan_multiplier,plan_lots,event_ref,done_by "
+            "FROM execution_triggers WHERE due_at>=? AND due_at<? AND withdrawn_at IS NULL UNION ALL "
+            "SELECT NULL,p.advisory_id,p.step_id,p.due_at,NULL,NULL,NULL,NULL,p.done_by FROM plan_steps p "
+            "WHERE p.due_at>=? AND p.due_at<? AND NOT EXISTS (SELECT 1 FROM execution_triggers e "
+            "WHERE e.advisory_id=p.advisory_id AND e.step_id=p.step_id "
+            "AND (e.due_at=p.due_at OR e.event_ref IS NOT NULL))) "
+            "SELECT x.*,p.symbol,p.status,a.split_at,json_extract(a.analysis,'$.plan') AS analysis,"
+            "EXISTS (SELECT 1 FROM standing_orders s WHERE s.symbol=p.symbol AND s.advisory_id=a.id "
+            "AND s.account_id=? AND s.paper=? AND s.status='firing' AND "
+            "(s.step_id=x.step_id OR s.step_id||'.'||s.branch=x.event_ref)) AS blocked,"
+            "json_extract(a.context,'$.ticket') AS ticket "
+            "FROM observed x JOIN plan_steps p USING(advisory_id,step_id) "
+            "JOIN advisories a ON p.advisory_id=a.id AND p.symbol=a.symbol "
+            "WHERE x.due_at>=a.created_at AND p.step_id GLOB '[bstr][0-9]*' "
+            "AND json_extract(a.context,'$.data_mode')=? "
+            "AND coalesce(json_extract(a.context,'$.share_scope'),'')=? "
+            "ORDER BY x.due_at,x.advisory_id,x.step_id,x.id",
+            (start, end, start, end, account.get("id"), account.get("paper"), mode, scope),
+        )
+        if not account.get("id") or account.get("paper") is None:
+            return triggers, []
+        params = (account["id"], int(account["paper"]), start, end)
+        orders = self.query(
+            "SELECT o.id,o.created_at,o.symbol,o.client_order_id,o.broker_order_id,o.status,o.request,"
+            "s.advisory_id AS origin,s.step_id AS linked,s.branch,s.status AS standing_status,s.settled_at "
+            "FROM orders o LEFT JOIN standing_orders s ON s.client_order_id=o.client_order_id "
+            "AND s.account_id=o.account_id AND s.paper=o.paper AND s.symbol=o.symbol "
+            "WHERE o.account_id=? AND o.paper=? AND o.created_at>=? AND o.created_at<? "
+            "AND o.step_kind IS NULL AND o.client_order_id NOT GLOB 'day-*' "
+            "AND NOT EXISTS (SELECT 1 FROM portfolio_children c "
+            "WHERE c.client_order_id=o.client_order_id) ORDER BY o.id",
+            params,
+        )
+        # A refusal can precede the desk's submission record. Keep the original standing ID distinct.
+        orders.extend(
+            self.query(
+                "SELECT 'S'||s.id AS id,s.settled_at AS created_at,s.symbol,s.client_order_id,"
+                "NULL AS broker_order_id,s.status,json_object('symbol',s.symbol,'side',json_extract(s.ticket,"
+                "'$.side'),'qty',json_extract(s.ticket,'$.shares')) AS request,s.advisory_id AS origin,"
+                "s.step_id AS linked,s.branch,s.status AS standing_status,s.settled_at "
+                "FROM standing_orders s WHERE s.account_id=? AND s.paper=? "
+                "AND s.settled_at>=? AND s.settled_at<? "
+                "AND s.status IN ('failed','unknown','unfilled','awaiting_approval') "
+                "AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.client_order_id=s.client_order_id)",
+                params,
+            )
+        )
+        return triggers, orders
+
     def plan_states(self, advisory_id: int) -> dict[str, dict[str, Any]]:
         """What has become of each step of one advisory's plan, by step id."""
         rows = self.query("SELECT * FROM plan_steps WHERE advisory_id = ?", (advisory_id,))
@@ -6008,6 +6535,57 @@ class Store:
             ("$." + source, json.dumps(health), row["id"], row["revision"]),
         )
 
+    def notice_seen(self, source, key, published, detected, judged=None, *, symbols=()):
+        # An observer must never interrupt a signed check. A missing timestamp stays missing.
+        if source not in notice_timing.SOURCES or not key:
+            return
+        try:
+            at = notice_timing.timestamp(published)
+            seen = notice_timing.timestamp(detected)
+            if not seen:
+                return
+            document = hashlib.sha256(key.encode()).hexdigest()
+            if judged:
+                # A late judgment alone cannot reconstruct when this installation saw a notice.
+                self.execute(
+                    "UPDATE notice_timings SET judged_at=? WHERE source=? AND document=? "
+                    "AND judged_at IS NULL AND detected_at<=?",
+                    (judged, source, document, judged),
+                )
+                return
+            published = iso(at) if at and at <= seen else None
+            backlog = bool(published and published < self._opened_at)
+            # A document counts once. One stock already watched at publication suffices.
+            # Market-wide monitors have no watchlist membership to check.
+            names = set(filter(None, symbols))
+            missing = False
+            if published and (
+                names or source in ("sec", "ir", "exhibit", "sec_filing", "sec_event", "rtpr_wire")
+            ):
+                added = [notice_timing.timestamp((self.watch(name) or {}).get("added_at")) for name in names]
+                known = [stamp for stamp in added if stamp]
+                if not known or min(known) > at:
+                    backlog = True
+                    missing = not known or len(known) != len(names)
+            self.execute(
+                "INSERT OR IGNORE INTO notice_timings "
+                "(source,document,published_at,detected_at,judged_at,backlog,missing_added) "
+                "VALUES(?,?,?,?,NULL,?,?)",
+                (source, document, published, iso(seen), int(backlog), int(missing)),
+            )
+        except Exception:
+            log.warning("Notice timing unavailable")
+
+    def notice_report(self, now: datetime) -> dict:
+        # Current New York week and seven preceding weeks.
+        since = notice_timing.monday(now) - timedelta(weeks=7)
+        rows = self.query(
+            "SELECT source,published_at,detected_at,judged_at,backlog,missing_added "
+            "FROM notice_timings WHERE detected_at>=?",
+            (iso(datetime.combine(since, datetime.min.time(), notice_timing.MARKET_TZ)),),
+        )
+        return notice_timing.weekly(rows, now)
+
     def observe_event(
         self,
         row: dict,
@@ -6240,6 +6818,13 @@ class Store:
                 "AND ? IN ('', what) AND monitor_id IN (SELECT id FROM event_monitors WHERE symbol=?)",
                 (*answer, json.dumps(over), result, *self._filed(news_ids), event, symbol),
             ).rowcount
+            if result in ("outcome", "rethink", "none") and kept:
+                for obs in self.query(
+                    "SELECT source,doc_key,published_at,at FROM event_observations WHERE "
+                    "news_id IN (SELECT value FROM json_each(?)) AND settled_at=? AND result=?",
+                    (json.dumps(news_ids), answer[2], result),
+                ):
+                    self.notice_seen(obs["source"], obs["doc_key"], obs["published_at"], obs["at"], answer[2])
             if not given_up:  # by the monitors, while what a feed brought still has its own question
                 self._settle_pages(symbol, news_ids, answer, over)
         return kept
@@ -6254,6 +6839,15 @@ class Store:
             f"AND {UNREAD}",
             (*answer, symbol, json.dumps(news_ids), json.dumps(over), answer[0]),
         )
+        if answer[0] in ("outcome", "rethink", "none"):
+            for row in self.query(
+                "SELECT uid,published_at,fetched_at FROM news WHERE source='sec' "
+                "AND id IN (SELECT value FROM json_each(?))",
+                (json.dumps(news_ids),),
+            ):
+                self.notice_seen(
+                    "sec", row["uid"].removeprefix("sec:"), row["published_at"], row["fetched_at"], answer[2]
+                )
         if answer[0]:
             self._answer(symbol, news_ids, answer, f"n.source IN {MONITORED} AND {FOUND_FOR_NO_EVENT}")
 
@@ -6465,6 +7059,9 @@ class Store:
                 "DELETE FROM event_observations WHERE state='filtered' AND at<?",
                 (iso(utcnow() - timedelta(days=3)),),
             )
+            self.execute(
+                "DELETE FROM notice_timings WHERE detected_at<?", (iso(utcnow() - timedelta(days=63)),)
+            )
             self.execute("DELETE FROM event_costs WHERE at<?", (before,))
             self.execute("DELETE FROM event_monitors WHERE expires_at<?", (before,))
 
@@ -6522,6 +7119,28 @@ class Store:
             == 1
         )
 
+    def end_interrupted_readings(self, reason: str) -> list[dict[str, Any]]:
+        """At start-up: the watches signed to wait for both readings whose readings the last run left
+        unfinished. Whatever one of the two had said, nothing is sent for that text any more: the watch
+        and its orders go out of service, and the caller tells the reader."""
+        with self.transaction():
+            ids = [
+                row[0]
+                for row in self._conn.execute(
+                    "SELECT DISTINCT w.id FROM event_watches w JOIN event_attempts a ON a.watch_id = w.id "
+                    "WHERE w.wait_review = 1 AND w.status = 'armed' AND a.status = 'reading'"
+                )
+            ]
+            for watch_id in ids:
+                self._end_event_watches("void", reason, "id = ?", (watch_id,))
+            self._conn.execute(
+                "UPDATE event_attempts SET status = 'interrupted', reason = ?, completed_at = ? "
+                "WHERE status = 'reading' "
+                "AND watch_id IN (SELECT id FROM event_watches WHERE wait_review = 1)",
+                (reason[:400], iso(utcnow())),
+            )
+        return [row for watch_id in ids if (row := self.event_watch(watch_id))]
+
     def last_event_attempt(self, watch: int) -> dict | None:
         return self.one(
             "SELECT started_at,completed_at,status,reason FROM event_attempts "
@@ -6558,6 +7177,7 @@ class Store:
     def _with_orders(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for row in rows:
             row["paper"], row["disagreement"] = bool(row["paper"]), bool(row["disagreement"])
+            row["wait_review"] = bool(row["wait_review"])
             row["orders"] = self.query(
                 "SELECT * FROM standing_orders WHERE watch_id = ? ORDER BY id", (row["id"],)
             )
@@ -6634,8 +7254,8 @@ class Store:
             cursor = self._conn.execute(
                 "INSERT INTO event_watches (armed_at, symbol, advisory_id, event_id, account_id, paper, "
                 "source, spec, spec_key, question, what, outcomes, checks, expires_at, sessions, "
-                "fresh_seconds, judge, decision_model, "
-                "status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'armed')",
+                "fresh_seconds, judge, decision_model, wait_review, "
+                "status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'armed')",
                 (
                     now,
                     record["symbol"],
@@ -6655,9 +7275,12 @@ class Store:
                     int(record["fresh_seconds"]),
                     record.get("judge") or "jev",
                     record.get("decision_model") or "",
+                    int(record.get("wait_review") is True),
                 ),
             )
             watch_id = int(cursor.lastrowid)
+            if record.get("wait_review") is True and _version(self._conn) < WAITING_SCHEMA:
+                self._conn.execute(f"PRAGMA user_version={WAITING_SCHEMA}")
             for branch, order in orders.items():
                 self._conn.execute(
                     "INSERT INTO standing_orders (created_at, symbol, advisory_id, step_id, branch, "

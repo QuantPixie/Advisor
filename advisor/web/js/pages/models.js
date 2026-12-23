@@ -392,7 +392,7 @@ function TaskSettings({ settings, models, prompts, onPrompt, onChanged }) {
     <${Icon} name=${prompts[name].state === "builtin" ? "doc" : prompts[name].state === "outdated" ? "info" : "edit"} size=${13} />
     ${PROMPT_STATE[prompts[name].state]}</button>`;
   return html`<${Card} title="标准模型（任务分工）" icon="spark" sub="按任务选择模型、推理强度和提示词。账号由 OpenCodex 管理。"
-    actions=${html`<${Chip} icon=${channel.verified ? "check" : "info"}>${channel.backend ? (channel.verified ? t`当前：${channel.backend}` : t`当前：${channel.backend}（未验证）`) : t("未配置")} · 已调用 ${channel.calls || 0} 次<//>`}>
+    actions=${html`<${Chip} icon=${channel.verified ? "check" : "info"}>${channel.samples ? t("当前：内置示例") : channel.backend ? (channel.verified ? t`当前：${channel.backend}` : t`当前：${channel.backend}（未验证）`) : t("未配置")} · 已调用 ${channel.calls || 0} 次<//>`}>
     <div class="stack loose">
       <div class="form-grid">
         <${Text} form=${form} name="concurrency" label="同时进行的深度分析数" type="number" hint="新闻初筛和背景压缩各走各的通道，不占这个名额" />
@@ -649,6 +649,32 @@ const GROUPS = [
   ["metrics", t("用量与性能")], ["all", t("全部")],
 ];
 
+function Budget({ refreshedAt }) {
+  const state = useAsync(() => api.get("/models/budget"), [refreshedAt]);
+  const [busy, setBusy] = useState(false);
+  const data = state.data;
+  const save = async event => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const form = new FormData(event.currentTarget);
+      await api.put("/settings", { alerts: { daily_model_budget_usd: form.get("limit"), pause_routine: form.has("pause") } });
+      state.reload();
+      toast({ title: t("预算已保存"), tone: "good" });
+    } catch (error) { toast({ title: error.message, tone: "serious" }); }
+    finally { setBusy(false); }
+  };
+  return html`<${Card} title="每日模型预算（美元）" icon="target">
+    ${data ? html`<form class="stack" key=${state.at} onSubmit=${save}>
+      <div>${t`今天按 API 标价估算为 ${data.cost == null ? "—" : "$" + data.cost.toFixed(4)}，实际账单可能不同。另有 ${data.unpriced_calls} 次调用无法完整计价。`}</div>
+      <label>每日模型预算（美元）<input class="input" name="limit" type="number" min="0" step="any" required defaultValue=${data.limit} /></label>
+      <label><input name="pause" type="checkbox" defaultChecked=${data.pause} />达到预算后暂停日常研判</label>
+      <div class="small muted">填 0 关闭预算。开启暂停后，自动首评、定期复评和行情异动研判等到美东午夜再开始。已开始的研判、新闻和公告监测、重要消息研判、到价检查、止损提醒、已授权订单的核对和提交照常运行。你仍可手动发起研判。</div>
+      <div><button class="btn" disabled=${busy}>保存预算</button></div>
+    </form>` : state.error?.message}
+  <//>`;
+}
+
 export function ModelsPage({ focusUse, group }) {
   const active = focusUse ? "decision" : GROUPS.some(([key]) => key === group) ? group : "channel";
   // Load each pane once, then keep it mounted: switching tabs must preserve unsaved edits.
@@ -715,6 +741,7 @@ export function ModelsPage({ focusUse, group }) {
           <${ModelWorkflow} decisions=${state.data.jev} />
         </div>`}
         ${opened("metrics") && html`<div class="stack loose" hidden=${hidden("metrics")}>
+          <${Budget} refreshedAt=${state.at} />
           <${UsageCard} refreshedAt=${state.at} />
           <${TimingCard} refreshedAt=${state.at} />
         </div>`}`

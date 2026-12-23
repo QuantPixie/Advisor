@@ -1,11 +1,12 @@
 // Settings: data sources, analysis and alert rules, delivery channels, appearance, status.
 
+import { ReadAccounts } from "../combined-accounts.js";
 import { api } from "../api.js";
 import { useAppearance } from "../appearance.js";
 import { dateTime } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useState } from "../lib.js";
-import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, Segmented, Switch, toast, useAsync, useFold, useLive, useMeta, ViewSwitch } from "../ui.js";
+import { Card, Chip, Empty, Icon, LANGUAGE, LanguageSwitch, PasswordLink, Segmented, Switch, toast, useAsync, useFold, useLive, useMeta, ViewSwitch } from "../ui.js";
 import { Field, Outcome, Text, Toggle } from "../settings-form.js";
 import { ActivityTable } from "./activity.js";
 
@@ -397,7 +398,7 @@ function Robinhood({ provider, state, locked, selected, onChanged }) {
       ${selected ? provider.broker.offers : t("助理可以查询授权范围内的资料，供你研究。选中并保存 Robinhood 后，看板使用授权范围内唯一启用且允许代理交易的 Agentic 账户。该账户是实盘，没有模拟盘。")}
       ${selected && html`<br />${provider.broker.limits}。`}</div>
     ${state?.detail && html`<div class="note"><${Icon} name="alert" /><div>${state.detail}</div></div>`}
-    ${!locked && !state?.connected && html`<div class="small muted">登录后看板能读取你在 Robinhood 的所有账户。请先 <a href="#/settings?group=trading">设置访问密码</a>。</div>`}
+    ${!locked && !state?.connected && html`<div class="small muted">登录后看板能读取你在 Robinhood 的所有账户。请先 <${PasswordLink}>设置访问密码<//>。</div>`}
     <div class="row wrap">
       <button type="button" class="btn small primary" disabled=${busy || !locked} onClick=${begin}><${Icon} name="link" size=${13} />${state?.connected ? t("重新登录并授权") : t("登录 Robinhood 并授权")}</button>
       ${state?.connected && html`<button type="button" class="btn small danger" disabled=${busy} onClick=${leave}>断开</button>`}
@@ -482,7 +483,7 @@ function BrokerOAuth({ name, provider, role, state, locked, onChanged }) {
       : html`<div class="small muted">访问令牌会自动续期。刷新令牌最长有效 7 天，到期后必须重新登录 Schwab。</div>`}
     ${ts && state?.connected && html`<div class="small muted">${state.environment === "live" ? t("已授权实盘环境") : t("已授权模拟盘环境")}</div>`}
     ${state?.connected && state.refresh_until && html`<div class="small muted">重新授权期限：${dateTime(state.refresh_until)}</div>`}
-    ${!locked ? html`<div class="small muted"><a href="#/settings?group=trading">${ts ? t("先给看板设置访问密码，再接入 TradeStation。") : t("先给看板设置访问密码，再接入 Charles Schwab。")}</a></div>` : html`
+    ${!locked ? html`<div class="small muted"><${PasswordLink}>${ts ? t("先给看板设置访问密码，再接入 TradeStation。") : t("先给看板设置访问密码，再接入 Charles Schwab。")}<//></div>` : html`
       ${edit && !url && html`<div class="form-grid">
         <${Field} label="App Key"><input class="input" value=${draft.app_key || ""} onInput=${change("app_key")} autocomplete="off" /><//>
         <${Field} label="App Secret"><input class="input" type="password" value=${draft.app_secret || ""} onInput=${change("app_secret")}
@@ -561,7 +562,7 @@ function WebullVerification({ save, refresh }) {
   </div>`;
 }
 
-function Broker({ settings, onSaved, status, reloadStatus, session }) {
+export function Broker({ settings, onSaved, status, reloadStatus, session }) {
   const meta = useMeta();
   const form = useSection(settings, "broker", onSaved);
   const [result, setResult] = useState(null);
@@ -592,7 +593,7 @@ function Broker({ settings, onSaved, status, reloadStatus, session }) {
     actions=${status && html`<${Chip} icon=${account ? "check" : "info"}>${accountInUse(account)}<//>`}>
     <div class="stack loose">
       <div class="row between wrap broker-choice"><span><span class="label">用哪家的账户</span>
-        <div class="small muted">仅可连接一个账户。切换将关闭下单并作废所有预授权，请核对新账户后重新开启。</div></span>
+        <div class="small muted">只能选择一个交易账户。切换将关闭下单并作废所有预授权，请核对新账户后重新开启。</div></span>
         <${Pick} name="用哪家的账户" options=${[["", t("不接入")], ...choices.map(([name, provider]) => [name, provider.label])]} value=${form.draft.provider} onChange=${form.set("provider")} /></div>
       ${chosen && (["schwab", "tradestation"].includes(form.draft.provider)
         ? html`<${BrokerOAuth} key=${form.draft.provider} name=${form.draft.provider} provider=${chosen} role="broker"
@@ -686,7 +687,7 @@ function Rules({ settings, onSaved }) {
         <${Text} form=${alerts} name="urgent_importance" label="紧急提醒的重要度" type="number" hint="紧急提醒无视免打扰与冷却" />
         <${Text} form=${alerts} name="cooldown_minutes" label="同一股票的提醒冷却（分钟）" type="number" />
         <${Text} form=${alerts} name="daily_model_budget_usd" type="number" label="每日模型预算（美元）"
-          hint="按美东自然日和 API 标价估算，达到预算每天提醒一次，继续运行。填 0 关闭。" />
+          hint="按美东自然日和 API 标价估算，达到预算每天提醒一次。可在模型页设置暂停。填 0 关闭预算。" />
         <${Text} form=${alerts} name="timezone" label="时区" placeholder="America/New_York" hint="免打扰与简报时间按此时区计算" />
         <${Field} label="定时简报时间" hint="用逗号分隔，工作日发送，例如 08:30, 16:30">
           <input class="input" value=${times} onInput=${(event) => setTimes(event.target.value)} /><//>
@@ -765,6 +766,52 @@ function Plan({ settings, onSaved }) {
 }
 
 /** The dashboard's password, and the switch that lets a confirmed ticket reach the broker. */
+function ReaderTokens() {
+  const { data, error, reload } = useAsync(() => api.get("/reader-tokens"), []);
+  const [name, setName] = useState("");
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const change = async (id) => {
+    setBusy(true);
+    try {
+      if (id) {
+        await api.del(`/reader-tokens/${id}`);
+        setToken("");
+      } else {
+        const result = await api.post("/reader-tokens", { name: name.trim() });
+        setToken(result.token);
+        setName("");
+      }
+      reload();
+    } catch (problem) {
+      toast({ title: problem.message, icon: "alert", tone: "serious" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return html`<div class="stack">
+    <strong>只读令牌</strong>
+    <div class="small muted">让自己的程序读取研判、计划和提醒的摘要。修改或取消访问密码后，所有令牌都会失效。</div>
+    ${error && html`<div role="alert">${error.message}</div>`}
+    ${token ? html`<div class="stack tight">
+      <label>令牌只显示这一次，请复制并妥善保存。
+        <input class="input" readonly value=${token} onFocus=${(event) => event.target.select()} />
+      </label>
+      <button class="btn" onClick=${() => setToken("")}>已保存，隐藏令牌</button>
+    </div>` : html`<div class="row wrap">
+      <input class="input" style="flex:1 1 12rem;min-width:0" maxlength="48" placeholder="令牌名称" aria-label="令牌名称"
+        value=${name} onInput=${(event) => setName(event.target.value)} />
+      <button class="btn" disabled=${busy || !name.trim()} onClick=${() => change()}>创建只读令牌</button>
+    </div>`}
+    ${(data || []).map((row) => html`<div key=${row.id} class="row wrap">
+      <div style="flex:1 1 12rem;overflow-wrap:anywhere"><strong>${row.name}</strong>
+        <div class="small muted">${t`创建于 ${dateTime(row.created_at)}`} · ${row.last_used_at ? t`上次使用于 ${dateTime(row.last_used_at)}` : t("尚未使用")}</div>
+      </div>
+      <button class="btn" disabled=${busy} onClick=${() => change(row.id)}>吊销令牌</button>
+    </div>`)}
+  </div>`;
+}
+
 function Access({ settings, onSaved, status, session, onSessionChanged }) {
   const meta = useMeta();
   const trading = useSection(settings, "trading", onSaved);
@@ -792,6 +839,7 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
   const held = meta.providers[settings.broker.provider];
   const owned = held?.broker.fields.find((field) => field.kind !== "text");  // what only the account's owner could type
   const needsProof = !locked && Boolean(owned && settings.broker[owned.key]);
+  const [tokenGeneration, setTokenGeneration] = useState(0);
   const changePassword = async (password) => {
     setBusy(true);
     try {
@@ -801,6 +849,7 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
       setCurrent("");
       setNext("");
       await onSessionChanged();
+      setTokenGeneration((n) => n + 1);
       onSaved(await api.get("/settings"));
     } catch (error) {
       toast({ title: error.message, icon: "alert", tone: "serious" });
@@ -829,15 +878,18 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
         </div>`}
       <hr class="divider" style="margin: 0" />
       <div class="stack">
+        ${locked ? html`<${ReaderTokens} key=${tokenGeneration} />` : html`<div class="small muted">设置访问密码后才能创建只读令牌。</div>`}
+        <hr class="divider" />
         <div><div style="font-weight: 650">从看板提交订单</div>
           <div class="small muted" style="margin-top: 2px">拟单需你确认后才会提交。预授权订单按约定条件自动提交。更换账户后，下单开关自动关闭。</div></div>
+        ${meta.demo && html`<div class="note"><${Icon} name="alert" /><div>演示模式不下单，下面的开关打开了也不会发单。</div></div>`}
         <div class="form-grid">
           <div class="stack tight" style="justify-content:center"><${Toggle} form=${trading} name="enabled" label="允许提交订单"
             hint=${!locked ? t("需要先设置访问密码") : !account ? t("还没有接入读得到的券商账户")
               : account.paper ? t`订单进入 ${account.broker} 模拟盘账户` : t`订单进入 ${account.broker} 实盘账户`} /></div>
           <${Text} form=${trading} name="max_order_pct" label="单笔买入上限（占账户净值 %）" type="number" hint="防手误：超过这个比例的买单会被服务端拒绝" />
         </div>
-        ${account && !account.paper && html`<div class="note"><${Icon} name="alert" /><div>当前接入的是实盘账户，提交的订单会用真钱成交。</div></div>`}
+        ${account && !account.paper && !meta.demo && html`<div class="note"><${Icon} name="alert" /><div>当前接入的是实盘账户，提交的订单会用真钱成交。</div></div>`}
         <hr class="divider" style="margin: 0" />
         <div><div style="font-weight: 650">预授权：条件满足时自动提交</div>
           <ul class="trade-terms">
@@ -869,7 +921,7 @@ function Access({ settings, onSaved, status, session, onSessionChanged }) {
           <${Choice} form=${trading} name="source_shadow" label="影子判读" options=${{ "": t("不用"), ...meta.source_judges }}
             hint="另一个模型判读同一份公告，结果记录在事件狙击卡片和团队页，仅供对照。" />
         </div>
-        ${trading.draft.standing && html`<div class="note"><${Icon} name="alert" /><div>开启后，即使你不在场，看板也会自动提交已预授权的订单。建议先用模拟盘验证。</div></div>`}
+        ${trading.draft.standing && !meta.demo && html`<div class="note"><${Icon} name="alert" /><div>开启后，即使你不在场，看板也会自动提交已预授权的订单。建议先用模拟盘验证。</div></div>`}
         ${night.data?.overnight && html`<hr class="divider" style="margin: 0" />
         <div><div style="font-weight: 650">夜盘：美东时间 20:00 到次日 4:00</div>
           <ul class="trade-terms">
@@ -1181,6 +1233,7 @@ export function SettingsPage({ session, onSessionChanged, group }) {
       </div>
       <div class="stack loose" hidden=${hidden("broker")}>
         <${Broker} settings=${settings} onSaved=${onSaved} status=${status.data} reloadStatus=${status.reload} session=${session} />
+        <${ReadAccounts} />
       </div>
       <div class="stack loose" hidden=${hidden("rules")}>
         <${Rules} settings=${settings} onSaved=${onSaved} />

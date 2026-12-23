@@ -3,6 +3,11 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import test from "node:test";
 import sharp from "sharp";
 import { relative, join } from "node:path";
+import { figures, guidance, limits, manipulation, buttons, company } from "../scripts/example.mjs";
+import { comparison } from "../scripts/home.mjs";
+import { steps } from "../scripts/shots.mjs";
+import { DemoSnapshot } from "../feed.mjs";
+import { count, pages, report } from "../visits.mjs";
 import worker from "../worker.mjs";
 
 const base = "https://quantpixie.com";
@@ -12,16 +17,20 @@ const fetchSite = (path, init) =>
     ASSETS: { fetch: (request) => new Response(new URL(request.url).pathname) },
   });
 
-test("retired pages are gone, including old deep links", async () => {
+test("addresses of earlier versions lead to what replaced them", async () => {
   for (const prefix of ["/", "/zh/"]) {
-    for (const page of ["community", "pricing", "cloud"]) {
-      const path = prefix + page;
+    for (const [page, target, status] of [
+      ["open-source", "download/", 308], ["pricing", "#free", 302], ["cloud", "#always-on", 302], ["community", "", 302],
+    ]) {
+      const path = prefix + page, url = new URL(prefix + target, base);
       assert.equal(existsSync("dist" + path), false);
       for (const suffix of ["", "/", "/?lang=zh&post=example", "/index.html"]) {
         const response = await fetchSite(path + suffix);
-        assert.equal(response.status, 410);
-        assert.equal(response.headers.has("Location"), false);
+        assert.equal(response.status, status, path + suffix);
+        assert.equal(response.headers.get("Location"), url.href, path + suffix);
       }
+      const html = read(url.pathname + "index.html");
+      if (url.hash) assert.ok(html.includes(`id="${url.hash.slice(1)}"`), url.href);
       assert.equal((await fetchSite(path, {method: "POST"})).status, 405);
     }
   }
@@ -35,16 +44,20 @@ test("production enforces HTTPS without interfering with local preview", async (
     assert.equal(response.status, 308);
     assert.equal(response.headers.get("location"), base + path);
   }
+  const www = await worker.fetch(new Request("https://www.quantpixie.com/zh/plan/?a=b"));
+  assert.equal(www.status, 308);
+  assert.equal(www.headers.get("location"), base + "/zh/plan/?a=b");
   const local = await worker.fetch(new Request("http://localhost:8794/"), {
     ASSETS: { fetch: () => new Response("ok") },
   });
   assert.equal(local.status, 200);
 });
 
+const outside = new Set(["https://github.com", "https://www.investor.gov", "https://support.apple.com", "https://learn.microsoft.com"]);
 test("both languages have working internal links, assets, canonical and sharing metadata", () => {
   const urls = [...read("/sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]));
-  assert.equal(urls.length, 14);
-  assert.equal(new Set(urls.map((url) => url.href)).size, urls.length);
+  // The sitemap and the pages whose visits are counted are the same list.
+  assert.deepEqual(urls.map((url) => url.pathname).sort(), [...pages].sort());
   for (const { origin, pathname: path } of urls) {
     assert.equal(origin, base);
     const html = read(path + "index.html");
@@ -58,8 +71,8 @@ test("both languages have working internal links, assets, canonical and sharing 
     );
     assert.equal(html.match(/<h1[ >]/g)?.length, 1);
     assert.ok(!html.includes("chatgpt.site"));
-    assert.ok(html.includes('href="https://github.com/QuantPixie/Advisor" class="repo-link"'));
-    assert.doesNotMatch(html, /href="[^"]*\/(?:community|pricing|cloud)\//);
+    assert.match(html, /href="https:\/\/github\.com\/QuantPixie\/Advisor" class="repo-link[ "]/);
+    assert.doesNotMatch(html, /href="[^"]*\/(?:community|pricing|cloud|open-source)\//);
     assert.ok(html.includes('property="og:image"'));
     for (const [, value] of html.matchAll(/(?:src|href|property="og:image" content)="([^"]+)"/g)) {
       const url = new URL(value, base + path);
@@ -69,7 +82,10 @@ test("both languages have working internal links, assets, canonical and sharing 
           const documents = [...Object.values(data.docs), ...Object.values(accounts.docs), "https://rtpr.io/terms"];
           if (url.protocol === "https:" && documents.some((href) => new URL(href).href === url.href)) continue;
         }
-        assert.equal(url.origin, "https://github.com");
+        assert.ok(outside.has(url.origin), path + " -> " + url.href);
+        // A guide or file on the main branch has the same path in this checkout.
+        const file = url.pathname.match(/^\/QuantPixie\/Advisor\/(?:blob|tree)\/(?:main|dev)\/(.+)$/);
+        if (file) assert.ok(existsSync("../" + file[1]), path + " -> " + url.href);
         continue;
       }
       let target = url.pathname;
@@ -82,8 +98,8 @@ test("both languages have working internal links, assets, canonical and sharing 
     assert.match(read(path + "404.html"), /noindex/);
     assert.equal(read(path + "sources/index.html").match(/<details>/g)?.length, 29);
     const html = read(path + "index.html");
-    for (const id of ["features", "views", "safety", "sources", "get-started", "top"])
-      assert.ok(html.includes('id="' + id + '"'));
+    for (const id of ["features", "views", "safety", "sources", "get-started", "top", "flow", "rules", "pro", "free", "always-on"])
+      assert.ok(html.includes('id="' + id + '"'), id);
   }
 });
 
@@ -91,6 +107,9 @@ test("HTML disallows external scripts and proxy injection", () => {
   const headers = read("/_headers");
   assert.match(headers, /default-src 'self'/);
   assert.match(headers, /Cache-Control: public, no-cache, no-transform/);
+  // The same policy refuses inline styles and handlers, so a page that has one would look broken.
+  for (const path of pages.filter((path) => !path.endsWith("/demo/")))
+    assert.doesNotMatch(read(path + "index.html"), /\sstyle="|<style|<script>|\son[a-z]+="/, path);
 });
 
 test("the public directory includes only approved site and dashboard assets", () => {
@@ -110,7 +129,7 @@ test("the public directory includes only approved site and dashboard assets", ()
     }
     assert.match(
       file.name,
-      /^(?:index\.html|404\.html|_headers|licenses\.txt|robots\.txt|sitemap\.xml|(?:theme|site|sources)\.js|(?:style|sources|visitor)\.css|[a-z0-9-]+\.(?:png|svg|woff2|webp))$/,
+      /^(?:index\.html|404\.html|_headers|licenses\.txt|robots\.txt|sitemap\.xml|(?:theme|site|home|plan|download|sources)\.js|(?:style|sources|visitor)\.css|[a-z0-9-]+\.(?:png|svg|woff2|webp))$/,
     );
   }
 });
@@ -149,7 +168,7 @@ test("both share cards and the responsive, generated ridge have bounded dimensio
   for (const [asset, width, height, budget] of [
     ["social.png", 1200, 630, 450],
     ["social-zh.png", 1200, 630, 450],
-    ["range.webp", 2880, 1800, 650],
+    ["range.webp", 2880, 1800, 300],
     ["range-sm.webp", 1440, 900, 180],
   ]) {
     const file = readFileSync("dist/assets/" + asset);
@@ -159,10 +178,8 @@ test("both share cards and the responsive, generated ridge have bounded dimensio
   }
   for (const path of ["/", "/zh/"]) {
     const html = read(path + "index.html");
-    assert.match(html, /<source media="\(max-width: 840px\)" srcset="\/assets\/range-sm.webp">/);
+    assert.match(html, /<source media="\(max-width: 860px\)" srcset="\/assets\/range-sm.webp">/);
     assert.match(html, /fetchpriority="high" src="\/assets\/range.webp"/);
-    assert.equal(html.match(/data-stock=/g).length, 3);
-    assert.equal(html.match(/data-result\b/g).length, 6);
   }
 });
 
@@ -187,39 +204,86 @@ test("the Q and spark share the same ink in the downloadable marks and icons", a
   }
 });
 
-test("product views are vector drawings with readable text and no screenshot or bitmap", () => {
-  for (const path of readdirSync("dist", { recursive: true })) {
-    const file = path.replaceAll("\\", "/");
-    if (!file.endsWith(".html")) continue;
-    const html = read("/" + file);
-    // Only the two procedural background sizes are allowed in homepage content.
-    const page = /^(?:zh\/)?index\.html$/.test(file) ? html.replace(/\/assets\/range(?:-sm)?\.webp/g, "") : html;
-    assert.doesNotMatch(page, /docs\/images|\.webp|data:image/);
-    for (const [, name] of html.matchAll(/(?:src|srcset)="\/assets\/([^"]+\.png)"/g))
-      assert.match(name, /^icon-\d+\.png$/);
+test("screenshots cover every step, language, theme and width, and show the fictional company only", async () => {
+  const { shots } = JSON.parse(readFileSync("assets/shots/shots.json", "utf8"));
+  const expected = steps.flatMap((step) => ["en", "zh"].flatMap((lang) => ["dark", "light"].flatMap((theme) =>
+    ["wide", "tall"].map((size) => `${step}-${lang}-${theme}-${size}.webp`))));
+  assert.deepEqual(shots.map((shot) => shot.file).sort(), expected.sort());
+  assert.deepEqual(readdirSync("dist/assets/shots").sort(), expected);
+  for (const { step, file, width, height, size, text } of shots) {
+    const picture = readFileSync("dist/assets/shots/" + file), info = await sharp(picture).metadata();
+    assert.deepEqual([info.width, info.height], [width, height], file);
+    assert.deepEqual([width, height], size === "wide" ? [1860, 1240] : [780, 1040], file);
+    assert.ok(picture.length < (size === "wide" ? 140 : 80) * 1024, file);
+    // Any other word in capitals could be the ticker of a real company.
+    const words = new Set(text.match(/\b[A-Z][A-Z0-9]+\b/g));
+    assert.equal(words.delete(company.symbol) || step === "match", true, file);
+    assert.deepEqual([...words].filter((word) => !["SEC", "EDGAR", "ET", "D1", "AI", "US", "EX"].includes(word)), [], file);
+    assert.doesNotMatch(text, /@|\d{7}|placeholder/, file);
+    // The figures are those of the example plan.
+    if (step === "match") for (const n of [...Object.values(figures.odds), company.stop.toFixed(2)]) assert.ok(text.includes(n), `${file} ${n}`);
+    if (step === "check") for (const n of [figures.cut.sold, figures.cut.limit.toFixed(2), figures.cut.proceeds.toFixed(2)]) assert.ok(text.includes(n), `${file} ${n}`);
+  }
+  for (const path of pages) {
+    const pictures = [...read(path + "index.html").matchAll(/(?:src|srcset)="\/assets\/([^"]+\.(?:png|webp|jpe?g|gif))"/g)].map(([, name]) => name);
+    const home = ["/", "/zh/"].includes(path), lang = path.startsWith("/zh/") ? "zh" : "en";
+    assert.deepEqual(pictures.filter((name) => name.startsWith("shots/")).sort(), home ? expected.filter((name) => name.includes(`-${lang}-`)).map((name) => "shots/" + name) : [], path);
+    for (const name of pictures.filter((name) => !name.startsWith("shots/")))
+      assert.match(name, home ? /^range(?:-sm)?\.webp$/ : path.endsWith("/brand/") ? /^(?:icon-\d+|social(?:-zh)?)\.png$/ : /^icon-\d+\.png$/, path);
   }
   assert.deepEqual(readdirSync("dist/assets").filter((name) => /\.(webp|jpe?g|gif)$/.test(name)).sort(), ["range-sm.webp", "range.webp"]);
-  for (const path of ["/", "/zh/"]) {
-    const drawings = [...read(path + "index.html").matchAll(/(?:src|srcset)="(\/assets\/(?:overview|stock|phone)-[^"]+\.svg)"/g)];
-    assert.equal(drawings.length, 10);
-    for (const [, drawing] of drawings) {
-      const svg = read(drawing);
-      assert.doesNotMatch(svg, /<image|data:|href=|<foreignObject/);
-      assert.match(svg, path === "/" ? /Illustration · simulated data/ : /示意图 · 模拟数据/);
-      assert.match(svg, /NVDA|AMZN/);
-      if (drawing.includes("overview-") && !drawing.endsWith("-compact.svg"))
-        assert.equal(svg.match(/>(?:Assistant|助理)<\/text>/g)?.length, 1, drawing);
-      const sizes = [...svg.matchAll(/font-size="([\d.]+)"/g)].map(([, size]) => Number(size));
-      const width = Number(svg.match(/viewBox="0 0 (\d+)/)[1]);
-      // On a 390 pixel screen the compact drawings fill a 342 pixel column. The phone is shown at its own size.
-      assert.ok(sizes.length > 8 && Math.min(...sizes) * (width === 720 ? 342 / 720 : 1) >= 9, drawing);
-    }
+});
+
+test("the examples use the figures, limits and words of the dashboard", () => {
+  const source = (file) => readFileSync("../advisor/" + file, "utf8"), en = (zh) => zh && words[zh];
+  const words = JSON.parse(source("web/i18n/en.json")), written = JSON.parse(source("wording.en.json"));
+  assert.equal(Number(source("analyst.py").match(/^MANIPULATION_BLOCK = (\d+)/m)[1]), manipulation.block);
+  assert.match(source("analyst.py"), /blended = round\(\(analysis\.manipulation\.risk \+ signals\["score"\]\) \/ 2\)/);
+  assert.ok(manipulation.model < manipulation.block && manipulation.blended >= manipulation.block);
+  const settings = source("settings.py");
+  assert.equal(Number(settings.match(/"position_max_pct": ([\d.]+)/)[1]), limits.ceiling * 100);
+  assert.equal(Number(settings.match(/"risk_budget_pct": ([\d.]+)/)[1]), limits.risk * 100);
+  // One more share would pass the ceiling, and the loss at the stop stays inside its own.
+  const { raise, cut } = figures, { equity, shares, stop } = company;
+  assert.ok(raise.after * raise.limit <= equity * limits.ceiling && (raise.after + 1) * raise.limit > equity * limits.ceiling);
+  assert.ok(raise.loss <= equity * limits.risk && raise.loss === (raise.limit - stop) * raise.after);
+  assert.equal(cut.sold + cut.left, shares);
+  assert.ok((guidance.after[0] + guidance.after[1]) / 2 < guidance.before[0]);
+  const label = { en: buttons((text) => text), zh: buttons((_, text) => text) };
+  for (const [key, zh] of Object.entries(label.zh)) assert.equal(en(zh), label.en[key], zh);
+  const notice = "消息的操纵风险偏高（{risk}），买入类建议已降为观望，等待独立来源印证后再决定。";
+  assert.ok(read("/zh/index.html").includes(notice.replace("{risk}", manipulation.blended)));
+  assert.ok(read("/index.html").includes(written[notice].replace("{risk}", manipulation.blended)));
+});
+
+test("a comparison is dated, sourced and left out once it is old", () => {
+  const { checked, days, columns, rows, until, current } = comparison();
+  assert.equal(comparison(Date.parse(checked)).current, true);
+  assert.equal(comparison(until.getTime()).current, false);
+  assert.equal(until - Date.parse(checked), days * 86400e3);
+  assert.ok(days <= 120);
+  for (const row of rows) for (const { id } of columns) {
+    assert.ok(row[id].en.trim() && row[id].zh.trim(), id);
+    assert.ok(row[id].sources.length > 0, row.en + " " + id);
+    for (const { name, url, quote, note } of row[id].sources) assert.ok(name && (quote || note) && new URL(url).protocol === "https:", row.en + " " + id);
   }
+  for (const path of ["/", "/zh/"]) assert.equal(read(path + "index.html").includes('id="compare"'), current);
+});
+
+test("the site says it is free, has no price list and does not use the registered mark", () => {
+  for (const path of pages.filter((path) => !path.endsWith("/demo/"))) {
+    const html = read(path + "index.html");
+    assert.doesNotMatch(html, /®|\$0\b|\$99\b|\/(?:month|mo)\b/, path);
+    for (const [nav] of html.matchAll(/<nav[^>]*(?:id="nav"|aria-label="(?:Footer|页尾)")[\s\S]*?<\/nav>/g))
+      assert.doesNotMatch(nav, /费用|价格|定价|Pricing/, path);
+  }
+  assert.match(read("/index.html"), /Free and open source/);
+  assert.match(read("/zh/index.html"), /开源免费/);
 });
 
 test("desktop downloads match the release names and disclose signing status", () => {
   for (const path of ["/", "/zh/"]) {
-    const page = read(path + "open-source/index.html");
+    const page = read(path + "download/index.html");
     assert.match(page, /Advisor\/archive\/refs\/heads\/main.zip/);
     assert.match(page, /not notarized|未经 Apple 公证/);
     assert.match(page, /no publisher signature|没有发行者签名/);
@@ -229,6 +293,58 @@ test("desktop downloads match the release names and disclose signing status", ()
   }
 });
 
+
+test("visits are daily totals per page, and only the private token reads them", async () => {
+  const records = new Map();
+  const storage = {
+    get: async (key) => (Array.isArray(key) ? new Map(key.filter((k) => records.has(k)).map((k) => [k, records.get(k)])) : records.get(key)),
+    put: async (key, value) => void records.set(key, value),
+  };
+  const token = "a-private-token-of-at-least-32-characters";
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(token))).toString("hex");
+  const object = new DemoSnapshot({ storage });
+  const env = { VISITS_SHA256: digest, STORE: { idFromName: (name) => (assert.equal(name, "visits-v1"), name), get: () => ({ fetch: (url, init) => object.fetch(new Request(url, init)) }) } };
+  const work = [], ctx = { waitUntil: (promise) => work.push(promise) };
+  const browser = { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0" };
+  const open = (path, { status = 200, method = "GET", headers = browser } = {}) => count(new Request(base + path, { method, headers }), status, env, ctx, 0);
+  open("/");
+  open("/zh/plan/");
+  open("/zh/plan/", { status: 304 });
+  // Robots, prefetches, assets, unknown addresses, errors and other methods are not visits.
+  open("/", { headers: { "User-Agent": "Googlebot/2.1" } });
+  open("/", { headers: { ...browser, "Sec-Purpose": "prefetch" } });
+  open("/", { headers: {} });
+  open("/assets/site.js");
+  open("/zh/plan/?email=someone@example.com", { status: 404 });
+  open("/plan/x/");
+  open("/", { method: "HEAD" });
+  await Promise.all(work);
+  const day = new Date().toISOString().slice(0, 10);
+  assert.deepEqual([...records], [[day, { "/": 1, "/zh/plan/": 2 }]]);
+  const ask = (headers, query = "") => worker.fetch(new Request(base + "/_visits" + query, { headers }), env);
+  const answer = await ask({ Authorization: "Bearer " + token }, "?days=7");
+  assert.equal(answer.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await answer.json(), { [day]: { "/": 1, "/zh/plan/": 2 } });
+  for (const [headers, query] of [[{}, ""], [{ Authorization: "Bearer " + token.replace("a", "b") }, ""], [{ Authorization: "Bearer " + token }, "?days=0"], [{ Authorization: "Bearer " + token }, "?days=1000"]])
+    assert.equal((await ask(headers, query)).status, 404);
+  assert.equal(await report(new Request(base + "/_visits", { headers: { Authorization: "Bearer " + token } }), { ...env, VISITS_SHA256: undefined }), null);
+  // Writes thin out as a day fills up. At 50,000 they stop until the next UTC day.
+  const add = async (n, on = day) => (await (await object.fetch(new Request("https://visits/", { method: "POST", body: JSON.stringify({ [on]: { "/": n } }) }))).json()).gap;
+  records.clear();
+  assert.equal(await add(1_999), 10_000);
+  assert.equal(await add(1), 60_000);
+  assert.equal(await add(8_000), 600_000);
+  const midnight = await add(40_000);
+  assert.ok(midnight > 0 && midnight <= 86400e3);
+  await add(5);
+  assert.deepEqual(records.get(day), { "/": 50_000 });
+  // What a Worker held over midnight still goes to its own day and leaves the new day's pace alone.
+  assert.equal(await add(3, "2026-12-01"), 10_000);
+  assert.deepEqual(records.get("2026-12-01"), { "/": 3 });
+  // The privacy page states what is kept.
+  assert.match(read("/privacy/index.html"), /one total per page/);
+  assert.match(read("/zh/privacy/index.html"), /只有每页的总数/);
+});
 
 test("the demo runs Advisor's shell, pages and styles with an isolated transport", async () => {
   for (const path of ["/demo/", "/zh/demo/"]) {

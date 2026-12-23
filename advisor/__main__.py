@@ -104,6 +104,7 @@ class AdvisorServer(uvicorn.Server):
 def serve(config: Config, sockets: list[socket.socket], *, desktop: bool = False) -> None:
     log = logging.getLogger("advisor")
     app = create_app(config)
+    app.state.desktop = desktop
     exposed = [host for host in config.hosts if host not in LOCAL_HOSTS]
     if exposed and not app.state.gate.required:
         log.warning(
@@ -113,6 +114,13 @@ def serve(config: Config, sockets: list[socket.socket], *, desktop: bool = False
         )
     if config.demo:
         log.warning("ADVISOR_DEMO=1: prices and option chains are simulated until market keys are set.")
+        log.info("The demo places no orders and keeps its data apart from the real service.")
+        if config.sample_answers:
+            log.info(
+                "Answers are built-in samples, no model is called. ADVISOR_DEMO_MODELS=1 uses real ones."
+            )
+        else:
+            log.warning("ADVISOR_DEMO_MODELS=1: real models answer, which spends your subscription quota.")
     addresses = "  ".join(f"http://{host}:{config.port}" for host in config.hosts)
     log.info("Dashboard: %s  (data: %s)", addresses, config.data_dir)
     server = AdvisorServer(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=10))

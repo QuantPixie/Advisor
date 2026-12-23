@@ -869,3 +869,71 @@ async def test_rehearsal_baseline_precedes_held_out_report_and_live_baseline_is_
     assert done["rehearsal"]["outcome"] == "a"
     assert {i["by"] for i in done["rehearsal"]["per_item"]} == {"baseline"}
     await w.close()
+
+
+@pytest.mark.parametrize("case", ["agree", "timeout", "error", "changed", "claimed", "unread", "closed"])
+async def test_a_report_signed_to_wait_is_heard_of_only_once_both_readings_are_in(monkeypatch, case):
+    monkeypatch.setattr(event, "utcnow", lambda: NOW)
+    if case == "timeout":
+        monkeypatch.setattr(event, "MODEL_SECONDS", 0.05)
+    heard, marks, reads = [], [], []
+    held = asyncio.Event()
+
+    class Slow(Models):
+        async def answer(self, schema, **asked):
+            if case == "error":
+                raise RuntimeError("no answer")
+            await held.wait()
+            return await super().answer(schema, **asked)
+
+    class Source:
+        async def primary_document(self, cik, row):
+            reads.append(row)
+            if case == "unread":
+                raise SourceError("sec", "fetch failed")
+            return primary(QUOTES) + (b" " if case == "changed" and len(reads) > 1 else b"")
+
+    async def callback(arm, phase, data):
+        heard.append((phase, data["outcome"], data["reason"]))
+
+    models = Slow(QUOTES)
+    models.release.set()  # the quick reading is done long before the review
+    watcher = EventWatcher(
+        Source(),
+        models,
+        models,
+        armed=lambda: [],
+        on_result=callback,
+        begin=lambda arm, receipt: marks.append("begin") or case != "claimed",
+        finish=lambda arm, receipt: marks.append("finish"),
+    )
+    arm = ARM | {"wait_review": True}
+    receipt, error = next(watcher.sources["sec_filing"].documents(arm, [ROW]))
+    job = watcher._spawn(watcher._observe(arm, receipt, error))
+    await asyncio.sleep(0.02)
+    if case in ("agree", "changed", "timeout", "closed"):
+        assert "event_source" in models.calls and not heard  # the quick finding is kept back
+    if case == "closed":
+        await watcher.close()  # shutting down settles nothing: the start-up finds the open attempt
+        assert not heard and marks == ["begin"]
+        return
+    if case != "timeout":
+        held.set()
+    await job
+    if case == "claimed":
+        assert not heard and not reads and marks == ["begin"]
+        return
+    assert [phase for phase, *_ in heard] == ["review", "fast"] and marks == ["begin", "finish"]
+    outcomes = [outcome for _, outcome, _ in heard]
+    assert outcomes == {
+        "agree": ["a", "a"],
+        "changed": ["a", "unknown"],
+        "unread": ["unknown", "unknown"],
+    }.get(case, ["unknown", "a"])
+    if case == "timeout":
+        assert heard[0][2] == "review: TimeoutError"
+    await watcher.close()
+
+
+def test_the_wait_the_reader_is_told_of_is_the_sum_of_the_limits_in_force():
+    assert event.WAIT_SECONDS == event.MODEL_SECONDS + event.REREAD_SECONDS

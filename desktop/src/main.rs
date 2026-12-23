@@ -178,8 +178,8 @@ fn cancel(window: WebviewWindow, app: AppHandle) -> Result<()> {
 }
 fn confirm_stop(app: &AppHandle) -> bool {
     app.dialog().message(words(
-        "Stop local Advisor? Alerts and order monitoring will stop. Orders already placed remain at the broker.",
-        "要停止本机 Advisor 吗？提醒和预授权监测将停止，已提交的订单仍在券商处。"))
+        "Stop local Advisor? Price and news checks will stop. Pending preauthorizations cannot trigger. Orders already placed remain active at the broker.",
+        "要停止本机 Advisor 吗？退出后不再检查价位和消息，尚未触发的预授权订单也不会发出。已经挂在券商的订单仍然有效。"))
         .title(TITLE).kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancel).blocking_show()
 }
 

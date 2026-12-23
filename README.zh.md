@@ -1,9 +1,11 @@
 # QuantPixie™ Advisor
 
-[English](README.md) · [官网](https://quantpixie.com/zh/) · [查看模拟盘](https://quantpixie.com/zh/demo/) · [在 GitHub 上点星](https://github.com/QuantPixie/Advisor) · [快速开始](#快速开始) · [使用指南](#使用指南)
+[English](README.md) · [官网](https://quantpixie.com/zh/) · [示例计划](https://quantpixie.com/zh/plan/) · [在线演示](https://quantpixie.com/zh/demo/) · [下载](https://quantpixie.com/zh/download/) · [快速开始](#快速开始) · [使用指南](#使用指南) · [在 GitHub 上点星](https://github.com/QuantPixie/Advisor)
 
-**盯住会改变操作计划的消息。** QuantPixie™ Advisor 跟踪自选美股的新闻和公告，
-结合行情、期权和财报，告诉你发生了什么、接下来要关注什么，以及当前计划该怎么做。
+**消息未至，成竹在胸。** AI 起草，规则把关，由你定夺。
+
+QuantPixie™ Advisor 替你留意自选的美股。财报、公告尚未公布，几种可能的结果和应对已写进计划。
+消息一到，它便对照计划，说明下一步怎么做，依据列在一旁。项目以 MIT 许可开源，免费使用。
 
 个股的「新闻与历史」可以追溯一条消息最早的出处和后续更正。事件前可按同一笔美元风险预算比较正股和期权，在概览查看组合压力，并给预授权止损指定一天，等持续跌破再执行。事后在「依据」里查看回稳提醒，用当时记录的报价复盘不同做法。
 
@@ -30,7 +32,7 @@
 - **[按用途组合数据源](docs/zh/sources.md)。** 主报价兼作交易核价。历史日线、历史分时、图表推送、期权研究和异动榜可以分别选来源，新闻和财报日历可以多选。RTPR 启用后默认入库并参与研判，也可关闭入库仅供个人阅读。事件狙击可为同股 RTPR 与 8-K 设置联合触发，或另开开关后仅凭 RTPR 标题触发。
 - **跟踪价格和成交量。** 从 1 分钟到月线，叠加计划价位、持仓成本和券商提供的成交点。分时图可按成交、聚合 K 线或价格推送更新。仅推价格时成交量留空，周期结束后按历史分时源校对。见[走势图](docs/zh/dashboard.md#live-charts)。
 - **先做计划，再下单。** 查看买入、退出的条件，以及关键事件出现不同结果时的做法。
-  同时只接一个券商账户，可选 Alpaca、moomoo、Tradier、Public.com、tastytrade、Charles Schwab、Webull（美国）、TradeStation 或符合条件的 Robinhood Agentic 账户。
+  还可添加最多 5 个 Alpaca 或 Tradier 只读账户，在概览查看合并持仓和压力测试。交易账户只有一个，可选 Alpaca、moomoo、Tradier、Public.com、tastytrade、Charles Schwab、Webull（美国）、TradeStation 或符合条件的 Robinhood Agentic 账户。
   可交易的品种和订单类型由券商决定。
 - **[让系统先核对财报和公告](docs/zh/workflow.md)。** 系统提前查找材料，到点按公司、财季和计划条件核对原文。缺少电话会主场问答时，可自动补查带发言人信息的第三方实录。卡片先给结论和建议，材料不齐时显示缺口和下次检查时间。你可以批准建议或更正结果。
 - **[到价后决定是否减仓](docs/zh/workflow.md)。** 系统核对实有持仓、挂单、期权和前一笔成交，按计划算出拟卖股数及预计底仓。批准分仓只打开订单预览，确认提交是另一步。已有预授权按原条件执行。
@@ -44,12 +46,11 @@
 桌面端使用 Rust 和系统 WebView。连接服务器直接打开看板。本机运行时在应用内安装 Advisor 组件，需要时再安装 OpenCodex 或 Codex CLI。
 预览版安装包可从 [GitHub Releases](https://github.com/QuantPixie/Advisor/releases) 下载，
 包括 macOS DMG（Apple 芯片和 Intel）、Windows x64 和 Linux x86-64（DEB 或 tar.gz）。
-打开安装包前，先对照版本页面的 SHA-256 文件核验。macOS 预览包使用临时签名，未经 Apple 公证。
-Windows 预览包没有发行者证书。安装和启动方式见[桌面版指南](docs/zh/desktop.md)。
+打开安装包前，先对照版本页面的 SHA-256 文件核验。签名状态见发布说明。未配置证书时，macOS 包只有临时签名，未经 Apple 公证，Windows 包没有发行者签名。安装和启动方式见[桌面版指南](docs/zh/desktop.md)。
 
-**试用前请留意模型用量。** 演示可以不填凭证直接启动。即使用空数据目录，也可能通过共享的 OpenCodex
-调用本机已接入的模型。新闻初筛、研判和助理回答都可能消耗订阅额度或产生费用。
-想先看看界面、避免调用本机模型，可打开[只读研究台](https://quantpixie.com/zh/demo/)。
+**先试试演示。** 设置 `ADVISOR_DEMO=1` 启动，不用填凭证，也不调用模型，不花额度。研判和回答是内置示例，
+价位按模拟行情算出，页面上都标着「示例」。断网也能用。演示模式不下单，数据单独存在数据目录下的 `demo` 文件夹，
+不会动到你正式的记录、设置和密钥。想用自己的模型试模拟行情，再加上 `ADVISOR_DEMO_MODELS=1`，这时会消耗额度。只想看看界面，可以打开[只读研究台](https://quantpixie.com/zh/demo/)。
 
 从源码运行时，请安装 Python 3.12 或更新版本及 [uv](https://docs.astral.sh/uv/)。macOS 和 Linux 在仓库目录中运行下列命令。
 Windows 在 PowerShell 里先执行 `$env:ADVISOR_DEMO = "1"`，再运行 `uv run advisor`。
@@ -59,8 +60,8 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-打开 [http://127.0.0.1:8600](http://127.0.0.1:8600)。
-到「设置 → 行情与新闻」接入数据源，按用途选择并保存，逐项测试。券商账户单独设置。
+打开 [http://127.0.0.1:8600](http://127.0.0.1:8600)。第一次打开时，概览会带你选股票、连模型、接行情和券商。
+想自己配置，就到「设置 → 行情与新闻」接入数据源，按用途选择并保存，逐项测试。券商账户单独设置。
 在「模型 → 任务与提示词」中，可以分别设置主模型、[备用模型](docs/zh/models.md#备用模型)及各自的推理强度。
 自动选型优先直连 OpenAI 和 Anthropic 订阅。默认情况下，调用失败的步骤可能把同一份材料发给另一家。
 消息对照计划、节点判断和公告判读相关任务默认不设备用。升级时请核对这些选择。
@@ -78,13 +79,15 @@ ADVISOR_DEMO=1 uv run advisor
 | 指南 | 内容 |
 | --- | --- |
 | [桌面版](docs/zh/desktop.md) | 安装包、本机模式和服务器连接 |
+| [持续运行](docs/zh/always-on.md) | 用旧电脑、NAS 或云主机盯盘，手机查看计划 |
 | [从消息到计划](docs/zh/workflow.md) | 从采集、查证到规则复核和操作计划 |
 | [日内交易台（Beta）](docs/zh/intraday.md) | 助理拟订、步骤编排、回测与用量、逐笔确认、后台预授权和复盘 |
 | [看板](docs/zh/dashboard.md) | 概览、个股页、走势图、提醒和设置 |
+| [只读接口与审计包](docs/zh/interfaces.md) | 创建和吊销令牌，读取研判、计划和提醒的摘要 |
 | [按用途选择数据源](docs/zh/sources.md) | 行情、图表推送、期权链、新闻、财报和券商功能对照 |
 | [行情与券商](docs/zh/connecting.md) | 行情源、券商、凭证与访问方式 |
 | [投资团队](docs/zh/team.md) | 调研、计划、助理，以及谁能执行 |
-| [模型与 OpenCodex](docs/zh/models.md) | 模型路由、提示词、联网查证与用量 |
+| [模型与 OpenCodex](docs/zh/models.md) | 模型路由、提示词、联网查证、用量与预算暂停开关 |
 | [研判材料](docs/zh/analysis-evidence.md) | 分析师看到了什么，如何核对 |
 | [助理](docs/zh/assistant.md) | 可以问什么、可以用哪些工具、怎样提出改动 |
 | [公开模拟盘](docs/zh/paper-demo.md) | 只读行情与 K 线、新闻、脱敏研判和独立模拟盘成交 |

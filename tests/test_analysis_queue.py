@@ -155,3 +155,105 @@ async def test_a_merged_plan_request_keeps_its_exemption_when_absorbed_by_a_retr
     engine.settings.update({"analysis": {"daily_deep_limit": 0}})
     await cycle(engine)
     assert [row["symbol"] for row in engine.store.advisories()] == ["NVDA"]
+
+
+@pytest.mark.parametrize("trigger", ["scheduled", "initial", "anomaly"])
+async def test_budget_holds_only_routine_work_until_new_york_midnight(engine, monkeypatch, trigger):
+    from datetime import UTC, datetime
+
+    from test_model_budget import CALL
+
+    now = datetime(2026, 3, 8, 5, tzinfo=UTC)
+    monkeypatch.setattr("advisor.engine.utcnow", lambda: now)
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2, "pause_routine": True}})
+    engine.store.add_model_call(CALL | {"at": iso(now), "model": "unknown"})
+    assert engine.model_budget()["unpriced_calls"] == 1
+    assert engine.model_budget()["cost"] is None
+    engine.store.add_model_call(CALL | {"at": iso(now)})
+    ask(engine, "AMD", trigger)
+    ask(engine, "NVDA", "manual")
+    await cycle(engine)
+    assert [r["symbol"] for r in engine.store.advisories()] == ["NVDA"]
+    (row,) = engine.queue()["rows"]
+    assert row["waits"] == "budget" and row["until"] == "2026-03-09T04:00:00Z"
+    assert engine.job_state("AMD") is None
+    now += timedelta(hours=23)
+    await cycle(engine)
+    assert not engine.queue()["rows"]
+    assert engine.store.latest_advisory("AMD")["trigger"] == trigger
+
+
+async def test_budget_does_not_block_manual_upgrade_or_default_operation(engine):
+    from test_model_budget import CALL
+
+    engine.store.add_model_call(CALL)
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2}})
+    ask(engine, "AMD", "scheduled")
+    await cycle(engine)
+    assert engine.store.latest_advisory("AMD")
+    engine.settings.update({"alerts": {"pause_routine": True}})
+    ask(engine, "NVDA", "scheduled")
+    engine.request_analysis("NVDA", trigger="manual", delay=0)
+    await cycle(engine)
+    assert engine.store.latest_advisory("NVDA")["trigger"] == "manual"
+
+
+@pytest.mark.parametrize("trigger", ["scheduled", "initial", "anomaly"])
+@pytest.mark.parametrize("absorbed", [True, False])
+async def test_budget_cannot_hold_a_retry_owing_important_news(engine, monkeypatch, trigger, absorbed):
+    from test_model_budget import CALL
+    from test_service import a_story
+
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2, "pause_routine": True}})
+    ask(engine, "NVDA", trigger)
+    story = await a_story(engine, "material", "Nvidia raises full-year guidance")
+    save = engine.analyst.analyse
+    seen = []
+
+    async def fail_twice(watch, *, take_news, news_ids, **kwargs):
+        if not seen:
+            engine._consider(story)
+            engine.store.add_model_call(CALL)
+        if seen or absorbed:
+            await take_news()
+        seen.append(list(news_ids))
+        if len(seen) < 3:
+            raise LLMError("temporary failure")
+        return await save(watch, **kwargs)
+
+    monkeypatch.setattr(engine.analyst, "analyse", fail_twice)
+    for _ in range(2):
+        await cycle(engine)
+        assert engine.waiting("NVDA")["waits"] == "retry"
+        engine._queue["NVDA"]["due"] = 0
+    await cycle(engine)
+    assert seen == [[story["id"]] if absorbed else [], [story["id"]], [story["id"]]]
+    assert engine.store.latest_advisory("NVDA")
+
+
+@pytest.mark.parametrize("material", [True, False])
+async def test_initial_review_with_a_fresh_material_backfill_runs_through_a_budget_pause(
+    engine, monkeypatch, material
+):
+    from conftest import article
+    from test_model_budget import CALL
+
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2, "pause_routine": True}})
+    engine.store.add_model_call(CALL)
+    engine.store.add_watch("NVDA", "Nvidia", None)
+
+    async def backfill(*args, **kwargs):
+        age = timedelta(hours=1 if material else 72)
+        engine.newsroom._store_articles(
+            [article("backfill", "Nvidia raises guidance", published_at=iso(utcnow() - age))]
+        )
+
+    monkeypatch.setattr(engine.newsroom, "collect", backfill)
+    await engine._onboard("NVDA")
+    assert engine._queue["NVDA"]["trigger"] == "initial"
+    if material:
+        assert engine._queue["NVDA"]["news_ids"]
+        await cycle(engine)
+        assert engine.store.latest_advisory("NVDA")
+    else:
+        assert engine.waiting("NVDA")["waits"] == "budget"

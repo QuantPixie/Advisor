@@ -185,7 +185,11 @@ def lookups(app: Engine) -> dict[str, int] | None:
 def view(app: Engine, symbol: str = "") -> dict[str, Any]:
     """The events page, or one stock's part of it: the monitors as they are, and above them what the
     reader needs at a glance."""
-    return _view(app, utcnow(), symbol)[0]
+    now = utcnow()
+    page = _view(app, now, symbol)[0]
+    if not symbol:
+        page["notice_timing"] = app.store.notice_report(now)
+    return page
 
 
 def _view(app: Engine, now: datetime, symbol: str = "") -> tuple[dict[str, Any], list[dict[str, Any]]]:

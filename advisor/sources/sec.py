@@ -683,6 +683,8 @@ class Sec:
                 cik=int(cik), accession=accession.replace("-", ""), document=row["primaryDocument"]
             ),
             "published_at": iso(published),
+            # Keep the original offset for latency checks. A date alone cannot start that clock.
+            "accepted_at": row.get("acceptanceDateTime"),
             "symbols": [symbol],
             "status": "triaged",
             "importance": importance,

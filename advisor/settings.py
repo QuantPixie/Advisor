@@ -123,7 +123,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "quiet_start": "23:00",
         "quiet_end": "07:00",
         "timezone": "America/New_York",
-        "daily_model_budget_usd": 0.0,  # list-price reminder only, per New York calendar day
+        "daily_model_budget_usd": 0.0,  # per New York calendar day
+        "pause_routine": False,
         "digest_times": ["08:30", "16:30"],
     },
     "plan": {
@@ -214,6 +215,10 @@ ENV_OVERRIDES: dict[tuple[str, str], str] = {
     ("reader", "language"): "ADVISOR_LANGUAGE",  # not LANGUAGE, which the system's own tools go by
 }
 
+# All the demo takes from the environment: how the reader is spoken to and how the SEC is. Every account
+# and key belongs to the real service.
+DEMO_OVERRIDES = {("reader", "language"), ("sources", "sec_user_agent")}
+
 SECRET_KEYS = SECRET_FIELDS | {
     "api_key",
     "openai_api_key",
@@ -294,11 +299,19 @@ def _masked(node: Any, key: str = "") -> Any:
 
 
 class Settings:
-    def __init__(self, store: Store, channel_defaults: dict[str, dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self,
+        store: Store,
+        channel_defaults: dict[str, dict[str, Any]] | None = None,
+        *,
+        demo: bool = False,
+    ) -> None:
         self._store = store
         self._defaults = copy.deepcopy(DEFAULTS)
         self._defaults["channels"] = copy.deepcopy(channel_defaults or {})
         for (section, key), variable in ENV_OVERRIDES.items():
+            if demo and (section, key) not in DEMO_OVERRIDES:
+                continue
             if os.environ.get(variable, "").strip():
                 self._defaults[section][key] = os.environ[variable].strip()
         if self._defaults["sources"]["market"] == "off":

@@ -1,0 +1,119 @@
+{
+  "checked": "2026-12-22",
+  "days": 120,
+  "columns": [
+    { "id": "us", "en": "QuantPixie", "zh": "QuantPixie" },
+    { "id": "chat", "en": "Chat AI", "zh": "聊天 AI" },
+    { "id": "broker", "en": "Broker AI", "zh": "券商自带的 AI" },
+    { "id": "auto", "en": "Auto-trading tools", "zh": "自动交易工具" }
+  ],
+  "rows": [
+    {
+      "id": "before", "en": "Before the news", "zh": "消息来之前",
+      "us": {
+        "en": "Writes down several outcomes and what to do in each", "zh": "写好几种结果|与各自的应对",
+        "sources": [{ "name": "QuantPixie workflow", "url": "https://github.com/QuantPixie/Advisor/blob/main/docs/workflow.md", "quote": "The plan lists possible outcomes and the action each would call for." }]
+      },
+      "chat": {
+        "en": "Mostly answers when asked. Tasks can run on a schedule", "zh": "多是有问才答，|也能设定时任务",
+        "sources": [{ "name": "ChatGPT scheduled tasks", "url": "https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt", "quote": "ChatGPT can run one-time or recurring tasks, monitor for changes, and respond to supported events when available." }]
+      },
+      "broker": {
+        "en": "Mostly explains the market. Some follow standing instructions", "zh": "以解读行情为主，|部分可设自动指令",
+        "sources": [
+          { "name": "Robinhood Cortex", "url": "https://robinhood.com/us/en/support/articles/cortex/", "quote": "Monitor market movement and breaking news that may impact your portfolio" },
+          { "name": "Public", "url": "https://public.com/", "quote": "You can manage your portfolio and automate your investing with Agents that act on your behalf." }
+        ]
+      },
+      "auto": {
+        "en": "Runs a strategy you set up in advance", "zh": "事先编好|买卖策略",
+        "sources": [{ "name": "Composer", "url": "https://www.composer.trade/", "quote": "Build trading algorithms with AI, backtest them, then execute" }]
+      }
+    },
+    {
+      "id": "check", "en": "Who checks the AI", "zh": "谁来检查 AI",
+      "us": {
+        "en": "Fixed rules in public code, which can veto a buy", "zh": "公开代码里的固定规则，|可以否决买入",
+        "sources": [{ "name": "The rule in the source", "url": "https://github.com/QuantPixie/Advisor/blob/desktop-v1.0.0/advisor/analyst.py#L209", "note": "At a combined manipulation risk of 70 or above, buy advice becomes Watch." }]
+      },
+      "chat": {
+        "en": "You do", "zh": "由你自己判断",
+        "sources": [{ "name": "OpenAI Terms of Use", "url": "https://openai.com/policies/row-terms-of-use/", "quote": "You must evaluate Output for accuracy and appropriateness for your use case" }]
+      },
+      "broker": {
+        "en": "It varies. Some do not supervise the AI you connect", "zh": "各家不一，|有的声明不监督|接入的 AI",
+        "sources": [{ "name": "Robinhood Agents", "url": "https://robinhood.com/us/en/agents/robinhood-agents/", "quote": "Robinhood does not control, supervise, monitor, recommend, or audit these AI agents." }]
+      },
+      "auto": {
+        "en": "Backtests on past prices", "zh": "靠回测|看历史表现",
+        "sources": [{ "name": "Composer", "url": "https://www.composer.trade/", "quote": "Build trading algorithms with AI, backtest them, then execute" }]
+      }
+    },
+    {
+      "id": "order", "en": "Who decides on an order", "zh": "谁来决定下单",
+      "us": {
+        "en": "You, on the spot or by signing the conditions first", "zh": "你。当场确认，|或事先签好条件",
+        "sources": [{ "name": "QuantPixie orders", "url": "https://github.com/QuantPixie/Advisor/blob/main/docs/orders.md", "quote": "Press \"Confirm and send\" to send that order once." }]
+      },
+      "chat": {
+        "en": "Built-in finance tools cannot trade. A connected trading app asks you to confirm each order", "zh": "自带的金融功能不能下单，|接上支持交易的应用后，|每笔由你确认",
+        "sources": [
+          { "name": "Finances in ChatGPT", "url": "https://help.openai.com/en/articles/20001222-finances-in-chatgpt", "quote": "it cannot take financial actions for you" },
+          { "name": "Connected apps in ChatGPT", "url": "https://help.openai.com/en/articles/11487775-connected-apps-in-chatgpt", "quote": "Each transaction requires separate, explicit confirmation; a saved app permission is not standing permission to trade." }
+        ]
+      },
+      "broker": {
+        "en": "Usually you approve. Some let you turn approvals off", "zh": "多数要你批准，|部分可以免去批准",
+        "sources": [
+          { "name": "Robinhood Cortex", "url": "https://robinhood.com/us/en/support/articles/cortex/", "quote": "It can create the order, but you will need to review and submit it." },
+          { "name": "Robinhood Agents", "url": "https://robinhood.com/us/en/agents/robinhood-agents/", "quote": "Review each trade before it’s placed, with approvals turned on by default." }
+        ]
+      },
+      "auto": {
+        "en": "Trades by itself once started", "zh": "策略启动后|自动执行",
+        "sources": [{ "name": "Composer", "url": "https://www.composer.trade/", "quote": "Composer executes your trading strategy, making trades and rebalancing automatically." }]
+      }
+    },
+    {
+      "id": "switch", "en": "Changing models or brokers", "zh": "换模型、|换券商",
+      "us": {
+        "en": "Any of those supported", "zh": "凡已支持的，|都可以换",
+        "sources": [
+          { "name": "QuantPixie models", "url": "https://github.com/QuantPixie/Advisor/blob/main/docs/models.md", "note": "Each task has its own model setting." },
+          { "name": "QuantPixie connections", "url": "https://github.com/QuantPixie/Advisor/blob/main/docs/connecting.md", "note": "Lists the supported brokers and data sources." }
+        ]
+      },
+      "chat": {
+        "en": "Mostly its own models", "zh": "以自家模型为主",
+        "sources": [{ "name": "ChatGPT plans", "url": "https://chatgpt.com/pricing/", "note": "The Models section lists GPT models only." }]
+      },
+      "broker": {
+        "en": "Its own accounts. Some let you choose the model", "zh": "限自家账户，|部分可选模型",
+        "sources": [{ "name": "Robinhood Agents", "url": "https://robinhood.com/us/en/agents/robinhood-agents/", "quote": "Choose your model, set your controls, and get up and running in just a few taps" }]
+      },
+      "auto": {
+        "en": "The brokers it connects to", "zh": "限已接入的券商",
+        "sources": [{ "name": "Trade Ideas", "url": "https://www.trade-ideas.com/pricing/", "quote": "Trade live at your broker: Interactive Brokers, E*TRADE, TradeStation or Alpaca" }]
+      }
+    },
+    {
+      "id": "code", "en": "Can you read the code", "zh": "能否查看代码",
+      "us": {
+        "en": "All of it, under the MIT License", "zh": "全部公开，|MIT 许可",
+        "sources": [{ "name": "QuantPixie license", "url": "https://github.com/QuantPixie/Advisor/blob/main/LICENSE", "note": "MIT License." }]
+      },
+      "chat": {
+        "en": "Mostly not", "zh": "多数不公开",
+        "sources": [{ "name": "OpenAI Terms of Use", "url": "https://openai.com/policies/row-terms-of-use/", "quote": "reverse engineer, decompile or discover the source code or underlying components of our Services" }]
+      },
+      "broker": {
+        "en": "Mostly not", "zh": "多数不公开",
+        "sources": [{ "name": "Public terms", "url": "https://public.com/terms-of-service", "quote": "attempt to decipher, decompile, disassemble or reverse engineer any of the software or source code" }]
+      },
+      "auto": {
+        "en": "Mostly not", "zh": "多数不公开",
+        "sources": [{ "name": "Trade Ideas EULA", "url": "https://www.trade-ideas.com/eula/", "quote": "reverse engineer, decompile or otherwise attempt to extract the source code of the Software" }]
+      }
+    }
+  ]
+}

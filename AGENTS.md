@@ -106,6 +106,7 @@ For example, a new option order touches the desk, providers, plans, options and 
    interpretation alone cannot trigger an advance order. Preserve admission slots, retry accounting
    and cleanup across failures and New York midnight. Track triage failure and recovery
    independently of analysis. Missing results do not establish that a story was immaterial.
+   A 10-Q or 10-K signed to wait for both readings sends only when they agree, and says why not.
    Event monitoring observes and wakes a check. It never sends or ends an order, and it alerts
    the reader only where there is something for them to decide.
 5. **One process, one SQLite file.** Keep work local to the service. Protect the data directory,
@@ -121,10 +122,11 @@ For example, a new option order touches the desk, providers, plans, options and 
 9. **The password stays on the server.** Keep only the salted scrypt digest in the private access
    section. Exclude it from Settings and every response. Preserve first-password account proof.
    Check sessions on the server. Logout revokes that session and password rotation revokes all.
+   Reader tokens are digest-only, strictly limited to three GET feeds and revoked on password change or recovery.
 10. **Every model call names its task.** Register the task, owner, prompt, lane, effort, web policy
     and permitted consultations. Bound research separately from judgment. Keep interrupted leads
     unverified. Reuse only eligible, dated and validated memos. Preserve per-task usage records.
-    Include retries in job totals. Budget reminders do not change routes, tasks or trading.
+    Include retries in job totals. Budget reminders alone do not change work. Only the separate opt-in pause holds new routine analyses until New York midnight. Preserve event checks, material news in first reviews and retries, manual requests, routing and trading.
 11. **Use documented OpenCodex interfaces.** Isolate managed profiles and homes. Leave personal
     settings, sign-ins and consent decisions alone. Keep the dashboard on loopback, unproxied
     and unframed. Preserve argument validation and the reader's choice of harness.
@@ -135,7 +137,8 @@ For example, a new option order touches the desk, providers, plans, options and 
 13. **Discussion cannot edit advice.** Preserve stated personal constraints as user notes.
     Reanalysis still passes all guardrails. A handoff to the assistant requires the reader's click.
 14. **Every citation resolves.** Verify marks against evidence actually supplied, retain the
-    evidence snapshot, check quotations against the research memo and strip marks in plain text.
+    evidence snapshot, check quotations against the research memo and the page that run fetched, and
+    strip marks in plain text. Say when a page was not checked. Store verdicts, never whole pages.
     Keep signs, decimals, percentages and currency units significant in every quotation.
 15. **Prompts are editable.** Resolve the effective task prompt through the designated API.
     Enforce required behavior in code and schemas independently of prompt wording.
@@ -145,8 +148,9 @@ For example, a new option order touches the desk, providers, plans, options and 
 17. **Progress is temporary.** A failed listener cannot fail work. Never persist or use a
     partial answer to produce advice. Keep timing records free of prompts, prose and account data.
 18. **Separate market and brokerage credentials.** Preserve explicit source and feed choices.
-    Discard stale responses and require a fresh preview after a main source change. Account
+    Discard stale responses and require a fresh preview after a main source change. Trading account
     changes turn off trading and invalidate prior authority while retaining outstanding receipts.
+    Extra accounts are read-only for combined display. They never enter trading, research or sizing.
 19. **Assistant tools only read.** Scope access to one answer and bound tool calls. Show proposals
     for the reader to apply. Revalidate their basis on application. Exclude the desk, passwords,
     connections and trading switches from proposal permissions.
@@ -156,6 +160,7 @@ For example, a new option order touches the desk, providers, plans, options and 
 21. **Slow indicators are evidence only.** Preserve source, measurement date, coverage and missing
     readings. Respect reader overrides. Advisory metrics must never trigger orders.
     Separate current prices, fixed horizons, retained trigger times and recorded verdicts.
+    Score an event's probabilities only as stored before the official release, by an independent verdict.
 22. **Imported copies stay private and separate.** Preserve legacy callers and eligible undo.
     No forum bridge, export to the public website or trading authority follows an import.
 23. **Suggestions are ephemeral.** Bound comparisons, recheck holdings and plan identity, deduct
@@ -219,15 +224,20 @@ the system's own font is a Latin one.
 
 ## Commands
 
-Demo data does not isolate a shared OpenCodex connection. Even an empty data directory can
-use subscription quota or incur charges for triage, analysis and assistant calls. Use offline
-fixtures and a fake model for tests. A real-model check needs separate authorization.
+The demo calls no model. `ADVISOR_DEMO=1` answers from built-in samples (`sample_answers.py`), and
+OpenCodex and the decision models stay closed to it. Samples pass the same validation, review and
+guardrails as a model's answer, stand on simulated prices only, are marked on every page and are
+never counted as model calls. `ADVISOR_DEMO_MODELS=1` lets real models answer in the demo and spends
+subscription quota, so it needs separate authorization, as any real-model check does. Use offline
+fixtures and a fake model for tests. The demo keeps to `demo/` inside the data directory, takes no
+account or key from the environment, and its desk refuses every broker write and authorization
+(`Desk(demo=True)`), with real models too.
 
 ```bash
 uv sync
 uv run advisor                      # serve
 uv run advisor opencodex status     # talk to the standalone opencodex instance (install, login, status ...)
-ADVISOR_DEMO=1 uv run advisor       # simulated market data until keys are set, for UI work without them
+ADVISOR_DEMO=1 uv run advisor       # simulated prices and sample answers, for UI work without keys or models
 uv run pytest
 uv run --offline --no-sync mypy    # the modules listed in pyproject.toml
 uv run --offline --no-sync python tests/browser/run.py  # browser setup in CONTRIBUTING.md

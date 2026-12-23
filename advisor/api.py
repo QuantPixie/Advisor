@@ -9,7 +9,7 @@ import hmac
 import math
 import os
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from html import escape
 from pathlib import Path
 from time import monotonic
@@ -26,6 +26,8 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 from . import (
     __version__,
     allocation,
+    audit,
+    combined_accounts,
     community,
     decision_wire,
     event_policy,
@@ -35,13 +37,14 @@ from . import (
     portfolio_rules,
     preferences,
     roles,
+    sample_answers,
     spending,
     tuning,
     wording,
 )
 from .access import SESSION_SECONDS, Gate, TooManyAttempts
 from .analyst import TRIGGERS
-from .analytics import checkpoints
+from .analytics import checkpoints, execution
 from .analytics.credibility import TIER_LABELS, flags_said
 from .analytics.intraday import Combination, LiveFunds, Study, reported, track_key
 from .analytics.peers import MAX_PEERS
@@ -59,6 +62,7 @@ from .event_watch import (
     EVENT_FORMS,
     FORMS,
     SOURCE_JUDGES,
+    WAIT_SECONDS,
     EventWatcher,
     day,
     headline_names,
@@ -80,7 +84,7 @@ from .sources.moomoo import keypair
 from .sources.rtpr import HEADLINE_FORM, HEADLINE_SOURCE, WIRE_FORM
 from .sources.rtpr import article as wire_article
 from .sources.webull import Webull
-from .store import ACTIVITY_LIMIT, COMPARISON_FIELDS, SCHEMA_VERSION, comparison_source
+from .store import ACTIVITY_LIMIT, COMPARISON_FIELDS, comparison_source
 from .trading import Desk, TradingRefused
 from .util import finite, iso, market_day, utcnow
 from .watch_draft import draft as watch_draft
@@ -425,6 +429,8 @@ class WatchRequest(BaseModel, extra="forbid"):
     extended: bool = False
     replace_conflicts: bool = False
     fresh_seconds: int = Field(ge=15, le=600)
+    # A 10-Q or 10-K only: send once the independent review agrees, and not on the quick reading alone.
+    wait_review: bool = Field(False, strict=True)
 
 
 class ChecksRequest(BaseModel, extra="forbid"):
@@ -563,11 +569,37 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     # --- session ------------------------------------------------------------------------
 
+    def require_reader(request: Request) -> None:
+        # The body may have taken time to arrive while a session was revoked.
+        if not gate.required or not gate.valid(request.cookies.get(SESSION_COOKIE)):
+            raise HTTPException(401, wording.say("需要登录"))
+
+    @router.get("/reader-tokens")
+    async def tokens(request: Request) -> list[dict[str, Any]]:
+        require_reader(request)
+        return store.reader_tokens()
+
+    @router.post("/reader-tokens")
+    async def issue_reader_token(body: dict[str, str], request: Request) -> dict[str, str]:
+        require_reader(request)
+        try:
+            return {"token": gate.create_reader_token(body.get("name", ""))}
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+
+    @router.delete("/reader-tokens/{ident}")
+    async def revoke_reader_token(ident: str, request: Request) -> dict[str, bool]:
+        require_reader(request)
+        store.revoke_reader_token(ident)
+        return {"ok": True}
+
     @router.get("/session")
     async def session(request: Request, response: Response) -> dict[str, Any]:
         # The language goes out before anybody has signed in: the sign-in page is written in it too.
         response.headers["Cache-Control"] = "no-store"
-        page = {"language": wording.language(), "build": build}
+        page: dict[str, Any] = {"language": wording.language(), "build": build}
+        if getattr(request.app.state, "desktop", False):
+            page["local_desktop"] = True
         if oauth_unprotected():
             return {"auth_required": True, "authenticated": False, "password_managed_here": False, **page}
         return {
@@ -652,7 +684,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def meta(compact: bool = False) -> dict[str, Any]:
         return {
             "version": __version__,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": store.schema_version(),
             "languages": wording.LANGUAGES,
             "stances": wording.labels(STANCES),
             "event_types": wording.labels(EVENT_TYPES),
@@ -669,6 +701,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             "rtpr_pipeline": engine.newsroom.feed("rtpr") is not None,
             "broker": engine.research.broker.label if engine.research.broker else "",
             "data_mode": engine.research.data_mode,
+            "sample_answers": engine.llm.samples,
+            "demo": engine.config.demo,
             "discussion_kinds": wording.labels(KINDS),
             "source_judges": wording.labels(SOURCE_JUDGES),
             "plan": {
@@ -679,6 +713,33 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
                 "metrics": wording.labels(METRICS),
             },
         }
+
+    def setup_state() -> dict[str, Any]:
+        if engine.llm.samples:
+            return {"verified": False, "proxy": None}
+        return {"verified": engine.llm.status()["verified"], "proxy": engine.llm.opencodex.last_status}
+
+    @router.get("/setup")
+    async def setup() -> dict[str, Any]:
+        """What is already known of the model channel, for the first-visit guide. Looks for nothing."""
+        return setup_state()
+
+    @router.post("/setup/look")
+    async def look_for_models(request: Request) -> dict[str, Any]:
+        """Look for the proxy and its models anew, as the guide asks. No model is asked anything."""
+        own_page(request)
+        if not engine.llm.samples:
+            engine.llm.opencodex.forget()
+            await engine.llm.proxy_status()
+        return setup_state()
+
+    @router.post("/setup/first-plan")
+    async def first_plan(request: Request) -> dict[str, Any]:
+        """The first analysis of each stock without one, asked for once (``Engine.first_plans``)."""
+        own_page(request)
+        if not engine.llm.ready:
+            raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
+        return {"asked": engine.first_plans()}
 
     @router.get("/events")
     async def events(request: Request) -> StreamingResponse:
@@ -703,14 +764,85 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def status() -> dict[str, Any]:
         return engine.status()
 
+    @router.get("/audit.zip")
+    async def export_audit(
+        request: Request,
+        start: date,
+        end: date,
+        symbol: str = Query(pattern=r"^[A-Z][A-Z0-9.-]{0,14}$"),
+    ) -> Response:
+        require_reader(request)
+        try:
+            data = await asyncio.to_thread(audit.export, store, symbol, start, end)
+        except OverflowError:
+            raise HTTPException(413, wording.say("请缩短导出日期范围，起止日期最多相隔 365 天。")) from None
+        except BlockingIOError:
+            raise HTTPException(429, wording.say("正在导出审计包，请稍后再试。")) from None
+        require_reader(request)
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{symbol}-{start}-{end}.zip"',
+                "Cache-Control": "no-store",
+            },
+        )
+
     @router.get("/activity")
     async def activity(limit: int = Query(ACTIVITY_LIMIT, ge=0, le=ACTIVITY_LIMIT)) -> dict[str, Any]:
         latest_error_id = store.latest_activity_error()
         return {"items": store.activity(limit) if limit else [], "latest_error_id": latest_error_id}
 
+    @router.get("/execution-review")
+    async def execution_review(
+        month: str = Query("", pattern=r"^([12][0-9]{3}-(0[1-9]|1[0-2]))?$"), verify: bool = False
+    ) -> dict:
+        research = engine.research
+        month = month or market_day().strftime("%Y-%m")
+        start, end = execution.bounds(month)
+        account, mode, session = research.account, research.data_mode, research.pricing_session
+
+        def account_scope() -> str:
+            current, broker = research.account, research.broker
+            if not current or not current.get("id") or current.get("paper") is None or not broker:
+                return ""
+            return community.account_key(broker.name, current)
+
+        scope = account_scope()
+        connected = bool(scope)
+        fills = await research.fills() if connected and research.account_mode == "live" else []
+        if session is not research.pricing_session or scope != account_scope():
+            raise HTTPException(409)
+
+        def collect():
+            with store.calibration_snapshot() as reader:
+                return reader.execution_ledger(
+                    iso(start - timedelta(days=10)),
+                    iso(end + timedelta(days=10)),
+                    mode,
+                    account if connected else {},
+                    scope,
+                )
+
+        triggers, orders = await asyncio.to_thread(collect)
+        if session is not research.pricing_session or scope != account_scope():
+            raise HTTPException(409)
+        await research.execution_ends(orders, verify)
+        if session is not research.pricing_session or scope != account_scope():
+            raise HTTPException(409)
+        days = research.recorded_sessions({row["symbol"] for row in triggers})
+        return execution.monthly(month, utcnow(), triggers, orders, fills, days, connected)
+
     @router.get("/scorecard")
     async def scorecard() -> dict[str, Any]:
         return await engine.scorecard()
+
+    @router.get("/scorecard/forecasts.json")
+    async def forecast_summary() -> JSONResponse:
+        return JSONResponse(
+            await engine.forecast_summary(),
+            headers={"Content-Disposition": 'attachment; filename="quantpixie-forecasts.json"'},
+        )
 
     @router.get("/team")
     async def team() -> dict[str, Any]:
@@ -742,10 +874,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     @router.get("/symbols")
     async def symbols(q: str = "") -> list[dict[str, str]]:
-        try:
-            return await engine.sec.search(q)
-        except SourceError:
-            return []
+        return await engine.search_symbols(q)
 
     @router.post("/watchlist")
     async def add_watch(body: SymbolBody) -> dict[str, Any]:
@@ -845,6 +974,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             symbol = watched(symbol, advisory_id)["symbol"]
         if not engine.llm.ready:
             raise HTTPException(409, wording.say("尚未配置模型通道，请前往「模型 → 模型通道」。"))
+        if engine.llm.samples:
+            raise HTTPException(409, sample_answers.unavailable())
         try:
             return await allocation.suggest(engine, symbol, advisory_id)
         except ValueError as error:
@@ -1272,7 +1403,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
             except (SourceError, ValueError, KeyError):
                 pass  # A partial draft stays editable; no guessed date or authorization.
         awaited_event(watch["symbol"], advisory_id, event_id, cross=discovery)
-        draft = watch_draft(
+        draft: dict[str, Any] = {"wait_seconds": WAIT_SECONDS} | watch_draft(
             event,
             rows,
             plan.get("price"),
@@ -1860,6 +1991,38 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         return result
 
     # --- settings -----------------------------------------------------------------------
+
+    @router.get("/read-accounts")
+    async def read_accounts() -> dict[str, Any]:
+        return {"accounts": combined_accounts.listed(combined_accounts.accounts(store))}
+
+    @router.post("/read-accounts")
+    async def add_read_account(request: Request) -> dict[str, Any]:
+        # A malformed credential form must never be echoed in a validation response.
+        content = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        try:
+            body = await request.json() if content == "application/json" else None
+        except ValueError:
+            body = None
+        try:
+            combined_accounts.add(store, body if isinstance(body, dict) else {})
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        engine.hub.publish("settings", {"sections": ["read_accounts"]})
+        return await read_accounts()
+
+    @router.delete("/read-accounts/{key}")
+    async def remove_read_account(key: str) -> dict[str, Any]:
+        combined_accounts.remove(store, key)
+        engine.hub.publish("settings", {"sections": ["read_accounts"]})
+        return await read_accounts()
+
+    @router.get("/read-accounts/combined")
+    async def combined_view() -> dict[str, Any]:
+        try:
+            return await combined_accounts.combined(engine)
+        except ValueError:
+            raise HTTPException(409, wording.say("账户已更换，请重新读取。")) from None
 
     @router.get("/settings")
     async def settings() -> dict[str, Any]:
@@ -2642,6 +2805,12 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def models() -> dict[str, Any]:
         return await engine.models()
 
+    @router.get("/models/budget")
+    async def model_budget(warning: bool = False) -> dict[str, Any]:
+        if warning and not engine.settings["alerts"]["pause_routine"]:
+            return {"pause": False}
+        return await asyncio.to_thread(engine.model_budget)
+
     @router.get("/models/usage")
     async def models_usage(days: int = Query(30, ge=1, le=366)) -> dict[str, Any]:
         """What each model was asked, used and would cost, bucketed for the page's chart."""
@@ -2728,6 +2897,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     @router.post("/settings/test-llm")
     async def test_llm(body: ModelTest | None = None) -> dict[str, Any]:
         """One small question to the model a task uses; the page shows who answered and how fast."""
+        if engine.llm.samples:
+            return {"ok": False, "detail": sample_answers.unavailable(), **engine.llm.status()}
         task = body.task if body and body.task in TASKS else "triage"
         if task in DIRECT_TASKS:
             row = await engine.llm.direct_row(task)
@@ -2746,6 +2917,8 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def test_jev(body: DecisionTest | None = None) -> dict[str, Any]:
         """One fixed public question to a decision model (the one in force, or the one named)."""
         jev = engine.jev
+        if jev.closed:
+            return {"ok": False, "detail": sample_answers.unavailable()}
         provider = body.provider if body and body.provider in decision_wire.PROVIDERS else jev.provider
         offered = decision_wire.PROVIDERS[provider].models
         model = (
@@ -2986,6 +3159,14 @@ class PageFiles(StaticFiles):
         return response
 
 
+def own_page(request: Request) -> None:
+    """For a POST that needs no JSON body: refuse one another site's page could send as a form."""
+    if request.headers.get("sec-fetch-site") in {"cross-site", "same-site"} or request.headers.get(
+        "content-type", ""
+    ).split(";")[0] in {"application/x-www-form-urlencoded", "multipart/form-data", "text/plain"}:
+        raise HTTPException(403, wording.say("请在看板页面里操作。"))
+
+
 def _page_build(directory: Path) -> str:
     """Hash sorted relative names and bytes, with lengths to mark their boundaries."""
     digest = hashlib.sha256()
@@ -2999,12 +3180,17 @@ def _page_build(directory: Path) -> str:
     return digest.hexdigest()[:12]
 
 
+def _reviewed_outcome(engine: Engine, watch_id: int) -> str:
+    """What the independent review on file found; empty where there is none."""
+    return str(((engine.store.event_watch(watch_id) or {}).get("review") or {}).get("outcome") or "")
+
+
 def create_app(config: Config | None = None) -> FastAPI:
     config = config or Config.from_env()
     engine = Engine(config)
     gate = Gate(engine.store, config.password)
     engine.password_set = lambda: gate.required
-    desk = Desk(engine.store, engine.settings, engine.research, engine.password_set)
+    desk = Desk(engine.store, engine.settings, engine.research, engine.password_set, demo=config.demo)
     # The planner says when a step of a plan is due; the desk sends what the reader confirmed for it.
     engine.planner.execute = desk.fire
     engine.planner.ended = desk.ended  # read-only: how the orders so sent ended
@@ -3015,7 +3201,10 @@ def create_app(config: Config | None = None) -> FastAPI:
         """A reading of the primary document an event waits for. The desk writes it down and sends
         what was signed for that outcome; the plan then moves on by the same outcome."""
         result = await desk.on_verdict(watch["id"], stage, receipt)
-        if not result.get("recorded") or (watch.get("source") == BUNDLE and stage == "review"):
+        # Where both readings are waited for, the reader hears of them together, with what came of it.
+        if not result.get("recorded") or (
+            (watch.get("source") == BUNDLE or watch.get("wait_review")) and stage == "review"
+        ):
             return result
         symbol, outcome = watch["symbol"], receipt.get("outcome")
         named = {row["key"]: row["label"] for row in watch.get("outcomes") or []}
@@ -3046,6 +3235,11 @@ def create_app(config: Config | None = None) -> FastAPI:
             else wording.say("公告初判｜{outcome}", outcome=named.get(outcome) or wording.say("判断不了"))
             if stage == "fast"
             else wording.say("独立复核：{outcome}", outcome=named.get(outcome) or wording.say("判断不了")),
+            *(
+                [wording.say("独立复核：{outcome}", outcome=named.get(reviewed) or wording.say("判断不了"))]
+                if watch.get("wait_review") and (reviewed := _reviewed_outcome(engine, watch["id"]))
+                else []
+            ),
             *(
                 [
                     wording.say("已按你的预授权向券商提交：{order}", order=result.get("summary") or "")
@@ -3127,6 +3321,14 @@ def create_app(config: Config | None = None) -> FastAPI:
         if engine.store.record_watch_shadow(arm["id"], receipt):
             engine.hub.publish("plan", {"symbol": arm["symbol"]})
 
+    def source_read(arm: dict[str, Any], receipt: dict[str, Any]) -> None:
+        """Both readings of a report signed to wait for them are over. A watch still armed heard neither:
+        the desk could not take them for the text it waits for, and the reader is told so."""
+        engine.store.event_attempt(arm["id"], receipt["doc_id"], "read")
+        reason = wording.say("两次判读的结果没能通过核对，订单没有提交，这份授权已作废。")
+        if engine.store.stop_event_watch(arm["id"], "void", reason):
+            engine._spawn(engine.readings_ended(arm, reason))
+
     desk.bundles = engine.bundles = Bundles(engine, source_result, source_outage)
     desk.wire = engine.wire_source
     engine.event_watcher = EventWatcher(
@@ -3134,6 +3336,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         engine.jev,
         engine.llm,
         armed=engine.store.event_watches,
+        observe=engine.store.notice_seen,
         on_result=source_result,
         on_outage=source_outage,
         shadow=lambda: engine.settings["trading"]["source_shadow"],
@@ -3141,6 +3344,8 @@ def create_app(config: Config | None = None) -> FastAPI:
         wire=engine.wire_source,
         history=engine.store.wire_headlines,
         due=source_due,
+        begin=lambda arm, receipt: engine.store.claim_event_attempts([arm["id"]], receipt["doc_id"]),
+        finish=source_read,
     )
 
     desk.portfolios = portfolio.Board(engine.store, engine.config.data_dir, utcnow(), clock=utcnow)
@@ -3337,7 +3542,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         await engine.start()
         engine._spawn(follow_intraday())
         engine._spawn(follow_portfolios())
-        if directory := os.environ.get("ADVISOR_DISPLAY_DIR"):
+        if (directory := os.environ.get("ADVISOR_DISPLAY_DIR")) and not config.demo:
             from .display import capture
 
             engine._spawn(capture(engine, Path(directory)))
@@ -3377,7 +3582,41 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def require_session(request: Request, call_next: Any) -> Any:
-        path = request.url.path
+        path = request.scope["path"]
+        headers = {"Cache-Control": "no-store"}
+        auth = request.headers.getlist("authorization")
+        # Dispatch separately. A reader token must never fall through to cookie authentication,
+        # even for a public route or a browser that happens to have a valid session too.
+        if path.startswith("/api/open/"):
+            kind = path.removeprefix("/api/open/v1/")
+            if request.method != "GET" or kind not in {"advisories", "plans", "alerts"}:
+                return Response(status_code=403, headers=headers)
+            scheme, _, token = (auth[0] if len(auth) == 1 else "").partition(" ")
+            try:
+                if scheme.lower() != "bearer" or not gate.read_allowed(token):
+                    return Response(status_code=401, headers=headers)
+            except TooManyAttempts:
+                return Response(status_code=429, headers=headers)
+            params = request.query_params
+            limit = params.get("limit", "20")
+            if (
+                set(params) - {"limit"}
+                or not limit.isascii()
+                or not limit.isdecimal()
+                or len(limit) > 3
+                or not 1 <= int(limit) <= 100
+            ):
+                return Response(status_code=400, headers=headers)
+            rows = engine.store.reader_feed(kind, int(limit))
+            return JSONResponse(rows, headers=headers)
+        if any("qp_read_" in value for value in auth) or (
+            path not in {"/mcp/pages", "/mcp/tools"}
+            and any(value.lstrip().lower().startswith("bearer ") for value in auth)
+        ):
+            return Response(status_code=403, headers=headers)
+        private = path.startswith("/api/reader-tokens") or path == "/api/audit.zip"
+        if private and not gate.required:
+            return JSONResponse({"detail": wording.say("需要登录")}, status_code=403, headers=headers)
         if path.startswith("/api/") and path not in OPEN_PATHS:
             if not gate.valid(request.cookies.get(SESSION_COOKIE)):
                 return JSONResponse({"detail": wording.say("需要登录")}, status_code=401)
@@ -3395,7 +3634,10 @@ def create_app(config: Config | None = None) -> FastAPI:
                         status_code=403,
                     )
         try:
-            return await call_next(request)
+            response = await call_next(request)
+            if private:
+                response.headers["Cache-Control"] = "no-store"
+            return response
         except Exception as error:
             route = request.scope.get("route")
             if isinstance(route, APIRoute):

@@ -292,6 +292,12 @@ async def test_material_news_becomes_an_advisory_and_an_alert(engine: Engine):
     assert first["trigger"] == "initial" and first["stance"] == "buy" and first["price"] > 0
     assert first["context"]["data_mode"] == "simulated" and first["analysis"]["position_cap_pct"] > 0
 
+    # A routine budget hold never interrupts news or a confirmed price check.
+    from test_model_budget import CALL
+
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2, "pause_routine": True}})
+    engine.store.add_model_call(CALL)
+    assert engine.model_budget()["reached"]
     # A fresh story from two outlets: one model call for triage, one analysis, one alert.
     engine.newsroom._store_articles(
         [
@@ -1733,9 +1739,8 @@ def test_the_page_readers_door_opens_only_to_a_research_run(tmp_path):
             assert noted.status_code == 202 and noted.content == b""
             assert client.post("/mcp/pages", content=b"{not json", headers=key).status_code == 400
             assert client.get("/mcp/pages", headers=key).status_code == 405  # no stream to listen on
-            assert (
-                client.get("/api/prompts", headers=key).status_code == 401
-            )  # and the key opens nothing else
+            # And the key opens nothing else: a bearer token is turned away before any session is read.
+            assert client.get("/api/prompts", headers=key).status_code == 403
         assert client.post("/mcp/pages", json=hello, headers=key).status_code == 401  # the run is over
         assert (
             pages._endpoint == "http://127.0.0.1:0/mcp/pages"
@@ -2258,7 +2263,7 @@ async def test_an_order_leaves_only_through_the_desk_and_only_when_everything_al
     gate = Gate(engine.store)
     desk = Desk(engine.store, engine.settings, engine.research, lambda: gate.required)
     engine.store.add_watch("NVDA", "NVIDIA CORP", None)
-    assert "演示模式" in desk.state()["reason"]
+    assert "接入券商账户" in desk.state()["reason"]
 
     broker = Broker()
     engine.research.attach(broker)
@@ -4101,6 +4106,12 @@ async def test_an_order_confirmed_in_advance_goes_out_when_its_step_comes_due_an
     shown = (await engine.stock("NVDA"))["plan"]["targets"][0]["standing"]
     assert [(row["status"], row["summary"]) for row in shown] == [("armed", prepared["summary"])]
 
+    # A routine budget hold never interrupts news or a confirmed price check.
+    from test_model_budget import CALL
+
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2, "pause_routine": True}})
+    engine.store.add_model_call(CALL)
+    assert engine.model_budget()["reached"]
     # Short of its price nothing happens; at it, the order goes out once, sized from what is held then.
     priced(engine, target - 1)
     await engine.planner.watch(["NVDA"])
@@ -5559,7 +5570,7 @@ async def test_action_card_alert_is_immediate_and_keeps_its_exact_step(engine: E
     heads_up, decision = [data for kind, data in seen if kind == "alert" and data["plan_step"] == "c1"]
     assert not heads_up["prompt"] and decision["prompt"]
     assert decision["advisory_id"] == advisory["id"]
-    assert links[-1].endswith(f"#/stock/NVDA?act=1&alert={decision['id']}")
+    assert links[-1].endswith(f"#/stock/NVDA?act=1&alert={decision['id']}&plan={advisory['id']}&step=c1")
     assert ("delivered", {"id": decision["id"]}) in seen
     held = await engine.raise_alert(
         symbol="NVDA",
@@ -7256,6 +7267,15 @@ async def test_live_stop_card_and_manual_ticket_share_the_unprotected_quantity(e
     assert stop["loss"] == action["loss"] and stop["projected_stock_only"]["shares"] >= 240
     assert action["loss"] == round((stop["price"] - 145.799879) * 40, 2)
     assert action["loss_pct_of_equity"] == round(action["loss"] / engine.research.account["equity"] * 100, 2)
+    # At the head of the plan the same loss from the cost, and beside it the one from the price now.
+    plan = (await engine.stock("NVDA"))["plan"]
+    said = plan["brief"]["stop"]
+    assert (said["price"], said["shares"], said["held"]) == (stop["price"], 40, 240)
+    assert {key: said["from_cost"][key] for key in ("loss", "loss_pct_of_equity")} == {
+        key: action[key] for key in ("loss", "loss_pct_of_equity")
+    }
+    assert said["from_now"]["loss"] == round((stop["price"] - plan["price"]) * 40, 2) < 0
+    assert said["protected_to"] is None
     with pytest.raises(TradingRefused, match="未受保护且可卖"):
         await desk.prepare(watch, ticket | {"shares": 41})
     confirmation = (await desk.prepare(watch, ticket))["confirmation"]
@@ -7440,13 +7460,22 @@ async def test_a_stop_under_a_put_spread_sleeps_down_to_the_strike_sold_and_take
     )
     floor = spread_under(held, stop, 2.0)
     await engine.research.refresh_portfolio()
-    covered = (await engine.stock("NVDA"))["plan"]["stop"]["covered"]
+    plan = (await engine.stock("NVDA"))["plan"]
+    covered = plan["stop"]["covered"]
     assert (covered["shares"], covered["left_out"], covered["down_to"], covered["below"]) == (
         200,
         0,
         floor,
         0,
     )
+    # The head of the plan waits for the price the planner does, and counts the loss down to there.
+    (line,) = [row for row in plan["brief"]["watching"] if row["id"] == stop["id"]]
+    assert (
+        line["price"] == engine.planner._line(*[engine.planner._current("NVDA")[0], stop])["price"] == floor
+    )
+    said, now = plan["brief"]["stop"], plan["price"]
+    assert (said["price"], said["shares"], said["held"], said["protected_to"]) == (floor, 200, 200, floor)
+    assert said["from_now"]["loss"] == pytest.approx((floor - now) * 200, abs=0.01)
     # The protection ends at a price, which may come any day: the line still asks for an order.
     (loose,) = engine.planner.unattended()
     assert stop["label"] in loose["confirm"]
@@ -8747,7 +8776,7 @@ async def test_an_option_order_is_confirmed_in_advance_and_taken_back_through_th
     door = stock + "/options/standing/confirmation"
     use = {"step": "position", "kind": "protective_put"}
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(engine.config)), base_url="http://advisor.test"
+        transport=httpx.ASGITransport(app=service_app(engine.config)), base_url="http://advisor.test"
     ) as client:
         await client.post("/api/login", json={"password": "correct horse"})
         no_step = await client.post(door, json=TWO_PUTS | {"step": "t9", "kind": "covered_call"})
@@ -8894,7 +8923,7 @@ async def test_plan_multiplier_is_per_advisory_and_applies_to_previews_without_p
     uri = stock + "/plan/multiplier"
     data = {"advisory_id": advisory["id"], "multiplier": 2}
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(engine.config)), base_url="http://advisor.test"
+        transport=httpx.ASGITransport(app=service_app(engine.config)), base_url="http://advisor.test"
     ) as client:
         await client.post("/api/login", json={"password": "correct horse"})
         initial = (await client.get(stock)).json()["plan"]
@@ -9375,7 +9404,7 @@ async def test_a_key_event_is_settled_by_its_document_through_the_plans_own_outc
     monkeypatch.setattr("advisor.trading.stocks_trade", lambda: True)
     monkeypatch.setattr("advisor.trading.is_overnight", lambda: False)
     monkeypatch.setattr("advisor.api.Engine", lambda config: engine)
-    app = create_app(engine.config)
+    app = service_app(engine.config)
     asked: list[dict] = []
 
     finish = asyncio.Event()
@@ -9490,6 +9519,13 @@ async def test_a_key_event_is_settled_by_its_document_through_the_plans_own_outc
 def desk_of(app):
     """The desk the app was built with (the planner's ``execute`` is its bound ``fire``)."""
     return app.state.engine.planner.execute.__self__
+
+
+def service_app(config: Config):
+    """The simulator's prices behind a real service's desk, for tests whose orders go to a stand-in broker."""
+    app = create_app(config)
+    desk_of(app)._demo = False
+    return app
 
 
 def test_the_doors_of_a_document_watch_want_a_session_a_click_and_take_no_verdict(tmp_path):
@@ -9723,7 +9759,7 @@ async def test_share_target_is_exact_per_advisory_and_never_rewrites_a_signed_bu
     uri = "/api/stocks/NVDA"
     data = {"advisory_id": advisory["id"], "multiplier": 1}
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(engine.config)), base_url="http://advisor.test"
+        transport=httpx.ASGITransport(app=service_app(engine.config)), base_url="http://advisor.test"
     ) as client:
         await client.post("/api/login", json={"password": "correct horse"})
         size = uri + "/plan/multiplier"

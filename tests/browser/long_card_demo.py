@@ -80,6 +80,8 @@ def dashboard(path: Path, port: int) -> Any:
     cfg = Config("127.0.0.1", port, path, PASSWORD, f"http://127.0.0.1:{port}", demo=True)
     app = create_app(cfg)
     e = app.state.engine
+    # The demo's prices with a real service's desk: the orders these pages place go to the stand-in.
+    e.planner.execute.__self__._demo = False
     fake = FakeLLM()
     e.llm = e.newsroom._llm = e.analyst._llm = e.dossier._llm = fake
     e.planner._llm = e.discussion._llm = fake

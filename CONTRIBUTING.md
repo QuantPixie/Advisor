@@ -20,14 +20,16 @@ pull requests may be written in English or Chinese.
 
 You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/). The front end has no build step.
 
-**Trying the demo?** You can start without entering credentials. Even with an empty data directory,
-Advisor can use an already connected local model through shared OpenCodex. News triage, analyses
-and assistant replies can use subscription quota or incur charges. To explore without running
-local models, open the [read-only dashboard](https://quantpixie.com/demo/).
+**Trying the demo?** `ADVISOR_DEMO=1` needs no credentials and calls no model, so it uses none of your
+quota. Analyses and answers are built-in samples worked out from simulated prices, and the pages mark
+them as samples. It also works offline. The demo places no orders. It keeps its data in a `demo` folder
+inside the data directory and leaves your real records, settings and keys alone. To try your own models
+on the simulated prices, add `ADVISOR_DEMO_MODELS=1`, which does use quota. To only look around, open the
+[read-only dashboard](https://quantpixie.com/demo/).
 
 ```bash
 uv sync --locked
-ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600, simulated prices, no keys needed
+ADVISOR_DEMO=1 uv run advisor    # http://127.0.0.1:8600, simulated prices, sample answers, no keys needed
 ```
 
 With no providers connected, demo prices, chains and holdings are simulated. News and filings can

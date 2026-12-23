@@ -1,7 +1,8 @@
 import { storedView } from "./view.mjs";
+import { storedVisits } from "./visits.mjs";
 
-// Private Durable Object. It stores just one public snapshot. There is no path to
-// the operator, a broker, a model, or a dashboard from the Worker.
+// Private Durable Object. Each named instance stores one public snapshot, or the daily page totals.
+// There is no path to the operator, a broker, a model, or a dashboard from the Worker.
 const symbols = new Set(["AAPL", "AMZN", "AVGO", "BRK.B", "COST", "GOOGL", "JPM", "LLY", "META", "MSFT", "NFLX", "NVDA", "SPY", "UNH", "V", "XOM"]);
 const reasons = new Set(["trend", "balance", "risk", "wait", "rotate"]);
 const int = (n, low, high) => Number.isSafeInteger(n) && n >= low && n <= high;
@@ -87,7 +88,9 @@ export default {
 export class DemoSnapshot {
   constructor(ctx) { this.ctx=ctx; this.storage = ctx.storage; }
   async fetch(request) {
-    if (new URL(request.url).hostname === "view") return storedView(this.ctx, request);
+    const { hostname } = new URL(request.url);
+    if (hostname === "view") return storedView(this.ctx, request);
+    if (hostname === "visits") return storedVisits(this.ctx, request);
     if (request.method === "GET") {
       const value = await this.storage.get("latest");
       // Expire even if the publisher can no longer send a withdrawal.

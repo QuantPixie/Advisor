@@ -8,6 +8,8 @@ Languages: [English](models.md) | [中文](zh/models.md)　·　[Back to the REA
 
 The [intraday desk](intraday.md) has separate trader steps. Its decision use starts off and supports on or off. You choose its standard model under **Tasks & prompts**. Left empty, that is GPT-6.3 Astra Fast on the local OpenCodex subscription route. Limits apply to a whole replay or one New York trading day, reserving triple weight for the standard model. News calibration and intraday backtests keep separate records.
 
+The local demo (`ADVISOR_DEMO=1`) answers from built-in samples and calls none of the models below. Start with `ADVISOR_DEMO_MODELS=1` as well to use your own. The demo has its own settings, so choose models again there. A standalone OpenCodex needs its own installation and sign-in for the demo.
+
 **Models** opens on **Connection**. Check OpenCodex here before running a test. Choose **Tasks & prompts** to edit assignments or prompts, **Decision model** for optional decision settings, or **Usage & performance** for costs and timings. Prompts load when you open **Tasks & prompts** or **All**. Switching sections keeps unsaved edits in place.
 
 - **Standard models** write. They are large language models reached through [OpenCodex](https://opencodex.me),
@@ -567,8 +569,12 @@ remain unlinked. Missing usage and unpriced tokens are shown separately and excl
 Under **Settings → Analysis & plans → Alert rules**, set **Daily model budget (USD)** to receive
 one reminder per New York calendar day when known usage across all models reaches that amount
 at API list prices. Zero (the default) turns it off. The service checks about once a minute while
-running. Restarting does not repeat that day's reminder. Normal delivery rules apply. The reminder
-does not pause models, change the daily analysis limit or affect orders.
+running. Restarting does not repeat that day's reminder. Normal delivery rules apply. By default the reminder changes nothing. On Models you can also set the budget and choose **Pause routine analyses at the budget**. Calls with incomplete pricing are counted separately. Only known costs count.
+Automatic initial, scheduled and anomaly analyses then wait in the queue until midnight ET.
+An initial review carrying fresh material news from backfill proceeds. A review that takes in important news and fails keeps its usual retry schedule.
+Running analyses, news and filing monitors, material news analyses, price checks, stop alerts,
+and checks and submissions for confirmed orders continue. A manual request gets a warning first.
+The daily analysis count limit stays the same.
 
 The estimate uses API list prices for comparison, including on subscriptions. Check your provider’s bill for actual charges. When OpenCodex
 provides request details, the dashboard reads the serving model, channel and speed tier from its logs,

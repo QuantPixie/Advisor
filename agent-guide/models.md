@@ -89,8 +89,12 @@
     refactoring.
     Attribute calls to the job and attempt when known, including failed attempts. Keep missing
     usage and unpriced tokens visible. List-price estimates are distinct from billed costs.
-    The daily budget is an optional reminder once per New York date. It cannot stop analysis
-    or reroute tasks. Use the paired synthetic checks in `tests/support/promptcheck.py` when
+    The daily budget reminds once per New York date. Only an explicit pause holds automatic initial,
+    scheduled and anomaly analyses at queue admission. Retain them with a reason and a New York
+    midnight release time. A first review carrying fresh unanswered material news from backfill and
+    a retry that owes an incoming story or a monitor finding bypass this hold. Never block material news, follow-ups, plan checks, manual analyses,
+    running work, monitoring or trading. Warn before a manual request during a hold. Never reroute
+    tasks. Invalidate the estimate on new receipts and corrections. Count unpriced calls separately. Use the paired synthetic checks in `tests/support/promptcheck.py` when
     comparing saved outputs. They cannot establish real-world accuracy.
 11. **opencodex is used, never worked around.** Models reach us through its documented endpoint with
     Codex's Python SDK under a home of our own (`codex/` in the data directory, `CODEX_HOME` and `HOME`
@@ -142,3 +146,12 @@
     Reading calls can also keep a digest of the fetched prefix before the question. Count repeated
     reads only among calls with that digest, without grouping configurations by page or exposing it.
     In `spending.py` and `pricing.py`, do not price unknown Fast as standard or count cached input twice.
+    The demo asks nobody (`ADVISOR_DEMO=1`, `Config.sample_answers`): `SampleBackend` in
+    `sample_answers.py` takes the place of the channel, `Opencodex.closed` and `Jev.closed` refuse
+    every other way to a model, and `ADVISOR_DEMO_MODELS=1` is the only thing that opens them. A
+    sample goes through the ordinary validation, draft review, `apply_guardrails` and plan
+    normalization. Write one on simulated prices only, say nothing of a real company as fact, mark it
+    on the page (`ui.isSample`) and never count it: no usage record, no `calls`, no `last_task`. A
+    task without a sample says that the demo has no model switched on. Sample news has the source
+    `demo`. It never meets real records: `Config.from_env` gives the demo a directory of its own
+    (`config.DEMO_DIR`), and `settings.DEMO_OVERRIDES` names all it may take from the environment.

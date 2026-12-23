@@ -12,6 +12,8 @@ export function query(params) {
   return entries.length ? "?" + new URLSearchParams(entries) : "";
 }
 export const promptDownload = () => window.dispatchEvent(new Event("qp:download"));
+// Nothing here can start an analysis, so there is no budget to ask about.
+export const confirmAnalysis = async () => true;
 const emit = (kind, detail={}) => window.dispatchEvent(new CustomEvent("qp:"+kind, {detail}));
 const seconds = () => Math.floor(Date.now()/1000);
 let paper=null, tape=null, catalog=null, starting=null, started=false, disconnected=false;

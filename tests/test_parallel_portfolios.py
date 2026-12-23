@@ -12,14 +12,13 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from test_intraday import Market
-from test_service import NO_ANSWER, config, connect, desk_of, engine, trading_desk  # noqa: F401
+from test_service import NO_ANSWER, config, connect, desk_of, engine, service_app, trading_desk  # noqa: F401
 from test_sources import http_with
 
 from advisor import intraday_portfolio as panel
 from advisor import portfolio, trading
 from advisor import portfolio_feed as wire
 from advisor import portfolio_rules as rules
-from advisor.api import create_app
 from advisor.sources import SourceError
 from advisor.sources.alpaca import Alpaca
 from advisor.util import MARKET_TZ
@@ -448,7 +447,7 @@ def test_dashboard_password_rotation_turns_off_only_the_new_live_grant(tmp_path,
     monkeypatch.setattr(api, "utcnow", b.at)
     config_a = config(tmp_path, password="fixture-initial")
     url = "/api/intraday/portfolios/demo/"
-    app = create_app(config_a)
+    app = service_app(config_a)
     with TestClient(app) as client:
         e = app.state.engine
         connect(e, b)
@@ -470,10 +469,10 @@ def test_dashboard_password_rotation_turns_off_only_the_new_live_grant(tmp_path,
             ).status_code
             == 200
         )
-    same = create_app(config_a)
+    same = service_app(config_a)
     with TestClient(same):
         assert len(same.state.engine.store.portfolio_grants()) == 1
-    changed = create_app(config(tmp_path, password="fixture-changed"))
+    changed = service_app(config(tmp_path, password="fixture-changed"))
     with TestClient(changed):
         assert changed.state.engine.store.portfolio_grants() == []
     assert not b.sent
@@ -1108,7 +1107,7 @@ def test_scheduler_identifies_each_outage_once_and_keeps_the_grant(tmp_path, mon
     f = Feed(tmp_path)
     monkeypatch.setattr(api, "utcnow", b.at)
     monkeypatch.setattr(trading, "utcnow", b.at)
-    app = create_app(config(tmp_path, password="local-fixture"))
+    app = service_app(config(tmp_path, password="local-fixture"))
     e, d = app.state.engine, desk_of(app)
     received = Event()
     delivered = []
@@ -1303,7 +1302,7 @@ def test_roster_wait_across_midnight_cannot_consume_an_outage_alert(tmp_path, mo
     f = Feed(tmp_path)
     monkeypatch.setattr(api, "utcnow", b.at)
     monkeypatch.setattr(trading, "utcnow", b.at)
-    app = create_app(config(tmp_path, password="local-fixture"))
+    app = service_app(config(tmp_path, password="local-fixture"))
     e, d = app.state.engine, desk_of(app)
     done = Event()
     delivered = []
@@ -1551,7 +1550,7 @@ def test_separately_approved_clock_through_the_real_http_adapter_and_ledger(tmp_
     monkeypatch.setattr(alpaca, "LIVE_URL", "https://offline.invalid")
     http = http_with(http_only)
     service = Alpaca(http, "test-id", "fixture")
-    app = create_app(config(tmp_path, password="local-fixture"))
+    app = service_app(config(tmp_path, password="local-fixture"))
     e = app.state.engine
 
     async def start():
@@ -1619,7 +1618,7 @@ def test_explicit_account_bound_doors_and_observation_alone_never_calls_broker(t
 
     monkeypatch.setattr(api, "utcnow", b.at)
     url = "/api/intraday/portfolios"
-    app = create_app(config(tmp_path, password="for-this-test"))
+    app = service_app(config(tmp_path, password="for-this-test"))
     e = app.state.engine
     with TestClient(app) as client:
         assert client.get(url).status_code == 401

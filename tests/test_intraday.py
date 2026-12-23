@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from pydantic import ValidationError
-from test_service import NO_ANSWER, Broker, config, engine, trading_desk  # noqa: F401
+from test_service import NO_ANSWER, Broker, config, engine, service_app, trading_desk  # noqa: F401
 from test_sources import http_with
 
 from advisor import intraday, trading
@@ -1735,7 +1735,7 @@ async def test_only_windows_after_signature_are_eligible(engine, monkeypatch):  
 
 
 async def test_automation_requires_a_real_complete_rule_replay_and_its_own_consent_endpoint(tmp_path):
-    app = create_app(config(tmp_path, password="correct horse"))
+    app = service_app(config(tmp_path, password="correct horse"))
     e = app.state.engine
     broker = Market()
     try:

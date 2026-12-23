@@ -91,26 +91,29 @@ function Review() {
     : tr("Update under review", "新内容待复核");
   const synced = notice.pending ? tr("Last verified edition", "上次核验版本")
     : notice.counts ? tr("Other content synced", "其余内容同步") : tr("Verified research", "已核验研判");
-  return html`<div class="banner info" role="status" data-review-pending>
-    <div class="review-title"><${Icon} name="info" />
+  // One line, and the times behind it. What changes is in the summary, so a screen reader hears it folded.
+  return html`<div class="banner info" role="status" data-review-pending><details>
+    <summary class="review-title"><${Icon} name="info" />
       <strong>${title}</strong>
-      <span>${tr("ET", "美东时间")}</span>
-    </div>
-    ${notice.pending && html`<span>${tr("New edition under review", "新一批内容复核中")}</span>`}
+      ${notice.pending && html`<span>${tr("New edition under review", "新一批内容复核中")}</span>`}
+      ${!notice.prices && html`<span>${tr("Quotes paused", "行情暂停")}</span>`}
+      <span class="review-more">${tr("Times", "看时间")}<${Icon} name="chevron" size=${12} /></span>
+    </summary>
     <dl>
       ${notice.first && html`<div><dt>${tr("First flagged", "最早提交")}</dt><dd>${notice.first}</dd></div>`}
       <div><dt>${synced}</dt><dd>${notice.research}</dd></div>
       <div><dt>${tr("Market sync", "行情同步")}</dt>
         <dd>${notice.prices || tr("Paused", "暂停")}</dd></div>
     </dl>
-  </div>`;
+    <div class="review-zone">${tr("Times in ET", "以上为美东时间")}</div>
+  </details></div>`;
 }
 
 function Footer() {
   return html`<div class="mode-indicator"><span class="mode-dot"></span>Alpaca Paper
       <a class="public-home" href=${home}>${tr("Main site", "返回官网")}<${Icon} name="chevron" size=${12}/></a>
     </div>
-    <a class="btn small public-download" href=${home + "open-source/"}>${download}<${Icon} name="chevron" size=${13} /></a>`;
+    <a class="btn small public-download" href=${home + "download/"}>${download}<${Icon} name="chevron" size=${13} /></a>`;
 }
 
 function Host({ blocked }) {
@@ -155,7 +158,7 @@ function Host({ blocked }) {
       "You can explore charts, research and paper holdings here. Run Advisor on your device to edit a watchlist, ask questions or change a plan.",
       "这里可以查看行情、研判和模拟持仓。如需编辑自选股、向助理提问或调整计划，请在自己的设备上运行 Advisor。"
     )}</p>
-    <a class="btn primary public-download" data-download href=${home + "open-source/"}>${download}<${Icon} name="chevron" /></a>
+    <a class="btn primary public-download" data-download href=${home + "download/"}>${download}<${Icon} name="chevron" /></a>
   <//>`;
 }
 
@@ -171,14 +174,14 @@ function Offline() {
       <div class="public-label">${brand}</div>
       <h1><span role="status">${tr("Research is unavailable.", "研究数据暂不可用")}</span></h1>
       <p>${tr(
-        "The dashboard is waiting for a verified update. Try again in a moment or explore a simulated research example.",
-        "看板正在等待通过核验的数据。你可以稍后重试，或先用模拟案例体验研究流程。"
+        "The dashboard is waiting for a verified update. Try again in a moment, or read the example plan in the meantime.",
+        "看板正在等待通过核验的数据。请稍后重试，或先看一份示例计划。"
       )}</p>
       <div class="row wrap">
         <button class="btn primary" onClick=${() => location.reload()}>${tr("Retry", "重试")}</button>
-        <a class="btn" href=${home + "#features"}>${tr("Explore examples", "查看模拟案例")}</a>
+        <a class="btn" href=${home + "plan/"}>${tr("Read the example plan", "看示例计划")}</a>
       </div>
-      <a class="public-source" href=${home + "open-source/"}>${download}<${Icon} name="chevron" size=${14}/></a>
+      <a class="public-source" href=${home + "download/"}>${download}<${Icon} name="chevron" size=${14}/></a>
     </section>
   </main>`;
 }

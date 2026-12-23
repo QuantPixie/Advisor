@@ -30,39 +30,39 @@
 .sidebar .public-download { border-radius: 18px; color: var(--accent); background: var(--accent-blue-soft); }
 /* The reviewed document and the independently updated market feed can have
    different timestamps. Keep each label attached to its own reading. */
-.banner[data-review-pending] {
-  padding: 10px 14px;
-  gap: 6px 24px;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  background: var(--accent-blue-soft);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-2);
-}
-.review-title, [data-review-pending] dl, [data-review-pending] dl > div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.review-title strong, .review-title svg { color: var(--accent); }
-.review-title strong { font-size: 13px; text-wrap: balance; }
-.review-title span { white-space: nowrap; }
-[data-review-pending] dl { margin: 0; flex-wrap: wrap; gap: 4px 22px; }
+.banner[data-review-pending] { display: block; padding: 0 14px; background: var(--accent-blue-soft); font-size: 12px; line-height: 1.5; color: var(--ink-2); }
+.review-title { display: flex; align-items: center; gap: 4px 8px; min-height: 36px; cursor: pointer; list-style: none; }
+.review-title::-webkit-details-marker { display: none; }
+.review-title strong, .review-title svg { color: var(--accent); flex-shrink: 0; }
+.review-title strong { font-size: 13px; }
+.review-title > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review-title > .review-more { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; flex-shrink: 0; }
+[data-review-pending] details[open] .review-more svg { transform: rotate(90deg); }
+[data-review-pending] dl { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0; }
+.review-zone { padding: 2px 0 10px; }
+[data-review-pending] dl > div { display: flex; align-items: center; gap: 8px; }
 [data-review-pending] dd { margin: 0; font-variant-numeric: tabular-nums; color: var(--ink-strong); }
-@media (max-width: 1050px) {
-  [data-review-pending] dl { display: grid; width: 100%; }
-  [data-review-pending] dl > div { justify-content: space-between; flex-wrap: wrap; row-gap: 0; }
-  [data-review-pending] dd { margin-left: auto; }
-  .review-title { width: 100%; }
-  .review-title span { margin-left: auto; }
-}
 @media (max-width: 760px) {
-  /* Allow a third timestamp and a simultaneous edition notice without crowding the watchlist. */
-  .sheet:has(> [data-review-pending]) { gap: 12px; }
-  .banner[data-review-pending] { padding: 7px 12px; row-gap: 2px; line-height: 1.4; }
-  [data-review-pending] dl { row-gap: 1px; }
+  .review-title { flex-wrap: wrap; padding-block: 4px; }
+  .review-title strong { flex-shrink: 1; }
+  [data-review-pending] dl > div { width: 100%; justify-content: space-between; }
 }
+/* What the plans say to do, ahead of the watchlist. Each row leads to its plan. */
+.public-plans { margin-bottom: 16px; }
+.public-plan-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.public-plan { display: flex; flex-direction: column; gap: 6px; padding: 12px 20px 14px; border-top: 1px solid var(--line); color: var(--ink); font-size: 13px; line-height: 1.5; text-decoration: none; }
+.public-plan:hover { background: var(--surface-2); }
+.public-plan:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.public-plan-head { display: flex; justify-content: space-between; gap: 8px; }
+.public-plan-head .muted { font-weight: 400; }
+.public-plan-open { display: inline-flex; align-items: center; color: var(--accent); white-space: nowrap; }
+.public-outcome { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 6px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); color: var(--ink-2); }
+.public-outcome.act { box-shadow: inset 3px 0 0 var(--accent); }
+.public-outcome b { display: block; font-weight: 500; }
+.public-outcome b > span { display: block; }
+.public-outcome.act b { color: var(--ink-strong); font-weight: 650; }
+.public-odds { font-weight: 650; }
+@media (max-width: 760px) { .public-plan { padding-inline: 14px; } }
 .public-explainer { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.65; }
 .modal .public-download { height: 42px; border-radius: 22px; }
 .empty.public-waiting {

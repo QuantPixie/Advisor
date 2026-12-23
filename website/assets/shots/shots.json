@@ -1,0 +1,404 @@
+{
+ "shots": [
+  {
+   "step": "watch",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "wide",
+   "file": "watch-zh-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "新闻库 筛选 第三季度业绩大超预期，营收同比增长 38% Example Corp posts blowout third quarter, revenue jumps 38% XMPL Example Newswire 18 小时前 财报 另有 2 篇同题报道 85 利好 8-K 列出第三季度业绩，下季收入指引为 41 亿至 43 亿美元 8-K · Example Corp Reports Third Quarter Fiscal 2026 Results XMPL SEC EDGAR 18 小时前 财报 92 利空 将于 11 月 5 日收盘后公布第三季度业绩 Example Corp to report third quarter results on November 5 XMPL Example Newswire 2 天前 财报 40 中性 新仓库投入使用，配送时间缩短一天 Example Corp opens a new warehouse XMPL Sample Market Daily 3 天前 其他 30 中性"
+  },
+  {
+   "step": "watch",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "tall",
+   "file": "watch-zh-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "新闻库 筛选 第三季度业绩大超预期，营收同比增长 38% Example Corp posts blowout third quarter, revenue jumps 38% XMPL Example Newswire 18 小时前 财报 另有 2 篇同题报道 85 利好 8-K 列出第三季度业绩，下季收入指引为 41 亿至 43 亿美元 8-K · Example Corp Reports Third Quarter Fiscal 2026 Results XMPL SEC EDGAR 18 小时前 财报 92 利空"
+  },
+  {
+   "step": "watch",
+   "lang": "zh",
+   "theme": "light",
+   "size": "wide",
+   "file": "watch-zh-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "新闻库 筛选 第三季度业绩大超预期，营收同比增长 38% Example Corp posts blowout third quarter, revenue jumps 38% XMPL Example Newswire 18 小时前 财报 另有 2 篇同题报道 85 利好 8-K 列出第三季度业绩，下季收入指引为 41 亿至 43 亿美元 8-K · Example Corp Reports Third Quarter Fiscal 2026 Results XMPL SEC EDGAR 18 小时前 财报 92 利空 将于 11 月 5 日收盘后公布第三季度业绩 Example Corp to report third quarter results on November 5 XMPL Example Newswire 2 天前 财报 40 中性 新仓库投入使用，配送时间缩短一天 Example Corp opens a new warehouse XMPL Sample Market Daily 3 天前 其他 30 中性"
+  },
+  {
+   "step": "watch",
+   "lang": "zh",
+   "theme": "light",
+   "size": "tall",
+   "file": "watch-zh-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "新闻库 筛选 第三季度业绩大超预期，营收同比增长 38% Example Corp posts blowout third quarter, revenue jumps 38% XMPL Example Newswire 18 小时前 财报 另有 2 篇同题报道 85 利好 8-K 列出第三季度业绩，下季收入指引为 41 亿至 43 亿美元 8-K · Example Corp Reports Third Quarter Fiscal 2026 Results XMPL SEC EDGAR 18 小时前 财报 92 利空"
+  },
+  {
+   "step": "watch",
+   "lang": "en",
+   "theme": "dark",
+   "size": "wide",
+   "file": "watch-en-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "News Filters Blowout third quarter, with revenue up 38% from a year ago Example Corp posts blowout third quarter, revenue jumps 38% XMPL Example Newswire 18 hr ago Earnings 2 more articles on the same story 85 Positive 8-K with third-quarter results. Next-quarter revenue is expected to be $4.1 to $4.3 billion 8-K · Example Corp Reports Third Quarter Fiscal 2026 Results XMPL SEC EDGAR 18 hr ago Earnings 92 Negative Third-quarter results are due on November 5 after the close Example Corp to report third quarter results on November 5 XMPL Example Newswire 2 days ago Earnings 40 Neutral A new warehouse opens and cuts delivery times by a day Example Corp opens a new warehouse XMPL Sample Market Daily 3 days ago Other 30 Neutral"
+  },
+  {
+   "step": "watch",
+   "lang": "en",
+   "theme": "dark",
+   "size": "tall",
+   "file": "watch-en-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "News Filters Blowout third quarter, with revenue up 38% from a year ago Example Corp posts blowout third quarter, revenue jumps 38% XMPL Example Newswire 18 hr ago Earnings 2 more articles on the same story 85 Positive 8-K with third-quarter results. Next-quarter revenue is expected to be $4.1 to $4.3 billion 8-K · Example Corp Reports Third Quarter Fiscal 2026 Results XMPL SEC EDGAR 18 hr ago Earnings 92 Negative"
+  },
+  {
+   "step": "watch",
+   "lang": "en",
+   "theme": "light",
+   "size": "wide",
+   "file": "watch-en-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "News Filters Blowout third quarter, with revenue up 38% from a year ago Example Corp posts blowout third quarter, revenue jumps 38% XMPL Example Newswire 18 hr ago Earnings 2 more articles on the same story 85 Positive 8-K with third-quarter results. Next-quarter revenue is expected to be $4.1 to $4.3 billion 8-K · Example Corp Reports Third Quarter Fiscal 2026 Results XMPL SEC EDGAR 18 hr ago Earnings 92 Negative Third-quarter results are due on November 5 after the close Example Corp to report third quarter results on November 5 XMPL Example Newswire 2 days ago Earnings 40 Neutral A new warehouse opens and cuts delivery times by a day Example Corp opens a new warehouse XMPL Sample Market Daily 3 days ago Other 30 Neutral"
+  },
+  {
+   "step": "watch",
+   "lang": "en",
+   "theme": "light",
+   "size": "tall",
+   "file": "watch-en-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "News Filters Blowout third quarter, with revenue up 38% from a year ago Example Corp posts blowout third quarter, revenue jumps 38% XMPL Example Newswire 18 hr ago Earnings 2 more articles on the same story 85 Positive 8-K with third-quarter results. Next-quarter revenue is expected to be $4.1 to $4.3 billion 8-K · Example Corp Reports Third Quarter Fiscal 2026 Results XMPL SEC EDGAR 18 hr ago Earnings 92 Negative"
+  },
+  {
+   "step": "verify",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "wide",
+   "file": "verify-zh-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "XMPL · 季度财报 · 建议按“指引下调”继续 卖出三分之一，其余继续持有 可提前安排 XMPL · 1 条可预授权 自选股 · 1 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 1 天前 5 日 20 日 60 日 118.42 最近收盘 +3.10% 60 个收盘价 · 涨跌相对首日 查看个股 持仓 来自你的 Alpaca 模拟盘账户，只读取，不下单 账户净值 现金 购买力 隔夜购买力 XMPL Example Corp 118.42 -4.50% 完整计划 1 现在要做什么 2 件待处理 审批建议 · 季度财报 待批准 指引下调 · 卖出三分之一，其余继续持有 已复核 XMPL 2026Q3 11-06 09:31 ET 公告写明下季收入预计为 41 亿至 43 亿美元，中值 42 亿，低于此前 45 亿至 47 亿美元的指引，判为“指引下调”。 复核依据 · 1 D1 SEC EDGAR 8-K EX-99.1 查看原文 D1 · Revenue is expected to be $4.1 billion to $4.3 billion. 新增 · 卖出持仓的 34% 按建议更新计划 维持原计划 只更新计划，订单另行确认。 更正或补充结果 其他待办 跌破 112.00 · 卖出 24 股 待你决定"
+  },
+  {
+   "step": "verify",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "tall",
+   "file": "verify-zh-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "今日概览 美股交易中 精简 完整 AI 选股 待处理 1 件 XMPL · 季度财报 · 建议按“指引下调”继续 卖出三分之一，其余继续持有 审批建议 可提前安排 XMPL · 1 条可预授权 去安排 自选股 · 1 全部 已持仓 股票 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% XMPL 118.42 -4.50% 完整计划 1 现在要做什么 2 件待处理 审批建议 · 季度财报 待批准 指引下调 · 卖出三分之一，其余继续持有 已复核 XMPL 2026Q3 11-06 09:31 ET 公告写明下季收入预计为 41 亿至 43 亿美元，中值 42 亿，低于此前 45 亿至 47 亿美元的指引，判为“指引下调”。 复核依据 · 1 D1 SEC EDGAR 8-K EX-99.1 查看原文 D1 · Revenue is expected to be $4.1 billion to $4.3 billion. 新增 · 卖出持仓的 34% 按建议更新计划 维持原计划 只更新计划，订单另行确认。 更正或补充结果"
+  },
+  {
+   "step": "verify",
+   "lang": "zh",
+   "theme": "light",
+   "size": "wide",
+   "file": "verify-zh-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "XMPL · 季度财报 · 建议按“指引下调”继续 卖出三分之一，其余继续持有 可提前安排 XMPL · 1 条可预授权 自选股 · 1 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 1 天前 5 日 20 日 60 日 118.42 最近收盘 +3.10% 60 个收盘价 · 涨跌相对首日 查看个股 持仓 来自你的 Alpaca 模拟盘账户，只读取，不下单 账户净值 现金 购买力 隔夜购买力 XMPL Example Corp 118.42 -4.50% 完整计划 1 现在要做什么 2 件待处理 审批建议 · 季度财报 待批准 指引下调 · 卖出三分之一，其余继续持有 已复核 XMPL 2026Q3 11-06 09:31 ET 公告写明下季收入预计为 41 亿至 43 亿美元，中值 42 亿，低于此前 45 亿至 47 亿美元的指引，判为“指引下调”。 复核依据 · 1 D1 SEC EDGAR 8-K EX-99.1 查看原文 D1 · Revenue is expected to be $4.1 billion to $4.3 billion. 新增 · 卖出持仓的 34% 按建议更新计划 维持原计划 只更新计划，订单另行确认。 更正或补充结果 其他待办 跌破 112.00 · 卖出 24 股 待你决定"
+  },
+  {
+   "step": "verify",
+   "lang": "zh",
+   "theme": "light",
+   "size": "tall",
+   "file": "verify-zh-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "今日概览 美股交易中 精简 完整 AI 选股 待处理 1 件 XMPL · 季度财报 · 建议按“指引下调”继续 卖出三分之一，其余继续持有 审批建议 可提前安排 XMPL · 1 条可预授权 去安排 自选股 · 1 全部 已持仓 股票 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% XMPL 118.42 -4.50% 完整计划 1 现在要做什么 2 件待处理 审批建议 · 季度财报 待批准 指引下调 · 卖出三分之一，其余继续持有 已复核 XMPL 2026Q3 11-06 09:31 ET 公告写明下季收入预计为 41 亿至 43 亿美元，中值 42 亿，低于此前 45 亿至 47 亿美元的指引，判为“指引下调”。 复核依据 · 1 D1 SEC EDGAR 8-K EX-99.1 查看原文 D1 · Revenue is expected to be $4.1 billion to $4.3 billion. 新增 · 卖出持仓的 34% 按建议更新计划 维持原计划 只更新计划，订单另行确认。 更正或补充结果"
+  },
+  {
+   "step": "verify",
+   "lang": "en",
+   "theme": "dark",
+   "size": "wide",
+   "file": "verify-en-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "XMPL · Quarterly earnings · Recommended path: Guidance cut Sell a third and keep the rest Can be arranged in advance XMPL · 1 eligible for advance confirmation Watchlist · 1 Stock Price Today 60 days Advice Latest conclusion XMPL Example Corp 118.42 Position +8.2% -4.50% Hold Hold and wait for Thursday’s guidance 1 day ago 5D 20D 60D 118.42 Latest close +3.10% 60 closes · change from first Open stock Positions From your Alpaca paper account: read only, no orders placed XMPL Example Corp 118.42 -4.50% Full plan 1 What to do now 2 to deal with Review recommendation · Quarterly earnings Awaiting approval Guidance cut · Sell a third and keep the rest Reviewed XMPL 2026Q3 11-06 09:31 ET The filing expects next-quarter revenue of $4.1 billion to $4.3 billion. The midpoint, $4.2 billion, is below the earlier outlook of $4.5 billion to $4.7 billion. That is guidance cut. Evidence · 1 D1 SEC EDGAR 8-K EX-99.1 Open original D1 · Revenue is expected to be $4.1 billion to $4.3 billion. Add · Sell 34% of the holding Apply recommendation Keep current plan Only the plan changes. Confirm orders separately. Correct or add an outcome Other decisions Below 112.00 · Sell 24 shares Yours to decide"
+  },
+  {
+   "step": "verify",
+   "lang": "en",
+   "theme": "dark",
+   "size": "tall",
+   "file": "verify-en-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "QuantPixie Today's overview US market open Simple Full AI stock picks Needs attention 1 item XMPL · Quarterly earnings · Recommended path: Guidance cut Sell a third and keep the rest Review proposal Can be arranged in advance XMPL · 1 eligible for advance confirmation Arrange XMPL 118.42 -4.50% Full plan 1 What to do now 2 to deal with Review recommendation · Quarterly earnings Awaiting approval Guidance cut · Sell a third and keep the rest Reviewed XMPL 2026Q3 11-06 09:31 ET The filing expects next-quarter revenue of $4.1 billion to $4.3 billion. The midpoint, $4.2 billion, is below the earlier outlook of $4.5 billion to $4.7 billion. That is guidance cut. Evidence · 1 D1 SEC EDGAR 8-K EX-99.1 Open original D1 · Revenue is expected to be $4.1 billion to $4.3 billion. Add · Sell 34% of the holding Apply recommendation Keep current plan"
+  },
+  {
+   "step": "verify",
+   "lang": "en",
+   "theme": "light",
+   "size": "wide",
+   "file": "verify-en-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "XMPL · Quarterly earnings · Recommended path: Guidance cut Sell a third and keep the rest Can be arranged in advance XMPL · 1 eligible for advance confirmation Watchlist · 1 Stock Price Today 60 days Advice Latest conclusion XMPL Example Corp 118.42 Position +8.2% -4.50% Hold Hold and wait for Thursday’s guidance 1 day ago 5D 20D 60D 118.42 Latest close +3.10% 60 closes · change from first Open stock Positions From your Alpaca paper account: read only, no orders placed XMPL Example Corp 118.42 -4.50% Full plan 1 What to do now 2 to deal with Review recommendation · Quarterly earnings Awaiting approval Guidance cut · Sell a third and keep the rest Reviewed XMPL 2026Q3 11-06 09:31 ET The filing expects next-quarter revenue of $4.1 billion to $4.3 billion. The midpoint, $4.2 billion, is below the earlier outlook of $4.5 billion to $4.7 billion. That is guidance cut. Evidence · 1 D1 SEC EDGAR 8-K EX-99.1 Open original D1 · Revenue is expected to be $4.1 billion to $4.3 billion. Add · Sell 34% of the holding Apply recommendation Keep current plan Only the plan changes. Confirm orders separately. Correct or add an outcome Other decisions Below 112.00 · Sell 24 shares Yours to decide"
+  },
+  {
+   "step": "verify",
+   "lang": "en",
+   "theme": "light",
+   "size": "tall",
+   "file": "verify-en-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "QuantPixie Today's overview US market open Simple Full AI stock picks Needs attention 1 item XMPL · Quarterly earnings · Recommended path: Guidance cut Sell a third and keep the rest Review proposal Can be arranged in advance XMPL · 1 eligible for advance confirmation Arrange XMPL 118.42 -4.50% Full plan 1 What to do now 2 to deal with Review recommendation · Quarterly earnings Awaiting approval Guidance cut · Sell a third and keep the rest Reviewed XMPL 2026Q3 11-06 09:31 ET The filing expects next-quarter revenue of $4.1 billion to $4.3 billion. The midpoint, $4.2 billion, is below the earlier outlook of $4.5 billion to $4.7 billion. That is guidance cut. Evidence · 1 D1 SEC EDGAR 8-K EX-99.1 Open original D1 · Revenue is expected to be $4.1 billion to $4.3 billion. Add · Sell 34% of the holding Apply recommendation Keep current plan"
+  },
+  {
+   "step": "match",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "wide",
+   "file": "match-zh-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "在等什么 跌破 112.00。 跌到止损 跌破 112.00，按买入成本算，仍约赚 60 美元。从现价跌到止损，约亏 154 美元，占账户净值的 0.78%。跳空低开时成交价会更低。 现在 有 1 步等你处理 结果已经出现 卖出持仓的 34% · 8 股 该处理了 现价 118.42 跌破 112.00 -5.4% 卖出 24 股 只提醒 11-06 09:31 ET 事件： 季度财报 已有结果 按顺序核对各项证据。前面的条件尚无定论时，暂不采用后面的结果。 指引下调 25 % 立刻卖出持仓的 34% · 8 股 卖出三分之一，其余继续持有 指引持平 45 % 不会发生了 继续持有，等季报全文 指引上调 30 % 不会发生了 股价不高于 130 美元时加买 现在要做的 1 步 结果已经出现 ： 卖出持仓的 34% · 8 股 卖出 8 股 价格 限价 118.40 取当前报价，避免成交价滑出预期 有效期 当日有效 核对并提交 先到拟单区里调整 为什么是这一步、这个数 恢复等待不会恢复预授权。更改步骤不会撤单，在途订单仍可能成交。 我已经自己处理了 跳过这一步"
+  },
+  {
+   "step": "match",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "tall",
+   "file": "match-zh-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "结果已经出现 卖出持仓的 34% · 8 股 该处理了 现价 118.42 跌破 112.00 -5.4% 卖出 24 股 只提醒 11-06 09:31 ET 事件： 季度财报 已有结果 按顺序核对各项证据。前面的条件尚无定论时，暂不采用后面的结果。 指引下调 25 % 立刻卖出持仓的 34% · 8 股 卖出三分之一，其余继续持有 指引持平 45 % 不会发生了 继续持有，等季报全文 指引上调 30 % 不会发生了 股价不高于 130 美元时加买"
+  },
+  {
+   "step": "match",
+   "lang": "zh",
+   "theme": "light",
+   "size": "wide",
+   "file": "match-zh-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "在等什么 跌破 112.00。 跌到止损 跌破 112.00，按买入成本算，仍约赚 60 美元。从现价跌到止损，约亏 154 美元，占账户净值的 0.78%。跳空低开时成交价会更低。 现在 有 1 步等你处理 结果已经出现 卖出持仓的 34% · 8 股 该处理了 现价 118.42 跌破 112.00 -5.4% 卖出 24 股 只提醒 11-06 09:31 ET 事件： 季度财报 已有结果 按顺序核对各项证据。前面的条件尚无定论时，暂不采用后面的结果。 指引下调 25 % 立刻卖出持仓的 34% · 8 股 卖出三分之一，其余继续持有 指引持平 45 % 不会发生了 继续持有，等季报全文 指引上调 30 % 不会发生了 股价不高于 130 美元时加买 现在要做的 1 步 结果已经出现 ： 卖出持仓的 34% · 8 股 卖出 8 股 价格 限价 118.40 取当前报价，避免成交价滑出预期 有效期 当日有效 核对并提交 先到拟单区里调整 为什么是这一步、这个数 恢复等待不会恢复预授权。更改步骤不会撤单，在途订单仍可能成交。 我已经自己处理了 跳过这一步"
+  },
+  {
+   "step": "match",
+   "lang": "zh",
+   "theme": "light",
+   "size": "tall",
+   "file": "match-zh-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "结果已经出现 卖出持仓的 34% · 8 股 该处理了 现价 118.42 跌破 112.00 -5.4% 卖出 24 股 只提醒 11-06 09:31 ET 事件： 季度财报 已有结果 按顺序核对各项证据。前面的条件尚无定论时，暂不采用后面的结果。 指引下调 25 % 立刻卖出持仓的 34% · 8 股 卖出三分之一，其余继续持有 指引持平 45 % 不会发生了 继续持有，等季报全文 指引上调 30 % 不会发生了 股价不高于 130 美元时加买"
+  },
+  {
+   "step": "match",
+   "lang": "en",
+   "theme": "dark",
+   "size": "wide",
+   "file": "match-en-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "At the stop Below 112.00: against your cost, still a gain of about $60. From today’s price down to the stop, a loss of about $154, 0.78% of the account’s net worth. If the stock gaps down, the sale price will be lower. Now 1 step waits for you The outcome is in Sell 34% of the holding · 8 shares Time to act Price 118.42 Below 112.00 -5.4% Sell 24 shares Alert only 11-06 09:31 ET Event · Quarterly earnings Outcome known Evidence is checked in order. Later outcomes wait until earlier conditions are settled. Guidance cut 25 % At once: Sell 34% of the holding · 8 shares Sell a third and keep the rest Guidance unchanged 45 % Will not happen Keep holding until the full report Guidance raised 30 % Will not happen Buy more at $130 or lower To do now 1 step The outcome is in: Sell 34% of the holding · 8 shares Sell 8 shares Price Limit 118.40 Taken from the current quote, so that the fill does not slip past what you expect Time in force Day Check and send Adjust it as a draft order first Why this step, and this number Returning to waiting leaves approvals void. Changing a step does not cancel orders. Orders in progress may still fill. I dealt with it myself Skip this step"
+  },
+  {
+   "step": "match",
+   "lang": "en",
+   "theme": "dark",
+   "size": "tall",
+   "file": "match-en-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "The outcome is in Sell 34% of the holding · 8 shares Time to act Price 118.42 Below 112.00 -5.4% Sell 24 shares Alert only 11-06 09:31 ET Event · Quarterly earnings Outcome known Evidence is checked in order. Later outcomes wait until earlier conditions are settled. Guidance cut 25 % At once: Sell 34% of the holding · 8 shares Sell a third and keep the rest Guidance unchanged 45 % Will not happen Keep holding until the full report Guidance raised 30 % Will not happen Buy more at $130 or lower"
+  },
+  {
+   "step": "match",
+   "lang": "en",
+   "theme": "light",
+   "size": "wide",
+   "file": "match-en-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "At the stop Below 112.00: against your cost, still a gain of about $60. From today’s price down to the stop, a loss of about $154, 0.78% of the account’s net worth. If the stock gaps down, the sale price will be lower. Now 1 step waits for you The outcome is in Sell 34% of the holding · 8 shares Time to act Price 118.42 Below 112.00 -5.4% Sell 24 shares Alert only 11-06 09:31 ET Event · Quarterly earnings Outcome known Evidence is checked in order. Later outcomes wait until earlier conditions are settled. Guidance cut 25 % At once: Sell 34% of the holding · 8 shares Sell a third and keep the rest Guidance unchanged 45 % Will not happen Keep holding until the full report Guidance raised 30 % Will not happen Buy more at $130 or lower To do now 1 step The outcome is in: Sell 34% of the holding · 8 shares Sell 8 shares Price Limit 118.40 Taken from the current quote, so that the fill does not slip past what you expect Time in force Day Check and send Adjust it as a draft order first Why this step, and this number Returning to waiting leaves approvals void. Changing a step does not cancel orders. Orders in progress may still fill. I dealt with it myself Skip this step"
+  },
+  {
+   "step": "match",
+   "lang": "en",
+   "theme": "light",
+   "size": "tall",
+   "file": "match-en-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "The outcome is in Sell 34% of the holding · 8 shares Time to act Price 118.42 Below 112.00 -5.4% Sell 24 shares Alert only 11-06 09:31 ET Event · Quarterly earnings Outcome known Evidence is checked in order. Later outcomes wait until earlier conditions are settled. Guidance cut 25 % At once: Sell 34% of the holding · 8 shares Sell a third and keep the rest Guidance unchanged 45 % Will not happen Keep holding until the full report Guidance raised 30 % Will not happen Buy more at $130 or lower"
+  },
+  {
+   "step": "check",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "wide",
+   "file": "check-zh-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "待处理 XMPL · 卖出持仓的 34% 可提前安排 XMPL · 1 条可预授权 自选股 · 1 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 1 天前 5 日 20 日 60 日 118.42 最近收盘 +3.10% 60 个收盘价 · 涨跌相对首日 查看个股 持仓 来自你的 Alpaca 模拟盘账户，只读取，不下单 XMPL Example Corp 118.42 -4.50% 完整计划 1 现在要做什么 2 件待处理 结果已经出现 · 卖出持仓的 34% · 8 股 该处理了 依据 · 指引下调，先减三分之一 跌破 112.00，原判断失效。 止损 · 跌破 112.00 计划只提醒，未预授权。 恢复等待不会恢复预授权。更改步骤不会撤单，在途订单仍可能成交。 Alpaca 模拟盘 账户尾号 000042 订单金额约 947.20 卖出 XMPL 8 股 限价 118.40 当日有效 确认提交 微调数量和价格 否决这一步 已按当前账户核对， 3 分钟内确认有效。 确认后提交到券商，成交以券商回执为准。 为什么是这一步、这个数 指引下调，先减三分之一 计划里这个结果出现后的一步：卖出持仓的 34%，共 8 股。 这样做的理由：指引下调，先减三分之一 限价取当前买一价，避免成交价滑出预期。 我已经自己处理了"
+  },
+  {
+   "step": "check",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "tall",
+   "file": "check-zh-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "QuantPixie 今日概览 美股交易中 精简 完整 AI 选股 待处理 1 件 XMPL · 卖出持仓的 34% 去处理 可提前安排 XMPL · 1 条可预授权 去安排 自选股 · 1 全部 已持仓 股票 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 XMPL 118.42 -4.50% 完整计划 1 现在要做什么 2 件待处理 结果已经出现 · 卖出持仓的 34% · 8 股 该处理了 依据 · 指引下调，先减三分之一 跌破 112.00，原判断失效。 止损 · 跌破 112.00 计划只提醒，未预授权。 恢复等待不会恢复预授权。更改步骤不会撤单，在途订单仍可能成交。 Alpaca 模拟盘 账户尾号 000042 订单金额约 947.20 卖出 XMPL 8 股 限价 118.40 当日有效 确认提交 微调数量和价格 否决这一步 已按当前账户核对， 3 分钟内确认有效。 确认后提交到券商，成交以券商回执为准。 为什么是这一步、这个数 指引下调，先减三分之一"
+  },
+  {
+   "step": "check",
+   "lang": "zh",
+   "theme": "light",
+   "size": "wide",
+   "file": "check-zh-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "待处理 XMPL · 卖出持仓的 34% 可提前安排 XMPL · 1 条可预授权 自选股 · 1 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 1 天前 5 日 20 日 60 日 118.42 最近收盘 +3.10% 60 个收盘价 · 涨跌相对首日 查看个股 持仓 来自你的 Alpaca 模拟盘账户，只读取，不下单 XMPL Example Corp 118.42 -4.50% 完整计划 1 现在要做什么 2 件待处理 结果已经出现 · 卖出持仓的 34% · 8 股 该处理了 依据 · 指引下调，先减三分之一 跌破 112.00，原判断失效。 止损 · 跌破 112.00 计划只提醒，未预授权。 恢复等待不会恢复预授权。更改步骤不会撤单，在途订单仍可能成交。 Alpaca 模拟盘 账户尾号 000042 订单金额约 947.20 卖出 XMPL 8 股 限价 118.40 当日有效 确认提交 微调数量和价格 否决这一步 已按当前账户核对， 3 分钟内确认有效。 确认后提交到券商，成交以券商回执为准。 为什么是这一步、这个数 指引下调，先减三分之一 计划里这个结果出现后的一步：卖出持仓的 34%，共 8 股。 这样做的理由：指引下调，先减三分之一 限价取当前买一价，避免成交价滑出预期。 我已经自己处理了"
+  },
+  {
+   "step": "check",
+   "lang": "zh",
+   "theme": "light",
+   "size": "tall",
+   "file": "check-zh-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "QuantPixie 今日概览 美股交易中 精简 完整 AI 选股 待处理 1 件 XMPL · 卖出持仓的 34% 去处理 可提前安排 XMPL · 1 条可预授权 去安排 自选股 · 1 全部 已持仓 股票 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 XMPL 118.42 -4.50% 完整计划 1 现在要做什么 2 件待处理 结果已经出现 · 卖出持仓的 34% · 8 股 该处理了 依据 · 指引下调，先减三分之一 跌破 112.00，原判断失效。 止损 · 跌破 112.00 计划只提醒，未预授权。 恢复等待不会恢复预授权。更改步骤不会撤单，在途订单仍可能成交。 Alpaca 模拟盘 账户尾号 000042 订单金额约 947.20 卖出 XMPL 8 股 限价 118.40 当日有效 确认提交 微调数量和价格 否决这一步 已按当前账户核对， 3 分钟内确认有效。 确认后提交到券商，成交以券商回执为准。 为什么是这一步、这个数 指引下调，先减三分之一"
+  },
+  {
+   "step": "check",
+   "lang": "en",
+   "theme": "dark",
+   "size": "wide",
+   "file": "check-en-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "US market open Needs attention XMPL · Sell 34% of the holding Can be arranged in advance XMPL · 1 eligible for advance confirmation Watchlist · 1 Stock Price Today 60 days Advice Latest conclusion XMPL Example Corp 118.42 Position +8.2% -4.50% Hold Hold and wait for Thursday’s guidance 1 day ago 5D 20D 60D 118.42 Latest close +3.10% 60 closes · change from first Open stock Positions XMPL Example Corp 118.42 -4.50% Full plan 1 What to do now 2 to deal with The outcome is in · Sell 34% of the holding · 8 shares Time to act Reasons · Guidance cut, sell a third first The thesis fails below 112.00. Stop · Below 112.00 Reminder only. No advance approval. Returning to waiting leaves approvals void. Changing a step does not cancel orders. Orders in progress may still fill. Alpaca paper Account ending 000042 Order value about 947.20 Sell 8 XMPL limit 118.40 good for the day Confirm and send Adjust size and price Decline this step Checked against your account. Confirm within 3 minutes. Confirmation sends the order to the broker. Check the broker’s receipt for fills. Why this step, and this number Guidance cut, sell a third first The plan's step once this outcome has come: sell 34% of the holding, 8 shares in all. Why: Guidance cut, sell a third first The limit is the current bid, so that the fill does not slip past what you expect."
+  },
+  {
+   "step": "check",
+   "lang": "en",
+   "theme": "dark",
+   "size": "tall",
+   "file": "check-en-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "QuantPixie Today's overview US market open Simple Full AI stock picks Needs attention 1 item XMPL · Sell 34% of the holding Deal with it Can be arranged in advance XMPL · 1 eligible for advance confirmation Arrange Watchlist · 1 All Held XMPL 118.42 -4.50% Full plan 1 What to do now 2 to deal with The outcome is in · Sell 34% of the holding · 8 shares Time to act Reasons · Guidance cut, sell a third first The thesis fails below 112.00. Stop · Below 112.00 Reminder only. No advance approval. Returning to waiting leaves approvals void. Changing a step does not cancel orders. Orders in progress may still fill. Alpaca paper Account ending 000042 Order value about 947.20 Sell 8 XMPL limit 118.40 good for the day Confirm and send Adjust size and price Decline this step"
+  },
+  {
+   "step": "check",
+   "lang": "en",
+   "theme": "light",
+   "size": "wide",
+   "file": "check-en-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "US market open Needs attention XMPL · Sell 34% of the holding Can be arranged in advance XMPL · 1 eligible for advance confirmation Watchlist · 1 Stock Price Today 60 days Advice Latest conclusion XMPL Example Corp 118.42 Position +8.2% -4.50% Hold Hold and wait for Thursday’s guidance 1 day ago 5D 20D 60D 118.42 Latest close +3.10% 60 closes · change from first Open stock Positions XMPL Example Corp 118.42 -4.50% Full plan 1 What to do now 2 to deal with The outcome is in · Sell 34% of the holding · 8 shares Time to act Reasons · Guidance cut, sell a third first The thesis fails below 112.00. Stop · Below 112.00 Reminder only. No advance approval. Returning to waiting leaves approvals void. Changing a step does not cancel orders. Orders in progress may still fill. Alpaca paper Account ending 000042 Order value about 947.20 Sell 8 XMPL limit 118.40 good for the day Confirm and send Adjust size and price Decline this step Checked against your account. Confirm within 3 minutes. Confirmation sends the order to the broker. Check the broker’s receipt for fills. Why this step, and this number Guidance cut, sell a third first The plan's step once this outcome has come: sell 34% of the holding, 8 shares in all. Why: Guidance cut, sell a third first The limit is the current bid, so that the fill does not slip past what you expect."
+  },
+  {
+   "step": "check",
+   "lang": "en",
+   "theme": "light",
+   "size": "tall",
+   "file": "check-en-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "QuantPixie Today's overview US market open Simple Full AI stock picks Needs attention 1 item XMPL · Sell 34% of the holding Deal with it Can be arranged in advance XMPL · 1 eligible for advance confirmation Arrange Watchlist · 1 All Held XMPL 118.42 -4.50% Full plan 1 What to do now 2 to deal with The outcome is in · Sell 34% of the holding · 8 shares Time to act Reasons · Guidance cut, sell a third first The thesis fails below 112.00. Stop · Below 112.00 Reminder only. No advance approval. Returning to waiting leaves approvals void. Changing a step does not cancel orders. Orders in progress may still fill. Alpaca paper Account ending 000042 Order value about 947.20 Sell 8 XMPL limit 118.40 good for the day Confirm and send Adjust size and price Decline this step"
+  },
+  {
+   "step": "decide",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "wide",
+   "file": "decide-zh-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "今日概览 美股交易中 精简 完整 AI 选股 待处理 1 件 XMPL · 卖出持仓的 34% 去处理 可提前安排 XMPL · 1 条可预授权 去安排 自选股 · 1 全部 已持仓 股票 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 1 天前 · 手动发起 5 日 20 日 60 日 118.42 最近收盘 +3.10%"
+  },
+  {
+   "step": "decide",
+   "lang": "zh",
+   "theme": "dark",
+   "size": "tall",
+   "file": "decide-zh-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "今日概览 美股交易中 精简 完整 AI 选股 待处理 1 件 XMPL · 卖出持仓的 34% 去处理 可提前安排 XMPL · 1 条可预授权 去安排 自选股 · 1 全部 已持仓 股票 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 1 天前 · 手动发起"
+  },
+  {
+   "step": "decide",
+   "lang": "zh",
+   "theme": "light",
+   "size": "wide",
+   "file": "decide-zh-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "今日概览 美股交易中 精简 完整 AI 选股 待处理 1 件 XMPL · 卖出持仓的 34% 去处理 可提前安排 XMPL · 1 条可预授权 去安排 自选股 · 1 全部 已持仓 股票 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 1 天前 · 手动发起 5 日 20 日 60 日 118.42 最近收盘 +3.10%"
+  },
+  {
+   "step": "decide",
+   "lang": "zh",
+   "theme": "light",
+   "size": "tall",
+   "file": "decide-zh-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "今日概览 美股交易中 精简 完整 AI 选股 待处理 1 件 XMPL · 卖出持仓的 34% 去处理 可提前安排 XMPL · 1 条可预授权 去安排 自选股 · 1 全部 已持仓 股票 现价 今日 近 60 日 建议 最新结论 XMPL Example Corp 118.42 持仓 +8.2% -4.50% 持有 先持有，等周四的下季指引 1 天前 · 手动发起"
+  },
+  {
+   "step": "decide",
+   "lang": "en",
+   "theme": "dark",
+   "size": "wide",
+   "file": "decide-en-dark-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "Today's overview US market open Simple Full AI stock picks Needs attention 1 item XMPL · Sell 34% of the holding Deal with it Can be arranged in advance XMPL · 1 eligible for advance confirmation Arrange Watchlist · 1 All Held Stock Price Today 60 days Advice Latest conclusion XMPL Example Corp 118.42 Position +8.2% -4.50% Hold Hold and wait for Thursday’s guidance 1 day ago · Requested by you 5D 20D 60D 118.42 Latest close +3.10%"
+  },
+  {
+   "step": "decide",
+   "lang": "en",
+   "theme": "dark",
+   "size": "tall",
+   "file": "decide-en-dark-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "Today's overview US market open Simple Full AI stock picks Needs attention 1 item XMPL · Sell 34% of the holding Deal with it Can be arranged in advance XMPL · 1 eligible for advance confirmation Arrange Watchlist · 1 All Held"
+  },
+  {
+   "step": "decide",
+   "lang": "en",
+   "theme": "light",
+   "size": "wide",
+   "file": "decide-en-light-wide.webp",
+   "width": 1860,
+   "height": 1240,
+   "text": "Today's overview US market open Simple Full AI stock picks Needs attention 1 item XMPL · Sell 34% of the holding Deal with it Can be arranged in advance XMPL · 1 eligible for advance confirmation Arrange Watchlist · 1 All Held Stock Price Today 60 days Advice Latest conclusion XMPL Example Corp 118.42 Position +8.2% -4.50% Hold Hold and wait for Thursday’s guidance 1 day ago · Requested by you 5D 20D 60D 118.42 Latest close +3.10%"
+  },
+  {
+   "step": "decide",
+   "lang": "en",
+   "theme": "light",
+   "size": "tall",
+   "file": "decide-en-light-tall.webp",
+   "width": 780,
+   "height": 1040,
+   "text": "Today's overview US market open Simple Full AI stock picks Needs attention 1 item XMPL · Sell 34% of the holding Deal with it Can be arranged in advance XMPL · 1 eligible for advance confirmation Arrange Watchlist · 1 All Held"
+  }
+ ]
+}

@@ -11,7 +11,7 @@ import { useTicks } from "./live.js";
 import { Act, Advance, ClosingStop, Conditions, EventDecision, Follows, PositionCheck, ReviewInfo, ReviewInventory, SettlementCheck, announceable, looseLines, planSteps, restingFor, restsAsSale, standingOpen } from "./plan.js";
 import { asksNow, choiceOf, EVENT_STATE, eventState, eventWhen, inOrder, lineState, lineWhen, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Confirm, StandingRow, WorkingOrders, OrderTicket, orderFromDraft, prepareChange } from "./ticket.js";
-import { Chip, Delta, Icon, Modal, Snapshot, SyncNotice, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
+import { Chip, Delta, Icon, isSample, Modal, SampleTag, Snapshot, SyncNotice, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
 import { OptionOrder, prepareTogether, TogetherConfirm, topicAsks, topics, unarranged, WaysWindow } from "./ways.js";
 
 import { keep, kept, itemKey, LEVEL_ICON, LEVEL_TONE, offerAgain, putOff } from "./long-actions.js";
@@ -616,7 +616,7 @@ function ReadOnlyFinding({ plan, step, checking = false }) {
 }
 
 /** Load one coherent view. On a failed read, do not keep offering the old confirmation. */
-export function LongCard({ symbol, alert: brought, alertId, focus, planId, answered, onClose }) {
+export function LongCard({ symbol, alert: brought, alertId, focus, planId, linkedStep, answered, onClose }) {
   const [early, setEarly] = useState(null);
   const generation = useRef(0);
   const view = useAsync(async () => {
@@ -635,9 +635,11 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
     if (brought) return brought;
     if (answered) return null;
     const list = await api.get(alertId ? `/alerts?alert_id=${alertId}` : "/alerts?limit=30");
-    return list.items.find((row) => row.symbol === symbol && (!focus || (row.plan_step && focus.endsWith(`:${row.plan_step}`))) && (alertId ? row.id === alertId
+    return list.items.find((row) => row.symbol === symbol
+      && (linkedStep == null || (row.advisory_id === planId && row.plan_step === linkedStep))
+      && (!focus || (row.plan_step && focus.endsWith(`:${row.plan_step}`))) && (alertId ? row.id === alertId
       : Date.now() - new Date(row.created_at).getTime() < RECENT_HOURS * 3600 * 1000)) || null;
-  }, [symbol, alertId, focus, answered]);
+  }, [symbol, alertId, focus, answered, planId, linkedStep]);
   const { data, orders, watches } = view.data || {};
   const plan = data?.plan;
   const tick = useTicks()(symbol, view.at);
@@ -663,13 +665,14 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
     if (!api.readOnly) api.post("/alerts/read", { ids: [alert.id] }).then(() => window.dispatchEvent(new Event("qp:alerts-read")), () => {});
   }, [loaded, alert?.id]);
   const reading = tick ?? data?.quote ?? data?.market;
+  const sample = isSample(data?.advisory?.model);
   const context = data?.advisory?.context;
   const cited = { sources: context?.sources || {}, open: (_, picked) => setSource(picked) };
   return html`<${Snapshot.Provider} value=${view}><${Sheet} title=${t`${symbol} 操作卡片`} onClose=${onClose}>
-    <header class="long-head">
-      <div class="grow"><b class="long-symbol">${symbol}</b><span class="muted clip">${data?.name}</span></div>
-      ${reading?.price != null && html`<b class="num">${money(reading.price)}</b>`}
-      ${reading?.change_pct != null && html`<${Delta} value=${reading.change_pct} />`}
+    <header class=${`long-head${sample ? " sampled" : ""}`}>
+      <div class="grow"><b class="long-symbol">${symbol}</b><span class="muted clip">${data?.name}</span>${sample && html` <${SampleTag} />`}</div>
+      ${reading && html`<span class="long-price">${reading.price != null && html`<b class="num">${money(reading.price)}</b>`}
+        ${reading.change_pct != null && html`<${Delta} value=${reading.change_pct} />`}</span>`}
       ${plan && html`<button type="button" class="btn small ghost" onClick=${() => { onClose(); seePlan(symbol); }}>完整计划<${Icon} name="chevron" size=${13} /></button>`}
       <button type="button" class="btn ghost icon" onClick=${onClose} aria-label="关闭"><${Icon} name="x" /></button>
     </header>

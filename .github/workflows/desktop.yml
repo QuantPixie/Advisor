@@ -45,7 +45,7 @@ jobs:
     needs: targets
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 110
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     strategy:
@@ -70,14 +70,59 @@ jobs:
         working-directory: desktop
       - run: npm ci --ignore-scripts
         working-directory: desktop/ocx
+      - run: node --test desktop/signing.test.cjs
       - run: npm run prepare-runtime
         working-directory: desktop
+      - name: Prepare Developer ID and notarization if configured
+        id: apple
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+        env:
+          P12: ${{ secrets.MAC_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MAC_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.MAC_APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.MAC_APP_PASSWORD }}
+          TEAM: ${{ secrets.MAC_TEAM_ID }}
+        run: bash desktop/apple-signing.sh import
       - run: npm run package-runtime
+        env:
+          QP_IDENTITY: ${{ steps.apple.outputs.identity }}
         working-directory: desktop
       - run: npm test -- --release
         working-directory: desktop
+      - name: Prepare Windows publisher if configured
+        id: windows
+        if: runner.os == 'Windows' && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          PFX: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          if (!$env:PFX -or !$env:PASSWORD) { Write-Host "Unsigned preview only"; exit 0 }
+          $file = Join-Path $env:RUNNER_TEMP "publisher.pfx"
+          try {
+            [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:PFX))
+            $password = ConvertTo-SecureString $env:PASSWORD -AsPlainText -Force
+            $cert = @(Import-PfxCertificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\My -Password $password | Where-Object HasPrivateKey)
+            if ($cert.Count -ne 1) { throw "Expected one publisher certificate" }
+            "identity=$($cert[0].Thumbprint)" >> $env:GITHUB_OUTPUT
+          } finally { Remove-Item $file -Force -ErrorAction SilentlyContinue }
       - run: npm run dist
         working-directory: desktop
+        env:
+          QP_IDENTITY: ${{ steps.apple.outputs.identity || steps.windows.outputs.identity }}
+      - name: Notarize downloaded components and staple the signed installer
+        if: steps.apple.outputs.identity != ''
+        working-directory: desktop
+        env:
+          QP_IDENTITY: ${{ steps.apple.outputs.identity }}
+        run: bash apple-signing.sh notarize
+      - if: always() && runner.os == 'macOS'
+        run: bash desktop/apple-signing.sh cleanup
+      - if: always() && steps.windows.outputs.identity != ''
+        shell: pwsh
+        env:
+          THUMBPRINT: ${{ steps.windows.outputs.identity }}
+        run: Remove-Item "Cert:\CurrentUser\My\$env:THUMBPRINT" -DeleteKey
       - run: node checksums.mjs dist --include-runtime
         working-directory: desktop
       - name: Check the macOS disk image and install its matching local runtime
@@ -90,6 +135,11 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           app="$mount/QuantPixie Advisor.app"
           codesign --verify --deep --strict "$app"
+          if [[ -n "${{ steps.apple.outputs.identity }}" ]]; then
+            codesign -dv --verbose=4 "$app" 2>&1 | grep -F 'Authority=Developer ID Application:'
+            codesign -dv --verbose=4 "$app" 2>&1 | grep -F '(runtime)'
+            spctl --assess --type execute "$app"
+          fi
           binary=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
           npm run smoke -- --executable "$app/Contents/MacOS/$binary"
       - name: Check the Windows installer and install its matching local runtime
@@ -99,8 +149,18 @@ jobs:
         run: |
           $path = Join-Path $env:RUNNER_TEMP "QuantPixieInstall"
           $package = Resolve-Path dist/QuantPixie-Advisor-windows-x64.exe
+          function Verify-Publisher($file) {
+            $expected = "${{ steps.windows.outputs.identity }}"
+            if (!$expected) { return }
+            $signature = Get-AuthenticodeSignature -FilePath $file
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $expected -or !$signature.TimeStamperCertificate) {
+              throw "Invalid publisher or missing timestamp on $file"
+            }
+          }
+          Verify-Publisher $package
           $install = Start-Process -FilePath $package -ArgumentList '/S', "/D=$path" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Installer exited with $($install.ExitCode)" }
+          Verify-Publisher "$path\quantpixie-advisor.exe"
           npm run smoke -- --executable "$path/quantpixie-advisor.exe"
       - name: Compare the Linux packages and install all three local components
         if: runner.os == 'Linux'
@@ -116,6 +176,17 @@ jobs:
           binary="$RUNNER_TEMP/deb/usr/bin/quantpixie-advisor"
           cmp "$binary" "$RUNNER_TEMP/quantpixie-advisor"
           npm run smoke -- --executable "$binary"
+      - name: Record verified signing status
+        shell: bash
+        run: |
+          status="No publisher signature"
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            status="Ad hoc only, no publisher signature or notarization"
+            if [[ -n "${{ steps.apple.outputs.identity }}" ]]; then status="Developer ID, notarized DMG and components"; fi
+          elif [[ -n "${{ steps.windows.outputs.identity }}" ]]; then
+            status="Authenticode verified for installer and app"
+          fi
+          echo "- ${{ matrix.platform }} — $status" | tee desktop/dist/SIGNING.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: QuantPixie-Advisor-${{ matrix.platform }}
@@ -128,6 +199,7 @@ jobs:
             desktop/dist/QuantPixie-Advisor-OpenCodex-*.tar.gz
             desktop/dist/QuantPixie-Advisor-Codex-*.tar.gz
             desktop/dist/SHA256SUMS.txt
+            desktop/dist/SIGNING.txt
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'workflow_dispatch' && '7' || '0' }}
           compression-level: 0
@@ -161,6 +233,9 @@ jobs:
           test "$(wc -l < installers/SHA256SUMS.txt)" -eq 17
           (cd installers && sha256sum --check SHA256SUMS.txt)
           docs="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main"
+          cat artifacts/*/SIGNING.txt > notes.md
+          test "$(wc -l < notes.md)" -eq 4
+          echo "[MIT code license]($docs/LICENSE) · [QuantPixie™ trademark policy]($docs/TRADEMARKS.md)" >> notes.md
           gh release create "$TAG" installers/* --verify-tag --draft --generate-notes \
             --title "QuantPixie™ Advisor ${TAG#desktop-v}" \
-            --notes "[MIT code license]($docs/LICENSE) · [QuantPixie™ trademark policy]($docs/TRADEMARKS.md)"
+            --notes-file notes.md

@@ -31,10 +31,12 @@ from urllib.parse import urljoin
 import httpx
 
 from . import metering, prompts, toolserver, wording
+from .analytics import cite, pagecheck
 from .jev import Asked, noul
 from .llm import READ_PAGE, LLMError
 from .schemas import Reading
 from .timing import current_attempt, current_stage_id, stage, using_attempt
+from .util import iso, utcnow
 
 if TYPE_CHECKING:
     from .jev import Jev
@@ -115,6 +117,7 @@ class Page:
     url: str  # where the text finally came from, after any redirects
     text: str
     cut: bool  # whether there was more of it than is kept
+    plain: str = ""  # the same words without the link targets written into them, to hold a quotation against
 
 
 @dataclass
@@ -129,6 +132,41 @@ class Door:
     parent_stage: str | None = None
     excerpts: bool = False
     pages_read: set[str] = field(default_factory=set)
+    # The pages this run opened, by every address they go by, and when: held for as long as the run
+    # lasts, so that what it quotes can be held against them (``checked``). None of it is stored.
+    opened: dict[str, tuple[Page, str]] = field(default_factory=dict)
+
+    def keep(self, address: str, page: Page) -> None:
+        at = iso(utcnow())
+        for name in (address, page.url):
+            self.opened[_named(name)] = page, at
+
+
+def _named(address: str) -> str:
+    """An address as pages are told apart: a place within a page is still that page."""
+    return address.strip().partition("#")[0]
+
+
+def checked(door: Door, findings: list[Any]) -> tuple[dict[str, str], ...]:
+    """Hold each passage a research memo quotes against the page it names, as that run fetched it:
+    nothing is fetched for this. Kept of it are the verdict, the address, the time and the passage."""
+    checks = []
+    for finding in findings:
+        source, url = cite.source_link(finding.source, finding.url)
+        if not (source and url and finding.quote.strip()):
+            continue
+        page, at = door.opened.get(_named(url), (None, ""))
+        status = pagecheck.verdict(finding.quote, page.plain if page else None, bool(page and page.cut))
+        checks.append(
+            {
+                "source": source,
+                "url": url,
+                "quote": " ".join(finding.quote.split())[: cite.QUOTE_CHARS],
+                "status": status,
+                "at": at or iso(utcnow()),
+            }
+        )
+    return tuple(checks)
 
 
 class _Words(HTMLParser):
@@ -138,6 +176,7 @@ class _Words(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._base, self._unread = base, unread
         self._parts: list[str] = []
+        self._targets: set[int] = set()  # which of the parts say where a link leads
         self._depth = 0  # how many unread elements we are inside
         self._link: tuple[str, int] | None = None  # where the open link leads, and where its text began
 
@@ -163,6 +202,7 @@ class _Words(HTMLParser):
             target, began = self._link
             self._link = None
             if len("".join(self._parts[began:]).strip()) > 1 and len(target) <= 300 and target != self._base:
+                self._targets.add(len(self._parts))
                 self._parts.append(f" ({target})")
         elif tag in BREAKS:
             self._parts.append("\n")
@@ -171,20 +211,26 @@ class _Words(HTMLParser):
         if not self._depth:
             self._parts.append(data)
 
-    def text(self) -> str:
-        words = re.sub(r"[ \t\r\f\v 　]+", " ", "".join(self._parts))
+    def text(self, *, links: bool = True) -> str:
+        parts = [part for index, part in enumerate(self._parts) if links or index not in self._targets]
+        words = re.sub(r"[ \t\r\f\v 　]+", " ", "".join(parts))
         return re.sub(r"\n{3,}", "\n\n", re.sub(r" ?\n ?", "\n", words)).strip()
 
 
 def words(html: str, base: str) -> str:
     """What an HTML page says, without its scripts and navigation. Links keep their targets."""
+    return _both(html, base)[0]
+
+
+def _both(html: str, base: str) -> tuple[str, str]:
+    """``words``, and the same without the link targets."""
     for unread in (UNREAD | FURNITURE, UNREAD):  # a page that is all "furniture" is read with it
         parser = _Words(base, unread)
         parser.feed(html)
         parser.close()
         if len(text := parser.text()) >= 200:
             break
-    return text
+    return text, parser.text(links=False)
 
 
 def _decoded(body: bytes, announced: str | None) -> str:
@@ -350,15 +396,17 @@ class PageReader:
             if len(body) >= PAGE_BYTES:
                 break
         text = _decoded(bytes(body), response.charset_encoding)
-        text = text.strip() if kind == "text/plain" else words(text, url)
+        text, plain = (text.strip(), text.strip()) if kind == "text/plain" else _both(text, url)
         if not text:
             raise Unreadable("页面上没有可读的文字，它的内容可能要靠浏览器脚本才显示")
-        return Page(url, text[:PAGE_CHARS], len(text) > PAGE_CHARS or len(body) >= PAGE_BYTES)
+        cut = len(text) > PAGE_CHARS or len(body) >= PAGE_BYTES
+        return Page(url, text[:PAGE_CHARS], cut, plain[:PAGE_CHARS])
 
     # --- reading ------------------------------------------------------------------------
 
-    async def read(self, url: str, question: str) -> tuple[str, int]:
-        """What the reading model answers about one page, and the tokens that took."""
+    async def read(self, url: str, question: str, door: Door | None = None) -> tuple[str, int]:
+        """What the reading model answers about one page, and the tokens that took. ``door``: the run
+        that asked, which keeps the page itself until it is over."""
         sentinel = None
         asked, outcome, host = None, "unavailable", ""
         clock = asyncio.get_running_loop()
@@ -366,6 +414,8 @@ class PageReader:
         try:
             async with asyncio.timeout_at(deadline):
                 page = await self.fetch(url)
+                if door is not None:
+                    door.keep(url, page)
                 cut = "页面很长，这只是它开头的一部分。" if page.cut else ""
                 fetched = f"网页地址：{page.url}\n下面是系统刚从这个地址取回的页面文字。{cut}"
                 # The page first, the question after it: a page asked about twice is the same
@@ -477,7 +527,7 @@ class PageReader:
             )
         try:
             with using_attempt(door.attempt, door.parent_stage), stage("webpage"):
-                answer, tokens = await self.read(url.strip(), question.strip()[:2000])
+                answer, tokens = await self.read(url.strip(), question.strip()[:2000], door)
         except Unreadable as reason:
             return f"读不了这个网页：{reason}", True
         except LLMError as error:

@@ -2,7 +2,7 @@ import "../../vendor/lightweight-charts.js";
 // One stock: the verdict first, then every piece of evidence behind it.
 
 import { useQuoteFeed } from "../visitor.js";
-import { api, query } from "../api.js";
+import { confirmAnalysis, api, query } from "../api.js";
 import { JobUsage } from "../model-usage.js";
 import { AttemptTimes } from "../analysis-timing.js";
 import { OptionLadder, ProbabilityBar, QuarterBars, ScenarioRanges, scenarioName } from "../charts.js";
@@ -23,8 +23,8 @@ import { standing, Waiting } from "../queue.js";
 import { Confirm, OrderTicket, WorkingOrders, blankOrder, cancelOrder, orderFromDraft, orderLines, prepareChange } from "../ticket.js";
 import { Bullets, Credibility, Kv, Research } from "../trust.js";
 import {
-  Card, Chip, Delta, Drawer, Empty, Grade, Icon, Meter, Modal, Moving, RiskMeter, Segmented, SeverityIcon, StanceBadge, toast,
-  Snapshot, SyncNotice, syncTime, Unfolded, useAsync, useClock, useLive, useMeta, useView, ViewSwitch, volatilityLabel, severity,
+  Card, Chip, Delta, Drawer, Empty, Grade, Icon, Meter, Modal, Moving, RiskMeter, Segmented, SeverityIcon, StanceBadge, Term, toast,
+  isSample, modelName, SampleTag, Snapshot, SyncNotice, syncTime, Unfolded, useAsync, useClock, useLive, useMeta, useView, ViewSwitch, volatilityLabel, severity,
 } from "../ui.js";
 import { Around, Moves, Reactions, Trends } from "../wider.js";
 import { CompanyFacts, NewsDrawer, NewsRow, SentimentMark } from "./news.js";
@@ -72,7 +72,7 @@ const Cause = ({ event }) => event?.what && html`<div class="small muted" style=
 function Conviction({ advisory }) {
   const { model_conviction: raw, conviction_cap: cap } = advisory.analysis;
   return html`<div class="stack tight">
-    <${Meter} label="把握程度" value=${advisory.conviction} />
+    <${Meter} label=${html`<${Term} name="conviction">把握程度<//>`} value=${advisory.conviction} />
     <div class="small muted">${raw == null ? t("这份研判未单独记录模型原分。")
       : cap == null ? t`模型原分 ${raw}，未限分。` : t`模型原分 ${raw}，规则上限 ${cap}。`}
       把握程度是主观评分，不代表胜率。最终分用于计算默认仓位，不提高仓位上限。</div>
@@ -101,7 +101,7 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
   const zone = analysis.action.entry_low && analysis.action.entry_high
     ? `${price(analysis.action.entry_low)} – ${price(analysis.action.entry_high)}` : null;
   const model = advisory.model && html`<${Chip} icon="spark" title=${context.cost ? t`用时 ${context.cost.seconds} 秒，读写共 ${integer(context.cost.tokens)} tokens` : t("写这份研判的模型")}>
-        ${advisory.model.replace(/^\w+:/, "")}<//>`;
+        ${modelName(advisory.model)}<//>`;
   const before = analysis.change_from_previous && analysis.change_from_previous !== "首次分析" && html`
     <div class="advice"><b>本次变化：</b><${Cited} text=${analysis.change_from_previous} /></div>`;
   const lead = html`<div class="row wrap">
@@ -109,6 +109,7 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
       ${analysis.original_stance && html`<${Chip} icon="shield" title="模型原本的建议被规则下调">
         模型原建议：${meta.stances[analysis.original_stance]}<//>`}
       ${analysis.stance_changed_from && html`<${Chip} icon="refresh">此前为“${meta.stances[analysis.stance_changed_from]}”<//>`}
+      ${isSample(advisory.model) && html`<${SampleTag} />`}
       ${context.data_mode === "simulated" && html`<span class="demo-tag" title="这份研判使用的价格与期权数据是模拟的"><${Icon} name="alert" size=${10} />基于模拟行情</span>`}
       <span class="small muted" title=${dateTime(advisory.created_at)}>${context.trigger_label} · ${ago(advisory.created_at)}
         ${view === "full" && html` · ${dateTime(advisory.created_at)}`}</span>
@@ -148,14 +149,14 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
     : t`止损在买入价下方 ${cap.at_risk_pct}%：按风险预算，仓位最多占净值的 ${plain(cap.risk_budget_ceiling_pct, 1)}%，上限由预算封顶。`);
   const capRoom = cap?.portfolio_room_pct != null && t`研判时整个账户的风险预算还剩净值的 ${plain(cap.portfolio_room_pct, 1)}% 可以给这只股票。`;
   const figures = html`<${Conviction} advisory=${advisory} />
-    <${RiskMeter} label="消息操纵风险" score=${analysis.manipulation.risk} level=${analysis.manipulation.level} />
-    <div class="meter"><div class="meter-head"><span>可持有性（判断错了能否拿住）</span>
+    <${RiskMeter} label=${html`<${Term} name="manipulation">消息操纵风险<//>`} score=${analysis.manipulation.risk} level=${analysis.manipulation.level} />
+    <div class="meter"><div class="meter-head"><span><${Term} name="holdability">可持有性<//></span>
       <b class="row" style="gap:8px">${context.holdability.label}<${Grade} grade=${context.holdability.grade} /></b></div></div>
     <${Kv} rows=${[
       [t("适用周期"), HORIZON[analysis.horizon]],
       [t("分批买入区间"), zone, t("模型认为值得分批买入的价格区间")],
-      [t("失效位"), analysis.action.invalidation_price ? price(analysis.action.invalidation_price) : null, t("跌破后原判断不再成立")],
-      [t("单只仓位上限"), analysis.position_cap_pct == null ? null : `${analysis.position_cap_pct}%`, analysis.position_cap_pct > (analysis.position_cap_table_pct ?? Infinity)
+      [html`<${Term} name="invalidation">失效位<//>`, analysis.action.invalidation_price ? price(analysis.action.invalidation_price) : null],
+      [html`<${Term} name="cap">单只仓位上限<//>`, analysis.position_cap_pct == null ? null : `${analysis.position_cap_pct}%`, analysis.position_cap_pct > (analysis.position_cap_table_pct ?? Infinity)
         ? t`按可持有性、波动与操纵风险由规则计算，占总资金的比例。这份计划带止损，所以按你在设置里定的上限放宽；没有止损时是 ${analysis.position_cap_table_pct}%`
         : t("按可持有性、波动与操纵风险由规则计算，占总资金的比例")],
       [t("研判时股价"), price(advisory.price)],
@@ -172,9 +173,9 @@ function Verdict({ advisory, position, onEvidence, onAnalyse, job }) {
   // is in the action card beside it, where what to do next is.
   return html`<div class="verdict">${lead}
     <div class="row wrap" style="gap: 6px">
-      <${Chip} title="主观评分，不代表胜率。展开参数可查看原分和限分。">主观把握 ${advisory.conviction}<//>
-      <${Chip} title="这条消息有没有可能是为了影响股价而放出来的">消息操纵风险 ${analysis.manipulation.level}<//>
-      <${Chip} title="判断错了、买入后下跌，能不能长期拿着等它回来">可持有性 ${context.holdability.grade} · ${context.holdability.label}<//>
+      <${Term} name="conviction" chip>主观把握 ${advisory.conviction}<//>
+      <${Term} name="manipulation" chip>消息操纵风险 ${analysis.manipulation.level}<//>
+      <${Term} name="holdability" chip>可持有性 ${context.holdability.grade} · ${context.holdability.label}<//>
       ${evidence}
     </div>
     <details class="plan-more"><summary>${advisers ? t("参数、持仓建议与顾问意见") : t("参数与持仓建议")}</summary>
@@ -624,7 +625,7 @@ function ActionCard({ symbol, data, working, last, gain, job, onAnalyse, onWhy }
         ${holding && html`<div><span>持仓</span><b>${t`${integer(Math.abs(position.shares))} 股`} · <${Delta} value=${gain} digits=${1} /></b></div>`}
         ${stop && html`<div><span>止损</span><b>${price(stop.price)}<span class="muted small">${away(stop.price)}</span></b></div>`}
         ${next && due.length > 0 && html`<div><span>下一个价位</span><b>${price(next.price)}<span class="muted small">${away(next.price)}</span></b></div>`}
-        ${advance > 0 && html`<div><span>预授权</span><b>${t`${advance} 条生效中`}</b></div>`}
+        ${advance > 0 && html`<div><span><${Term} name="standing">预授权<//></span><b>${t`${advance} 条生效中`}</b></div>`}
         ${job && html`<div><span>研判</span><b class="small">${JOB_LABEL[job]}</b></div>`}
       </div>
       ${stop && html`<div class="small muted">${data.watch.muted ? t("这只股票已静音，普通止损提醒只记在看板。")
@@ -634,7 +635,7 @@ function ActionCard({ symbol, data, working, last, gain, job, onAnalyse, onWhy }
       ${brief && !briefing && html`<div class="action-brief stack tight">
         ${brief.points.map((point, index) => html`<div key=${index}>· ${point.text}</div>`)}
         <div><b>现在：</b>${brief.now}</div>
-        <div class="small muted">${t`由 ${brief.model} 根据计划和近期消息提炼，只是摘要。`}</div></div>`}
+        <div class="small muted">${isSample(brief.model) ? t("内置示例，没有模型参与。") : t`由 ${brief.model} 根据计划和近期消息提炼，只是摘要。`}</div></div>`}
       <div class="row wrap action-links">
         <button type="button" class="ticket-link" onClick=${quick} disabled=${briefing}>
           ${briefing ? html`<span class="spinner"></span>` : html`<${Icon} name="spark" size=${13} />`}生成摘要</button>
@@ -798,6 +799,10 @@ export function StockPage({ symbol }) {
       const params = new URLSearchParams(location.hash.split("?")[1] || "");
       const asked = { act: params.get("act"), alertId: Number(params.get("alert")), draft: params.get("draft"), watch: params.get("watch") };
       if (!asked.act && !asked.draft && !asked.watch) return;
+      if (asked.act && (params.has("plan") || params.has("step"))) {
+        asked.planId = Number(params.get("plan"));
+        asked.linkedStep = params.get("step") || "";
+      }
       history.replaceState(null, "", `#/stock/${symbol}${params.get("see") === "plan" ? "?see=plan" : ""}`);
       arrive.current(asked);
     };
@@ -884,7 +889,8 @@ export function StockPage({ symbol }) {
     if (job) return;
     if (data.split_at && !confirm(t("请先向券商核实股数、报价和未结订单。已核实并要生成新计划吗？旧预授权不会恢复。"))) return;
     setRequestedJob("requesting");
-    api.post(`/stocks/${symbol}/analyze`).then((result) => {
+    confirmAnalysis().then(ok => ok && api.post(`/stocks/${symbol}/analyze`)).then((result) => {
+      if (!result) return setRequestedJob(null);
       setRequestedJob(result.state);
       reload();
     }, (failure) => {
@@ -940,9 +946,14 @@ export function StockPage({ symbol }) {
   };
 
   const toWhy = () => { chooseTab("why"); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  arrive.current = ({ act, alertId, draft, watch }) => {
+  arrive.current = ({ act, alertId, draft, watch, planId, linkedStep }) => {
     const step = draft && planSteps(data.plan).find((row) => row.id === draft && row.order);
-    if (act) return openLongCard({ symbol, alertId: Number.isSafeInteger(alertId) && alertId > 0 ? alertId : undefined });
+    if (act) {
+      const valid = Number.isSafeInteger(alertId) && alertId > 0;
+      // An incomplete bound link must not select an unrelated default action.
+      if (linkedStep != null && (!valid || !linkedStep || !Number.isSafeInteger(planId))) planId = -1;
+      return openLongCard({ symbol, alertId: valid ? alertId : undefined, planId, linkedStep });
+    }
     if (step) return draftStep(step);
     setTab("plan");
     // The card that drafts such an order is part of the plan's tab: it is told once it is on the page.

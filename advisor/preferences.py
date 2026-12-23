@@ -141,7 +141,7 @@ ABOUT = {
     ),
     "alerts.timezone": "免打扰时段、定时简报和“通常在几点操作”都按这个时区算。",
     "alerts.daily_model_budget_usd": (
-        "按美东自然日和 API 标价估算，达到预算每天提醒一次，继续运行。填 0 关闭。"
+        "按美东自然日和 API 标价估算，达到预算每天提醒一次。可在模型页设置暂停。填 0 关闭预算。"
     ),
     "alerts.digest_times": "工作日在这些时刻各发一份简报；留空就不发。",
     "alerts.quiet_enabled": (

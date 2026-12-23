@@ -1405,11 +1405,12 @@ class Assistant:
     @tool(
         "查看建议复盘",
         "过去 180 天按建议和同方向区间复盘。区分当前涨跌、固定期限、缺价与重叠样本。"
-        "计划触发顺序只按记录。事件概率与已有裁决的符合程度不能当作真实命中率。",
+        "计划触发顺序只按记录。plan_record 里事件概率与已有裁决的符合程度不能当作真实命中率。"
+        "forecasts 只计发布前存档的概率和独立裁决，不足 50 个事件时没有分数，也不要下结论。",
     )
     async def scorecard(self, door: Door) -> dict[str, Any]:
         card = await self._engine.scorecard()
-        keys = ("benchmark", "groups", "plan_record", "views", "calendar_available", "coverage")
+        keys = ("benchmark", "groups", "plan_record", "forecasts", "views", "calendar_available", "coverage")
         return {key: card[key] for key in keys} | {"recent": card["rows"][:20]}
 
     @tool(

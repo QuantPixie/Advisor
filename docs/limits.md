@@ -4,10 +4,11 @@ Languages: [English](limits.md) | [中文](zh/limits.md)　·　[Back to the REA
 
 ## Before relying on a result
 
+- Market anomaly analyses wait in memory, including during a budget pause. Restarting clears those requests. An earlier move may no longer trigger analysis after an overnight restart.
 - News, filings, prices and models can be late, incomplete or wrong. Check the issuer, reporting period, table, units and later corrections in the original document. A headline mentioning a company does not establish who issued it.
 - AI picks cover only the candidate set shown. Limits refer to the planned size using available evidence. Gaps, slippage, partial fills, fees and assets outside the connected account affect outcomes. A model can miss evidence or misread a figure.
 - Acceptance does not establish a fill. If a connection fails or a receipt is unclear, reconcile the original order before taking further action. Extended hours, overnight orders, brackets and options depend on the broker and account. See [orders](orders.md).
-- The local example uses fictional data. The separate public paper account simulates execution. Its fills, funding constraints and returns can differ from live trading. Intraday replay depends on contemporaneous quotes and event times. It cannot establish future performance.
+- The local demo uses simulated prices and holdings. Its analyses and answers are built-in samples that no model wrote, and they assess no news and no company. Do not act on them. The demo refuses every order, so it cannot be used to test a broker's order path. The separate public paper account simulates execution. Its fills, funding constraints and returns can differ from live trading. Intraday replay depends on contemporaneous quotes and event times. It cannot establish future performance.
 
 Research on the public dashboard is a dated selection from completed analyses. Daily news counts can include duplicate coverage. Days without collected items do not establish an absence of news. Only the independent paper portfolio contributes to its holdings or returns.
 
@@ -149,3 +150,31 @@ systemctl --user show "${unit:?}" \
   in all three loops, stable restart counts, no memory kills and a successful backup. If checks
   fail, revert only the changed settings to the last safe configuration and verify again.
   Preserve current data and reconcile uncertain orders with the broker before resuming.
+
+## Broker trials
+
+Each cell shows the latest recorded result for that step, date, environment and record ID. We assigned IDs to the earlier read-only checks from the guides. The Robinhood date was not recorded. The moomoo price and news checks did not test the account. Stand-ins and public demos do not count. The December 3–4 Alpaca paper checks covered time in force alone. They lacked both an end-to-end order receipt check and a record ID, so the table excludes them. Earlier, on December 1–2, a target and stop paired as one order (OCO) was tried with one NVDA share in an Alpaca paper account. It was placed, read back, repriced and cancelled, and when the target filled during the session the broker cancelled the stop. A triggered stop, a partial fill and a check after reconnecting were not seen. That trial has no record ID either and is not in the table.
+
+<!-- broker-trials -->
+
+| Broker | Account | Limit | Lookup | Replace | Cancel | Fill | Partial | Reconnect |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alpaca | Read only · 2026-12-19 · Paper · preview-20261219 | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Robinhood | Read only · Date unavailable · Signed in · robinhood-login | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| moomoo | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Tradier | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Public.com | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| TradeStation | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Charles Schwab | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| tastytrade | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Webull | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+
+<!-- /broker-trials -->
+
+Only run the source tool with separate authorization for an empty, isolated Alpaca paper account with no previous orders, real-time SIP access and dedicated keys. The tool checks order history and requires a clean Git worktree with no untracked files. Never reuse a running service or public demo account, keys or directory. The tool exits if service settings are already exported. In an isolated shell, mount only `QP_TRIAL_ONE_KEY`, `QP_TRIAL_ONE_SECRET`, `QP_TRIAL_ONE_ACCOUNT` (paper account ID) and `QP_TRIAL_ONE_PASSWORD` (a separate access password of at least 12 characters). During regular hours run from the repository root with the allowed symbol and a new absolute path.
+
+```sh
+uv run --offline --no-sync python tests/support/broker_trial.py --directory /tmp/qp-paper-one --prefix QP_TRIAL_ONE --symbol ABC --cap 10
+```
+
+Confirm each action separately. The tool places a low bid, looks it up, replaces and cancels it, then places a day limit buy at the ask. The default is one share. Use `--shares 2` to watch for a partial fill. The required cap here is $10, at most $100. Allow several minutes, including up to 30 checks one second apart for the last fill. The tool then closes the connection and checks the original receipt after reconnecting. Unobserved partial fills remain untested. On uncertainty it stops. Check original orders and remaining positions with the broker before proceeding. There is no automatic liquidation. Keep the private database and receipts local. Review only the redacted `trial.json`. Once approved for publication, copy it under its record ID to `docs/broker-records/` and run `uv run --offline --no-sync python tests/support/broker_table.py` to update both tables and the [website data](broker-trials.json).

@@ -1,0 +1,72 @@
+name: Advisor container
+on:
+  pull_request:
+  push:
+    tags: ["advisor-v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build one Linux image and load it for inspection
+        id: build
+        shell: bash
+        run: |
+          command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=advisor.tar .
+          skopeo inspect --raw oci-archive:advisor.tar > manifest.json
+          echo "digest=sha256:$(sha256sum manifest.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          skopeo copy oci-archive:advisor.tar docker-daemon:advisor-test:latest
+          test "$(docker image inspect advisor-test --format '{{.Id}}')" = "$(jq -er '.config.digest' manifest.json)"
+      - name: Check image tools and anonymous startup refusal
+        run: |
+          docker run --rm --entrypoint ocx advisor-test --version
+          docker run --rm --entrypoint advisor advisor-test opencodex --version
+          if timeout 20 docker run --rm advisor-test > refusal.txt 2>&1; then exit 1; fi
+          grep -F "Set ADVISOR_PASSWORD" refusal.txt
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: checked-image
+          path: advisor.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: checked-image
+      - run: command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
+      - name: Publish only the checked manifest and layers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.check.outputs.digest }}
+        run: |
+          skopeo inspect --raw oci-archive:advisor.tar > manifest.json
+          test "sha256:$(sha256sum manifest.json | cut -d ' ' -f1)" = "$EXPECTED"
+          name="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags=("sha-$GITHUB_SHA")
+          if [[ $GITHUB_EVENT_NAME == push ]]; then tags+=("$GITHUB_REF_NAME"); fi
+          echo "$GH_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in "${tags[@]}"; do
+            skopeo copy --preserve-digests --digestfile pushed.txt oci-archive:advisor.tar "docker://$name:$tag"
+            test "$(cat pushed.txt)" = "$EXPECTED"
+          done

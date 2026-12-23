@@ -1,7 +1,7 @@
 // The analyses asked for and not yet written (`Engine.queue`): where each one stands, what it waits
 // for and until when. The overview shows them all; a stock's page says the same of its own.
 
-import { api } from "./api.js";
+import { confirmAnalysis, api } from "./api.js";
 import { ago } from "./format.js";
 import { html, t } from "./i18n.js";
 import { useEffect, useState } from "./lib.js";
@@ -25,6 +25,7 @@ const failed = (row) => row.state === "waiting" && row.failures > 0;
 export function standing(row, queue) {
   if (row.state === "running") return t`正在研判${row.doing ? ` · ${said(row.doing)}` : ""}`;
   if (row.state === "onboarding") return t("正在回补近期新闻，补齐后开始首次研判");
+  if (row.waits === "budget") return t`已达到模型预算，美东午夜恢复（本地时间 ${timeOf(row.until)}）`;
   if (row.waits === "model") return t("没有可用的模型通道，配置好以后自动开始");
   if (row.waits === "settling") return t`新闻刚到，先等相关报道到齐再一起研判，${moment(row.until)}开始`;
   if (row.waits === "retry") return t`已经失败 ${row.failures} 次，${moment(row.until)}自动再试`;
@@ -37,13 +38,14 @@ export function standing(row, queue) {
 /** The same in a few words, for a table cell. */
 export const brief = (row) => (row.state === "running" ? t("正在分析")
   : row.state === "onboarding" ? t("正在回补新闻")
+  : row.waits === "budget" ? t("已达到预算，美东午夜恢复")
   : row.waits === "model" ? t("等模型通道")
   : row.waits === "settling" ? t`等报道到齐 · ${timeOf(row.until)} 开始`
   : row.ahead ? t`排队中 · 前面 ${row.ahead} 份` : t("即将开始"));
 
 /** Ask for a stock's analysis now: what the reader asks for waits for no retry. */
-export const analyseNow = (symbol) => api.post(`/stocks/${symbol}/analyze`).then(
-  () => toast({ title: t`${symbol} 已重新发起研判`, body: t("你发起的研判排在最前面，不等重试时间。"), icon: "check", tone: "good" }),
+export const analyseNow = (symbol) => confirmAnalysis().then((ok) => ok && api.post(`/stocks/${symbol}/analyze`)).then(
+  (started) => started && toast({ title: t`${symbol} 已重新发起研判`, body: t("你发起的研判排在最前面，不等重试时间。"), icon: "check", tone: "good" }),
   (failure) => toast({ title: failure.message, icon: "alert", tone: "serious" }));
 
 /** Why the last attempt failed, and what the reader can do about it. */
