@@ -15,8 +15,12 @@ test("sign native components before archiving, including binaries outside bin", 
   sign(root);
   process.env.QP_IDENTITY = "test";
   sign(root);
+  writeFileSync(join(root, "codex"), Buffer.from("cffaedfe", "hex"));
+  sign(root);
   const calls = run.mock.calls.map(({ arguments: [, flags] }) => flags);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 8);
+  const codex = calls.find(flags => flags.includes("--sign") && flags.at(-1) === join(root, "codex"));
+  assert.ok(codex.includes("runtime") && !codex.includes("--entitlements"));
   assert.ok(calls[0].includes("--timestamp=none"));
   assert.ok(["runtime", "--timestamp", "test", "--entitlements"].every(flag => calls[2].includes(flag)));
   assert.equal(calls[3][0], "--verify");

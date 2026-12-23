@@ -65,3 +65,8 @@ Check the release notes or the build's `SIGNING.txt` for **your platform**. Only
 - **Windows**. Obtain a code signing certificate from a [certificate authority](https://www.digicert.com/signing/code-signing-certificates). This path requires a policy permitting a password-protected PFX including the private key on a hosted runner. Hardware-only and cloud-only keys cannot be used here. Never export a restricted key. Set `WINDOWS_PFX_BASE64` to the base64 file and `WINDOWS_PFX_PASSWORD` to its password. Check `Get-AuthenticodeSignature .\QuantPixie-Advisor-windows-x64.exe` for Valid and the expected publisher. CI checks the installed program too. The separately downloaded archives are verified by hash.
 
 Fees, eligibility and approval times are up to the issuer.
+
+### Mac release checklist
+
+- [ ] Test the signed, notarized build on both Apple silicon and Intel. Install the matching optional Codex CLI through the app, start it under hardened runtime and run an offline task against a fake provider. Check for system denials and unexpected exits. A version check alone does not exercise this path.
+- [ ] Record the OS, architecture, component hash and outcome. Whether Codex needs JIT permission is **still unverified**. Only Bun has that entitlement. Investigate any failure before considering a change.

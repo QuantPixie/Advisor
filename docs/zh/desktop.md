@@ -65,3 +65,8 @@ npm run smoke
 - **Windows**。向[证书机构](https://www.digicert.com/signing/code-signing-certificates)申请代码签名证书。仅当发证机构允许在托管构建机上使用含私钥的加密 PFX 文件时，才可用此流程。仅限硬件或云端使用的密钥不适用，请勿违规导出。将文件的 Base64 编码填入 `WINDOWS_PFX_BASE64`，密码填入 `WINDOWS_PFX_PASSWORD`。用 `Get-AuthenticodeSignature .\QuantPixie-Advisor-windows-x64.exe` 核对状态是否为 Valid、发行者是否相符。构建时还会验证安装后的主程序。另行下载的压缩包按哈希值校验。
 
 费用、申请资格和审批时间以各发证机构的官方说明为准。
+
+### Mac 发布前检查
+
+- [ ] 在 Apple 芯片和 Intel 两种 Mac 上分别安装已签名、公证的版本。通过桌面应用安装配套的 Codex CLI，在强化运行时下启动，用模拟服务跑一次离线任务。检查系统是否拦截、程序是否意外退出。只查版本号还不够。
+- [ ] 记录系统版本、芯片架构、组件哈希值和测试结果。Codex 是否需要即时编译（JIT）权限**仍待实测**。目前只给 Bun 这项权限。若测试失败，先查明原因，再考虑是否需要调整。

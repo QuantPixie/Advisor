@@ -17,6 +17,8 @@ function signPython(root) {
     if (!machO.has(signature.readUInt32BE())) continue;
     const identity = process.env.QP_IDENTITY;
     const flags = identity ? ["--options", "runtime", "--timestamp"] : ["--timestamp=none"];
+    // Verify signed Codex on Intel and Apple silicon before release. Its JIT needs are
+    // untested under hardened runtime. Keep the exception limited to Bun.
     if (identity && basename(path) === "bun") flags.push("--entitlements", join(__dirname, "jit.plist"));
     execFileSync("codesign", ["--force", "--sign", identity || "-", ...flags, path]);
     execFileSync("codesign", ["--verify", "--strict", path]);
