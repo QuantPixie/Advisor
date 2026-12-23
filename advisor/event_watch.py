@@ -33,6 +33,11 @@ log = logging.getLogger("advisor")
 BASELINE_LIMIT = 384
 MAX_AGE = 90
 MODEL_SECONDS = 75
+# A periodic report signed to wait for both readings: they run side by side, each within
+# ``MODEL_SECONDS``, and the original is then read once more, within this many seconds. The two
+# together are the most that waiting can add, and what the reader is told before they sign.
+REREAD_SECONDS = 15
+WAIT_SECONDS = MODEL_SECONDS + REREAD_SECONDS
 THRESHOLD = 0.95
 FORMS = {"10-Q", "10-K"}
 EVENT_FORMS = ("8-K", "SEC-LR", "8-K+SEC-LR", WIRE_FORM)
@@ -1095,7 +1100,12 @@ class EventWatcher:
         wire: Callable[[], Any] = lambda: None,
         history: Callable[[str], list[dict]] = lambda symbol: [],
         due: Callable[[dict], str] = lambda arm: "",
+        begin: Callable[[dict, dict], bool] = lambda arm, receipt: True,
+        finish: Callable[[dict, dict], None] = lambda arm, receipt: None,
     ):
+        # A reading that waits for both opinions is written down before it starts and when it is over,
+        # so that a restart in between is known for what it is.
+        self.begin, self.finish = begin, finish
         self.sources = {key: adapter(sec) for key, adapter in SOURCES.items()}
         self.sources[HEADLINE_SOURCE] = WireSource(wire, history)
         self.wire = wire
@@ -1326,6 +1336,9 @@ class EventWatcher:
         await self._model(arm, "review", receipt, full)
 
     async def _observe(self, arm, receipt, error):
+        if arm.get("wait_review"):
+            await self._agreed(arm, receipt, error)
+            return
         try:
             if error:
                 raise ValueError(error)
@@ -1341,6 +1354,42 @@ class EventWatcher:
             other = self.shadow()
             if other in SOURCE_JUDGES and other != (arm.get("judge") or "jev") and self.on_shadow:
                 group.create_task(self._shadow(arm, other, receipt, full))
+
+    async def _agreed(self, arm, receipt, error):
+        """A periodic report signed to wait for both readings. The desk hears of neither before both
+        are in, the review first, so that the quick finding meets it there: what is missing, late or
+        different then stops the order (``Desk.on_verdict``)."""
+        if not self.begin(arm, receipt):
+            return
+        try:
+            if error:
+                raise ValueError(error)
+            full = await self._read(arm, receipt)
+        except Exception as problem:
+            why = str(problem) if isinstance(problem, ValueError) else type(problem).__name__
+            for phase in ("review", "fast"):
+                await self._emit(arm, phase, receipt | {"reason": why[:250]})
+            self._finished(arm, receipt)
+            return
+        other = self.shadow()
+        if other in SOURCE_JUDGES and other != (arm.get("judge") or "jev") and self.on_shadow:
+            self._spawn(self._shadow(arm, other, receipt, full))
+        fast, review = await asyncio.gather(
+            *(self._reading_result(arm, phase, receipt, full) for phase in ("fast", "review"))
+        )
+        if fast["outcome"] == review["outcome"] != "unknown":
+            try:
+                async with asyncio.timeout(REREAD_SECONDS):
+                    await self._read(arm, dict(receipt), expected=receipt["sha256"])
+            except Exception:
+                fast |= {"outcome": "unknown", "evidence": [], "reason": "Original could not be reverified"}
+        await self._emit(arm, "review", review)
+        await self._emit(arm, "fast", fast)
+        self._finished(arm, receipt)
+
+    def _finished(self, arm, receipt):
+        if not self._closed:
+            self.finish(arm, receipt)
 
     async def _shadow(self, arm, judge, receipt, full):
         """Read the text as another judge would, and keep what it found. Nothing acts on it."""

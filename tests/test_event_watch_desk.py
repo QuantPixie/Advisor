@@ -811,3 +811,117 @@ async def test_old_claim_cannot_override_new_terms_or_an_explicit_withdrawal(eng
     assert bool((state.get("verdict") or {}).get("held")) == (intervene == "withdrawn")
     assert store.standing_order(result["standing_id"])["status"] == "fired"
     assert len(broker.sent) == 1 and not broker.cancelled
+
+
+@pytest.mark.parametrize(
+    "review, sent, why",
+    [
+        ({"outcome": "b"}, 1, ""),
+        ({"outcome": "a"}, 0, "走向不同"),
+        ({"outcome": "unknown"}, 0, "没能确认"),
+        ({"outcome": "unknown", "reason": "review: TimeoutError"}, 0, "75 秒内没有完成"),
+        ({"outcome": "unknown", "reason": "review: LLMError"}, 0, "复核出错"),
+        (None, 0, "没有收到独立复核"),
+    ],
+)
+async def test_a_report_signed_to_wait_goes_only_where_both_readings_agree(engine, review, sent, why):  # noqa: F811
+    """Invariant 1: what the reader signed is an order on two readings, and nothing less sends it."""
+    broker, desk, _, _, row, preview, _ = await armed(engine, wait_review=True)
+    assert preview["watch"]["wait_review"] and row["wait_review"]
+    assert any("一致后再提交" in line for line in preview["cautions"])
+    assert any("90 秒" in line and "180 秒" in line for line in preview["cautions"])
+    if review:
+        said = await desk.on_verdict(
+            row["id"], "review", finding(review["outcome"], "review", reason=review.get("reason", ""))
+        )
+        assert said["recorded"] and not broker.sent  # a review alone never sends
+    said = await desk.on_verdict(row["id"], "fast", finding("b"))
+    assert said["fired"] == bool(sent) and len(broker.sent) == sent
+    if sent:
+        assert not any("反向" in note for note in said["notes"])
+        return
+    kept = engine.store.event_watch(row["id"])
+    assert why in said["reason"] and kept["status"] == "void" and why in kept["detail"]
+    # The review coming in afterwards, in agreement, does not bring the order back.
+    await desk.on_verdict(row["id"], "review", finding("b", "review"))
+    await desk.on_verdict(row["id"], "fast", finding("b"))
+    assert not broker.sent and set(statuses(engine, row["id"]).values()) == {"void"}
+
+
+async def test_waiting_is_off_unless_signed_and_older_watches_keep_the_quick_reading(engine):  # noqa: F811
+    broker, desk, watch, _, row, preview, terms = await armed(engine)
+    assert preview["watch"]["wait_review"] is False and row["wait_review"] is False
+    # What was on file before the choice existed reads the same: the column's own default.
+    column = next(
+        c for c in engine.store.query("PRAGMA table_info(event_watches)") if c["name"] == "wait_review"
+    )
+    assert column["dflt_value"] == "0" and column["notnull"]
+    said = await desk.on_verdict(row["id"], "fast", finding("a"))
+    assert said["fired"] and len(broker.sent) == 1
+    # A current disclosure already needs both readings: there is nothing to choose, and no way to sign it.
+    with pytest.raises(TradingRefused, match="本来就要"):
+        await desk.prepare_watch(
+            watch,
+            **terms
+            | {
+                "source": "sec_event",
+                "spec": {"cik": CIK, "form": "8-K", "period": "", "due": iso(utcnow())[:10]},
+            },
+            days=1,
+            wait_review=True,
+        )
+
+
+async def test_the_reader_takes_it_back_while_the_review_is_read(engine):  # noqa: F811
+    broker, desk, _, _, row, _, _ = await armed(engine, wait_review=True)
+    desk.revoke_watch("NVDA", row["id"])
+    for stage in ("review", "fast"):
+        assert not (await desk.on_verdict(row["id"], stage, finding("a", stage)))["fired"]
+    assert not broker.sent and set(statuses(engine, row["id"]).values()) == {"revoked"}
+
+
+@pytest.mark.parametrize("change", ["revoke", "account", "plan", "quote", "switch", "late"])
+async def test_everything_is_checked_again_after_the_wait(engine, change):  # noqa: F811
+    """Both readings agree, and what was true when the wait began no longer is: nothing goes."""
+    broker, desk, _, advisory, row, _, _ = await armed(engine, wait_review=True)
+    await desk.on_verdict(row["id"], "review", finding("a", "review"))
+    fast = finding("a")
+    if change == "revoke":
+        desk.revoke_watch("NVDA", row["id"])
+    elif change == "account":
+        engine.research.account = engine.research.account | {"id": "another"}
+    elif change == "plan":
+        engine.store.add_advisory(
+            {k: advisory[k] for k in advisory if k != "id"} | {"context": {}, "news_ids": []}
+        )
+    elif change == "quote":
+        broker.quote_age_minutes = 5
+    elif change == "switch":
+        switch(engine, False)
+    else:
+        engine.store.execute(
+            "UPDATE event_watches SET published_at = ? WHERE id = ?",
+            (iso(utcnow() - timedelta(seconds=400)), row["id"]),
+        )
+    said = await desk.on_verdict(row["id"], "fast", fast)
+    assert not said["fired"] and not broker.sent
+    assert "armed" not in statuses(engine, row["id"]).values()
+
+
+async def test_a_restart_between_the_two_readings_sends_nothing_and_says_so(engine, monkeypatch):  # noqa: F811
+    broker, desk, _, _, row, _, _ = await armed(engine, wait_review=True)
+    store = engine.store
+    assert store.claim_event_attempts([row["id"]], ACCESSION)
+    assert not store.claim_event_attempts([row["id"]], ACCESSION)  # the same text is never begun again
+    await desk.on_verdict(row["id"], "review", finding("a", "review"))
+    engine.event_watcher = object()  # only its being there matters: nothing is read again
+    await engine._recover_reviews()
+    kept = store.event_watch(row["id"])
+    assert kept["status"] == "void" and "重启" in kept["detail"]
+    assert set(statuses(engine, row["id"]).values()) == {"void"}
+    told = [a for a in store.alerts(limit=5) if "重启" in a["body"]]
+    assert len(told) == 1 and told[0]["level"] == "urgent"
+    assert not (await desk.on_verdict(row["id"], "fast", finding("a")))["fired"] and not broker.sent
+    await engine._recover_reviews()
+    assert len([a for a in store.alerts(limit=5) if "重启" in a["body"]]) == 1
+    engine.event_watcher = None

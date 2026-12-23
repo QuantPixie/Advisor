@@ -106,6 +106,7 @@ For example, a new option order touches the desk, providers, plans, options and 
    interpretation alone cannot trigger an advance order. Preserve admission slots, retry accounting
    and cleanup across failures and New York midnight. Track triage failure and recovery
    independently of analysis. Missing results do not establish that a story was immaterial.
+   A 10-Q or 10-K signed to wait for both readings sends only when they agree, and says why not.
    Event monitoring observes and wakes a check. It never sends or ends an order, and it alerts
    the reader only where there is something for them to decide.
 5. **One process, one SQLite file.** Keep work local to the service. Protect the data directory,

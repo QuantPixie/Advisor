@@ -599,7 +599,8 @@ CREATE TABLE IF NOT EXISTS event_watches (
     decided_at    TEXT,
     disagreement  INTEGER NOT NULL DEFAULT 0,
     judge         TEXT NOT NULL DEFAULT 'jev',  -- who reads the text for the quick finding, as signed
-    shadow        TEXT                 -- another reader's finding on the same text: recorded, never acted on
+    shadow        TEXT,                -- another reader's finding on the same text: recorded, never acted on
+    wait_review   INTEGER NOT NULL DEFAULT 0  -- as signed: the order waits for the review to agree
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_watch_event ON event_watches (advisory_id, event_id)
     WHERE status = 'armed';
@@ -836,6 +837,8 @@ ADDED_COLUMNS = (
     # only one there was. And which one gave each recorded answer, so a week's tally is per model.
     ("event_watches", "decision_model", "TEXT NOT NULL DEFAULT ''"),
     ("jev_decisions", "model", "TEXT NOT NULL DEFAULT ''"),
+    # Signed to send only once the independent review agrees. What was signed before the choice keeps 0.
+    ("event_watches", "wait_review", "INTEGER NOT NULL DEFAULT 0"),
     # The news a finding was filed as, and what became of it against the plan (``event_checks.py``).
     ("event_observations", "news_id", "INTEGER"),
     ("event_observations", "result", "TEXT NOT NULL DEFAULT ''"),
@@ -6504,6 +6507,28 @@ class Store:
             == 1
         )
 
+    def end_interrupted_readings(self, reason: str) -> list[dict[str, Any]]:
+        """At start-up: the watches signed to wait for both readings whose readings the last run left
+        unfinished. Whatever one of the two had said, nothing is sent for that text any more: the watch
+        and its orders go out of service, and the caller tells the reader."""
+        with self.transaction():
+            ids = [
+                row[0]
+                for row in self._conn.execute(
+                    "SELECT DISTINCT w.id FROM event_watches w JOIN event_attempts a ON a.watch_id = w.id "
+                    "WHERE w.wait_review = 1 AND w.status = 'armed' AND a.status = 'reading'"
+                )
+            ]
+            for watch_id in ids:
+                self._end_event_watches("void", reason, "id = ?", (watch_id,))
+            self._conn.execute(
+                "UPDATE event_attempts SET status = 'interrupted', reason = ?, completed_at = ? "
+                "WHERE status = 'reading' "
+                "AND watch_id IN (SELECT id FROM event_watches WHERE wait_review = 1)",
+                (reason[:400], iso(utcnow())),
+            )
+        return [row for watch_id in ids if (row := self.event_watch(watch_id))]
+
     def last_event_attempt(self, watch: int) -> dict | None:
         return self.one(
             "SELECT started_at,completed_at,status,reason FROM event_attempts "
@@ -6540,6 +6565,7 @@ class Store:
     def _with_orders(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for row in rows:
             row["paper"], row["disagreement"] = bool(row["paper"]), bool(row["disagreement"])
+            row["wait_review"] = bool(row["wait_review"])
             row["orders"] = self.query(
                 "SELECT * FROM standing_orders WHERE watch_id = ? ORDER BY id", (row["id"],)
             )
@@ -6616,8 +6642,8 @@ class Store:
             cursor = self._conn.execute(
                 "INSERT INTO event_watches (armed_at, symbol, advisory_id, event_id, account_id, paper, "
                 "source, spec, spec_key, question, what, outcomes, checks, expires_at, sessions, "
-                "fresh_seconds, judge, decision_model, "
-                "status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'armed')",
+                "fresh_seconds, judge, decision_model, wait_review, "
+                "status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'armed')",
                 (
                     now,
                     record["symbol"],
@@ -6637,6 +6663,7 @@ class Store:
                     int(record["fresh_seconds"]),
                     record.get("judge") or "jev",
                     record.get("decision_model") or "",
+                    int(record.get("wait_review") is True),
                 ),
             )
             watch_id = int(cursor.lastrowid)

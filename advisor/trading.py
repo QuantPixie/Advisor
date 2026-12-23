@@ -108,7 +108,9 @@ from .event_watch import (
     CURRENT_SOURCES,
     EVENT_FORMS,
     MAX_AGE,
+    MODEL_SECONDS,
     SOURCE_JUDGES,
+    WAIT_SECONDS,
     clock_at,
     day,
     event_checks,
@@ -4977,6 +4979,7 @@ class Desk:
         checks: dict[str, Any] | None = None,
         rehearsal: Any = None,
         replace_conflicts: bool = False,
+        wait_review: bool = False,
     ) -> dict[str, Any]:
         """Check the orders the reader wants sent on how one event of their plan turns out, as read
         off one first-hand text, and hold them.
@@ -4988,7 +4991,9 @@ class Desk:
         list of questions the text will be read by, as the reader is shown it and as it is kept;
         ``event`` the words they are shown for the event and its outcomes; ``rehearsal`` is shown
         back and not kept. An outcome the list says no such text can show (``checks.beyond``)
-        takes no order here, and no finding that names it is heard.
+        takes no order here, and no finding that names it is heard. ``wait_review``: a periodic
+        report's order goes only once the independent review has named the same outcome. It is part
+        of what is signed, kept with the watch and changed by nothing afterwards.
         """
         self._require_source()
         symbol = watch["symbol"]
@@ -5021,6 +5026,8 @@ class Desk:
         kind = WATCH_SOURCES.get(source)
         if kind is None:
             raise TradingRefused([wording.say("这个公告来源暂不支持。")])
+        if wait_review and source in CURRENT_SOURCES:
+            raise TradingRefused([wording.say("这类公告本来就要两次判读一致才提交，不用另选。")])
         named, wrong = kind.spec(watch, spec)
         wire = self._wire_for(named)
         if source == BUNDLE and (
@@ -5192,6 +5199,7 @@ class Desk:
             "expires_at": iso(expires),
             "sessions": "extended" if extended else "regular",
             "fresh_seconds": fresh_seconds,
+            "wait_review": wait_review is True,
             "exit_epoch": now.exit_epoch,
             # Who gives the quick reading: the watch is read by this one and no other - with a decision
             # model, by the very model the checklist was rehearsed on (``jev.active_model``).
@@ -5224,6 +5232,7 @@ class Desk:
             exposure=exposure,
         )
         public = ("source", "spec", "what", "question", "expires_at", "sessions", "fresh_seconds", "judge")
+        public += ("wait_review",)
         return {
             "confirmation": confirmation,
             "expires_in": int(CONFIRM_SECONDS),
@@ -5270,9 +5279,27 @@ class Desk:
                 )
                 if current
                 else wording.say(
+                    "你选了「一致后再提交」：{judge}按上面的核对清单读原文，更强的模型同时独立复核。"
+                    "两边认定同一走向才提交。复核没完成、没有结论、出错或与初判不同，订单都不提交，看板会告诉你原因。",
+                    judge=wording.say(SOURCE_JUDGES.get(record["judge"], record["judge"])),
+                )
+                if wait_review
+                else wording.say(
                     "走向由{judge}按上面的核对清单逐条读原文得出，更强的模型同时独立复核：复核先到且不同意或没有结论，"
                     "订单不提交；订单发出后复核才不同意，看板只提醒你，是否反向由你确认，系统不会自动平仓或买回。",
                     judge=wording.say(SOURCE_JUDGES.get(record["judge"], record["judge"])),
+                ),
+                *(
+                    [
+                        wording.say(
+                            "等复核最多多花约 {wait} 秒，这段时间价格可能变化。"
+                            "从公告发布算起的 {seconds} 秒时限不变，超时不提交。",
+                            wait=WAIT_SECONDS,
+                            seconds=fresh_seconds,
+                        )
+                    ]
+                    if wait_review
+                    else []
                 ),
                 wording.say("这份事件狙击授权绑定当前判读模型。更换模型后，需重新确认。"),
                 *(
@@ -5413,7 +5440,7 @@ class Desk:
         keys = ("id", "event_id", "advisory_id", "source", "spec", "what", "question", "outcomes", "checks")
         keys += ("armed_at", "expires_at", "sessions", "fresh_seconds", "status", "detail", "doc_id", "url")
         keys += ("published_at", "fast", "review", "decided", "decided_at", "disagreement", "paper")
-        keys += ("judge", "shadow")
+        keys += ("judge", "shadow", "wait_review")
         self._store.settle_watch_orders()
         return [
             {key: row[key] for key in keys}
@@ -5534,7 +5561,8 @@ class Desk:
         send the order the reader confirmed for the outcome it names. It never raises.
 
         ``stage`` is ``fast`` (the quick reading) or ``review`` (the independent one). A current
-        disclosure requires both to agree before dispatch. For periodic reports an order
+        disclosure requires both to agree before dispatch, and so does a periodic report signed
+        that way (``wait_review``). For the other periodic reports an order
         goes on the quick reading alone, when it names an outcome and the review has either not
         spoken or names the same. A review that spoke first and says otherwise, or says nothing
         certain, stops it. A review never sends an order, and one that disagrees after the order
@@ -5562,6 +5590,8 @@ class Desk:
             if stage == "review":
                 return heard | self._reviewed(row)
             outcome, review = receipt["outcome"], row["review"]
+            if row["wait_review"] and (why := self._not_agreed(row)):
+                return heard | self._stand_down(row, why)
             if outcome == "unknown":
                 return heard | self._stand_down(row, wording.say("公告初判未能确认事件走向"))
             if row["source"] in CURRENT_SOURCES and review is None:
@@ -5581,6 +5611,25 @@ class Desk:
         held = wire.headline(symbol, doc) if wire else None
         said = receipt.get("headline") if isinstance(receipt, dict) else None
         return bool(held) and isinstance(said, str) and squeezed(held) == said
+
+    @staticmethod
+    def _not_agreed(row: dict[str, Any]) -> str:
+        """Why the two readings of a report signed to wait for both do not come to one outcome, in
+        the reader's words; empty where they do."""
+        fast, review = row["fast"], row["review"]
+        if review is None:
+            return wording.say("你选了「一致后再提交」，但没有收到独立复核的结果。")
+        if review["outcome"] == "unknown":
+            failed = str(review.get("reason") or "")
+            if failed == "review: TimeoutError":
+                return wording.say("独立复核在 {seconds} 秒内没有完成。", seconds=MODEL_SECONDS)
+            if failed.startswith("review: "):
+                return wording.say("独立复核出错，没有结果。")
+            if fast["outcome"] != "unknown":
+                return wording.say("独立复核没能确认走向。")
+        if fast["outcome"] == "unknown":
+            return wording.say("公告初判未能确认事件走向")
+        return "" if review["outcome"] == fast["outcome"] else wording.say("独立复核与初判的走向不同。")
 
     def _stand_down(self, row: dict[str, Any], reason: str) -> dict[str, Any]:
         """Nothing goes for this text: the watch and its orders are out of service, and the record
@@ -5694,7 +5743,13 @@ class Desk:
         )
         notes = [
             wording.say("这是当日有效的限价单：今天没有成交，券商会撤掉它。这条预授权已经用掉，不会重发。"),
-            wording.say("独立复核的结论出来后，如果与这次判断不同，看板会提醒你，由你决定是否反向。"),
+            *(
+                []
+                if row["wait_review"]
+                else [
+                    wording.say("独立复核的结论出来后，如果与这次判断不同，看板会提醒你，由你决定是否反向。")
+                ]
+            ),
         ]
         said = {"fired": True, "unknown": False, "summary": sent, "order_id": placed["id"], "reason": ""}
         return told | said | {"notes": notes}
@@ -5808,6 +5863,7 @@ class Desk:
             or claimed is None
             or (claimed["status"], claimed["client_order_id"]) != ("firing", client_order_id)
             or current["status"] != "decided"
+            or (row["wait_review"] and not (current["wait_review"] and review))
             or (
                 row["source"] in CURRENT_SOURCES
                 and (
