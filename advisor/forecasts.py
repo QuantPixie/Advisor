@@ -2,9 +2,11 @@
 
 A forecast counts only if it could not have known. Every plan's probabilities are put on file with the
 plan (``locks``), in a table nothing updates, and an event is scored by the last of them from before the
-official release. Who says how it turned out is not the writer: a rule off market data, the official
-document as the decision model read it, or the reader. An event that comes back in plan after plan is one
-event. Whatever cannot be scored is counted under the reason, so that nothing drops out unseen.
+official release, whose time is an official document's own or is not known. Who says how it turned out is
+not the writer: a rule off market data, the official document as the decision model read it, or the reader.
+An event that comes back in plan after plan is one event, and so are all those about one document or about
+one company's one reporting period. Whatever cannot be scored is counted under the reason, so that nothing
+drops out unseen.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ def fact(point: dict[str, Any], symbol: str) -> str:
     if check := point.get("check"):
         return fingerprint(["check", symbol, check, point.get("at")])
     kind, issuer = event_policy.subject(point, symbol)
+    if (ended := _reported(point)) and not checkpoints.fiscal_period(point):
+        return fingerprint(["issuer", issuer, ended])
     if (
         (kind in (*event_policy.MACRO, "bis") and point.get("at"))
         or (kind == "court" and event_policy.CASE.search(checkpoints.subject(point)))
@@ -36,6 +40,58 @@ def fact(point: dict[str, Any], symbol: str) -> str:
     ):
         return event_policy.key_for(point, kind, issuer)
     return fingerprint(["event", issuer, point.get("what"), point.get("at")])
+
+
+def _reported(point: dict[str, Any]) -> str:
+    """The day the period ended that the event's own 10-Q or 10-K is for."""
+    source = point.get("source") or {}
+    return str(source.get("period") or "") if source.get("kind") == "sec_filing" else ""
+
+
+def _known_as(row: dict[str, Any], written: dict[str, Any] | None) -> list[tuple[str, ...]]:
+    """Every name one event goes by: what was put on file, the period it is about by its quarter and by
+    its last day, and the document that answered it. Two that share a name are one event."""
+    names: list[tuple[str, ...]] = [("fact", row["fact"])]
+    if not written:
+        return names
+    key, symbol = row["event_id"], row["symbol"]
+    try:
+        point = next(point for point in written["checkpoints"] if point["id"] == key)
+        kind, issuer = event_policy.subject(point, symbol)
+        if not point.get("check"):
+            if ended := _reported(point):
+                names.append(("period", issuer, ended))
+            if (quarter := checkpoints.fiscal_period(point)) and (
+                ended or kind not in ("market", *event_policy.MACRO)
+            ):
+                names.append(("period", issuer, quarter))
+    except (StopIteration, KeyError, TypeError, AttributeError, ValueError):
+        pass  # what was put on file with the plan still names it
+    if document := (written["watches"].get(key) or {}).get("doc_id"):
+        names.append(("document", document))
+    # A review that read several may have read some for comparison, and nothing says which one answered.
+    if len(read := written["originals"].get(key) or []) == 1 and read[0]:
+        names.append(("document", read[0]))
+    return names
+
+
+def _events(rows: list[dict[str, Any]], plans: dict[int, dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The rows by the event they are about, each group in the order the rows came."""
+    names = [_known_as(row, plans.get(row["advisory_id"])) for row in rows]
+    parent: dict[tuple[str, ...], tuple[str, ...]] = {}
+
+    def first(name: tuple[str, ...]) -> tuple[str, ...]:
+        while parent.setdefault(name, name) != name:
+            name = parent[name]
+        return name
+
+    for same in names:
+        for other in same[1:]:
+            parent[first(other)] = first(same[0])
+    groups: dict[tuple[str, ...], list[dict[str, Any]]] = defaultdict(list)
+    for row, same in zip(rows, names, strict=True):
+        groups[first(same[0])].append(row)
+    return list(groups.values())
 
 
 def definition(point: dict[str, Any], symbol: str) -> str:
@@ -84,19 +140,20 @@ def _verdict(row: dict[str, Any], event_id: str, now: datetime) -> dict[str, Any
     except (KeyError, TypeError, AttributeError):
         return None
     # An answer handed on from the version before is that version's.
-    if f"{event_id}.{answer}" not in occurred or not (due := track.recorded(row, state, now)):
+    if f"{event_id}.{answer}" not in occurred or not track.recorded(row, state, now):
         return None
     judge = JUDGES.get(str(verdict.get("by")), "")
     watch = row["watches"].get(event_id) or {}
     if judge == "official" and watch.get("judge") != "jev":
         judge = ""  # a standard model read it, which may be the one that wrote the probabilities
-    published = [
-        at for stamp in (watch.get("published_at"), row["released"].get(event_id)) if (at := _moment(stamp))
-    ]
+    # A headline sent out before the filing it announced had made the outcome public already.
+    stamps = (watch.get("published_at"), watch.get("headline_at"), row["released"].get(event_id))
+    published = [at for stamp in stamps if (at := _moment(stamp))]
     return {
         "judge": judge,
         "answer": answer,
-        "at": due if judge == "rule" else min(published, default=None),
+        # Never the moment of the verdict: when a rule or the reader looked says nothing of when it came out.
+        "at": min(published, default=None),
         "suggested": judge == "reader" and bool(verdict.get("recommendation")),
     }
 
@@ -124,17 +181,16 @@ def _settle(group: list[dict[str, Any]]) -> tuple[str, dict[str, Any], dict[str,
 
 def score(rows: list[dict[str, Any]], plans: dict[int, dict[str, Any]], now: datetime) -> dict[str, Any]:
     """Totals only: no stock, no wording and no account, so that they can be handed on as they are."""
-    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    known = []
     for row in rows:
         written = plans.get(row["advisory_id"])
-        groups[row["fact"]].append(
-            row | {"verdict": _verdict(written, row["event_id"], now) if written else None}
-        )
+        known.append(row | {"verdict": _verdict(written, row["event_id"], now) if written else None})
+    groups = _events(known, plans)
     gaps, judges = dict.fromkeys(GAPS, 0), dict.fromkeys(JUDGES.values(), 0)
     bands: list[list[tuple[float, bool]]] = [[] for _ in range(BANDS)]
     loss = equal = 0.0
     scored = suggested = 0
-    for group in groups.values():
+    for group in groups:
         gap, lock, verdict = _settle(group)
         if gap:
             gaps[gap] += 1

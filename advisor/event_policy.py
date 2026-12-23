@@ -22,6 +22,8 @@ EXHIBIT = "EX-99.1"
 IR = "IR"
 REPORT = "ISSUER-8-K"
 MACRO = {"cpi": "CPI", "jobs": "NFP", "pce": "PCE", "fed": "FOMC", "minutes": "MINUTES"}
+# The bundles read off the publisher's own text: an agency's release, or the company's filing or website.
+OFFICIAL = (*MACRO.values(), "BIS", EXHIBIT, REPORT, IR)
 MACRO_TERMS = {
     "cpi": "US CPI consumer price index BLS",
     "jobs": "US employment situation nonfarm payrolls BLS",

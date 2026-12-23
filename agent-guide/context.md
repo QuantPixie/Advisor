@@ -17,7 +17,11 @@
       verdict has to come from a rule off market data, from the official document as the decision
       model read it, or from the reader, never from a standard model, the media or a verdict given
       for other wording. The release time is the official document's own (`event_watches`,
-      `checkpoint_reviews`) or the moment a rule read the market, never the date a plan expected.
+      `checkpoint_reviews`), or that of the headline an 8-K was watched with where it came first. It
+      is never the moment of a verdict, a rule's and the reader's included, nor the date a plan
+      expected. Without one the event is `untimed`. What is official is a list (`Store.forecast_ledger`,
+      `event_policy.OFFICIAL`): a new source counts once it is added there. Rows that share a document,
+      or an issuer and reporting period, are one event (`forecasts._events`).
       What cannot be scored is counted by reason. Under `ENOUGH` events there is no score and no
       conclusion, and past it a bad score shows like a good one. The export carries totals only.
     - Every figure is worked out by rule from a source already sanctioned (invariant 3): the market

@@ -77,12 +77,37 @@ def judged(store, aid, by, answer, when, *, symbol="EXM", key="c1", **more):
     )
 
 
-def released(store, aid, published, *, judge="jev", form="10-Q", key="c1", symbol="EXM"):
+def released(
+    store,
+    aid,
+    published,
+    *,
+    judge="jev",
+    form="10-Q",
+    key="c1",
+    symbol="EXM",
+    kind="sec_filing",
+    doc="",
+    wire="",
+):
+    fast = json.dumps({"wire": {"published_at": wire}} if wire else {})
     store.execute(
         "INSERT INTO event_watches (armed_at, symbol, advisory_id, event_id, account_id, paper, source, "
-        "spec, spec_key, outcomes, expires_at, sessions, fresh_seconds, status, published_at, judge) "
-        "VALUES (?, ?, ?, ?, 'a', 1, 'sec_filing', ?, '', '[]', ?, 'regular', 180, 'decided', ?, ?)",
-        (published, symbol, aid, key, json.dumps({"form": form}), published, published, judge),
+        "spec, spec_key, outcomes, expires_at, sessions, fresh_seconds, status, published_at, judge, "
+        "doc_id, fast) "
+        "VALUES (?, ?, ?, ?, 'a', 1, ?, ?, '', '[]', ?, 'regular', 180, 'decided', ?, ?, ?, ?)",
+        (
+            *(published, symbol, aid, key, kind, json.dumps({"form": form})),
+            *(published, published, judge, doc or None, fast),
+        ),
+    )
+
+
+def reviewed(store, aid, *documents, key="c1", symbol="EXM"):
+    store.execute(
+        "INSERT INTO checkpoint_reviews (advisory_id, step_id, symbol, issuer, fiscal_period, requested, "
+        "review_at, review) VALUES (?, ?, ?, ?, '', 0, ?, ?)",
+        (aid, key, symbol, symbol, ago(days=1), json.dumps({"documents": list(documents)})),
     )
 
 
@@ -148,7 +173,8 @@ def test_a_plan_saved_at_or_after_the_release_is_late_whatever_time_it_gives_its
         ("一手原文", "jev", "10-Q", "scored"),
         ("你", None, "", "untimed"),
         ("你", "model", "10-Q", "scored"),  # the reader's word, the document's time
-        ("指标", None, "", "scored"),
+        ("指标", None, "", "untimed"),  # when a rule looked is not when it was made public
+        ("指标", "jev", "10-Q", "scored"),
     ],
 )
 def test_only_an_independent_verdict_with_an_official_time_counts(
@@ -161,6 +187,84 @@ def test_only_an_independent_verdict_with_an_official_time_counts(
     assert gap(store) == expected
 
 
+@pytest.mark.parametrize(
+    ("kind", "form", "expected"),
+    [
+        ("sec_filing", "10-K", "scored"),
+        ("sec_event", "8-K", "scored"),
+        ("sec_event", "RTPR+8-K", "scored"),  # the text judged is the company's 8-K
+        ("event_bundle", "CPI", "scored"),
+        ("event_bundle", "BIS", "scored"),
+        ("event_bundle", "EX-99.1", "scored"),
+        ("event_bundle", "ISSUER-8-K", "scored"),
+        ("event_bundle", "IR", "scored"),  # the company's own release, from its own site
+        ("event_bundle", "MEDIA-2", "dependent"),
+        ("rtpr_wire", "RTPR", "dependent"),  # a headline somebody pushed
+        ("event_bundle", "ANYTHING-NEW", "dependent"),  # a source is official once it is listed
+        ("some_new_source", "10-Q", "dependent"),
+    ],
+)
+def test_only_sources_named_as_official_give_an_official_verdict(store, monkeypatch, kind, form, expected):
+    aid = planned(store, monkeypatch, ago(days=5), event(60, 40))
+    judged(store, aid, "一手原文", "a", ago(days=1))
+    released(store, aid, ago(days=1, minutes=1), kind=kind, form=form)
+    assert gap(store) == expected
+
+
+def test_what_a_headline_told_first_is_public_from_the_headline(store, monkeypatch):
+    aid = planned(store, monkeypatch, ago(days=1, minutes=5), event(60, 40))
+    judged(store, aid, "一手原文", "a", ago(days=1))
+    released(
+        *(store, aid, ago(days=1, minutes=1)), kind="sec_event", form="RTPR+8-K", wire=ago(days=1, minutes=9)
+    )
+    assert gap(store) == "late"
+
+
+def filing(what, *, period="2030-04-30", key="c1", **more):
+    source = {"kind": "sec_filing", "form": "10-Q", "period": period, "due": "2030-06-10"}
+    return event(60, 40, what=what, source=source, key=key, **more)
+
+
+def test_one_report_asked_about_under_two_titles_is_one_event(store, monkeypatch):
+    first = planned(store, monkeypatch, ago(days=6), filing("正式季报"))
+    second = planned(store, monkeypatch, ago(days=5), filing("10-Q 披露", question="是否重述？"))
+    for aid in (first, second):
+        judged(store, aid, "一手原文", "a", ago(days=5, hours=12) if aid == first else ago(days=1))
+        released(store, aid, ago(days=1, minutes=1))
+    assert gap(store) == "scored"
+    assert forecasts.fact(filing("甲"), "EXM") != forecasts.fact(filing("甲", period="2030-07-31"), "EXM")
+    assert forecasts.fact(filing("甲"), "EXM") != forecasts.fact(filing("甲"), "OTH")
+
+
+def test_a_quarter_and_the_day_it_ended_are_one_period_where_a_plan_names_both(store, monkeypatch):
+    planned(store, monkeypatch, ago(days=6), event(60, 40, what="2031Q1 业绩"))
+    planned(store, monkeypatch, ago(days=5), filing("正式季报"))
+    assert card(store)["events"] == 2  # nothing on file says that they are the same
+    planned(store, monkeypatch, ago(days=4), filing("2031Q1 季报"))
+    assert card(store)["events"] == 1
+    planned(store, monkeypatch, ago(days=3), filing("2031Q2 季报", period="2030-07-31"))
+    # A closing price asked for after the report is a question about the market.
+    check = {"metric": "price", "op": ">=", "value": 5}
+    planned(store, monkeypatch, ago(days=2), event(60, 40, what="2031Q1 财报后收盘", check=check))
+    assert card(store)["events"] == 3
+
+
+@pytest.mark.parametrize("by", ["watch", "review"])
+def test_two_events_answered_from_the_same_document_are_one(store, monkeypatch, by):
+    said = {"source": "SEC EDGAR", "url": "https://www.sec.gov/x.htm", "published_at": ago(days=1)}
+    for symbol, what in (("EXM", "并购是否完成"), ("OTH", "对方是否签约"), ("THR", "另一件事")):
+        aid = planned(store, monkeypatch, ago(days=5), event(60, 40, what=what), symbol=symbol)
+        judged(store, aid, "你", "a", ago(hours=20), symbol=symbol)
+        own = symbol == "THR"
+        if by == "watch":
+            doc = "0000000001-30-000002" if own else "0000000001-30-000001"
+            released(store, aid, ago(days=1), symbol=symbol, kind="sec_event", form="8-K", doc=doc)
+        else:
+            reviewed(store, aid, said | ({"url": "https://www.sec.gov/y.htm"} if own else {}), symbol=symbol)
+    counted = card(store)
+    assert (counted["events"], counted["scored"]) == (2, 2)
+
+
 def test_the_readers_word_is_timed_by_the_official_document_a_review_read(store, monkeypatch):
     aid = planned(store, monkeypatch, ago(days=5), event(60, 40))
     judged(store, aid, "你", "b", ago(days=1), recommendation={"by": "模型"})
@@ -168,11 +272,7 @@ def test_the_readers_word_is_timed_by_the_official_document_a_review_read(store,
         {"source": "SEC EDGAR", "published_at": ago(days=2)},
         {"source": "Some Paper", "published_at": ago(days=6)},
     ]
-    store.execute(
-        "INSERT INTO checkpoint_reviews (advisory_id, step_id, symbol, issuer, fiscal_period, requested, "
-        "review_at, review) VALUES (?, 'c1', 'EXM', 'EXM', '', 0, ?, ?)",
-        (aid, ago(days=1), json.dumps({"documents": documents})),
-    )
+    reviewed(store, aid, *documents)
     assert gap(store) == "scored" and card(store)["suggested"] == 1
 
 
@@ -205,7 +305,8 @@ def test_the_same_disclosure_in_other_words_and_plans_is_one_event():
 def test_nothing_is_concluded_from_fewer_than_fifty(store, monkeypatch, count, enough):
     for number in range(count):
         aid = planned(store, monkeypatch, ago(days=5), event(90, 10), symbol=f"X{number}")
-        judged(store, aid, "指标", "b" if number < 40 else "a", ago(days=1), symbol=f"X{number}")
+        judged(store, aid, "一手原文", "b" if number < 40 else "a", ago(days=1), symbol=f"X{number}")
+        released(store, aid, ago(days=1, minutes=1), symbol=f"X{number}")
     counted = card(store)
     assert (counted["scored"], counted["enough"]) == (count, enough)
     if not enough:

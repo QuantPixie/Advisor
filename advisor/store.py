@@ -20,6 +20,7 @@ from . import fact_history, forecasts, metering, timing, wording
 from .analytics import intraday as day_rules
 from .analytics.credibility import JEV_UNRELATED
 from .analytics.ticket import describe_standing
+from .event_policy import OFFICIAL
 from .util import iso, parse_iso, utcnow
 
 # Watches for a new text in a signed window (``event_watch.CURRENT_SOURCES``, which a test holds
@@ -3565,7 +3566,8 @@ class Store:
 
     def forecast_ledger(self, mode: str) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
         """Every forecast on file, and of each plan that has one what became of its events: the state of
-        each, the text watched for it and the earliest official document its review read."""
+        each, the text watched for it and the official documents its review read. A source is official
+        only by being named here or in ``event_policy.OFFICIAL``. A headline and the media are not."""
         with self._lock:
             locks = self.query(
                 "SELECT * FROM forecast_locks WHERE data_mode=? ORDER BY advisory_id, position", (mode,)
@@ -3574,7 +3576,7 @@ class Store:
                 if isinstance(lock["chances"], str):
                     lock["chances"] = json.loads(lock["chances"])
             plans = {
-                row["id"]: row | {"states": {}, "watches": {}, "released": {}}
+                row["id"]: row | {"states": {}, "watches": {}, "released": {}, "originals": {}}
                 for row in self.query(
                     "WITH versions AS (SELECT id, "
                     "lead(created_at) OVER (PARTITION BY symbol ORDER BY id) AS replaced FROM advisories) "
@@ -3596,16 +3598,21 @@ class Store:
             ):
                 plans[step["advisory_id"]]["states"][step["step_id"]] = step
             for watch in self.query(
-                "SELECT advisory_id, event_id, published_at, judge FROM event_watches "
+                "SELECT advisory_id, event_id, published_at, judge, doc_id, "
+                "json_extract(fast,'$.wire.published_at') AS headline_at FROM event_watches "
                 "WHERE advisory_id IN (SELECT value FROM json_each(?)) AND status='decided' "
-                "AND published_at IS NOT NULL AND coalesce(json_extract(spec,'$.form'),'')!='MEDIA-2' "
-                "ORDER BY id",
-                wanted,
+                "AND published_at IS NOT NULL AND (source IN ('sec_filing','sec_event') "
+                "OR (source='event_bundle' AND json_extract(spec,'$.form') "
+                "IN (SELECT value FROM json_each(?)))) ORDER BY id",
+                (*wanted, json.dumps(OFFICIAL)),
             ):
                 plans[watch["advisory_id"]]["watches"][watch["event_id"]] = watch
             for read in self.query(
                 "SELECT r.advisory_id, r.step_id, "
-                "min(json_extract(d.value,'$.published_at')) AS published_at "
+                "min(json_extract(d.value,'$.published_at')) AS published_at, "
+                "json_group_array(DISTINCT coalesce(json_extract(d.value,'$.accession'), "
+                "json_extract(d.value,'$.url') || ' ' || json_extract(d.value,'$.published_at'))) "
+                "AS originals "
                 "FROM checkpoint_reviews r, json_each(r.review,'$.documents') d "
                 "WHERE r.advisory_id IN (SELECT value FROM json_each(?)) AND r.review IS NOT NULL "
                 "AND json_extract(d.value,'$.source') "
@@ -3613,7 +3620,9 @@ class Store:
                 "GROUP BY r.advisory_id, r.step_id",
                 wanted,
             ):
-                plans[read["advisory_id"]]["released"][read["step_id"]] = read["published_at"]
+                plan = plans[read["advisory_id"]]
+                plan["released"][read["step_id"]] = read["published_at"]
+                plan["originals"][read["step_id"]] = json.loads(read["originals"])
             return locks, plans
 
     def split_boundaries(self, mode: str) -> dict[str, str]:
