@@ -28,7 +28,7 @@ unset TOKEN
 
 1. 先看 `timeline.json` 或 `timeline.csv`。CSV 文件采用带 BOM 的 UTF-8 编码，可能被表格软件识别为公式的内容按文本保存。时间精确到秒，同一秒内的记录有时无法区分先后。
 2. 在 `orders.json` 里找订单请求和最近一次回执。系统先登记再发送，已提交也不代表已成交。按 `client_order_id` 查 `standing_orders.json` 里的预授权条款。涉及公告判读时，再按 `watch_id` 查 `event_watches.json` 里的文件和结论。并行策略的订单可通过 `portfolio_children` 追溯到持仓和授权。
-3. 按 `advisory_id` 在 `advisories.json` 里找当时的研判。如果规则改了结论，先看原建议 `analysis.original_stance` 和调整理由 `analysis.guardrails`，再看最终结论和计划 `analysis.plan`。对比前后两版计划，核对引用来源 `context.sources`、证据快照 `context.evidence`、研究备忘录、计划步骤和提醒。包内可能包含起始日期之前的关联资料。各条记录反映导出时的状态，可能已有后续更新。启用审计后，订单、授权、计划步骤的状态变化和计划规模、执行方式的调整都会记入 `audit_changes.json`。
-4. 在 `missing.json` 里查看哪些类别没有记录、哪些关联资料缺失。启用审计前被覆盖的状态无法恢复。系统不会仅凭时间接近就把订单归到某份计划。缺少回执时，无法据此判断订单有没有发出。`manifest.json` 列出其余文件的 SHA-256，可用来核对内容是否变化，不能证明文件来源。
+3. 对预授权订单，按 `signed_advisory_id` 和 `signed_step_id` 查签署时的研判和步骤。后续每次继承在时间线上单列为 `inherited`。`advisory_id` 和 `step_id` 指向最近一次沿用这份授权的研判和步骤。如果现存最早的关联研判晚于签署时间，原研判和步骤编号留空。按研判编号在 `advisories.json` 里查对应版本。如果规则改了结论，先看原建议 `analysis.original_stance` 和调整理由 `analysis.guardrails`，再看最终结论和计划 `analysis.plan`。对比前后两版计划，核对引用来源 `context.sources`、证据快照 `context.evidence`、研究备忘录、计划步骤和提醒。包内可能包含起始日期之前的关联资料。各条记录反映导出时的状态，可能已有后续更新。启用审计后，订单、授权、计划步骤的状态变化和计划规模、执行方式的调整都会记入 `audit_changes.json`。
+4. 在 `missing.json` 里查看哪些类别没有记录、哪些关联资料缺失、哪些字段因隐私保护而省略，以及哪些订单和策略持仓缺少中间状态。启用审计前被覆盖的状态无法恢复。系统不会仅凭时间接近就把订单归到某份计划。缺少回执时，无法据此判断订单有没有发出。`manifest.json` 列出其余文件的 SHA-256，可用来核对内容是否变化，不能证明文件来源。
 
 同一时间只能导出一份。每份最多覆盖 366 个日历日、5,000 条记录，读取上限为 8 MiB，解压后合计不超过 16 MiB。数据库查询限时 10 秒。遇到上限，请缩短日期范围。

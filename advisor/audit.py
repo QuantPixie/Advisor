@@ -27,13 +27,22 @@ _PRIVATE = re.compile(
 _ACCOUNT = re.compile(r"account|acct|账号|账户", re.I)
 _LINK = re.compile(r"(?:https?://|//|https?%3a%2f%2f)[^\s<>]+", re.I)
 _CREDENTIAL = re.compile(
-    r"(?:bearer\s+|qp_read_|sk-|(?:password|token|api.?key|secret|session|cookie|account(?:_id)?|"
+    r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}|"
+    r"(?:bearer\s+|qp_read_|(?:password|token|api.?key|secret|session|cookie|account(?:_id)?|"
     r"账号|账户|密码|密钥|令牌)\s*[:=：]\s*)[^\s,，]+",
     re.I,
 )
 
 
-def _redact(rows: dict) -> dict:
+# Broker messages may use a display number where the order stores a UUID.
+_BROKER_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9])PA[0-9][A-Za-z0-9]{7,17}(?![A-Za-z0-9])|"
+    r"(?:(?<=account )|(?<=acct )|(?<=账号)|(?<=账户))[A-Z]{0,3}[0-9]{6,18}(?![0-9])",
+    re.I,
+)
+
+
+def _redact(rows: dict, gaps: set[str] | None = None) -> dict:
     accounts = {
         str(r["account_id"])
         for group in rows.values()
@@ -47,31 +56,43 @@ def _redact(rows: dict) -> dict:
     def mask(text: str) -> str:
         return "****" + (text[-4:] if len(text) > 4 else "")
 
-    def clean(value: Any) -> Any:
+    def clean(value: Any, record: str) -> Any:
         if isinstance(value, dict):
             out = {}
             for k, v in value.items():
                 if k == "sessions" and isinstance(v, str) and v in ("regular", "extended"):
                     out[k] = v
                     continue
-                if _PRIVATE.search(k):
+                if _PRIVATE.search(k) or _LINK.search(k) or _CREDENTIAL.search(k):
+                    if gaps is not None:
+                        gaps.add(f"{record}: confidential field omitted")
                     continue
                 if _ACCOUNT.search(k):
                     if k in ("account_id", "account", "account_number") and isinstance(v, (str, int)):
                         out[k] = mask(str(v))
+                    elif gaps is not None:
+                        # Never echo arbitrary keys into the manifest of omissions.
+                        label = (
+                            k
+                            if k in {"account_as_of", "account_read_error", "account", "account_feasibility"}
+                            else "account field"
+                        )
+                        gaps.add(f"{record}: omitted {label}")
                     continue
-                if _LINK.search(k) or _CREDENTIAL.search(k):
-                    continue
-                out[k] = clean(v)
+                out[k] = clean(v, record)
             return out
         if isinstance(value, list):
-            return [clean(v) for v in value]
+            return [clean(v, record) for v in value]
         if isinstance(value, str):
             text = _CREDENTIAL.sub("[redacted]", _LINK.sub("[link]", value))
+            text = _BROKER_NUMBER.sub(lambda m: mask(m[0]), text)
             return pattern.sub(lambda m: mask(m[0]), text) if pattern else text
         return value
 
-    return clean(rows)
+    return {
+        kind: [clean(row, f"{kind}/{clean(row.get('id', index), kind)}") for index, row in enumerate(group)]
+        for kind, group in rows.items()
+    }
 
 
 def _csv_cell(value: Any) -> Any:
@@ -95,6 +116,9 @@ def _timeline(rows: dict) -> tuple[list[dict], list[str]]:
         if at:
             events.append(dict(at=at, actor=actor, kind=kind, id=ident, action=action, basis=basis))
 
+    recorded = {
+        (r["kind"], r["record_id"]) for r in rows["audit_changes"] if r["before_value"] != r["after_value"]
+    }
     for r in rows["advisories"]:
         ident, a, c = r["id"], r["analysis"], r["context"]
         event(r["created_at"], "analyst", "advisories", ident, r["headline"], r["trigger"])
@@ -121,13 +145,21 @@ def _timeline(rows: dict) -> tuple[list[dict], list[str]]:
             if aid and aid not in plans:
                 gaps.append(f"{kind}/{ident}: missing {basis}")
             if kind == "standing_orders":
+                signed = r.get("signed_advisory_id", aid)
+                step = r.get("signed_step_id", r["step_id"])
+                if signed is None:
+                    gaps.append(f"{kind}/{ident}: original plan and step unavailable")
+                elif signed != aid and signed not in plans:
+                    gaps.append(f"{kind}/{ident}: missing advisories/{signed}")
+                if r["status"] != "armed" and (kind, ident) not in recorded:
+                    gaps.append(f"{kind}/{ident}: intermediate states unavailable")
                 event(
                     r["created_at"],
                     "reader",
                     kind,
                     ident,
                     "authorised",
-                    f"{basis}/{r['step_id']} {r['condition']}",
+                    f"advisories/{signed}/{step} {r['condition']}" if signed else r["condition"],
                 )
                 event(r["settled_at"], "desk", kind, ident, r["status"], r["detail"])
                 if r["watch_id"] and r["watch_id"] not in watches:
@@ -159,6 +191,7 @@ def _timeline(rows: dict) -> tuple[list[dict], list[str]]:
     for kind in ("intraday_mandates", "intraday_tracks", "portfolio_grants"):
         for r in rows[kind]:
             event(r["signed_at"], "reader", kind, r["id"], "authorised", r["terms"])
+            event(r.get("paused_at"), "service", kind, r["id"], "paused", r["terms"])
             event(r["revoked_at"], "service", kind, r["id"], "revoked", r["terms"])
     for kind in ("intraday_live", "portfolio_positions"):
         for r in rows[kind]:
@@ -170,6 +203,7 @@ def _timeline(rows: dict) -> tuple[list[dict], list[str]]:
                 r["state"],
                 r.get("grant_id") or r["context"].get("mandate_id"),
             )
+            gaps.append(f"{kind}/{r['id']}: latest state only, intermediate states unavailable")
             grant = r.get("grant_id") or r["context"].get("mandate_id")
             if grant and grant not in grants:
                 gaps.append(f"{kind}/{r['id']}: missing grant {grant}")
@@ -180,11 +214,28 @@ def _timeline(rows: dict) -> tuple[list[dict], list[str]]:
         ident, key = r["id"], r["client_order_id"]
         event(r["created_at"], "desk", "orders", ident, "recorded before dispatch", key)
         event(r["updated_at"], "desk", "orders", ident, r["status"], r["detail"] or r["broker_order_id"])
+        if r["status"] != "pending" and ("orders", ident) not in recorded:
+            gaps.append(f"orders/{ident}: intermediate states unavailable")
         if key not in linked:
             gaps.append(f"orders/{ident}: no explicit plan or grant link found")
         if not r["updated_at"] or r["status"] in ("pending", "unknown", "awaiting_approval", "dismissed"):
             gaps.append(f"orders/{ident}: no definitive receipt")
     for r in rows["audit_changes"]:
+        if r["kind"] == "standing_orders" and (r["previous_advisory_id"], r["previous_step_id"]) != (
+            r["advisory_id"],
+            r["step_id"],
+        ):
+            event(
+                r["at"],
+                "planner",
+                "standing_orders",
+                r["record_id"],
+                "inherited",
+                f"advisories/{r['previous_advisory_id']}/{r['previous_step_id']} -> "
+                f"advisories/{r['advisory_id']}/{r['step_id']}",
+            )
+            if r["before_value"] == r["after_value"]:
+                continue
         event(
             r["at"],
             "service",
@@ -212,9 +263,11 @@ def export(store: Store, symbol: str, start: date, end: date) -> bytes:
             if row["kind"] == "advisories" and row["detail"] == "plan_ways":
                 for name in ("before_value", "after_value"):
                     row[name] = json.loads(row[name])
-        rows = _redact(raw)
+        omissions: set[str] = set()
+        rows = _redact(raw, omissions)
         del raw
         timeline, gaps = _timeline(rows)
+        gaps.extend(sorted(omissions))
         csv_data = io.StringIO(newline="")
         writer = csv.writer(csv_data)
         writer.writerow(["at", "actor", "kind", "id", "action", "basis"])
@@ -242,7 +295,7 @@ def export(store: Store, symbol: str, start: date, end: date) -> bytes:
                 "README.txt",
                 wording.say(
                     "先看 timeline，再按编号查同名文件。用 client_order_id 核对订单和预授权，"
-                    "用 advisory_id 查研判。"
+                    "用 signed_advisory_id 查签署时的研判。后续继承单列为 inherited。"
                     "analysis 里有计划和规则调整理由，context 里有证据快照。时间按 UTC 记录，包含起止两天。"
                     "关联记录可能早于起始日，状态以导出时为准。缺少的记录见 missing.json。"
                     "启用审计前被覆盖的状态无法恢复。提交记录不能证明成交，缺少回执也不能证明未发送。"

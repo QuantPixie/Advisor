@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS audit_changes (
     step_id TEXT, previous_step_id TEXT, before_value TEXT, after_value TEXT, detail TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_by_symbol ON audit_changes(symbol,at);
+CREATE INDEX IF NOT EXISTS audit_by_record ON audit_changes(kind,record_id,id);
 
 CREATE TABLE IF NOT EXISTS reader_tokens (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, digest TEXT UNIQUE NOT NULL,
@@ -1971,8 +1972,8 @@ class Store:
                     if remaining < 0 or budget < 0:
                         raise OverflowError
                     rows.append(_decode(row))
-                result[table] = rows
-                return rows
+                result.setdefault(table, []).extend(rows)
+                return result[table]
 
             def within(*fields: str) -> str:
                 return "(" + " OR ".join(f"({k}>=?2 AND {k}<?3)" for k in fields) + ")"
@@ -2002,7 +2003,32 @@ class Store:
                     " OR client_order_id IN (SELECT value FROM json_each(?5))"
                     " OR correction_id IN (SELECT value FROM json_each(?5)))",
                     (*scope, indexed["standing_orders"], keys),
+                    # The current plan may even postdate the export window. Read the original
+                    # signature from the first recorded transition, in insertion order.
+                    "*, (SELECT previous_advisory_id FROM audit_changes WHERE kind='standing_orders' "
+                    "AND record_id=standing_orders.id AND symbol=?1 ORDER BY id LIMIT 1) "
+                    "AS signed_advisory_id,"
+                    "(SELECT previous_step_id FROM audit_changes WHERE kind='standing_orders' "
+                    "AND record_id=standing_orders.id AND symbol=?1 ORDER BY id LIMIT 1) AS signed_step_id",
                 )
+                # Keep the lineage of just these records back to signing, including changes
+                # before the requested dates. Charge every additional row to the same budget.
+                take(
+                    "audit_changes",
+                    "symbol=?1 AND at<?2 AND ((kind='standing_orders' AND record_id IN "
+                    "(SELECT value FROM json_each(?3))) OR (kind='orders' AND record_id IN "
+                    "(SELECT value FROM json_each(?4))))",
+                    (
+                        symbol,
+                        start,
+                        json.dumps([r["id"] for r in standing]),
+                        json.dumps([r["id"] for r in orders]),
+                    ),
+                )
+                changes.sort(key=lambda r: r["id"])
+                for row in standing:
+                    row["signed_advisory_id"] = row["signed_advisory_id"] or row["advisory_id"]
+                    row["signed_step_id"] = row["signed_step_id"] or row["step_id"]
                 watches = take(
                     "event_watches",
                     "symbol=?1 AND ("
@@ -2036,7 +2062,8 @@ class Store:
                     if r["advisory_id"]
                 }
                 aids.update(r["previous_advisory_id"] for r in changes if r["previous_advisory_id"])
-                take(
+                aids.update(r["signed_advisory_id"] for r in standing)
+                versions = take(
                     "advisories",
                     "symbol=?1 AND ("
                     + within("created_at", "split_at")
@@ -2044,6 +2071,12 @@ class Store:
                     " OR id IN (SELECT value FROM json_each(?5)))",
                     (*scope, indexed["advisories"], json.dumps(sorted(aids))),
                 )
+                created = {r["id"]: r["created_at"] for r in versions}
+                for row in standing:
+                    # A legacy order may have been inherited before transitions were logged.
+                    # Its earliest surviving reference cannot be the signature if it came later.
+                    if created.get(row["signed_advisory_id"], "") > row["created_at"]:
+                        row["signed_advisory_id"] = row["signed_step_id"] = None
                 trades = take(
                     "intraday_live",
                     "symbol=?1 AND ("

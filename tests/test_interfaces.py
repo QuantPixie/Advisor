@@ -40,7 +40,7 @@ def issue(client):
     return {"Authorization": "Bearer " + issued.json()["token"]}
 
 
-def seed(store, at=None):
+def seed(store, at=None, standing=None):
     now = at or iso(utcnow())
     ident = store.add_advisory(
         dict(
@@ -59,7 +59,8 @@ def seed(store, at=None):
                 "account_id": "ACCT123456",
                 "token": "private",
             },
-        )
+        ),
+        standing=standing,
     )
     store.mark_step(ident, "TEST", "c1", status="due", due_at=now)
     store.add_alert(
@@ -278,3 +279,117 @@ async def test_rule_9_password_change_while_body_arrives_cannot_mint_a_new_token
         )
     assert result.status_code == 401
     assert store.reader_tokens() == []
+
+
+def test_audit_signature_keeps_original_basis_across_inheritance_and_date_filter(store):
+    from datetime import timedelta
+
+    from advisor import audit
+
+    today = utcnow().date()
+    then = iso(utcnow() - timedelta(days=3))
+    first = seed(store, then)
+    key = store.add_standing(
+        dict(
+            symbol="TEST",
+            paper=True,
+            account_id="fixture",
+            advisory_id=first,
+            step_id="b1",
+            branch="due",
+            condition="price <= 12",
+            ticket={"shares": 1},
+            expires_at="2099-01-01T00:00:00Z",
+        )
+    )
+    store.execute("UPDATE standing_orders SET created_at=? WHERE id=?", (then, key))
+    second = seed(store, iso(utcnow() - timedelta(days=2)), standing={key: ("b9", "due")})
+    store.execute(
+        "UPDATE audit_changes SET at=? WHERE kind='standing_orders'", (iso(utcnow() - timedelta(days=2)),)
+    )
+    third = seed(store, standing={key: ("b4", "due")})
+    for start in (today - timedelta(days=3), today):
+        with zipfile.ZipFile(io.BytesIO(audit.export(store, "TEST", start, today))) as archive:
+            events = [e for e in json.loads(archive.read("timeline.json")) if e["kind"] == "standing_orders"]
+            (signed,) = [e for e in events if e["action"] == "authorised"]
+            assert signed["at"] == then and signed["actor"] == "reader"
+            assert signed["basis"] == f"advisories/{first}/b1 price <= 12"
+            inherited = [e for e in events if e["action"] == "inherited"]
+            assert [e["basis"] for e in inherited] == [
+                f"advisories/{first}/b1 -> advisories/{second}/b9",
+                f"advisories/{second}/b9 -> advisories/{third}/b4",
+            ]
+            assert {e["actor"] for e in inherited} == {"planner"}
+            assert {r["id"] for r in json.loads(archive.read("advisories.json"))} == {first, second, third}
+
+
+def test_audit_preserves_financial_terms_and_masks_standalone_keys():
+    from advisor import audit
+
+    evidence = "risk-adjusted return, risk-free rate, task-based, desk-side, disk-storage, sk-short"
+    secret = "sk-proj-" + "Ab91_" * 8
+    value = audit._redact({"advisories": [{"headline": evidence, "detail": f"密钥：{secret} / {secret}"}]})
+    assert value["advisories"][0]["headline"] == evidence
+    assert secret not in str(value)
+    assert value["advisories"][0]["detail"].endswith("/ [redacted]")
+
+
+def test_audit_notes_overwritten_records_and_omissions_and_masks_account_aliases(store):
+    from advisor import audit
+
+    day = utcnow().date()
+    base = dict(symbol="TEST", paper=True, account_id="fixture-123456", client_order_id="old")
+    assert store.open_order(dict(**base, request={"account_as_of": iso(utcnow()), "token": "hidden"}))
+    assert store.settle_order(
+        "old",
+        "submitted",
+        broker_order_id="receipt",
+        detail="account PA3ABCDEFGH1 accepted; 账户PA3ABCDEFGH1",
+    )
+    store.execute("DELETE FROM audit_changes WHERE kind='orders'")
+    rows = store.audit_rows("TEST", "1900-01-01T00:00:00Z", "9999-01-01T00:00:00Z")
+    rows["portfolio_positions"] = [
+        dict(id="p", version=6, updated_at=iso(utcnow()), state="closed", grant_id="g", context={})
+    ]
+    _, gaps = audit._timeline(rows)
+    assert any("portfolio_positions/p" in gap and "intermediate" in gap for gap in gaps)
+    with zipfile.ZipFile(io.BytesIO(audit.export(store, "TEST", day, day))) as archive:
+        assert all(b"PA3ABCDEFGH1" not in archive.read(k) for k in archive.namelist())
+        (order,) = json.loads(archive.read("orders.json"))
+        assert order["detail"].count("****FGH1") == 2
+        gaps = json.loads(archive.read("missing.json"))
+        assert any(f"orders/{order['id']}" in gap and "intermediate" in gap for gap in gaps)
+        assert any("account_as_of" in gap for gap in gaps)
+        assert "hidden" not in str(gaps)
+
+
+def test_audit_does_not_invent_a_signature_for_an_overwritten_legacy_plan(store):
+    from datetime import timedelta
+
+    from advisor import audit
+
+    today = utcnow().date()
+    then = iso(utcnow() - timedelta(days=3))
+    latest = seed(store)
+    ident = store.add_standing(
+        dict(
+            symbol="TEST",
+            paper=True,
+            account_id="fixture",
+            advisory_id=latest,
+            step_id="b9",
+            branch="due",
+            condition="price <= 12",
+            ticket={"shares": 1},
+            expires_at="2099-01-01T00:00:00Z",
+        )
+    )
+    store.execute("UPDATE standing_orders SET created_at=? WHERE id=?", (then, ident))
+    with zipfile.ZipFile(
+        io.BytesIO(audit.export(store, "TEST", today - timedelta(days=5), today))
+    ) as archive:
+        (signed,) = [r for r in json.loads(archive.read("timeline.json")) if r["action"] == "authorised"]
+        assert "advisories/" not in signed["basis"]
+        assert any(
+            f"standing_orders/{ident}: original" in line for line in json.loads(archive.read("missing.json"))
+        )
