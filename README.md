@@ -1,11 +1,13 @@
 # QuantPixie™ Advisor
 
-[中文](README.zh.md) · [Website](https://quantpixie.com/) · [Paper portfolio](https://quantpixie.com/demo/) · [Star on GitHub](https://github.com/QuantPixie/Advisor) · [Quick start](#quick-start) · [Guides](#guides)
+[中文](README.zh.md) · [Website](https://quantpixie.com/) · [Example plan](https://quantpixie.com/plan/) · [Live demo](https://quantpixie.com/demo/) · [Download](https://quantpixie.com/download/) · [Quick start](#quick-start) · [Guides](#guides) · [Star on GitHub](https://github.com/QuantPixie/Advisor)
 
-**Follow the news that can change what you do about a stock.** QuantPixie™ Advisor
-tracks the US stocks on your watchlist, checks news and filings against prices,
-options and fundamentals, and shows what changed, what to watch next and what
-action your plan calls for.
+**Know your move before the news.** AI drafts. Rules check. You decide.
+
+QuantPixie™ Advisor watches the US stocks you follow. Before an earnings report or a filing
+comes out, your plan already lists the likely outcomes and what to do about each. When the
+news lands, it compares what was said with the plan and shows the next step with the evidence
+beside it. It is free and open source under the MIT License.
 
 Open a stock's news history to trace a claim back to its source and read later corrections. Before an event, compare shares and options for a dollar risk budget, check portfolio stress on the overview and choose whether an advance stop should wait for a sustained breach that day. The stock's Reasons tab shows recoveries and compares decisions using recorded quotes.
 

@@ -50,8 +50,8 @@ function Login({ onDone }) {
     <section class="welcome">
       <div class="welcome-art">
         <div class="brand"><img src="/static/mark.svg" alt="" width="40" height="40" />QuantPixie</div>
-        <h1>投研助理</h1>
-        <p>跟踪消息与行情，掌握计划进展。</p>
+        <h1>消息未至，成竹在胸。</h1>
+        <p>AI 起草，规则把关，由你定夺。</p>
       </div>
       <form class="stack" onSubmit=${submit}>
         <h2>登录</h2>

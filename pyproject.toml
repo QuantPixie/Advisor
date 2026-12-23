@@ -1,7 +1,7 @@
 [project]
 name = "quantpixie-advisor"
 version = "1.0.0"
-description = "AI research desk for investors who cannot watch the news all day: collects news, weighs it against price action, options and fundamentals, and alerts a human instead of trading."
+description = "Know your move before the news. AI drafts a plan for each US stock you follow, public rules check it, and no order goes out without your approval."
 readme = "README.md"
 requires-python = ">=3.12"
 # The code is MIT. A built package also carries what the pages are made with, unmodified: Lightweight

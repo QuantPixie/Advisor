@@ -1,9 +1,11 @@
 # QuantPixie™ Advisor
 
-[English](README.md) · [官网](https://quantpixie.com/zh/) · [查看模拟盘](https://quantpixie.com/zh/demo/) · [在 GitHub 上点星](https://github.com/QuantPixie/Advisor) · [快速开始](#快速开始) · [使用指南](#使用指南)
+[English](README.md) · [官网](https://quantpixie.com/zh/) · [示例计划](https://quantpixie.com/zh/plan/) · [在线演示](https://quantpixie.com/zh/demo/) · [下载](https://quantpixie.com/zh/download/) · [快速开始](#快速开始) · [使用指南](#使用指南) · [在 GitHub 上点星](https://github.com/QuantPixie/Advisor)
 
-**盯住会改变操作计划的消息。** QuantPixie™ Advisor 跟踪自选美股的新闻和公告，
-结合行情、期权和财报，告诉你发生了什么、接下来要关注什么，以及当前计划该怎么做。
+**消息未至，成竹在胸。** AI 起草，规则把关，由你定夺。
+
+QuantPixie™ Advisor 替你留意自选的美股。财报、公告尚未公布，几种可能的结果和应对已写进计划。
+消息一到，它便对照计划，说明下一步怎么做，依据列在一旁。项目以 MIT 许可开源，免费使用。
 
 个股的「新闻与历史」可以追溯一条消息最早的出处和后续更正。事件前可按同一笔美元风险预算比较正股和期权，在概览查看组合压力，并给预授权止损指定一天，等持续跌破再执行。事后在「依据」里查看回稳提醒，用当时记录的报价复盘不同做法。
 

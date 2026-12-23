@@ -597,13 +597,14 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, linke
     if (!api.readOnly) api.post("/alerts/read", { ids: [alert.id] }).then(() => window.dispatchEvent(new Event("qp:alerts-read")), () => {});
   }, [loaded, alert?.id]);
   const reading = tick ?? data?.quote ?? data?.market;
+  const sample = isSample(data?.advisory?.model);
   const context = data?.advisory?.context;
   const cited = { sources: context?.sources || {}, open: (_, picked) => setSource(picked) };
   return html`<${Snapshot.Provider} value=${view}><${Sheet} title=${t`${symbol} 操作卡片`} onClose=${onClose}>
-    <header class="long-head">
-      <div class="grow"><b class="long-symbol">${symbol}</b><span class="muted clip">${data?.name}</span>${isSample(data?.advisory?.model) && html` <${SampleTag} />`}</div>
-      ${reading?.price != null && html`<b class="num">${money(reading.price)}</b>`}
-      ${reading?.change_pct != null && html`<${Delta} value=${reading.change_pct} />`}
+    <header class=${`long-head${sample ? " sampled" : ""}`}>
+      <div class="grow"><b class="long-symbol">${symbol}</b><span class="muted clip">${data?.name}</span>${sample && html` <${SampleTag} />`}</div>
+      ${reading && html`<span class="long-price">${reading.price != null && html`<b class="num">${money(reading.price)}</b>`}
+        ${reading.change_pct != null && html`<${Delta} value=${reading.change_pct} />`}</span>`}
       ${plan && html`<button type="button" class="btn small ghost" onClick=${() => { onClose(); seePlan(symbol); }}>完整计划<${Icon} name="chevron" size=${13} /></button>`}
       <button type="button" class="btn ghost icon" onClick=${onClose} aria-label="关闭"><${Icon} name="x" /></button>
     </header>

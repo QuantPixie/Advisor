@@ -13,6 +13,7 @@
 .long-head { display: flex; align-items: center; gap: 10px; }
 .long-head > .grow { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .long-symbol { font-size: 18px; font-weight: 650; }
+.long-price { display: flex; align-items: center; gap: 10px; }
 .long-head .btn.small.ghost { gap: 2px; }
 
 .long-part { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -129,12 +130,19 @@
   .long-foot .btn { flex: 1 1 100%; justify-content: center; min-height: 42px; }
 }
 
-@media (max-width: 360px) {
-  .long-head { display: grid; grid-template-columns: 1fr auto auto; }
-  .long-head > .btn { grid-row: 1; }
-  .long-head > .btn.icon { grid-column: 3; }
-  .long-head > .btn.small { grid-column: 2; }
-  .long-head > .num { justify-self: start; }
+/* Where the first line has no room for the price, it goes to a second one and the way out stays in its corner. */
+@media (max-width: 480px) { .long-head.sampled { display: grid; grid-template-columns: auto 1fr auto; } }
+@media (max-width: 360px) { .long-head { display: grid; grid-template-columns: auto 1fr auto; } }
+.long-head > .btn { grid-row: 1; }
+.long-head > .btn.icon { grid-column: 3; }
+.long-head > .btn.small { grid-column: 2; justify-self: end; }
+.long-head > .long-price { grid-column: 1 / -1; }
+
+/* An English state can run as long as the title beside it: one that would leave the title a sliver goes under it. */
+@media (max-width: 480px) {
+  :lang(en) .long-item-head { flex-wrap: wrap; }
+  :lang(en) .long-item-head > .grow { flex-basis: 180px; }
+  :lang(en) .long-item-head > svg { margin-left: auto; }
 }
 
 /* A finding or an allocation, shared by the plan and the immediate decision card. */
