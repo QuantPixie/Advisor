@@ -6,12 +6,11 @@ import asyncio
 
 import httpx
 import pytest
-from test_service import Broker, trading_desk
+from test_service import Broker, service_app, trading_desk
 from test_service import engine as engine
 
 from advisor import planner, position_reviews
 from advisor.analytics import plan, position_checks
-from advisor.api import create_app
 from advisor.trading import TradingRefused
 from advisor.util import iso, utcnow
 
@@ -534,7 +533,7 @@ async def test_positions_are_rechecked_not_served_from_cache(engine, monkeypatch
 async def test_api_explicit_split_approval_and_separate_submit(engine, monkeypatch):
     broker, _, _, aid = await start(engine)
     monkeypatch.setattr("advisor.api.Engine", lambda config: engine)
-    app = create_app(engine.config)
+    app = service_app(engine.config)
     transport = httpx.ASGITransport(app=app)
     path = "/api/stocks/NVDA/plan/position-checks/v1"
     async with httpx.AsyncClient(transport=transport, base_url="http://advisor.test") as client:

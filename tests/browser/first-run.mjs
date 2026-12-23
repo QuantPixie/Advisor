@@ -35,6 +35,8 @@ const press = async (page, name) => {
 try {
   // A desktop in Chinese, by keyboard, from nothing to the first plan, with prices connected on the way.
   const desk = await open(1280, "light");
+  const asked = [];
+  desk.on("request", (request) => { if (/analyze$|first-plan$/.test(request.url())) asked.push(request.url().split("/").at(-1)); });
   await desk.goto(base + "/");
   await desk.locator(".guide").waitFor();
   assert.equal(await desk.locator(".guide-step.current #guide-stocks").count(), 1);
@@ -77,6 +79,7 @@ try {
   await desk.keyboard.press("Escape");
   await desk.getByText("NVDA 的第一份计划写好了").waitFor();
   await check(desk, "guide-4-desktop");
+  assert.ok(asked.length && !asked.includes("analyze"), "the page leaves it to the server to ask once");
   assert.equal((await marker()).trading, false, "the guide never switches orders on");
   await press(desk, "查看计划");
   await desk.waitForURL("**/#/stock/NVDA?see=plan");

@@ -22,8 +22,9 @@ You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/). The front en
 
 **Trying the demo?** `ADVISOR_DEMO=1` needs no credentials and calls no model, so it uses none of your
 quota. Analyses and answers are built-in samples worked out from simulated prices, and the pages mark
-them as samples. It also works offline. To try your own models on the simulated prices, add
-`ADVISOR_DEMO_MODELS=1`, which does use quota. To only look around, open the
+them as samples. It also works offline. The demo places no orders. It keeps its data in a `demo` folder
+inside the data directory and leaves your real records, settings and keys alone. To try your own models
+on the simulated prices, add `ADVISOR_DEMO_MODELS=1`, which does use quota. To only look around, open the
 [read-only dashboard](https://quantpixie.com/demo/).
 
 ```bash

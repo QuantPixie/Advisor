@@ -12,6 +12,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+DEMO_DIR = "demo"  # the demo's own directory, inside the configured one
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -63,6 +64,8 @@ class Config:
         public_url = os.environ.get("ADVISOR_PUBLIC_URL", "").strip().rstrip("/")
         backup_dir = os.environ.get("ADVISOR_BACKUP_DIR", "").strip()
         demo = _on("ADVISOR_DEMO")
+        if demo:  # its own database, sign-ins and no backups: nothing real is read, changed or added to
+            data_dir, backup_dir = data_dir / DEMO_DIR, ""
         config = cls(
             host=host,
             port=port,

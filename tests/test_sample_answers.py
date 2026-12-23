@@ -19,7 +19,6 @@ from advisor.opencodex import OpencodexError
 from advisor.schemas import Consolidation
 from advisor.sources import Http, SourceError
 from advisor.sources.demo import HOLDINGS
-from advisor.util import utcnow
 
 
 @pytest.fixture(autouse=True)
@@ -138,16 +137,6 @@ def test_real_models_are_a_separate_switch_and_only_the_demo_has_samples(monkeyp
     assert isinstance(engine.llm._backends[0], OpencodexBackend)
     assert engine.llm.opencodex.closed is None and engine.jev.closed is False
     engine.store.close()
-
-
-def test_sample_news_is_gone_once_real_models_answer(tmp_path):
-    with TestClient(create_app(config(tmp_path))) as client:
-        engine = client.app.state.engine
-        engine.store.add_watch("KO", "Example", None)
-        engine.newsroom.ingest_watched(sample_answers.news("KO", utcnow()))
-        assert engine.store.has_news("KO")
-    with TestClient(create_app(config(tmp_path, samples=False))) as client:
-        assert not client.app.state.engine.store.has_news("KO")
 
 
 def test_the_pages_answer_in_the_demo_and_say_the_answers_are_samples(tmp_path, tried):

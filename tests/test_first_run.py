@@ -1,4 +1,4 @@
-"""What the first-visit guide asks the server (``GET /api/setup``): is a model there to use."""
+"""What the first-visit guide asks the server: is a model there to use, and the first plans, once each."""
 
 from __future__ import annotations
 
@@ -18,22 +18,65 @@ def dashboard(tmp_path, *, samples: bool = False) -> tuple[Any, TestClient]:
     return app.state.engine, TestClient(app)
 
 
-def test_the_guide_is_told_what_the_proxy_offers_without_asking_a_model(tmp_path, monkeypatch):
+def test_reading_the_setup_touches_nothing_and_looking_is_asked_for(tmp_path, monkeypatch):
     engine, client = dashboard(tmp_path)
+    proxy = engine.llm.opencodex
+    found = {"ready": True, "models": [MODEL], "detail": ""}
     looks: list[bool] = []
 
     async def status() -> dict[str, Any]:
-        looks.append(engine.llm.opencodex._catalog is None)
-        return {"ready": True, "models": [MODEL], "detail": ""}
+        looks.append(proxy._catalog is None)
+        return dict(found)
 
-    monkeypatch.setattr(engine.llm, "proxy_status", status)
-    engine.llm.opencodex._catalog = (0.0, [])
-    said = client.get("/api/setup").json()
-    assert said == {"verified": False, "proxy": {"ready": True, "models": [MODEL], "detail": ""}}
-    client.get("/api/setup?fresh=true")
-    assert looks == [False, True]  # a fresh look forgets what was read before the reader signed in
+    monkeypatch.setattr(proxy, "status", status)
+    kept = proxy._catalog = (0.0, [])
+    for path in ("/api/setup", "/api/setup?fresh=true"):
+        assert client.get(path).json() == {"verified": False, "proxy": None}
+    assert looks == [] and proxy._catalog is kept  # nothing asked, started or forgotten
+    said = client.post("/api/setup/look").json()
+    assert said["proxy"]["ready"] and [row["id"] for row in said["proxy"]["models"]] == ["example-model"]
+    assert looks == [True]  # a fresh look forgets what was read before the reader signed in
+    assert client.get("/api/setup").json() == said and looks == [True]
     assert engine.llm.status()["calls"] == 0
     assert not engine.settings["trading"]["enabled"]
+    # Another way to the proxy: what was seen of the old one says nothing of it.
+    proxy.configure({"mode": "standalone", "port": 0})
+    assert client.get("/api/setup").json()["proxy"] is None
+
+
+def test_the_first_plan_is_asked_for_once_for_each_stock(tmp_path, monkeypatch):
+    """Rule: a page opened again never gets round the wait before a failed analysis is tried again."""
+    engine, client = dashboard(tmp_path)
+    for symbol in ("KO", "NVDA"):
+        engine.store.add_watch(symbol, symbol, None)
+    asked: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        engine, "request_analysis", lambda symbol, *, trigger, **_: asked.append((symbol, trigger))
+    )
+    monkeypatch.setattr(type(engine.llm), "ready", property(lambda _: False))
+    assert client.post("/api/setup/first-plan").status_code == 409 and asked == []
+    monkeypatch.setattr(type(engine.llm), "ready", property(lambda _: True))
+    engine._onboarding.add("NVDA")  # under way already: it is not asked for beside that
+    assert client.post("/api/setup/first-plan").json() == {"asked": ["KO"]}
+    engine._onboarding.clear()
+    engine._queue["KO"] = engine._new_job("manual", "", 0.0)
+    engine._owe("KO", engine._queue.pop("KO"), "no answer")
+    assert engine.job_state("KO") is None  # it failed and waits to be tried again
+    assert client.post("/api/setup/first-plan").json() == {"asked": ["NVDA"]}
+    for _ in range(3):
+        assert client.post("/api/setup/first-plan").json() == {"asked": []}
+    assert asked == [("KO", "manual"), ("NVDA", "manual")]
+    # The reader's own click goes the way it always went; so does a restart, which asks for nothing anew.
+    assert client.post("/api/stocks/KO/analyze").status_code == 200
+    assert asked[-1] == ("KO", "manual") and len(asked) == 3
+    engine.store.close()
+    again, client = dashboard(tmp_path)
+    monkeypatch.setattr(again, "request_analysis", lambda *_, **__: asked.append(("again", "")))
+    assert client.post("/api/setup/first-plan").json() == {"asked": []} and len(asked) == 3
+    # Taken off the list and added again, a stock is new.
+    again.remove_symbol("KO")
+    again.store.add_watch("KO", "KO", None)
+    assert client.post("/api/setup/first-plan").json() == {"asked": ["KO"]}
 
 
 def test_the_demo_looks_for_no_proxy(tmp_path, monkeypatch):
@@ -43,9 +86,13 @@ def test_the_demo_looks_for_no_proxy(tmp_path, monkeypatch):
         raise AssertionError("the demo needs no proxy")
 
     monkeypatch.setattr(engine.llm, "proxy_status", status)
-    assert client.get("/api/setup?fresh=true").json() == {"verified": False, "proxy": None}
+    nothing = {"verified": False, "proxy": None}
+    assert client.get("/api/setup").json() == client.post("/api/setup/look").json() == nothing
 
 
 def test_the_guide_asks_for_the_password_like_any_other_page(tmp_path):
     app = create_app(Config("127.0.0.1", 0, tmp_path, "a-password", "http://advisor.test", demo=False))
-    assert TestClient(app).get("/api/setup").status_code == 401
+    client = TestClient(app)
+    assert client.get("/api/setup").status_code == 401
+    assert client.post("/api/setup/look").status_code == 401
+    assert client.post("/api/setup/first-plan").status_code == 401

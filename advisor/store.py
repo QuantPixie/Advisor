@@ -1977,6 +1977,17 @@ class Store:
     def cache_drop(self, prefix: str) -> None:
         self.execute("DELETE FROM cache WHERE key LIKE ?", (prefix + "%",))
 
+    def claim_first_plan(self, symbol: str) -> bool:
+        """Whether the guide's one request for a stock's first analysis is still to be made; it now is."""
+        claimed = self.execute(
+            "INSERT OR IGNORE INTO cache (key, value, fetched_at) VALUES (?, 'true', ?)",
+            (f"first-plan:{symbol}", time.time()),
+        )
+        return claimed.rowcount > 0
+
+    def forget_first_plan(self, symbol: str) -> None:
+        self.execute("DELETE FROM cache WHERE key = ?", (f"first-plan:{symbol}",))
+
     # --- watchlist --------------------------------------------------------------------
 
     def watchlist(self) -> list[dict[str, Any]]:
@@ -3032,14 +3043,6 @@ class Store:
 
     def has_news(self, symbol: str) -> bool:
         return bool(self.scalar("SELECT 1 FROM news_symbols WHERE symbol = ? LIMIT 1", (symbol,)))
-
-    def drop_news_from(self, source: str) -> None:
-        """Drop every article one source brought; its numbers are not given to others (``add_news``)."""
-        if not self.scalar("SELECT 1 FROM news WHERE source = ? LIMIT 1", (source,)):
-            return
-        with self.transaction():
-            self._last_news_id = max(self._last_news_id, self.scalar("SELECT max(id) FROM news") or 0)
-            self.execute("DELETE FROM news WHERE source = ?", (source,))
 
     def purge_symbol_news(self, symbol: str) -> None:
         """Drop articles that only concerned a symbol the user stopped watching. After a restart the number of

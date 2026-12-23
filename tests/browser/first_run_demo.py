@@ -31,14 +31,19 @@ class SignedOut(FakeLLM):
     def __init__(self) -> None:
         super().__init__()
         self.proxy, self.proven = "absent", False
-        self.opencodex = self
+        self.opencodex, self.last_status = self, None
 
-    def forget(self) -> None: ...
+    def forget(self) -> None:
+        self.last_status = None
 
     def status(self) -> dict[str, Any]:
         return super().status() | {"verified": self.proven}
 
     async def proxy_status(self) -> dict[str, Any]:
+        self.last_status = self.found()
+        return self.last_status
+
+    def found(self) -> dict[str, Any]:
         found = {"mode": "shared", "installed": False, "ready": False, "port": None, "models": []}
         if self.proxy == "absent":
             return found | {"dashboard_url": None, "detail": ""}
@@ -125,7 +130,7 @@ def dashboard(path: Path, port: int) -> Any:
         e._outage, e._retry_at = None, 0.0
         e.store.execute("DELETE FROM advisories")
         apply({"sources": {"alpaca_key_id": "", "alpaca_secret_key": ""}})
-        fake.proxy, fake.proven = "absent", False
+        fake.proxy, fake.proven, fake.last_status = "absent", False, None
         return {"ok": True}
 
     return app

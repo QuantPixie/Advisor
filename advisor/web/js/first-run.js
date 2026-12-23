@@ -38,13 +38,25 @@ export function useGuide(data, asked) {
   useEffect(() => { if (open && own !== "open") mark("open"); }, [open]);  // on opening only, or closing would undo itself
   const samples = Boolean(data?.sample_answers);
   const setup = useAsync(() => open && !samples ? api.get("/setup") : Promise.resolve(null), [open, samples]);
+  const [looking, setLooking] = useState(false);
+  // Reading the setup looks for nothing. Looking is asked for: here once as the guide opens without a
+  // model, then by "重新检测" and while an account is being signed in to.
+  const look = () => { setLooking(true); return api.post("/setup/look").then(setup.reload).finally(() => setLooking(false)); };
+  const looked = useRef(false);
+  const missing = open && !samples && !answered && Boolean(setup.data) && !setup.data.verified;
+  useEffect(() => {
+    if (!open) looked.current = false;
+    if (!missing || looked.current) return;
+    looked.current = true;
+    look().catch(failed);
+  }, [open, missing]);
   const done = {
     stocks: Boolean(data?.watchlist.length),
     model: samples || answered || Boolean(setup.data?.verified),
     data: skipped || Boolean(data && (data.data_mode !== "none" || data.portfolio)),
   };
   return {
-    open, done, samples, setup,
+    open, done, samples, setup, looking, look,
     known: samples || Boolean(setup.data || setup.error),  // until the model's state is read, no step has moved
     current: ["stocks", "model", "data"].find((key) => !done[key]) || "plan",
     picking: open && !(done.stocks && done.model),
@@ -97,7 +109,7 @@ const INSTALL = "uv run advisor opencodex install";
 function Model({ guide }) {
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
-  const { setup, done, samples } = guide;
+  const { setup, done, samples, look } = guide;
   const proxy = setup.data?.proxy;
   const current = guide.current === "model";
   const waiting = Boolean(!done.model && proxy?.ready && !proxy.models.length);
@@ -106,7 +118,6 @@ function Model({ guide }) {
     setProblem("");
     try { await work(); } catch (error) { setProblem(error.message); } finally { setBusy(""); }
   };
-  const look = () => api.get("/setup?fresh=true").then(setup.reload);
   // The account is being signed in to in another tab: this page notices by itself.
   useEffect(() => {
     if (!waiting) return undefined;
@@ -128,7 +139,9 @@ function Model({ guide }) {
   let body = null;
   if (done.model || !current) body = null;
   else if (setup.error) body = html`<div class="note"><${Icon} name="alert" /><div>${setup.error.message}</div></div><div>${recheck}</div>`;
-  else if (!proxy) body = html`<div class="row small muted" role="status"><span class="spinner"></span>正在检测这台机器上的 OpenCodex</div>`;
+  else if (!proxy) body = guide.looking || setup.loading
+    ? html`<div class="row small muted" role="status"><span class="spinner"></span>正在检测这台机器上的 OpenCodex</div>`
+    : html`<div>还没有检测结果。</div><div>${recheck}</div>`;
   else if (proxy.ready && proxy.models.length) body = html`
     <div>${t`找到了可用的 OpenCodex，里面有 ${proxy.models.length} 个模型。`}</div>
     ${proxy.detail && html`<div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div>`}
@@ -243,10 +256,10 @@ function FirstPlan({ data, guide, moved, reload }) {
   const [busy, setBusy] = useState(false);
   const written = data.watchlist.find((row) => row.advisory);
   const working = data.watchlist.find((row) => row.job);
-  const start = async () => {
+  const ask = async (work) => {
     setBusy(true);
     try {
-      for (const row of data.watchlist.filter((row) => !row.advisory && !row.job)) await api.post(`/stocks/${row.symbol}/analyze`);
+      await work();
       reload();
     } catch (error) {
       failed(error);
@@ -254,14 +267,14 @@ function FirstPlan({ data, guide, moved, reload }) {
       setBusy(false);
     }
   };
-  // Stocks added before a model was there have waited for one, or failed for want of it. Asked once,
-  // when the last step is done here; a page opened again on a failure leaves it to the reader.
+  const start = () => ask(async () => {
+    for (const row of data.watchlist.filter((row) => !row.advisory && !row.job)) await api.post(`/stocks/${row.symbol}/analyze`);
+  });
+  // Stocks added before a model was there have waited for one, or failed for want of it. The server asks
+  // for each once, however often this page is opened; after a failure it is the reader's to try again.
   // One still under way from before the model was there is waited for first: it may yet fail for want of it.
-  const asked = useRef(false);
   useEffect(() => {
-    if (asked.current || written || working || (!moved && data.analysis_outage)) return;
-    asked.current = true;
-    start();
+    if (!written && !working && (moved || !data.analysis_outage)) ask(() => api.post("/setup/first-plan"));
   }, [Boolean(written), Boolean(working)]);
   return html`<div class="guide-plan">
     <h3 id="guide-plan" tabindex="-1">${written ? t`${written.symbol} 的第一份计划写好了` : t("准备好了，正在等第一份计划")}</h3>

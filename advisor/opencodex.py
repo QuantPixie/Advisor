@@ -182,6 +182,7 @@ class Opencodex:
         self._adopted: int | None = None  # an instance of ours left running by an earlier process
         self._found_port: tuple[float, int] | None = None
         self._catalog: tuple[float, list[dict[str, Any]]] | None = None
+        self.last_status: dict[str, Any] | None = None  # what the last look found, for reading without one
         self._billing: dict[str, str] = {}
         self._billing_at = 0.0
         self.mode, self._port = "shared", 0
@@ -198,7 +199,7 @@ class Opencodex:
         mode = config["mode"] if config["mode"] in MODES else "shared"
         port = int(config["port"] or 0)
         if (mode, port) != (self.mode, self._port):
-            self._found_port = self._catalog = None
+            self._found_port = self._catalog = self.last_status = None
             self._billing = {}
             self._billing_at = 0.0
         self.mode, self._port = mode, port

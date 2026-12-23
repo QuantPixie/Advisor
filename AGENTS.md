@@ -224,7 +224,9 @@ OpenCodex and the decision models stay closed to it. Samples pass the same valid
 guardrails as a model's answer, stand on simulated prices only, are marked on every page and are
 never counted as model calls. `ADVISOR_DEMO_MODELS=1` lets real models answer in the demo and spends
 subscription quota, so it needs separate authorization, as any real-model check does. Use offline
-fixtures and a fake model for tests.
+fixtures and a fake model for tests. The demo keeps to `demo/` inside the data directory, takes no
+account or key from the environment, and its desk refuses every broker write and authorization
+(`Desk(demo=True)`), with real models too.
 
 ```bash
 uv sync

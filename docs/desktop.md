@@ -51,7 +51,7 @@ npm run smoke
 
 Use `npm start` to open the desktop app from source. The build verifies the CPython archive, installs locked dependencies and builds the current Advisor wheel. `package-runtime` archives the local runtime, OpenCodex and Codex CLI separately. The desktop build embeds their version, platform, size and SHA-256 from `runtime-manifest.json`. Rebuild the app after changing any component. For offline installation, use the files listed in `SHA256SUMS.txt` from the same `dist` directory.
 
-`npm run smoke` installs and verifies all three components in a temporary directory, starts a local demo service and checks the dashboard and service status. Add `-- --executable PATH` to test an installed binary. Linux CI also compares the executables from the DEB and the tarball byte for byte.
+`npm run smoke` installs and verifies all three components in a temporary directory, starts a local demo service, whose data goes in the `demo` folder of its data directory, and checks the dashboard and service status. Add `-- --executable PATH` to test an installed binary. Linux CI also compares the executables from the DEB and the tarball byte for byte.
 
 Pushes to `main` and `dev` run CI without building installers. For a preview, open **Actions → Desktop packages → Run workflow** and choose the branch and platform. Choose one platform to save storage, or keep `all` for all four. Preview artifacts expire after seven days.
 

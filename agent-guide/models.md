@@ -149,4 +149,5 @@
     normalization. Write one on simulated prices only, say nothing of a real company as fact, mark it
     on the page (`ui.isSample`) and never count it: no usage record, no `calls`, no `last_task`. A
     task without a sample says that the demo has no model switched on. Sample news has the source
-    `demo` and is dropped at the first start on which models answer.
+    `demo`. It never meets real records: `Config.from_env` gives the demo a directory of its own
+    (`config.DEMO_DIR`), and `settings.DEMO_OVERRIDES` names all it may take from the environment.

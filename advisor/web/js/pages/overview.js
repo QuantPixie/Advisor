@@ -13,7 +13,7 @@ import { alertLink, cardLink, itemKey, kept } from "../long-actions.js";
 import { brief, QueueCard } from "../queue.js";
 import { Stress } from "../risk.js";
 import {
-  Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, SampleTag, Segmented, Snapshot, Sparkline, StanceBadge, SyncNotice, toast, useAsync, useClock, useLive, useView, ViewSwitch,
+  Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, SampleTag, Segmented, Snapshot, Sparkline, StanceBadge, SyncNotice, toast, useAsync, useClock, useLive, useMeta, useView, ViewSwitch,
   volatilityLabel, severity,
 } from "../ui.js";
 
@@ -529,15 +529,17 @@ export function ModelStatus({ data }) {
   </div>`;
 }
 
-export function DemoNotice({ portfolio, samples }) {
+export function DemoNotice({ portfolio, samples, demo = false, simulated = true }) {
   return html`<div class="banner demo"><${Icon} name="alert" />
-    <div class="grow"><b>模拟行情</b> · ${accountKind(portfolio)}
+    <div class="grow"><b>${simulated ? t("模拟行情") : t("演示模式")}</b> · ${accountKind(portfolio)}
+      ${demo && html`<div><b>演示模式不下单。</b></div>`}
       <div>${samples ? t("研判和回答都是内置示例，不调用模型，也不花额度。新闻可能来自真实来源，但没有人评估过。请勿据此投资。")
         : t("新闻和财报可能来自真实来源。你打开了真模型，调用会消耗额度或产生费用。请勿依据模拟行情投资。")}</div></div>
-    <a class="btn small" href="#/settings">接入行情数据</a></div>`;
+    ${simulated && html`<a class="btn small" href="#/settings">接入行情数据</a>`}</div>`;
 }
 
 export function OverviewPage({ params = {}, session, onSessionChanged }) {
+  const { demo } = useMeta();
   const snapshot = useAsync(() => api.get("/overview"), []);
   const { data, error, reload, at } = snapshot;
   useLive(["quotes", "advisory", "news", "job", "alert", "alerts-read", "settings", "plan", "acted", "orders"], reload);
@@ -598,7 +600,7 @@ export function OverviewPage({ params = {}, session, onSessionChanged }) {
       add=${html`<${AddSymbol} onAdded=${reload} />`} />`}
     <div class="banners">
     ${visitor && html`<${visitor.Notice} data=${feed} />`}
-    ${data.data_mode === "simulated" && html`<${DemoNotice} portfolio=${data.portfolio} samples=${data.sample_answers} />`}
+    ${(demo || data.data_mode === "simulated") && html`<${DemoNotice} portfolio=${data.portfolio} samples=${data.sample_answers} demo=${demo} simulated=${data.data_mode === "simulated"} />`}
     ${data.data_mode === "none" && !guide.open && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>尚未接入行情：</b>新闻与财报照常工作，但没有价格、走势图和期权分析。</div>
       <a class="btn small" href="#/settings">接入行情数据</a></div>`}

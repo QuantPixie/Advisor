@@ -2258,7 +2258,7 @@ async def test_an_order_leaves_only_through_the_desk_and_only_when_everything_al
     gate = Gate(engine.store)
     desk = Desk(engine.store, engine.settings, engine.research, lambda: gate.required)
     engine.store.add_watch("NVDA", "NVIDIA CORP", None)
-    assert "演示模式" in desk.state()["reason"]
+    assert "接入券商账户" in desk.state()["reason"]
 
     broker = Broker()
     engine.research.attach(broker)
@@ -8745,7 +8745,7 @@ async def test_an_option_order_is_confirmed_in_advance_and_taken_back_through_th
     door = stock + "/options/standing/confirmation"
     use = {"step": "position", "kind": "protective_put"}
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(engine.config)), base_url="http://advisor.test"
+        transport=httpx.ASGITransport(app=service_app(engine.config)), base_url="http://advisor.test"
     ) as client:
         await client.post("/api/login", json={"password": "correct horse"})
         no_step = await client.post(door, json=TWO_PUTS | {"step": "t9", "kind": "covered_call"})
@@ -8892,7 +8892,7 @@ async def test_plan_multiplier_is_per_advisory_and_applies_to_previews_without_p
     uri = stock + "/plan/multiplier"
     data = {"advisory_id": advisory["id"], "multiplier": 2}
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(engine.config)), base_url="http://advisor.test"
+        transport=httpx.ASGITransport(app=service_app(engine.config)), base_url="http://advisor.test"
     ) as client:
         await client.post("/api/login", json={"password": "correct horse"})
         initial = (await client.get(stock)).json()["plan"]
@@ -9373,7 +9373,7 @@ async def test_a_key_event_is_settled_by_its_document_through_the_plans_own_outc
     monkeypatch.setattr("advisor.trading.stocks_trade", lambda: True)
     monkeypatch.setattr("advisor.trading.is_overnight", lambda: False)
     monkeypatch.setattr("advisor.api.Engine", lambda config: engine)
-    app = create_app(engine.config)
+    app = service_app(engine.config)
     asked: list[dict] = []
 
     finish = asyncio.Event()
@@ -9488,6 +9488,13 @@ async def test_a_key_event_is_settled_by_its_document_through_the_plans_own_outc
 def desk_of(app):
     """The desk the app was built with (the planner's ``execute`` is its bound ``fire``)."""
     return app.state.engine.planner.execute.__self__
+
+
+def service_app(config: Config):
+    """The simulator's prices behind a real service's desk, for tests whose orders go to a stand-in broker."""
+    app = create_app(config)
+    desk_of(app)._demo = False
+    return app
 
 
 def test_the_doors_of_a_document_watch_want_a_session_a_click_and_take_no_verdict(tmp_path):
@@ -9721,7 +9728,7 @@ async def test_share_target_is_exact_per_advisory_and_never_rewrites_a_signed_bu
     uri = "/api/stocks/NVDA"
     data = {"advisory_id": advisory["id"], "multiplier": 1}
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(engine.config)), base_url="http://advisor.test"
+        transport=httpx.ASGITransport(app=service_app(engine.config)), base_url="http://advisor.test"
     ) as client:
         await client.post("/api/login", json={"password": "correct horse"})
         size = uri + "/plan/multiplier"

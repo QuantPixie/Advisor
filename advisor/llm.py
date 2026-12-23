@@ -2511,6 +2511,7 @@ class LLM:
             }
             for row in models
         ]
+        self.opencodex.last_status = proxy
         return proxy
 
     def backup_for(self, task: str, model: str, chosen: str) -> tuple[str, str]:

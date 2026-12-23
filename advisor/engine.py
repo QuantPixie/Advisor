@@ -354,7 +354,7 @@ class Engine:
         self.hub = Hub()
         self.store = Store(config.data_dir / "advisor.sqlite3", lambda: self.hub.publish("activity", {}))
         timing.record(self.store.interrupt_analysis_timings)
-        self.settings = Settings(self.store, channel_defaults())
+        self.settings = Settings(self.store, channel_defaults(), demo=config.demo)
         wording.use(self.settings["reader"]["language"])
         self._sending_notices: set[tuple[str, int, str]] = set()
         self.store.alert_targets = self._alert_targets
@@ -904,8 +904,6 @@ class Engine:
             if backend
             else wording.say("服务启动（行情源：{data_mode}，模型通道：未配置）", data_mode=mode),
         )
-        if not self.llm.samples:  # the demo's sample news has no place beside real answers
-            self.store.drop_news_from(sample_answers.SOURCE)
         self.store.orphan_pending_discussion()
         self.store.orphan_pending_assistant()
         self.plan_checks.resume()
@@ -1148,6 +1146,7 @@ class Engine:
             self.hub.publish("rtpr", {"reset": True})
         self.store.cache_drop(f"draft-review:{symbol}:")
         self.store.cache_drop(f"plan-check:{symbol}")
+        self.store.forget_first_plan(symbol)
         self.store.purge_symbol_news(symbol)
         self.plan_checks.forget(symbol)
         self._asking.pop(symbol, None)
@@ -1246,6 +1245,23 @@ class Engine:
         leads = {row["cluster_id"]: row for row in sorted(rows, key=lambda row: row["importance"])}
         stories = sorted(leads.values(), key=lambda row: -row["importance"])
         return [row["id"] for row in _told_once(stories)[:limit]]
+
+    def first_plans(self) -> list[str]:
+        """Ask for the first analysis of every stock without one, for the first-visit guide.
+
+        Once for each stock, whatever page asks and however often: after that a failed analysis
+        keeps to its own waits (``_owe``) until the reader asks for it by hand. One under way is
+        not asked for a second time, and what it comes to is waited for before this counts.
+        """
+        asked = []
+        for watch in self.store.watchlist():
+            symbol = watch["symbol"]
+            if self.job_state(symbol) or self.store.latest_advisory(symbol):
+                continue
+            if self.store.claim_first_plan(symbol):
+                self.request_analysis(symbol, trigger="manual", delay=0)
+                asked.append(symbol)
+        return asked
 
     def request_analysis(
         self,

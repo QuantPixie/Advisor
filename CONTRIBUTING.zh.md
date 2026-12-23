@@ -17,8 +17,8 @@
 需要 Python 3.12 或更新的版本，以及 [uv](https://docs.astral.sh/uv/)。前端没有构建步骤。
 
 **先试试演示。** 设置 `ADVISOR_DEMO=1` 启动，不用填凭证，也不调用模型，不花额度。研判和回答是内置示例，
-价位按模拟行情算出，页面上都标着「示例」。断网也能用。想用自己的模型试模拟行情，再加上
-`ADVISOR_DEMO_MODELS=1`，这时会消耗额度。只想看看界面，可以打开[只读研究台](https://quantpixie.com/zh/demo/)。
+价位按模拟行情算出，页面上都标着「示例」。断网也能用。演示模式不下单，数据单独存在数据目录下的 `demo` 文件夹，
+不会动到你正式的记录、设置和密钥。想用自己的模型试模拟行情，再加上 `ADVISOR_DEMO_MODELS=1`，这时会消耗额度。只想看看界面，可以打开[只读研究台](https://quantpixie.com/zh/demo/)。
 
 ```bash
 uv sync --locked

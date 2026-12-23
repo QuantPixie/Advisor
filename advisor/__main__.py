@@ -113,6 +113,7 @@ def serve(config: Config, sockets: list[socket.socket], *, desktop: bool = False
         )
     if config.demo:
         log.warning("ADVISOR_DEMO=1: prices and option chains are simulated until market keys are set.")
+        log.info("The demo places no orders and keeps its data apart from the real service.")
         if config.sample_answers:
             log.info(
                 "Answers are built-in samples, no model is called. ADVISOR_DEMO_MODELS=1 uses real ones."
