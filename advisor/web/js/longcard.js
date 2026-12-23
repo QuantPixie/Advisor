@@ -548,7 +548,7 @@ function ReadOnlyFinding({ plan, step, checking = false }) {
 }
 
 /** Load one coherent view. On a failed read, do not keep offering the old confirmation. */
-export function LongCard({ symbol, alert: brought, alertId, focus, planId, answered, onClose }) {
+export function LongCard({ symbol, alert: brought, alertId, focus, planId, linkedStep, answered, onClose }) {
   const [early, setEarly] = useState(null);
   const generation = useRef(0);
   const view = useAsync(async () => {
@@ -567,9 +567,11 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, answe
     if (brought) return brought;
     if (answered) return null;
     const list = await api.get(alertId ? `/alerts?alert_id=${alertId}` : "/alerts?limit=30");
-    return list.items.find((row) => row.symbol === symbol && (!focus || (row.plan_step && focus.endsWith(`:${row.plan_step}`))) && (alertId ? row.id === alertId
+    return list.items.find((row) => row.symbol === symbol
+      && (linkedStep == null || (row.advisory_id === planId && row.plan_step === linkedStep))
+      && (!focus || (row.plan_step && focus.endsWith(`:${row.plan_step}`))) && (alertId ? row.id === alertId
       : Date.now() - new Date(row.created_at).getTime() < RECENT_HOURS * 3600 * 1000)) || null;
-  }, [symbol, alertId, focus, answered]);
+  }, [symbol, alertId, focus, answered, planId, linkedStep]);
   const { data, orders, watches } = view.data || {};
   const plan = data?.plan;
   const tick = useTicks()(symbol, view.at);

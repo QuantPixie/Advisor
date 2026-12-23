@@ -798,6 +798,10 @@ export function StockPage({ symbol }) {
       const params = new URLSearchParams(location.hash.split("?")[1] || "");
       const asked = { act: params.get("act"), alertId: Number(params.get("alert")), draft: params.get("draft"), watch: params.get("watch") };
       if (!asked.act && !asked.draft && !asked.watch) return;
+      if (asked.act && (params.has("plan") || params.has("step"))) {
+        asked.planId = Number(params.get("plan"));
+        asked.linkedStep = params.get("step") || "";
+      }
       history.replaceState(null, "", `#/stock/${symbol}${params.get("see") === "plan" ? "?see=plan" : ""}`);
       arrive.current(asked);
     };
@@ -940,9 +944,14 @@ export function StockPage({ symbol }) {
   };
 
   const toWhy = () => { chooseTab("why"); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  arrive.current = ({ act, alertId, draft, watch }) => {
+  arrive.current = ({ act, alertId, draft, watch, planId, linkedStep }) => {
     const step = draft && planSteps(data.plan).find((row) => row.id === draft && row.order);
-    if (act) return openLongCard({ symbol, alertId: Number.isSafeInteger(alertId) && alertId > 0 ? alertId : undefined });
+    if (act) {
+      const valid = Number.isSafeInteger(alertId) && alertId > 0;
+      // An incomplete bound link must not select an unrelated default action.
+      if (linkedStep != null && (!valid || !linkedStep || !Number.isSafeInteger(planId))) planId = -1;
+      return openLongCard({ symbol, alertId: valid ? alertId : undefined, planId, linkedStep });
+    }
     if (step) return draftStep(step);
     setTab("plan");
     // The card that drafts such an order is part of the plan's tab: it is told once it is on the page.

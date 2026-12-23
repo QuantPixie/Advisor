@@ -3005,3 +3005,14 @@ textarea.key-text, .key-shown { font-family: ui-monospace, SFMono-Regular, Menlo
   .event-rate { grid-template-columns: 1fr auto; }
   .event-rate b { grid-column: 1 / -1; }
 }
+
+/* The dashboard fills the display in standalone mode. Keep controls clear of cutouts. */
+body {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+@media (max-width: 760px) {
+  .sidebar { top: env(safe-area-inset-top); left: env(safe-area-inset-left);
+    height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .drawer, .dock { top: env(safe-area-inset-top); bottom: env(safe-area-inset-bottom);
+    right: env(safe-area-inset-right); max-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right)); }
+}

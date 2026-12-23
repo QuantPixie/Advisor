@@ -99,6 +99,41 @@ async function disclosure(page, width) {
 try {
   // --- desktop, Chinese: the whole way from an alert to an order, and on to the next step ---------------
   let page = await open(1280);
+  // A phone following a push may land on the sign-in page first.
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  phone.setDefaultTimeout(10000);
+  const { items } = await (await page.request.get(base + "/api/alerts")).json();
+  const trigger = items.find(row => row.symbol === "NVDA" && row.plan_step === "b1");
+  const link = base + `/#/stock/NVDA?act=1&alert=${trigger.id}&plan=${trigger.advisory_id}&step=b1`;
+  await phone.goto(link);
+  const manifestUrl = await phone.locator('link[rel="manifest"]').evaluate(el => el.href);
+  const manifest = await phone.request.get(manifestUrl);
+  assert.equal(manifest.headers()["cache-control"], "no-cache");
+  const app = await manifest.json();
+  assert.equal(app.display, "standalone");
+  assert.deepEqual(app.icons.map(icon => icon.sizes), ["192x192", "512x512", "512x512"]);
+  assert.equal(app.icons[2].purpose, "maskable");
+  const apple = await phone.locator('link[rel="apple-touch-icon"]').evaluate(el => el.href);
+  for (const icon of [...app.icons, { src: apple, sizes: "180x180" }]) {
+    const image = await phone.request.get(new URL(icon.src, manifestUrl).href);
+    assert.equal(image.headers()["cache-control"], "no-cache");
+    const png = await image.body();
+    assert.equal(png.readUInt32BE(16) + "x" + png.readUInt32BE(20), icon.sizes);
+  }
+  await phone.locator("#login-password").fill("demo");
+  await phone.locator("#login-password").press("Enter");
+  await confirmSend(phone).waitFor();
+  assert.equal(await item(phone, "s:b1").locator(".long-item-head").getAttribute("aria-expanded"), "true");
+  assert.doesNotMatch(phone.url(), /act=1/);
+  await check(phone, "phone-push-390");
+  for (const stale of [link.replace("&plan=" + trigger.advisory_id, "&plan=999999"), link.replace("step=b1", "step=s1")]) {
+    await phone.keyboard.press("Escape");
+    await phone.goto(stale);
+    await card(phone).getByText("原提醒或计划已失效").waitFor();
+    assert.equal(await card(phone).locator(".long-item.open").count(), 0);
+  }
+  assert.deepEqual((await desk()).sent, []);
+  await phone.close();
   await page.clock.install();  // time runs as it does, and can be moved on to where a check has grown old
   await page.goto(base + "/");
   const attention = page.locator(".attention");

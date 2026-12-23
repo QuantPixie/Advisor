@@ -3101,6 +3101,8 @@ class Engine:
             link = f"{self.config.public_url}/#/intraday?tab=parallel&position={quote(position, safe='')}"
         elif symbol:
             link = f"{self.config.public_url}/#/stock/{symbol}?act=1&alert={alert_id}"
+            if alert.get("advisory_id") and alert.get("plan_step"):
+                link += f"&plan={alert['advisory_id']}&step={quote(alert['plan_step'], safe='')}"
         message = Message(
             f"[{wording.say(LEVELS[level])}] {alert['title']}", alert["body"], link, level, symbol
         )

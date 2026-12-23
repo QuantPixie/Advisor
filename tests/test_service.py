@@ -5559,7 +5559,7 @@ async def test_action_card_alert_is_immediate_and_keeps_its_exact_step(engine: E
     heads_up, decision = [data for kind, data in seen if kind == "alert" and data["plan_step"] == "c1"]
     assert not heads_up["prompt"] and decision["prompt"]
     assert decision["advisory_id"] == advisory["id"]
-    assert links[-1].endswith(f"#/stock/NVDA?act=1&alert={decision['id']}")
+    assert links[-1].endswith(f"#/stock/NVDA?act=1&alert={decision['id']}&plan={advisory['id']}&step=c1")
     assert ("delivered", {"id": decision["id"]}) in seen
     held = await engine.raise_alert(
         symbol="NVDA",
