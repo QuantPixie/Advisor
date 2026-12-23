@@ -618,6 +618,7 @@ export function OverviewPage() {
     ${!data.advisories.length && html`<${ModelStatus} data=${data} />`}
     </div>
 
+    ${visitor && html`<${visitor.Plans} data=${data} />`}
     <div class=${`daily-board ${view}`}>
       <${Attention} plan=${data.plan || []} urgent=${data.urgent || []} unattended=${data.unattended || []} stepIds=${data.unattended_steps} arrangements=${data.arrangements || []}
       plans=${Object.fromEntries(watchlist.map((row) => [row.symbol, row.advisory?.id]))} trading=${data.trading} progress=${data.review_progress || []} />

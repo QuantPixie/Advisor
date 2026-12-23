@@ -2,14 +2,87 @@
 import { html } from "./i18n.js";
 import { useState } from "./lib.js";
 import { dateTime, integer } from "./format.js";
-import { Card, Delta, Empty, Icon, Segmented, Sparkline } from "./ui.js";
-import { actions, date, iso, reasons, share, status, tr } from "./market.js";
+import { Card, Delta, Empty, Icon, Segmented, Sparkline, useAsync } from "./ui.js";
+import { localized } from "./documents.js";
+import { actions, date, iso, names, reasons, share, status, tr } from "./market.js";
+import { atOnce, eventDay, eventState, inOrder, lineWhen, outcomeCalls, priceLines, stepDoes } from "./plangraph.js";
 
 export const held = tr("Paper holdings", "模拟持仓");
 export function PaperPosition({row}) {
   return row.paperHolding ? html`${tr("Paper", "模拟")} <${Delta} value=${row.paperGain} digits=${1} />`
     : tr("Paper · —", "模拟 · —");
 }
+
+/**
+ * Why the paper account holds nothing, from its own record: the state of the account first, then the
+ * targets of the last ranking (`paper_demo/model.py` gives a stock no weight unless its expected return
+ * outweighs its risk) and the reason on the last decision. Nothing on file is said as that.
+ */
+export function whyFlat(paper, state) {
+  if (state === "paused") return tr("The operator has paused orders, so no position can be opened for now.", "模拟盘已暂停下单，现在不会建仓。");
+  if (state === "pending") return tr("An order is still waiting for its receipt.", "有一笔订单还在等回报。");
+  const [at, action, , , reason] = paper.decisions?.[0] || [];
+  if (!at) return tr("The operator has not made a decision yet.", "启用以来还没有做过决策。");
+  const picks = paper.picks || [];
+  const when = dateTime(iso(at));
+  if (action === "hold" && picks.length && picks.every(([, weight]) => !weight)) return tr(
+    `Last decision ${when}: wait. The rules rank 16 large US stocks and funds by the return expected over five sessions, less a charge for volatility. None came out positive, so every target is 0% and the account stays in cash.`,
+    `最近一次决策（${when}）是观望。规则估算 16 只美股大盘股和基金未来五个交易日的收益，再扣掉波动风险。这次没有一只结果为正，目标仓位都是 0%，所以留着现金。`);
+  if (action === "hold") return tr(`Last decision ${when}: wait. No trade met the rules.`, `最近一次决策（${when}）是观望，没有符合规则的交易。`);
+  const said = [actions[action], reasons[reason]].filter(Boolean).join(" · ");
+  return tr(`Last decision ${when}: ${said}.`, `最近一次决策（${when}）是${said}。`);
+}
+
+const some = (rows) => rows || [];
+/** What an outcome has the reader do, each a line; none where it asks for nothing. Older documents lack some lists. */
+function doing(outcome) {
+  const acts = some(outcome.acts), lines = some(outcome.lines), drops = some(outcome.drops);
+  return [
+    ...(acts.length ? [outcomeCalls({ acts, lines: [], drops: [] })] : []),
+    ...lines.map((line) => tr(`${lineWhen(line)}: ${stepDoes(line)}`, `${lineWhen(line)}：${stepDoes(line)}`)),
+    ...(drops.length ? [outcomeCalls({ acts: [], lines: [], drops })] : []),
+  ];
+}
+const trades = (outcome) => some(outcome.acts).length + some(outcome.lines).length > 0;
+
+/** The part of a plan worth showing first: the event with a trade in one of its outcomes, or else the next event. */
+function highlight(symbol, plan) {
+  if (!plan) return null;
+  const events = inOrder(some(plan.graph?.events).map((event) => ({ ...event, outcomes: some(event.outcomes), after: some(event.after) })))
+    .filter((event) => ["due", "awaited", "later"].includes(eventState(event)));
+  const acting = events.find((event) => event.outcomes.some(trades));
+  const table = { ...plan, targets: some(plan.targets), entries: some(plan.entries), sells: some(plan.sells) };
+  const lines = [...atOnce(table), ...priceLines(table)].filter((line) => !["done", "skipped"].includes(line.status));
+  const next = events.find((event) => eventState(event) !== "later");
+  return { symbol, event: acting || next, acts: Boolean(acting), lines };
+}
+
+/** The plans with something to do under one of their outcomes, or, with none, what is waited for next. */
+export function Plans({ data }) {
+  const { data: plans } = useAsync(() => Promise.all(data.watchlist.map((row) => localized("stock-" + row.symbol)
+    .then((view) => highlight(row.symbol, view.plan), () => null))), [data]);
+  const found = (plans || []).filter(Boolean);
+  const soonest = (left, right) => (left.event?.due || "9999").localeCompare(right.event?.due || "9999");
+  const acting = found.filter((row) => row.acts || row.lines.length)
+    .sort((left, right) => Number(right.acts) - Number(left.acts) || soonest(left, right));
+  const shown = acting.length ? acting : found.filter((row) => row.event).sort(soonest);
+  if (!shown.length) return null;
+  return html`<div class="public-plans"><${Card} flush icon="target" title=${acting.length ? tr("Plans with a trade in them", "有动作的计划") : tr("What the plans wait for next", "最近要等的事件")}
+    sub=${acting.length ? tr("Each result is tied to its action before the news arrives.", "消息还没出，每种结果该怎么做已经写好。") : tr("No plan calls for a trade right now.", "目前没有计划需要买卖。")}>
+    <div class="public-plan-list">${shown.map(({ symbol, event, acts, lines }) => html`<a class="public-plan" key=${symbol} href=${`#/stock/${symbol}?see=plan`}>
+      <span class="public-plan-head"><b>${symbol} <span class="muted">${names[symbol]}</span></b>
+        <span class="public-plan-open">${tr("Open plan", "看计划")}<${Icon} name="chevron" size=${13} /></span></span>
+      ${event && (acts || !lines.length) ? html`
+        <span class="public-plan-event">${event.what}<span class="muted"> · ${eventDay(event)}</span></span>
+        ${event.outcomes.map((outcome) => { const steps = doing(outcome); return html`<span class=${`public-outcome${trades(outcome) ? " act" : ""}`} key=${outcome.ref || outcome.key}>
+          <span class="public-odds num">${outcome.probability == null ? "" : outcome.probability + "%"}</span>
+          <span><span>${outcome.label}</span><b>${steps.length ? steps.map((step) => html`<span key=${step}>${step}</span>`) : tr("Nothing to do", "不用动")}</b></span></span>`; })}`
+      : lines.map((line) => html`<span class="public-outcome act" key=${line.id}><span class="public-odds"></span>
+          <span><span>${lineWhen(line)}</span><b>${stepDoes(line)}</b></span></span>`)}
+    </a>`)}</div>
+  <//></div>`;
+}
+
 const portfolio = tr("Paper portfolio", "模拟盘");
 const since = tr("Return since launch", "启用以来收益");
 export function Portfolio({data: {paper, state, watchlist}, full}) {
@@ -26,7 +99,7 @@ export function Portfolio({data: {paper, state, watchlist}, full}) {
           <div class="mini"><span>${tr("Stocks held", "持仓只数")}</span><b class="num">${positions.length}</b></div>
           <div class="mini"><span>${tr("Paper return", "模拟收益走势")}</span><${Sparkline} values=${paper.curve.map(([,n]) => n)} height=${24} /></div>
         </div>
-        ${!positions.length ? html`<${Empty} icon="wallet" title=${tr("No stocks held in the paper account", "模拟账户里没有股票持仓")} />`
+        ${!positions.length ? html`<${Empty} icon="wallet" title=${tr("No stocks held in the paper account", "模拟账户里没有股票持仓")}>${whyFlat(paper, state)}<//>`
         : html`<div class="table-wrap"><table class="holdings-table">
           <thead><tr><th>${tr("Stock", "股票")}</th><th class="right">${quantity}</th><th class="right">${gain}</th><th class="right">${weight}</th></tr></thead>
           <tbody>${positions.map(([symbol,n,w,r]) => html`<tr key=${symbol}>

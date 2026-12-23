@@ -58,6 +58,88 @@ function reads(requests) {
     assert.ok(requests.includes("GET /api/"+required),required);
 }
 
+// The plans come first in the demo: what each result means and does, one click from the plan itself.
+async function checkPlans({page, at, fixture, home, width, url, fit, snap, label, audit}) {
+  const english = home === "/";
+  const {view, demo} = fixture;
+  const refresh = async () => {
+    view.index.asof++;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  };
+  const names = ["AAPL","NVDA","TSLA"].map(symbol => (english ? "en" : "zh") + "-stock-" + symbol);
+  const plans = names.map(name => structuredClone(view[name].plan));
+  const outcome = (key, label, probability, acts) =>
+    ({key, ref:"e1."+key, label, probability, acts, lines:[], drops:[], open:true});
+  const sale = {id:"x1", kind:"sell", price:null, sell_pct:100, status:"waiting", after:["e1.a"], until:[]};
+  const event = {id:"e1", what:english?"Fictional earnings":"模拟财报", question:"", awaited:true, after:[],
+    due:"2027-01-20T21:00:00Z", outcomes:[
+      outcome("a", english?"Margin falls":"毛利率走弱", 25, [sale]),
+      outcome("b", english?"Margin holds":"毛利率守住", 75, [])]};
+  const set = acting => names.forEach((name, index) => {
+    const own = structuredClone(event);
+    if (!acting || !name.endsWith("NVDA")) own.outcomes[0].acts = [];
+    const plan = view[name].plan = {...structuredClone(plans[index]), entries:[], sells:[], targets:[], stop:null,
+      invalidation:null, graph:{events:[own], previews:{}}};
+    // An edition published before this page has no such list.
+    delete plan.price_checks;
+  });
+  const block = at(".public-plans");
+  const row = block.locator(".public-plan");
+  set(true);
+  await refresh();
+  await row.filter({hasText:event.outcomes[0].label}).waitFor();
+  assert.equal(await row.count(), 1);
+  const text = await row.innerText();
+  for (const part of ["NVDA", event.what, "25%", "75%", english?"Sell 100% of the holding":"卖出持仓的 100%",
+    english?"Nothing to do":"不用动"]) assert.ok(text.includes(part), label + " plans: " + part);
+  // Ahead of the watchlist, and on a phone within the first screen.
+  await page.evaluate(() => scrollTo(0, 0));
+  assert.ok(await page.evaluate(() => document.querySelector(".public-plans")
+    .compareDocumentPosition(document.querySelector(".watchlist-card")) & Node.DOCUMENT_POSITION_FOLLOWING));
+  if (width === 390) {
+    assert.ok(await row.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight), label + " plan in view");
+    await audit(page, label + " plans");
+  }
+  await fit();
+  await snap("plans");
+
+  // Nothing held in the paper account: the reason comes from the last decision on file.
+  const portfolio = at(".portfolio-card");
+  const kept = structuredClone(demo);
+  Object.assign(demo, {holdings:[], picks:[["AAPL",0],["NVDA",0]],
+    decisions:[[demo.asof-32,"hold",null,0,null]], asof:demo.asof+1});
+  await refresh();
+  await portfolio.getByText(english?/None came out positive/:/没有一只结果为正/).waitFor();
+  await fit();
+  await snap("nothing-held");
+  Object.assign(demo, kept, {asof:kept.asof+2});
+  await refresh();
+  await portfolio.locator(".holdings-table").waitFor();
+
+  // One click to the plan. A result and its action are in the first screen, and sizing stays folded.
+  await row.click();
+  await page.waitForURL(url + "#/stock/NVDA?see=plan");
+  await at(".pg-outcome").first().waitFor();
+  assert.equal(await at(".plan-brief > div").count(), 4);
+  if (width === 390 || width === 1440) await page.waitForFunction(count => {
+    const boxes = [...document.querySelectorAll(".pg-outcome")].slice(0, count).map(el => el.getBoundingClientRect());
+    return boxes.length === count && boxes.every(box => box.top >= 0 && box.bottom <= innerHeight);
+  }, width === 390 ? 1 : 2);
+  assert.equal(await at(".plan-multiplier:visible").count(), 0);
+  await fit();
+  await snap("plan");
+  await page.goto(url + "#/");
+
+  // With nothing to trade anywhere, the next events stand in its place.
+  set(false);
+  await refresh();
+  await block.getByText(english?"What the plans wait for next":"最近要等的事件").waitFor();
+  assert.equal(await row.count(), 3);
+  names.forEach((name, index) => { view[name].plan = plans[index]; });
+  await refresh();
+  await at(".watchlist-row").first().waitFor();
+}
+
 export async function checkViewer({page, home, width, fit, snap, base, label, audit, local}) {
   const at = selector => page.locator(selector);
   const requests = [];
@@ -95,6 +177,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.equal(await at(".add-symbol input").getAttribute("readonly"), "");
   await fit();
   await snap("portfolio");
+  if (local) await checkPlans({page, at, fixture, home, width, url, fit, snap, label, audit});
   if (fixture) {
     const banner=at("[data-review-pending]");
     const index=fixture.view.index;
@@ -104,9 +187,15 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     index.asof++;
     await refresh();
     await banner.filter({hasText:home==="/"?"1 news item and 2 reports under review":"1 条新闻、2 份研判待复核"}).waitFor();
+    // One line until it is opened. What changed is said in it, for a screen reader too.
+    assert.equal(await banner.getAttribute("role"), "status");
+    assert.ok(!await banner.locator("dl").isVisible());
+    assert.ok((await banner.boundingBox()).height <= 64, label + " review banner height");
+    await banner.locator("summary").click();
+    await banner.locator("dl").waitFor();
     assert.deepEqual(await banner.locator("dt").allTextContents(), home === "/"
       ? ["First flagged", "Other content synced", "Market sync"] : ["最早提交", "其余内容同步", "行情同步"]);
-    assert.equal(await banner.locator(".review-title span").innerText(), home === "/" ? "ET" : "美东时间");
+    assert.equal(await banner.locator(".review-zone").innerText(), home === "/" ? "Times in ET" : "以上为美东时间");
     const published = fixture.view[home === "/" ? "en-home" : "zh-home"].watchlist;
     assert.deepEqual((await at(".watchlist-row .note-main").allTextContents()).sort(),
       published.map(row => row.advisory.headline).sort());
@@ -114,15 +203,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     assert.equal(times.length, 3);
     for (const time of times) assert.match(time, /\d{4}.*\d{2}:\d{2}/);
     await fit();
-    if (width === 390) {
-      await page.evaluate(() => document.fonts.ready);
-      const visible = await at(".watchlist-row").evaluateAll(rows => rows.filter(row => {
-        const {top, bottom} = row.getBoundingClientRect();
-        return top >= 0 && bottom <= innerHeight;
-      }).length);
-      assert.equal(visible, 3, label + " watchlist during review");
-      await audit(page, label + " item review");
-    }
+    if (width === 390) await audit(page, label + " item review");
     await snap("item-review");
 
     // A whole edition can enter review without changing the last published items.
@@ -180,10 +261,6 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   const sort = at(".watch-tools select");
   const simpleRows = at(".daily-board.simple .watchlist-card ~ .closes");
   await simpleRows.waitFor();
-  if (local && width === 390) {
-    await page.evaluate(() => { window.scrollTo(0, 0); });
-    assert.ok(await at(".watchlist-row").last().evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
-  }
   await chart.selectOption("NVDA");
   // A short published history may have only the 5-day interval available.
   const selectedPeriod = (local || await periods.nth(1).isEnabled()) ? periods.nth(1) : periods.first();
@@ -415,7 +492,7 @@ export async function checkRefresh(browser, base, widths) {
     data.view.index.asof+=1;
     await refresh();
     await banner.filter({hasText:"2 条新闻、1 份研判待复核"}).waitFor();
-    assert.match(await banner.textContent(), /美东时间[\s\S]*其余内容同步[\s\S]*行情同步/);
+    assert.match(await banner.textContent(), /其余内容同步[\s\S]*行情同步[\s\S]*美东时间/);
     data.view.index.held.news=0;
     data.view.index.asof+=1;
     await refresh();
@@ -431,7 +508,8 @@ export async function checkRefresh(browser, base, widths) {
     data.view.index.review_pending = data.view.index.asof + 1;
     await refresh();
     await banner.waitFor();
-    assert.match(await banner.textContent(), /待复核[\s\S]*美东时间[\s\S]*行情同步/);
+    assert.match(await banner.textContent(), /待复核[\s\S]*行情暂停[\s\S]*行情同步[\s\S]*美东时间/);
+    await banner.locator("summary").click();
     const times = banner.locator("dd");
     const verified = await times.first().innerText();
     assert.match(verified, /\d\d:\d\d/);
@@ -455,6 +533,7 @@ export async function checkRefresh(browser, base, widths) {
     data.view.pulse = null;
     await page.reload();
     await at(".banners").getByText(/行情同步暂时中断/).waitFor();
+    await banner.locator("summary").click();
     assert.equal(await times.last().innerText(), "暂停");
     pulse.ticks.NVDA.quote.price = 382.46;
     data.view.pulse = pulse;
