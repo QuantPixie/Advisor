@@ -236,7 +236,7 @@ function directSeats(row, draft, catalog) {
   const usual = [row.suggested.model, row.second?.suggested];
   return chosen.map((name, seat) => {
     const other = maker(chosen[1 - seat]);
-    const blank = other && other === maker(usual[seat]) ? usual[1 - seat] : usual[seat];
+    const blank = other && other === row.makers[seat] ? usual[1 - seat] : usual[seat];
     return { name, blank, model: name || blank, clash: Boolean(name && other && other === maker(name)) };
   });
 }
@@ -302,8 +302,10 @@ function TaskTable({ form, saved, plan, catalog, results, testing, probing, savi
     </tr></thead>
     <tbody role="rowgroup">${plan.map((row) => {
       const { hint, allowed, draft, primary, blank, seats } = assignment(row);
-      const before = saved.tasks[row.task];
-      const retest = row.task === "intraday" && (draft.model !== before.model || draft.effort !== before.effort);
+      // A strategy is bound to what answers it: the default chosen by its name is still the default.
+      const before = saved.tasks[row.task], usual = row.suggested;
+      const retest = row.task === "intraday" && ((draft.model || usual.model) !== (before.model || usual.model) ||
+        (draft.effort || usual.effort) !== (before.effort || usual.effort));
       const input = html`<input class="input" list=${row.direct ? "opencodex-single-models" : "opencodex-models"} spellcheck=${false} autocomplete="off"
         aria-label=${t`${row.label}的模型`} value=${draft.model} placeholder=${blank ? t`自动：${blank}` : t("自动")}
         onInput=${choose(row, "model")} />`;
@@ -341,7 +343,7 @@ function TaskTable({ form, saved, plan, catalog, results, testing, probing, savi
     </tr>`;
     })}</tbody>
   </table>
-  <datalist id="opencodex-single-models">${catalog.filter((model) => !model.route).map((model) =>
+  <datalist id="opencodex-single-models">${catalog.filter((model) => model.single).map((model) =>
     html`<option value=${model.id}>${routing(model) || model.provider}</option>`)}</datalist>
   <datalist id="opencodex-models">${catalog.map((model) => html`<option value=${model.id}>${routing(model) || model.provider}</option>`)}</datalist></div>`;
 }

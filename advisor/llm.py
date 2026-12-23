@@ -2100,9 +2100,9 @@ def fallback_problem(primary: str, backup: str, rows: list[dict[str, Any]]) -> s
 # An intraday idea and the two blind reviewers of a replay do not go through a backend. Modules of
 # their own (``intraday_agents.py``, ``calibration_judges.py``) send one request to one named model,
 # with no tools and nothing standing in for it. A strategy is bound to the model it was replayed
-# with and a review to the pair the reader was shown, so a combo is never taken: it can answer
-# from another line the second time. Blank in Settings takes the models evaluated for the work, and
-# those only off a subscription. A model the reader picked by hand only has to be on offer.
+# with and a review to the pair the reader was shown, so neither takes a combo or a route that picks
+# by itself: another model can answer the second time. Blank in Settings takes the models evaluated for
+# the work, and those only off a subscription. One the reader picked by hand only has to be on offer.
 DIRECT_TASKS = frozenset({"intraday", "calibration_judge"})
 INTRADAY_MODEL = "gpt-6.3-astra--fast"
 _REVIEWERS = (("openai", r"gpt-6(?:\.\d+)?-astra"), ("anthropic", r"claude-opus-\d+(?:-\d+)?"))
@@ -2112,16 +2112,17 @@ def direct_problem(model: str, rows: list[dict[str, Any]]) -> str | None:
     """Why ``model`` cannot do a task that takes one model on one line, so far as the catalogue says."""
     base = model.removesuffix("--fast")
     chains = {row["id"].removesuffix("--fast") for row in rows if "route" in row}
-    if base in chains or base.startswith("combo/") or base == "jev-auto":
+    picks = re.search(r"(^|-)auto(-|$)", model_options.family(base))  # jev-auto, cursor/auto-balance
+    if base in chains or base.startswith("combo/") or picks:
         return wording.say(
-            "这项任务只能选单个模型。组合会在几条线路之间切换，前后两次的回答可能来自不同型号。"
+            "这项任务只能选单个模型。组合和自动路由会更换型号，前后两次的回答可能来自不同的模型。"
         )
     return choice_problem(model)
 
 
 def picked(config: dict[str, Any], task: str, key: str = "model") -> str:
     """What the reader chose for ``task`` in the ``llm`` settings, or nothing."""
-    return config["tasks"].get(task, {}).get(key) or ""
+    return str(config["tasks"].get(task, {}).get(key) or "")
 
 
 def direct_effort(task: str, models: Iterable[str], config: dict[str, Any]) -> str:
@@ -2499,6 +2500,7 @@ class LLM:
                 "providers": sorted(model_options.providers(row["id"], models)),
                 "standard_subscription": bool(standard_subscription(row)),
                 "maker": model_options.maker(row["id"]),
+                "single": not direct_problem(row["id"], models),
             }
             for row in models
         ]
@@ -2612,6 +2614,7 @@ class LLM:
             ],
             "suggested": {"model": suggested[0], "effort": task.effort},
             "second": {"model": seats[1], "suggested": suggested[1]} if len(seats) > 1 else None,
+            "makers": [vendor for vendor, _ in _REVIEWERS] if len(seats) > 1 else [],  # seat by seat
             "direct": True,
             "problem": problem or "",
             "usage": self._usage.get(name),

@@ -607,7 +607,7 @@ async def test_agent_pipeline_halts_on_weak_evidence_charges_once_and_enforces_l
         assert "closed" not in state
         return SimpleNamespace(tokens=52, model=model, answers={"verdict": Choice("take", 0.99, 0.93, {})})
 
-    async def reply(state, policy):
+    async def reply(state, policy, limit):
         calls.append("astra")
         assert state["prior"][0]["action"] == "take"
         return dict(action="quick", model=INTRADAY_MODEL, tokens=100, reason="test", next="test")

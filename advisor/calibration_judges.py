@@ -151,13 +151,15 @@ class Judges:
         effort = direct_effort(TASK, panel, config)
         prompt = self.llm.told(TASK) + "\n\n" + RULES[use]
         routes = {model: [model] for model in panel}
+        # Part of what is confirmed: a subscription that turns metered afterwards is not asked.
+        metered = sorted(row["id"] for row in rows if row["id"] in panel and not direct_subscription(row))
         return Selection(
             base,
             tuple(panel),
             effort,
             prompt,
-            metering.fingerprint([use, config["opencodex"], base, routes, prompt, effort]),
-            any(row["id"] in panel and not direct_subscription(row) for row in rows),
+            metering.fingerprint([use, config["opencodex"], base, routes, prompt, effort, *metered]),
+            bool(metered),
         )
 
     async def preview(self, use: str, cases: list[dict]) -> dict:

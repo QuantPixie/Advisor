@@ -35,18 +35,18 @@
     `llm.second_reviewer`) and one effort for the two. `llm.reviewers` is the one place that says
     who reads: two makers (`model_options.maker`), never two votes from one, and an empty seat
     takes the newest confirmed subscription of its family. Pin the OpenCodex endpoint, prompt,
-    use, effort and both models in the stamp the reader confirms. Say before confirmation when
-    a model picked by hand can be metered. Send only title and evidence to each in separate
-    tool-free sessions, one request each. No dashboard retries or fallback. Verify the returned
-    model and strict verdict, remember failures and missing usage, and keep evidence out of the
-    usage ledger.
+    use, effort, both models and which of them can be metered in the stamp the reader confirms, and
+    say the last before they do. Send only title and evidence to each in separate tool-free
+    sessions, one request each. No dashboard retries or fallback. Verify the returned model and
+    strict verdict, remember failures and missing usage, and keep evidence out of the usage ledger.
     `intraday` is asked the same way (`intraday_agents.py`): the two are `llm.DIRECT_TASKS`, which
-    go through no backend. Never let either take a combo or a fallback. A strategy is bound to
-    the model and effort it was replayed with (`Agents.policy`), so changing them must keep asking for
-    a new replay. `astra` and `astras` in a stored strategy, its counters and its digests are
-    names on file for "the standard model" and say nothing about which model answers. Leave them,
-    and show the reader the words. A model name belongs in neither module: the defaults and the
-    checks are in `llm.py`, and `direct_row` puts both tasks on the Models page beside the rest.
+    go through no backend. Never let either take a combo, a route that picks by itself or a
+    fallback. A strategy is bound to the model and effort it was replayed with (`Agents.policy`), so
+    changing them must keep asking for a new replay. `astra` and `astras` in a stored strategy, its
+    counters and its digests are names on file for "the standard model" and say nothing about which
+    model answers. Leave them, and show the reader the words. A model name belongs in neither
+    module: the defaults and the checks are in `llm.py`, and `direct_row` puts both tasks on the
+    Models page beside the rest.
     The assistant is the one task that works in a single run with tools (`Job.tools`, invariant 19): a
     conversation cannot know beforehand what it will need to look up. That run is bounded all the same,
     by the clock and by how many times it may call a tool.

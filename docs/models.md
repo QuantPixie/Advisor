@@ -225,14 +225,16 @@ session. Neither sees labels or the other's answer. Each gets one request per ca
 search or a retry by the dashboard. Both require the relevant built-in prompts and role permissions.
 
 Choose both reviewers in the **Independent blind review of historical replay** row under
-**Models → Tasks & prompts**. They must come from different makers, and one effort level serves both.
+**Models → Tasks & prompts**. They must come from different makers, judged by the model names, and one
+effort level serves both.
 An empty seat takes the newest Astra or Claude Opus on a verified direct subscription at the standard
 tier. If you give one seat to a maker the other would have used, the empty seat takes the other family.
 A model you pick yourself may run on a metered line, and the preview says so. Review stops if either
-model becomes unavailable.
+model becomes unavailable, or if its line turns metered after you confirm.
 
 **Models → Usage & performance → Usage and cost** records replay and AI review separately. The AI estimate uses about three
-UTF-8 bytes per input token, a budget of 1,024 output tokens per request and uncached API prices.
+UTF-8 bytes per input token, a budget of 1,024 output tokens per request (2,048 at high effort, 4,096
+at very high or maximum) and uncached API prices.
 Actual charges depend on provider billing, subscription coverage and usage. Unknown prices, failure
 and cancellation can still leave charges.
 
@@ -282,11 +284,11 @@ shows the error. Old direct API settings, including `LLM_BACKEND` and `LLM_API_K
 | Initial disclosure assessment | If a standard model is selected, check the disclosure and cite its wording verbatim | Astra 6.3, low |
 
 **Two tasks take a single model.** The intraday desk and the blind review send one request to the model you
-chose, with no tools and no fallback. They refuse a combo, because it can answer from a different model
-the next time. **Test** sends each of them a made-up case in the form the real task uses. The desk waits at most 15 seconds per
-step, so choose a fast model and a low effort there. A strategy is tied to the model it was tested with.
-After you change the intraday model or its effort, backtest the strategies that use a standard model
-again before watching them.
+chose, with no tools and no fallback. They refuse combos and automatic routes, because a different model
+can answer the next time. **Test** sends each of them a made-up case in the form the real task uses. The
+desk waits at most 15 seconds per step, so choose a fast model and a low effort there. A strategy is tied
+to the model it was tested with. After you change the intraday model or its effort, backtest the
+strategies that use a standard model again before watching them.
 
 The table lists preferred families when available. With automatic effort, Codex asks
 `gpt-6.3-astra` for high effort on the judgment and outlook and medium on the plan and its

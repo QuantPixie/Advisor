@@ -220,8 +220,11 @@ class Agents:
     def _effort(self, model: str) -> str:
         return direct_effort(TASK, [model], self.engine.settings["llm"])
 
-    async def _astra(self, state: dict, policy: dict) -> dict:
-        """One request to the model of the policy. A failure comes back as its reason, never as an answer."""
+    async def _astra(self, state: dict, policy: dict, limit: asyncio.Timeout) -> dict:
+        """One request to the model of the policy. A failure comes back as its reason, never as an answer.
+
+        ``limit`` is the time of the whole step, which may have waited for the one before it.
+        """
         llm = self.engine.llm
         model, effort = policy["astra"], self._effort(policy["astra"])
         prompt = llm.told(TASK)
@@ -277,7 +280,7 @@ class Agents:
             return result | {"model": model, "tokens": receipt.get("tokens") or 0}
         except asyncio.CancelledError:
             # Out of time, or the replay was stopped. Only the first says anything about the model.
-            error = "timeout" if time.monotonic() - started > SECONDS - 1 else "cancelled"
+            error = "timeout" if limit.expired() else "cancelled"
             raise
         except httpx.TimeoutException:
             error = "timeout"
@@ -306,8 +309,8 @@ class Agents:
         try:
             policy = await self.policy(Strategy(steps=[Step(agent="astra", action="plan")]))
             started = time.monotonic()
-            async with asyncio.timeout(SECONDS):
-                answer = await self._astra(SAMPLE, policy)
+            async with asyncio.timeout(SECONDS) as limit:
+                answer = await self._astra(SAMPLE, policy, limit)
         except TimeoutError:
             answer = {"error": "timeout"}
         except (IntradayError, OpencodexError):
@@ -364,7 +367,7 @@ class Agents:
         start = time.monotonic()
         result = None
         try:
-            async with asyncio.timeout(SECONDS):
+            async with asyncio.timeout(SECONDS) as limit:
                 if kind == "decision":
                     if self.engine.jev.model_id != identity:
                         raise IntradayError("changed")
@@ -374,7 +377,7 @@ class Agents:
                         self.engine.jev.record(TASK, "applied" if result else "unavailable", asked=asked)
                 else:
                     async with self._lane:
-                        result = await self._astra(state, policy)
+                        result = await self._astra(state, policy, limit)
         except (TimeoutError, OpencodexError, httpx.HTTPError):
             pass
         ms = math.ceil((time.monotonic() - start) * 1000)

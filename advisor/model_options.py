@@ -4,11 +4,15 @@ import re
 from typing import Any
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Makers that give their models more than one name, and the two the blind review knows by theirs.
 MAKERS = (
     ("openai", r"(chat)?gpt|codex|o\d"),
     ("anthropic", r"claude"),
     ("google", r"gemini|gemma"),
-    ("xai", r"grok"),
+    ("meta", r"llama|muse"),
+    ("mistral", r"[a-z]*[sx]tral"),
+    ("moonshot", r"moonshot|kimi"),
+    ("alibaba", r"qwen|qwq|qvq"),
 )
 SHORT_ANSWERS = {"triage", "gate", "reading", "brief", "advisor", "discussion"}
 
@@ -20,7 +24,7 @@ def family(model: str) -> str:
 
 def maker(model: str) -> str:
     """Whose model it is, by its own name. The relay that serves it does not make it a second opinion."""
-    name = family(model)
+    name = re.sub(r"^([a-z]+\.)+", "", family(model))  # us.anthropic.claude-opus-5
     for owner, pattern in MAKERS:
         if re.match(pattern, name):
             return owner
@@ -28,10 +32,10 @@ def maker(model: str) -> str:
 
 
 def answers_to(model: str) -> set[str]:
-    """The names its answer may carry. The provider can be left out, and the speed suffix asks for a
-    tier: it names no other model."""
+    """The names its answer may carry. The route or every prefix can be left out, and the speed suffix
+    asks for a tier: it names no other model."""
     names = {model, model.removesuffix("--fast")}
-    return names | {name.rsplit("/", 1)[-1] for name in names}
+    return names | {part for name in names for part in (name.split("/", 1)[-1], name.rsplit("/", 1)[-1])}
 
 
 def providers(model: str, rows: list[dict[str, Any]]) -> set[str]:

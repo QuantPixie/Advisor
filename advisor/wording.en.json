@@ -2750,7 +2750,7 @@
   "已误筛重要新闻，本次验收提前结束，未继续调用。": "An important story was screened out. The replay stopped early with no further calls.",
   "请为第二位评审选择一个模型。": "Choose a model for the second reviewer.",
   "两位评审须用不同厂商的模型，请换掉其中一位。": "The two reviewers need models from different makers. Change one of them.",
-  "这项任务只能选单个模型。组合会在几条线路之间切换，前后两次的回答可能来自不同型号。": "This task takes a single model. A combo switches between routes, so two answers may come from different models.",
+  "这项任务只能选单个模型。组合和自动路由会更换型号，前后两次的回答可能来自不同的模型。": "This task takes a single model. Combos and automatic routes can switch models, so two answers may come from different ones.",
   "当前模型清单里没有 {model}，请换一个型号。": "{model} is not in the current model list. Choose another.",
   "没有找到默认型号的订阅线路，请手动选择型号。": "No subscription route found for the default model. Choose a model yourself.",
   "可用：{model}，{seconds} 秒，每步上限 {limit} 秒。": "Works: {model} in {seconds} s. The limit per step is {limit} s.",
