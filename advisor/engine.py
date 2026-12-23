@@ -1277,15 +1277,29 @@ class Engine:
         Once for each stock, whatever page asks and however often: after that a failed analysis
         keeps to its own waits (``_owe``) until the reader asks for it by hand. One under way is
         not asked for a second time, and what it comes to is waited for before this counts.
+
+        Nobody clicked for it, so it is the analysis a stock gets on being added: the day's ceiling
+        and the model budget apply. One the budget holds back is left to go ahead by itself. One that
+        failed and waits is tried now, as what it was and with its failures still counted.
         """
         asked = []
         for watch in self.store.watchlist():
             symbol = watch["symbol"]
             if self.job_state(symbol) or self.store.latest_advisory(symbol):
                 continue
-            if self.store.claim_first_plan(symbol):
-                self.request_analysis(symbol, trigger="manual", delay=0)
-                asked.append(symbol)
+            job = self._queue.get(symbol)
+            if job and self._budget_holds({symbol: job}):
+                continue
+            if not self.store.claim_first_plan(symbol):
+                continue
+            if job is None:
+                self.request_analysis(symbol, trigger="initial", delay=0)
+            else:
+                job.pop("owed", None)
+                job.pop("reserved", None)  # it asks for its place in the day's allowance once more
+                job["due"] = time.monotonic()
+                self.hub.publish("job", {"symbol": symbol, "state": "queued"})
+            asked.append(symbol)
         return asked
 
     def request_analysis(

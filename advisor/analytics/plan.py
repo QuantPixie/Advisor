@@ -770,25 +770,28 @@ def table(plan: dict[str, Any], occurred: Iterable[str] = ()) -> dict[str, Any]:
 
 
 def way_to(plan: dict[str, Any], ref: str, occurred: Iterable[str]) -> list[str] | None:
-    """The outcomes that have yet to come true for ``ref`` to: itself, and whatever leads to its event.
+    """The outcomes that have yet to come true for ``ref`` to: itself, and whatever leads to its event, by
+    the first of the ways written for it that is still open.
 
     None when it can no longer happen: its event already has an outcome, or every way to it is closed.
     """
     occurred = set(occurred)
     events = {checkpoint["id"]: checkpoint for checkpoint in plan.get("checkpoints") or []}
     decided = {done.partition(".")[0] for done in occurred}
-    needed = [ref]
-    while (event_id := needed[-1].partition(".")[0]) in events:
+
+    def way(wanted: str, passed: tuple[str, ...]) -> list[str] | None:
+        event_id = wanted.partition(".")[0]
+        if event_id not in events or event_id in decided or event_id in passed:
+            return None
         after = events[event_id].get("after") or []
-        if event_id in decided:
-            return None
         if not after or not occurred.isdisjoint(after):
-            return needed
-        open_ways = [parent for parent in after if parent.partition(".")[0] not in decided]
-        if not open_ways or open_ways[0] in needed:
-            return None
-        needed.append(open_ways[0])
-    return None
+            return [wanted]
+        for parent in after:
+            if (rest := way(parent, (*passed, event_id))) is not None:
+                return [wanted, *rest]
+        return None
+
+    return way(ref, ())
 
 
 def exit_buy_conflicts(plan: dict[str, Any]) -> list[str]:
@@ -1630,7 +1633,7 @@ def sized(
 
     stop = plan["stop"]
     if stop and shares and average:
-        loss = round((stop["price"] - average) * shares, 2)
+        loss = round(stop["price"] * shares - spent, 2)  # of what was paid, not of the average as shown
         stop = {
             **stop,
             "shares": shares,
@@ -1643,7 +1646,7 @@ def sized(
             min(max(math.floor(remaining * target["sell_pct"] / 100), 1), remaining) if remaining >= 1 else 0
         )
         remaining -= selling
-        gain = round((target["price"] - average) * selling, 2) if average and selling else None
+        gain = round((target["price"] - spent / shares) * selling, 2) if average and selling else None
         targets.append({**target, "shares": selling or None, "gain": gain})
     owned = math.floor(held)  # an outcome's sale is a share of what is held when it comes: of today's, here
     sells = [

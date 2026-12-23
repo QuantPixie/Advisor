@@ -443,12 +443,13 @@ CREATE TABLE IF NOT EXISTS plan_steps (
     PRIMARY KEY (advisory_id, step_id)
 ) WITHOUT ROWID;
 
--- Observations only. Restoring a price line to waiting does not erase a previous trigger.
+-- Observations only. Restoring a price line to waiting does not erase a previous trigger. An outcome
+-- the reader takes back was never one: ``withdrawn_at``.
 CREATE TABLE IF NOT EXISTS execution_triggers (
     id INTEGER PRIMARY KEY,
     advisory_id INTEGER NOT NULL REFERENCES advisories(id) ON DELETE CASCADE,
     step_id TEXT NOT NULL, due_at TEXT NOT NULL, trigger_qty REAL,
-    plan_multiplier INTEGER, plan_lots INTEGER, event_ref TEXT, done_by TEXT
+    plan_multiplier INTEGER, plan_lots INTEGER, event_ref TEXT, done_by TEXT, withdrawn_at TEXT
 );
 CREATE INDEX IF NOT EXISTS execution_due ON execution_triggers(advisory_id,step_id,due_at);
 
@@ -2072,21 +2073,6 @@ class Store:
                     "(SELECT previous_step_id FROM audit_changes WHERE kind='standing_orders' "
                     "AND record_id=standing_orders.id AND symbol=?1 ORDER BY id LIMIT 1) AS signed_step_id",
                 )
-                # Keep the lineage of just these records back to signing, including changes
-                # before the requested dates. Charge every additional row to the same budget.
-                take(
-                    "audit_changes",
-                    "symbol=?1 AND at<?2 AND ((kind='standing_orders' AND record_id IN "
-                    "(SELECT value FROM json_each(?3))) OR (kind='orders' AND record_id IN "
-                    "(SELECT value FROM json_each(?4))))",
-                    (
-                        symbol,
-                        start,
-                        json.dumps([r["id"] for r in standing]),
-                        json.dumps([r["id"] for r in orders]),
-                    ),
-                )
-                changes.sort(key=lambda r: r["id"])
                 for row in standing:
                     row["signed_advisory_id"] = row["signed_advisory_id"] or row["advisory_id"]
                     row["signed_step_id"] = row["signed_step_id"] or row["step_id"]
@@ -2110,9 +2096,34 @@ class Store:
                     + within("due_at", "reminded_at", "told_at", "settled_at")
                     + " OR advisory_id IN (SELECT id FROM advisories WHERE symbol=?1 AND "
                     + within("created_at")
-                    + ") OR done_by IN (SELECT value FROM json_each(?4)))",
-                    (*scope, keys),
+                    + ") OR done_by IN (SELECT value FROM json_each(?4))"
+                    " OR advisory_id||'/'||step_id IN (SELECT value FROM json_each(?5)))",
+                    (
+                        *scope,
+                        keys,
+                        json.dumps(
+                            [f"{r['record_id']}/{r['step_id']}" for r in changes if r["kind"] == "plan_steps"]
+                        ),
+                    ),
                 )
+                # All that is on record of the state of just these records, whenever it changed: how an
+                # authorisation came down from its signing, and whether a state in between is missing.
+                # Charge every additional row to the same budget.
+                take(
+                    "audit_changes",
+                    "symbol=?1 AND NOT (at>=?2 AND at<?3) AND ("
+                    "(kind='standing_orders' AND record_id IN (SELECT value FROM json_each(?4)))"
+                    " OR (kind='orders' AND record_id IN (SELECT value FROM json_each(?5)))"
+                    " OR (kind='event_watches' AND record_id IN (SELECT value FROM json_each(?6)))"
+                    " OR (kind='plan_steps' AND record_id||'/'||step_id IN "
+                    "(SELECT value FROM json_each(?7))))",
+                    (
+                        *scope,
+                        *(json.dumps([r["id"] for r in rows]) for rows in (standing, orders, watches)),
+                        json.dumps([f"{r['advisory_id']}/{r['step_id']}" for r in steps]),
+                    ),
+                )
+                changes.sort(key=lambda r: r["id"])
                 reviews = take(
                     "checkpoint_reviews", "symbol=?1 AND " + within("checked_at", "started_at"), scope
                 )
@@ -3858,8 +3869,10 @@ class Store:
 
     def forecast_ledger(self, mode: str) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
         """Every forecast on file, and of each plan that has one what became of its events: the state of
-        each, the text watched for it and the official documents its review read. A source is official
-        only by being named here or in ``event_policy.OFFICIAL``. A headline and the media are not."""
+        each, the text that decided it and the official documents its review read. ``released`` is when any
+        official text about an event came out, by all that plan knows, whether or not it decided anything.
+        A source is official only by being named here or in ``event_policy.OFFICIAL``. A headline and the
+        media are not."""
         with self._lock:
             locks = self.query(
                 "SELECT * FROM forecast_locks WHERE data_mode=? ORDER BY advisory_id, position", (mode,)
@@ -3890,15 +3903,20 @@ class Store:
             ):
                 plans[step["advisory_id"]]["states"][step["step_id"]] = step
             for watch in self.query(
-                "SELECT advisory_id, event_id, published_at, judge, doc_id, "
+                "SELECT advisory_id, event_id, status, published_at, judge, doc_id, "
                 "json_extract(fast,'$.wire.published_at') AS headline_at FROM event_watches "
-                "WHERE advisory_id IN (SELECT value FROM json_each(?)) AND status='decided' "
+                "WHERE advisory_id IN (SELECT value FROM json_each(?)) "
                 "AND published_at IS NOT NULL AND (source IN ('sec_filing','sec_event') "
                 "OR (source='event_bundle' AND json_extract(spec,'$.form') "
                 "IN (SELECT value FROM json_each(?)))) ORDER BY id",
                 (*wanted, json.dumps(OFFICIAL)),
             ):
-                plans[watch["advisory_id"]]["watches"][watch["event_id"]] = watch
+                plan = plans[watch["advisory_id"]]
+                # A headline sent out before the filing it announced had made the outcome public already.
+                known = plan["released"].setdefault(watch["event_id"], [])
+                known += filter(None, (watch["published_at"], watch["headline_at"]))
+                if watch["status"] == "decided":
+                    plan["watches"][watch["event_id"]] = watch
             for read in self.query(
                 "SELECT r.advisory_id, r.step_id, "
                 "min(json_extract(d.value,'$.published_at')) AS published_at, "
@@ -3913,7 +3931,8 @@ class Store:
                 wanted,
             ):
                 plan = plans[read["advisory_id"]]
-                plan["released"][read["step_id"]] = read["published_at"]
+                if read["published_at"]:
+                    plan["released"].setdefault(read["step_id"], []).append(read["published_at"])
                 plan["originals"][read["step_id"]] = json.loads(read["originals"])
             return locks, plans
 
@@ -5274,10 +5293,13 @@ class Store:
         event_ref: str | None,
         client: str | None,
     ) -> None:
-        """A historical observation only. The planner and desk never act on these rows."""
+        """A historical observation only. The planner and desk never act on these rows. A step an outcome
+        calls for is observed once for as long as that outcome stands, however often it is said."""
         self.execute(
             "INSERT INTO execution_triggers(advisory_id,step_id,due_at,trigger_qty,plan_multiplier,"
-            "plan_lots,event_ref,done_by) VALUES(?,?,?,?,?,?,?,?)",
+            "plan_lots,event_ref,done_by) SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE NOT EXISTS ("
+            "SELECT 1 FROM execution_triggers WHERE advisory_id=?1 AND step_id=?2 AND event_ref=?7 "
+            "AND withdrawn_at IS NULL)",
             (
                 advisory["id"],
                 step_id,
@@ -5290,6 +5312,19 @@ class Store:
             ),
         )
 
+    def withdraw_executions(self, advisory_id: int, event_id: str, outcome: str | None) -> None:
+        """The reader takes back how an event turned out, or names another outcome (``outcome``, None: it
+        is open again). What the other outcomes called for was no trigger of the plan, unless an order
+        went out for it or the reader has marked it done. The rows stay on file, so that the record of
+        the step is not taken for one from before there were any."""
+        self.execute(
+            "UPDATE execution_triggers SET withdrawn_at=?1 WHERE advisory_id=?2 AND withdrawn_at IS NULL "
+            "AND done_by IS NULL AND event_ref GLOB ?3||'.*' AND event_ref IS NOT ?3||'.'||?4 "
+            "AND NOT EXISTS (SELECT 1 FROM plan_steps p WHERE p.advisory_id=?2 "
+            "AND p.step_id=execution_triggers.step_id AND p.status='done')",
+            (iso(utcnow()), advisory_id, event_id, outcome),
+        )
+
     def execution_ledger(
         self, start: str, end: str, mode: str, account: dict, scope: str
     ) -> tuple[list[dict], list[dict]]:
@@ -5297,10 +5332,11 @@ class Store:
         triggers = self.query(
             "WITH observed AS ("
             "SELECT id,advisory_id,step_id,due_at,trigger_qty,plan_multiplier,plan_lots,event_ref,done_by "
-            "FROM execution_triggers WHERE due_at>=? AND due_at<? UNION ALL "
+            "FROM execution_triggers WHERE due_at>=? AND due_at<? AND withdrawn_at IS NULL UNION ALL "
             "SELECT NULL,p.advisory_id,p.step_id,p.due_at,NULL,NULL,NULL,NULL,p.done_by FROM plan_steps p "
             "WHERE p.due_at>=? AND p.due_at<? AND NOT EXISTS (SELECT 1 FROM execution_triggers e "
-            "WHERE e.advisory_id=p.advisory_id AND e.step_id=p.step_id AND e.due_at=p.due_at)) "
+            "WHERE e.advisory_id=p.advisory_id AND e.step_id=p.step_id "
+            "AND (e.due_at=p.due_at OR e.event_ref IS NOT NULL))) "
             "SELECT x.*,p.symbol,p.status,a.split_at,json_extract(a.analysis,'$.plan') AS analysis,"
             "EXISTS (SELECT 1 FROM standing_orders s WHERE s.symbol=p.symbol AND s.advisory_id=a.id "
             "AND s.account_id=? AND s.paper=? AND s.status='firing' AND "

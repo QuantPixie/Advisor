@@ -3,14 +3,15 @@
 Only the shape of the text may differ: spacing, typographic quotation marks, upper and lower case, and
 full-width forms of the same character. A figure is part of what is quoted: its digits, sign, decimal
 point, percent sign, currency and unit have to be the page's own, and a passage may not begin or end
-inside one ("5%" is not found in "-5%" or in "15%", nor "234" in "1 234", nor "40" in "40 MW"). Two
-sentences put together are found only where the page has them together. A match says the words are
-there. It says nothing of whether they are true.
+inside one ("5%" is not found in "-5%" or in "15%", nor "234" in "1 234", nor "40" in "40 MW"), nor
+inside a range ("5%" is not found in "5% to 10%"). Two sentences put together are found only where the
+page has them together. A match says the words are there. It says nothing of whether they are true.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 VERIFIED, UNFETCHED, PARTIAL, DIFFERENT = "page", "unfetched", "partial", "different"
 # Full-width ASCII, its signs of currency and the ideographic space, each to the character it is a form of;
@@ -65,6 +66,30 @@ GROUP_BEFORE = re.compile(r"(?:^|[^\w.,'])\d{1,3}(?: \d{3})* $")
 GROUP_OPENS = re.compile(r"\d{3}(?!\d)")
 GROUP_CLOSES = re.compile(r"(?:^|[^\w.,'])\d{1,3}(?: \d{3})*$")
 GROUP_AFTER = re.compile(r" \d{3}(?!\d)")
+# A range: two figures of one measure, joined. A dash with a space in front of it only is the sign of the
+# second figure, and a long one between spaces is punctuation.
+NUMBER = r"\d+(?:[.,]\d+)*"
+DASH = r"[-\u2010-\u2013\u2212~\u301c]"
+ABOUT = r"(?:(?:about|around|nearly|almost|roughly|approximately) |[\u7ea6\u8fd1]\s?)?"
+JOIN = (
+    rf"(?:{DASH}\s?|\s{DASH}\s|[\u2014\u2015]|(?P<to> to )| (?:up to|through) |\s?[\u81f3\u5230]\s?"
+    r"|(?P<pair> and |\s?[\u548c\u4e0e]\s?))"
+)
+
+
+def _end(name: str, more: str) -> str:
+    """One end of a range. A measure in Chinese is any short word."""
+    coin = rf"(?:{SIGNS}\s?)?(?:(?P<{name}_coin>{CURRENCY})\s?)?(?:{SIGNS}\s?)?"
+    return rf"{coin}(?P<{name}>{NUMBER})(?P<{name}_of>(?:\s?{UNIT}){{0,3}}[\u4e00-\u9fff]{{0,3}}{more})"
+
+
+RANGE = re.compile(rf"(?<![a-z0-9_.,]){_end('low', '?')}{JOIN}{ABOUT}{_end('top', '')}")
+YEAR = re.compile(r"(?:19|20)\d\d")
+# What has moved by one amount "to" another came to that other: "rose $5 million to $90 million".
+MOVED = re.compile(
+    r"\b(?:rose|grew|increased|climbed|gained|jumped|surged|added|advanced|expanded|up"
+    rf"|fell|declined|dropped|decreased|slid|slipped|lost|shrank|down)(?: by)? {ABOUT}$"
+)
 MEASURED = re.compile(
     r"\d\s?([A-Za-z\u00b5\u03bc]{1,3})(?![A-Za-z])"
 )  # the case of a unit is part of it: mW, MW
@@ -76,9 +101,38 @@ def shaped(text: str) -> str:
     return " ".join(text.translate(FORMS).split())
 
 
+def _measure(coin: str | None, of: str) -> str:
+    """What a figure is of, however large: "$" of "$5 million", "%" of "5 percent"."""
+    named = re.sub(r"per ?cent(?![a-z])", "%", of)
+    return (coin or "") + re.sub(rf"{MAGNITUDE}|\s", "", named)
+
+
+def _ranges(text: str) -> Iterator[tuple[int, int]]:
+    """Where in the text a range begins, and where the figure at its far end is over."""
+    for one in RANGE.finditer(text):
+        part, before, after = one.groupdict(), text[: one.start()], text[one.end("top") :]
+        low, top = (_measure(part[f"{end}_coin"], part[f"{end}_of"]) for end in ("low", "top"))
+        if part["pair"] and not (
+            re.search(rf"\bbetween {ABOUT}$", before)
+            or re.match(r"[^,.\u3002\uff0c]{0,8}\u4e4b\u95f4", after)
+        ):
+            continue  # "and" joins two figures of any kind
+        if not (top.startswith(low) or (part["low_coin"] and not top)):
+            continue  # "rose 5% to $4.6 billion"
+        if not low and YEAR.fullmatch(part["low"]) and (top or not YEAR.fullmatch(part["top"])):
+            continue  # "from 3 million in 2025 to 5 million"
+        if part["to"] and low != "%" and MOVED.search(before):
+            continue
+        yield one.start(), one.end("top")
+
+
 def _whole(page: str, start: int, end: int) -> bool:
-    """Whether the words found stand on their own there: no word and no figure cut at either end."""
+    """Whether the words found stand on their own there: no word, figure or range cut at either end."""
     before, words, after = page[max(0, start - 32) : start], page[start:end], page[end : end + 32]
+    for edge in (start, end):
+        near = max(0, edge - 80)
+        if any(first < edge - near < last for first, last in _ranges(page[near : edge + 80])):
+            return False
     if before and LATIN.match(before[-1]) and re.match(rf"[a-z0-9%{SYMBOLS}]", words):
         return False
     if after and LATIN.match(after[0]) and LATIN.match(words[-1]):

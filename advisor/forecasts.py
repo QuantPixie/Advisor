@@ -130,8 +130,14 @@ def _moment(stamp: Any) -> datetime | None:
     return at if at.tzinfo else None
 
 
+def _released(row: dict[str, Any], event_id: str) -> datetime | None:
+    """When an official text first made the answer public, by what this version of the plan knows of it.
+    Never the moment of a verdict: when a rule or the reader looked says nothing of when it came out."""
+    return min((at for stamp in row["released"].get(event_id, ()) if (at := _moment(stamp))), default=None)
+
+
 def _verdict(row: dict[str, Any], event_id: str, now: datetime) -> dict[str, Any] | None:
-    """What is on record for an event in one version of the plan, and when its answer became public."""
+    """What is on record for an event in one version of the plan, and who said so."""
     state = row["states"].get(event_id) or {}
     verdict = state.get("verdict") or {}
     answer = verdict.get("answer")
@@ -146,14 +152,9 @@ def _verdict(row: dict[str, Any], event_id: str, now: datetime) -> dict[str, Any
     watch = row["watches"].get(event_id) or {}
     if judge == "official" and watch.get("judge") != "jev":
         judge = ""  # a standard model read it, which may be the one that wrote the probabilities
-    # A headline sent out before the filing it announced had made the outcome public already.
-    stamps = (watch.get("published_at"), watch.get("headline_at"), row["released"].get(event_id))
-    published = [at for stamp in stamps if (at := _moment(stamp))]
     return {
         "judge": judge,
         "answer": answer,
-        # Never the moment of the verdict: when a rule or the reader looked says nothing of when it came out.
-        "at": min(published, default=None),
         "suggested": judge == "reader" and bool(verdict.get("recommendation")),
     }
 
@@ -164,7 +165,8 @@ def _settle(group: list[dict[str, Any]]) -> tuple[str, dict[str, Any], dict[str,
     independent = [(lock, verdict) for lock, verdict in known if verdict["judge"]]
     if not independent:
         return "dependent" if known else "pending", {}, {}
-    if not (moments := [verdict["at"] for _, verdict in independent if verdict["at"]]):
+    # Any plan that had the event may know of the release first, one that never came to a verdict included.
+    if not (moments := [lock["released"] for lock in group if lock["released"]]):
         return "untimed", {}, {}
     before = [lock for lock in group if (at := _moment(lock["locked_at"])) and at < min(moments)]
     if not before:
@@ -183,8 +185,14 @@ def score(rows: list[dict[str, Any]], plans: dict[int, dict[str, Any]], now: dat
     """Totals only: no stock, no wording and no account, so that they can be handed on as they are."""
     known = []
     for row in rows:
-        written = plans.get(row["advisory_id"])
-        known.append(row | {"verdict": _verdict(written, row["event_id"], now) if written else None})
+        written, event_id = plans.get(row["advisory_id"]), row["event_id"]
+        known.append(
+            row
+            | {
+                "verdict": _verdict(written, event_id, now) if written else None,
+                "released": _released(written, event_id) if written else None,
+            }
+        )
     groups = _events(known, plans)
     gaps, judges = dict.fromkeys(GAPS, 0), dict.fromkeys(JUDGES.values(), 0)
     bands: list[list[tuple[float, bool]]] = [[] for _ in range(BANDS)]

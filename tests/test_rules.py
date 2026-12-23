@@ -541,10 +541,10 @@ def test_a_plan_is_sized_from_the_account_and_each_step_becomes_an_order():
     assert today["entries"][1]["average_cost"] == 140.35  # after two tranches
     assert (today["stop"]["shares"], today["stop"]["loss"], today["stop"]["loss_pct_of_equity"]) == (
         42,
-        -677.04,
+        -677.0,  # 42 at 121 against the 5,759 paid, not against an average rounded to a cent
         -0.68,
     )
-    assert [(target["shares"], target["gain"]) for target in today["targets"]] == [(21, 480.48), (21, 795.48)]
+    assert [(target["shares"], target["gain"]) for target in today["targets"]] == [(21, 480.5), (21, 795.5)]
 
     # What is already held counts towards the planned position.
     holding = {"shares": 20.0, "cost_basis": 140.0, "market_value": 3000.0}
@@ -1067,6 +1067,27 @@ def test_the_plan_as_it_stands_follows_the_outcomes_that_have_come_true():
     ]  # an event that could not have come up counts for nothing
     assert plan_rules.happened(plan, {"c1": {"status": "skipped", "verdict": {"answer": "a"}}}) == []
     assert plan_rules.happened(plan, {"c1": {"status": "due", "verdict": {"answer": "unclear"}}}) == []
+
+
+def test_an_event_with_several_ways_to_it_is_awaited_until_the_last_of_them_is_closed():
+    """Rule: the page calls an outcome impossible only where no way written for it is left."""
+    ways = {
+        "c1": [],
+        "c2": ["c1.a"],
+        "c3": [],
+        "c4": ["c2.a", "c3.a"],
+        "c5": ["c6.a"],
+        "c6": ["c5.a", "c3.b"],
+    }
+    plan = {"checkpoints": [{"id": key, "after": after} for key, after in ways.items()]}
+    assert plan_rules.way_to(plan, "c4.a", []) == ["c4.a", "c2.a", "c1.a"]  # the first way written for it
+    # The first event of that way came out otherwise. The second way is still open.
+    assert plan_rules.way_to(plan, "c4.a", ["c1.b"]) == ["c4.a", "c3.a"]
+    assert plan_rules.way_to(plan, "c4.a", ["c1.b", "c3.a"]) == ["c4.a"]
+    assert plan_rules.way_to(plan, "c4.a", ["c1.b", "c3.b"]) is None
+    # Two events that wait for each other lead nowhere by themselves.
+    assert plan_rules.way_to(plan, "c5.a", []) == ["c5.a", "c6.a", "c3.b"]
+    assert plan_rules.way_to(plan, "c5.a", ["c3.a"]) is None
 
 
 def test_what_the_rules_withheld_no_outcome_brings_back_but_a_wait_may_end_in_a_buy():
@@ -2323,7 +2344,7 @@ def test_plan_multiplier_multiplies_each_tranches_money_before_rounding_and_pres
         1090,
         99.09,
     )
-    assert (double["stop"]["loss"], double["targets"][0]["gain"]) == (-209.99, 285.01)
+    assert (double["stop"]["loss"], double["targets"][0]["gain"]) == (-210.0, 285.0)
     assert counts(size(5)) == [8, 10, 11]
     assert all(
         entry["value"] <= multiple * 600 * entry["weight_pct"] / 100  # never more money than the multiple

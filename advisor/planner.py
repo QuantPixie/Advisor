@@ -1478,6 +1478,11 @@ class Planner:
         self._store.void_event_watches(
             symbol, advisory_id=advisory["id"], event_id=event_id, reason=wording.say("这一步已由你处理")
         )
+        try:
+            self._store.withdraw_executions(advisory["id"], event_id, outcome)
+        except Exception:
+            # A reporting failure cannot keep the reader from correcting an outcome.
+            log.warning("Execution review withdrawal unavailable")
         changes = []
         if outcome is None:
             # Taken back by the reader: it waits for them now, and the clock does not judge it again.

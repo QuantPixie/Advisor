@@ -25,7 +25,8 @@
     goes when the run ends. Kept are the verdict, the address, the time and the passage
     (`context.research.page_checks`), and a memo used again keeps its own. `analytics/pagecheck.py`
     forgives spacing, quotation marks, case and full-width forms, never a digit, sign, decimal point,
-    percent sign, currency or unit, and finds nothing in a passage that begins or ends inside a figure.
+    percent sign, currency or unit, and finds nothing in a passage that begins or ends inside a figure
+    or a range ("5%" where the page gives 5% to 10%).
     It is given `Page.plain` only, since a link's address written into the text can hide a missing unit.
     A page that was cut passes nothing, whatever was found in it.
     A page not fetched, fetched in part or without the passage is said as what it is; an excerpt with

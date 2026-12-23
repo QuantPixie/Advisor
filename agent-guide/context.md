@@ -17,7 +17,8 @@
       verdict has to come from a rule off market data, from the official document as the decision
       model read it, or from the reader, never from a standard model, the media or a verdict given
       for other wording. The release time is the official document's own (`event_watches`,
-      `checkpoint_reviews`), or that of the headline an 8-K was watched with where it came first. It
+      `checkpoint_reviews`), or that of the headline an 8-K was watched with where it came first: the
+      earliest any plan that had the event knows of, whether or not that plan came to a verdict. It
       is never the moment of a verdict, a rule's and the reader's included, nor the date a plan
       expected. Without one the event is `untimed`. What is official is a list (`Store.forecast_ledger`,
       `event_policy.OFFICIAL`): a new source counts once it is added there. Rows that share a document,

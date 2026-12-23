@@ -116,6 +116,56 @@ def test_a_figure_that_ends_where_the_page_ends_it_is_found(page, quote):
     assert found(quote, page)
 
 
+@pytest.mark.parametrize(
+    ("page", "quote"),
+    [
+        ("Growth of 5%–10% is expected.", "Growth of 5%"),
+        ("Growth of 5%–10% is expected.", "10% is expected."),
+        ("Growth of 5% - 10% is expected.", "Growth of 5%"),
+        ("Growth of 5% to 10% is expected.", "Growth of 5%"),
+        ("Growth of 5% to 10% is expected.", "10% is expected."),
+        ("Growth of 5 to 10% is expected.", "Growth of 5"),
+        ("Growth of 5 percent to about 10 percent is expected.", "Growth of 5 percent"),
+        ("We expect sales to grow 5% to 10% next year.", "We expect sales to grow 5%"),
+        ("Margins between 5% and 10% are likely.", "Margins between 5%"),
+        ("Guidance is $900 million to $1.1 billion.", "Guidance is $900 million"),
+        ("Guidance is $900 million to $1.1 billion.", "$1.1 billion."),
+        ("Guidance is $5 to $6 million.", "Guidance is $5"),
+        ("Guidance is USD 5 million to 6 million.", "Guidance is USD 5 million"),
+        ("Capacity rose by 30 MW–40 MW.", "Capacity rose by 30 MW"),
+        ("预计增长5%至10%。", "预计增长5%"),
+        ("预计增长５％～１０％。", "预计增长5%"),
+        ("毛利率在5%和10%之间。", "毛利率在5%"),
+        ("预计营收5亿元到6亿元。", "预计营收5亿元"),
+        ("预计交付5万辆至6万辆左右。", "预计交付5万辆"),
+    ],
+)
+def test_one_end_of_a_range_is_not_found_by_itself(page, quote):
+    """Rule: "up 5%" is not what a page says that gives 5% to 10%."""
+    assert not found(quote, page)
+    assert found(page, page)
+
+
+@pytest.mark.parametrize(
+    ("page", "quote"),
+    [
+        ("Growth of 5%–10% is expected.", "Growth of 5%–10%"),  # the whole of the range
+        ("预计交付5万辆至6万辆左右。", "预计交付5万辆至6万辆"),
+        ("Revenue rose 5% to $4.6 billion.", "Revenue rose 5%"),  # what it came to, in another measure
+        ("Revenue rose 5% to $4.6 billion.", "$4.6 billion."),
+        ("营收增长5%至30亿元。", "营收增长5%"),
+        ("Users grew by 12 million to 345 million.", "Users grew by 12 million"),  # or in the same one
+        ("Sales went from 3 million in 2025 to 5 million.", "Sales went from 3 million in 2025"),  # a year
+        ("Margin was 5% and 10% of it came from ads.", "Margin was 5%"),
+        ("Margin was 5% -3% 4%.", "Margin was 5%"),  # a row of figures, the second with its sign
+        ("Sales rose 15% — 3% more than expected.", "Sales rose 15%"),
+        ("毛利率5%和净利率10%。", "毛利率5%"),
+    ],
+)
+def test_two_figures_that_are_no_range_are_found_apart(page, quote):
+    assert found(quote, page)
+
+
 def test_what_kept_a_passage_from_being_checked_is_told_apart():
     assert verdict("x", None, False) == UNFETCHED
     assert verdict("Margin fell −3.1%", PAGE, False) == VERIFIED

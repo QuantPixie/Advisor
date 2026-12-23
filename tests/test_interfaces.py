@@ -334,6 +334,107 @@ def test_audit_preserves_financial_terms_and_masks_standalone_keys():
     assert value["advisories"][0]["detail"].endswith("/ [redacted]")
 
 
+KEY = "Ab91_" * 8
+
+
+@pytest.mark.parametrize(
+    "text, shown",
+    [
+        ("account number 123456789 is restricted", "account number ****6789 is restricted"),
+        ("account #123456789", "account #****6789"),
+        ("Account No. 123456789", "Account No. ****6789"),
+        ("acct_id=6YA12345", "acct_id=****2345"),
+        ("a/c 12-3456-789", "a/c ****-789"),
+        ("account 0f8fad5b-d9cb-469f-a165-70867728950e", "account ****950e"),
+        ("账户 123456789 已受限", "账户 ****6789 已受限"),
+        ("账号：6YA12345", "账号：****2345"),
+        ("account 20261222001 is closed", "account ****2001 is closed"),
+        ("PA3ABCDEFGH1", "****FGH1"),
+        ("password: x", "[redacted]"),
+        ("token: " + KEY, "[redacted]"),
+        ("Bearer " + KEY, "[redacted]"),
+        ("cookie=" + KEY, "[redacted]"),
+        # Prose that only shares a word with a credential, dates and amounts of money or shares.
+        ("regular session: up 3%", None),
+        ("after-hours session: +5%", None),
+        ("token: launch", None),
+        ("Bearer market", None),
+        ("session: 2026-12-22T14:30:00Z", None),
+        ("on account 2026-12-22", None),
+        ("账户 100000 美元", None),
+        ("账户 100000.50", None),
+        ("an account of 250000 dollars", None),
+        ("account 120000 shares", None),
+        ("The company won 3 accounts in 2026", None),
+    ],
+)
+def test_audit_hides_account_numbers_and_keys_but_not_prose(text, shown):
+    from advisor import audit
+
+    value = audit._redact({"orders": [{"id": 1, "detail": text}]})
+    assert value["orders"][0]["detail"] == (text if shown is None else shown)
+
+
+def test_audit_lists_every_record_with_a_state_missing_in_between_and_no_other(store):
+    from datetime import timedelta
+
+    from advisor import audit
+
+    today = utcnow().date()
+    ident = seed(store, iso(utcnow() - timedelta(days=9)))
+    base = dict(symbol="TEST", paper=True, account_id="fixture")
+    for key in ("lost", "kept", "late"):
+        assert store.open_order(dict(**base, client_order_id=key, request={}))
+        assert store.settle_order(key, "unknown")
+    watch = dict(
+        **base,
+        advisory_id=ident,
+        source="sec_filing",
+        spec={},
+        outcomes=[],
+        expires_at="2099-01-01T00:00:00Z",
+        sessions="regular",
+        fresh_seconds=120,
+    )
+    watches = {
+        name: store.add_event_watch(watch | dict(event_id=name, spec_key=name), {}) for name in ("e1", "e2")
+    }
+    for step in ("b1", "b2"):
+        store.mark_step(ident, "TEST", step, status="due", due_at=iso(utcnow()))
+    # What was overwritten before changes were kept: the first change of one record of each kind.
+    orders = {o["client_order_id"]: o["id"] for o in store.query("SELECT id, client_order_id FROM orders")}
+    store.execute("DELETE FROM audit_changes WHERE kind='orders' AND record_id=?", (orders["lost"],))
+    store.execute("DELETE FROM audit_changes WHERE kind='plan_steps' AND step_id='b1'")
+    # Whole all the same: its first change is on file, only before the dates asked for.
+    store.execute(
+        "UPDATE audit_changes SET at=? WHERE kind='orders' AND record_id=?",
+        (iso(utcnow() - timedelta(days=5)), orders["kept"]),
+    )
+    for key in ("lost", "kept"):
+        assert store.settle_order(key, "submitted", expected="unknown")
+    for step in ("b1", "b2"):
+        store.mark_step(ident, "TEST", step, status="done", settled_at=iso(utcnow()))
+    for name in watches.values():
+        assert store.claim_event_watch(name, "a", f"event-{name}") is not None
+    store.execute("DELETE FROM audit_changes WHERE kind='event_watches' AND record_id=?", (watches["e1"],))
+
+    def missing(start, end):
+        with zipfile.ZipFile(io.BytesIO(audit.export(store, "TEST", start, end))) as archive:
+            gaps = json.loads(archive.read("missing.json"))
+            changes = json.loads(archive.read("audit_changes.json"))
+        return {gap.split(":")[0] for gap in gaps if "intermediate states" in gap}, changes
+
+    lost = {f"orders/{orders['lost']}", f"plan_steps/{ident}/b1", f"event_watches/{watches['e1']}"}
+    gaps, changes = missing(today, today)
+    assert gaps == lost
+    assert [(c["before_value"], c["after_value"]) for c in changes if c["record_id"] == orders["kept"]][
+        :1
+    ] == [("pending", "unknown")]
+    # A record shown as it is now, for dates before its last change, is as whole.
+    store.execute("UPDATE orders SET created_at=?", (iso(utcnow() - timedelta(days=5)),))
+    assert missing(today - timedelta(days=6), today - timedelta(days=4))[0] == {f"orders/{orders['lost']}"}
+
+
 def test_audit_notes_overwritten_records_and_omissions_and_masks_account_aliases(store):
     from advisor import audit
 

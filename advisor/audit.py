@@ -26,19 +26,26 @@ _PRIVATE = re.compile(
 )
 _ACCOUNT = re.compile(r"account|acct|账号|账户", re.I)
 _LINK = re.compile(r"(?:https?://|//|https?%3a%2f%2f)[^\s<>]+", re.I)
+# What follows some words is as often prose ("regular session: up 3%") as a key. Only what looks like one is
+# taken out there: a long run of plain characters with a digit in it, or a very long one.
+_OPAQUE = r"(?:(?!\d{4}-\d\d-\d\d)(?=[!-~]*\d)[!-+\--~]{12,}|[!-+\--~]{32,})"
 _CREDENTIAL = re.compile(
-    r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}|"
-    r"(?:bearer\s+|qp_read_|(?:password|token|api.?key|secret|session|cookie|account(?:_id)?|"
-    r"账号|账户|密码|密钥|令牌)\s*[:=：]\s*)[^\s,，]+",
+    r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}|qp_read_[^\s,，]+|"
+    r"(?:password|passwd|secret|api.?key|密码|密钥|令牌)\s*[:=：]\s*[^\s,，]+|"
+    r"(?:(?:bearer|basic)\s+|(?:token|session|cookie|account(?:[_ ]?id)?|账号|账户)\s*[:=：]\s*)" + _OPAQUE,
     re.I,
 )
 
 
-# Broker messages may use a display number where the order stores a UUID.
+# Broker messages may use a display number where the order stores a UUID. Beside the word it is a number of
+# any broker's, with letters or hyphens in it or none, but no date and no amount.
 _BROKER_NUMBER = re.compile(
     r"(?<![A-Za-z0-9])PA[0-9][A-Za-z0-9]{7,17}(?![A-Za-z0-9])|"
-    r"(?:(?<=account )|(?<=acct )|(?<=账号)|(?<=账户))[A-Z]{0,3}[0-9]{6,18}(?![0-9])",
-    re.I,
+    r"(?P<named>(?:accounts?|acct|a/c|[账帐][号户])\.?[\s_]*(?:(?:numbers?|num|nos?|ids?|号码?|编号)\.?)?"
+    r"\s*[#:=：]?\s*)"
+    r"(?P<number>(?!\d{4}-\d\d-\d\d(?!\d))(?=(?:[A-Z-]*\d){5})[A-Z\d](?:-?[A-Z\d]){5,39})"
+    r"(?![A-Z\d]|[.,]\d|\s?(?:%|美元|元|股|usd\b|dollars?\b|shares?\b))",
+    re.I | re.ASCII,
 )
 
 
@@ -84,8 +91,10 @@ def _redact(rows: dict, gaps: set[str] | None = None) -> dict:
         if isinstance(value, list):
             return [clean(v, record) for v in value]
         if isinstance(value, str):
-            text = _CREDENTIAL.sub("[redacted]", _LINK.sub("[link]", value))
-            text = _BROKER_NUMBER.sub(lambda m: mask(m[0]), text)
+            text = _BROKER_NUMBER.sub(
+                lambda m: (m["named"] or "") + mask(m["number"] or m[0]), _LINK.sub("[link]", value)
+            )
+            text = _CREDENTIAL.sub("[redacted]", text)
             return pattern.sub(lambda m: mask(m[0]), text) if pattern else text
         return value
 
@@ -116,9 +125,29 @@ def _timeline(rows: dict) -> tuple[list[dict], list[str]]:
         if at:
             events.append(dict(at=at, actor=actor, kind=kind, id=ident, action=action, basis=basis))
 
-    recorded = {
-        (r["kind"], r["record_id"]) for r in rows["audit_changes"] if r["before_value"] != r["after_value"]
+    began = {
+        "orders": "pending",
+        "standing_orders": "armed",
+        "event_watches": "armed",
+        "plan_steps": "waiting",
     }
+    changed: dict[tuple, list[tuple]] = {}
+    for r in rows["audit_changes"]:
+        if r["kind"] in began and r["before_value"] != r["after_value"]:
+            step = r["step_id"] if r["kind"] == "plan_steps" else None
+            changed.setdefault((r["kind"], r["record_id"], step), []).append(
+                (r["before_value"], r["after_value"])
+            )
+
+    def whole(kind: str, record: Any, status: str, step: str | None = None) -> bool:
+        """Whether the changes on record lead from the state a record begins in to the one it is in."""
+        state = began[kind]
+        for before, after in changed.get((kind, record, step), ()):
+            if before != state:
+                return False
+            state = after
+        return state == status
+
     for r in rows["advisories"]:
         ident, a, c = r["id"], r["analysis"], r["context"]
         event(r["created_at"], "analyst", "advisories", ident, r["headline"], r["trigger"])
@@ -144,6 +173,12 @@ def _timeline(rows: dict) -> tuple[list[dict], list[str]]:
             basis = f"advisories/{aid}"
             if aid and aid not in plans:
                 gaps.append(f"{kind}/{ident}: missing {basis}")
+            if kind in began and not (
+                whole(kind, aid, r["status"], r["step_id"])
+                if kind == "plan_steps"
+                else whole(kind, ident, r["status"])
+            ):
+                gaps.append(f"{kind}/{ident}: intermediate states unavailable")
             if kind == "standing_orders":
                 signed = r.get("signed_advisory_id", aid)
                 step = r.get("signed_step_id", r["step_id"])
@@ -151,8 +186,6 @@ def _timeline(rows: dict) -> tuple[list[dict], list[str]]:
                     gaps.append(f"{kind}/{ident}: original plan and step unavailable")
                 elif signed != aid and signed not in plans:
                     gaps.append(f"{kind}/{ident}: missing advisories/{signed}")
-                if r["status"] != "armed" and (kind, ident) not in recorded:
-                    gaps.append(f"{kind}/{ident}: intermediate states unavailable")
                 event(
                     r["created_at"],
                     "reader",
@@ -214,7 +247,7 @@ def _timeline(rows: dict) -> tuple[list[dict], list[str]]:
         ident, key = r["id"], r["client_order_id"]
         event(r["created_at"], "desk", "orders", ident, "recorded before dispatch", key)
         event(r["updated_at"], "desk", "orders", ident, r["status"], r["detail"] or r["broker_order_id"])
-        if r["status"] != "pending" and ("orders", ident) not in recorded:
+        if not whole("orders", ident, r["status"]):
             gaps.append(f"orders/{ident}: intermediate states unavailable")
         if key not in linked:
             gaps.append(f"orders/{ident}: no explicit plan or grant link found")

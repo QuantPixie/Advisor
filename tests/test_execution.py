@@ -319,3 +319,62 @@ def test_legacy_event_missing_outcome_reference_is_not_silent():
     row = review(order, trigger=event)
     assert row["result"] == "unknown" and row["receipts"][0]["id"] == 4
     assert not review(order | {"origin": 2}, trigger=event)["receipts"]
+
+
+async def test_an_outcome_the_reader_takes_back_leaves_no_trigger_in_the_review(engine, session_open):
+    """Rule: what a mistaken outcome called for is not counted, and one said again is counted once."""
+    from test_service import a_live_plan, asking
+
+    point = asking(None, "investor day", "gap disclosed?", "sell", "wait", id="e1")
+    sell = {"kind": "sell", "basis": "touch", "price": None, "sell_pct": 50, "why": "x", "after": ["e1.a"]}
+    _, _, _, advisory = await a_live_plan(engine, checkpoints=[point], exits=[sell | {"until": []}])
+    planner, context = engine.planner, advisory["context"]
+
+    def counted():
+        account = engine.research.account
+        found = engine.store.execution_ledger(
+            "2000", "2099", context["data_mode"], account, context["share_scope"]
+        )
+        return [(row["step_id"], row["event_ref"]) for row in found[0]]
+
+    for outcome, expected in (
+        ("a", [("r1", "c1.a")]),
+        ("a", [("r1", "c1.a")]),  # said twice, it is still one trigger
+        (None, []),
+        ("a", [("r1", "c1.a")]),
+        ("b", []),  # corrected at once, without taking it back first
+        ("a", [("r1", "c1.a")]),
+    ):
+        planner.resolve("NVDA", "c1", outcome)
+        assert counted() == expected
+    # What the reader did about it did happen, whatever is said of the event afterwards.
+    planner.settle("NVDA", "r1", "done")
+    planner.resolve("NVDA", "c1", None)
+    assert counted() == [("r1", "c1.a")]
+
+
+async def test_an_order_sent_for_an_outcome_stays_in_the_review_after_a_correction(store):
+    record = dict(
+        symbol="ACME",
+        created_at="2026-01-15T14:00:00Z",
+        trigger="manual",
+        news_ids=[],
+        stance="buy",
+        conviction=3,
+        importance=3,
+        headline="Example",
+        analysis={"plan": {"later": {"sells": [{"id": "r1", "sell_pct": 50, "after": ["c1.a"]}]}}},
+        context={"share_scope": "paper", "data_mode": "live"},
+    )
+    aid = store.add_advisory(record)
+    account, due = {"id": "one", "paper": True}, "2026-01-16T15:00:00Z"
+    store.mark_step(aid, "ACME", "r1", status="due", due_at=due)
+    store.remember_execution({"id": aid}, "r1", due, 5, "c1.a", "sent-1")
+    store.remember_execution({"id": aid}, "r1", due, 5, "c10.a", None)
+    store.withdraw_executions(aid, "c1", "b")
+    rows, _ = store.execution_ledger("2026", "2030", "live", account, "paper")
+    # The order went out, and another event's step is not this one's to take back.
+    assert [(row["event_ref"], row["done_by"]) for row in rows] == [("c1.a", "sent-1"), ("c10.a", None)]
+    store.withdraw_executions(aid, "c10", None)
+    rows, _ = store.execution_ledger("2026", "2030", "live", account, "paper")
+    assert [row["event_ref"] for row in rows] == ["c1.a"]

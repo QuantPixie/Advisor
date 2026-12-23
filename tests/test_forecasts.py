@@ -89,16 +89,17 @@ def released(
     kind="sec_filing",
     doc="",
     wire="",
+    status="decided",
 ):
     fast = json.dumps({"wire": {"published_at": wire}} if wire else {})
     store.execute(
         "INSERT INTO event_watches (armed_at, symbol, advisory_id, event_id, account_id, paper, source, "
         "spec, spec_key, outcomes, expires_at, sessions, fresh_seconds, status, published_at, judge, "
         "doc_id, fast) "
-        "VALUES (?, ?, ?, ?, 'a', 1, ?, ?, '', '[]', ?, 'regular', 180, 'decided', ?, ?, ?, ?)",
+        "VALUES (?, ?, ?, ?, 'a', 1, ?, ?, '', '[]', ?, 'regular', 180, ?, ?, ?, ?, ?)",
         (
             *(published, symbol, aid, key, kind, json.dumps({"form": form})),
-            *(published, published, judge, doc or None, fast),
+            *(published, status, published, judge, doc or None, fast),
         ),
     )
 
@@ -218,6 +219,22 @@ def test_what_a_headline_told_first_is_public_from_the_headline(store, monkeypat
         *(store, aid, ago(days=1, minutes=1)), kind="sec_event", form="RTPR+8-K", wire=ago(days=1, minutes=9)
     )
     assert gap(store) == "late"
+
+
+@pytest.mark.parametrize("by", ["review", "watch"])
+def test_a_release_a_plan_knew_of_without_a_verdict_ends_the_forecasts_of_every_plan(store, monkeypatch, by):
+    """Rule: a probability written after any official release about the event is never the one scored."""
+    first = planned(store, monkeypatch, ago(days=6), event(60, 40))
+    if by == "review":  # what it read was not enough to settle the event
+        release = {"source": "Investor Relations", "published_at": ago(days=5), "url": "https://ir.test/x"}
+        reviewed(store, first, release)
+    else:  # the text arrived and was read, and the watch ended without a finding
+        released(store, first, ago(days=5), status="void")
+    second = planned(store, monkeypatch, ago(days=4), event(95, 5))  # it could have known
+    judged(store, second, "一手原文", "a", ago(days=1))
+    released(store, second, ago(days=2))
+    assert gap(store) == "scored"
+    assert chances(store, monkeypatch) == {"a": 0.6, "b": 0.4}
 
 
 def filing(what, *, period="2030-04-30", key="c1", **more):
