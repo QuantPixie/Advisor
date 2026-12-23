@@ -1,0 +1,8 @@
+{
+  "id": "preview-20261219",
+  "date": "2026-12-19",
+  "environment": "paper",
+  "broker": "Alpaca",
+  "source": "limits.md",
+  "steps": {"account": {"status": "read_only"}}
+}

@@ -149,3 +149,31 @@ systemctl --user show "${unit:?}" \
   in all three loops, stable restart counts, no memory kills and a successful backup. If checks
   fail, revert only the changed settings to the last safe configuration and verify again.
   Preserve current data and reconcile uncertain orders with the broker before resuming.
+
+## Broker trials
+
+Each cell shows the latest recorded result for that step, date, environment and record ID. We assigned IDs to the earlier read-only checks from the guides. The Robinhood date was not recorded. The moomoo price and news checks did not test the account. Stand-ins and public demos do not count.
+
+<!-- broker-trials -->
+
+| Broker | Account | Limit | Lookup | Replace | Cancel | Fill | Partial | Reconnect |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alpaca | Read only · 2026-12-19 · Paper · preview-20261219 | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Robinhood | Read only · Date unavailable · Signed in · robinhood-login | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| moomoo | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Tradier | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Public.com | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| TradeStation | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Charles Schwab | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| tastytrade | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+| Webull | Untested | Untested | Untested | Untested | Untested | Untested | Untested | Untested |
+
+<!-- /broker-trials -->
+
+Only run the source tool with separate authorization for an empty, isolated Alpaca paper account with real-time SIP access and dedicated keys. Never reuse a running service or public demo account, keys or directory. In an isolated shell, mount only `QP_TRIAL_ONE_KEY`, `QP_TRIAL_ONE_SECRET`, `QP_TRIAL_ONE_ACCOUNT` (paper account ID) and `QP_TRIAL_ONE_PASSWORD` (a separate access password of at least 12 characters). During regular hours run from the repository root with the allowed symbol and a new absolute path.
+
+```sh
+uv run --offline --no-sync python tests/support/broker_trial.py --directory /tmp/qp-paper-one --prefix QP_TRIAL_ONE --symbol ABC --cap 10
+```
+
+Confirm each action separately. The tool places a low bid, looks it up, replaces and cancels it, then places a day limit buy at the ask. The default is one share. Use `--shares 2` to watch for a partial fill. The required cap here is $10, at most $100. Allow several minutes, including up to 30 checks one second apart for the last fill. The tool then closes the connection and checks the original receipt after reconnecting. Unobserved partial fills remain untested. On uncertainty it stops. Check original orders and remaining positions with the broker before proceeding. There is no automatic liquidation. Keep the private database and receipts local. Review only the redacted `trial.json`. Once approved for publication, copy it under its record ID to `docs/broker-records/` and run `uv run --offline --no-sync python tests/support/broker_table.py` to update both tables and the [website data](broker-trials.json).
