@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+import pytest
 import test_service
 from test_service import Broker, a_live_plan, asking, confirmed_for, priced
 
@@ -46,6 +47,17 @@ async def test_flat_the_plan_shows_no_sale_and_the_stop_only_ends_the_buying(eng
     assert plan["unheld"] == [] and plan["unheld_orders"] == []
     line = plan["invalidation"]
     assert (line["id"], line["price"], line["crossed"]) == ("s1", written["stop"]["price"], False)
+    # What the shares would lose there once every tranche is bought: said before the first purchase.
+    bought = [entry for entry in plan["entries"] if entry["shares"]]
+    shares = sum(entry["shares"] for entry in bought)
+    paid = sum(entry["shares"] * entry["price"] for entry in bought)
+    projected = line["projected"]
+    assert projected["shares"] == shares > 0
+    assert (
+        projected["loss"] == pytest.approx(shares * line["price"] - paid, abs=0.02) and projected["loss"] < 0
+    )
+    equity = plan["budget"]["equity"]
+    assert projected["loss_pct_of_equity"] == pytest.approx(projected["loss"] / equity * 100, abs=0.01)
     assert {row["kind"] for row in engine.planner.pending()} <= {"buy"}
     assert not any("止损" in said or "止盈" in said for said in engine.planner.briefing())
 

@@ -998,7 +998,9 @@ class Planner:
         barrier = full["stop"] if holding == "flat" else None
         to_buy = any(entry["status"] in ("waiting", "due") for entry in full["entries"])
         invalidation = (
-            {key: barrier.get(key) for key in ("id", "price", "basis", "why", "label")} | {"crossed": spoken}
+            {key: barrier.get(key) for key in ("id", "price", "basis", "why", "label")}
+            # ``projected``: what the shares lose there once every tranche is bought.
+            | {"crossed": spoken, "projected": barrier["projected_stock_only"]}
             if barrier and to_buy
             else None
         )

@@ -1,0 +1,120 @@
+// The three sentences at the head of a plan, the order of its parts, and a word explained at a tap. All data is synthetic.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const web = new URL("../../advisor/web/", import.meta.url);
+const pageHtml = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/styles.css"><main style="padding:12px;max-width:900px;margin:auto"><div id="mount"></div></main>
+<script type="module">import {html,render} from "/static/js/lib.js";
+import {PlanCard} from "/static/js/plan.js";import {Meta,Term} from "/static/js/ui.js";
+window.show = (plan) => { render(null, document.querySelector("#mount"));
+  render(html\`<\${Meta.Provider} value=\${{}}><\${PlanCard} symbol="NVDA" working=\${[]} plan=\${plan}/>
+    <p id="words"><\${Term} name="conviction" chip>Conviction<//> <\${Term} name="cap">Cap<//></p><button id="other">Other</button><//>\`, document.querySelector("#mount")); };
+window.ready = true;</script>`;
+
+const step = (id, kind, price, more = {}) => ({ id, kind, price, status: "waiting", basis: "touch", why: "", after: [], until: [], how: {}, ...more });
+const stop = (action, projected) => step("s1", "stop", 90, { basis: "close", action, ...action, projected_stock_only: projected });
+const outcome = (key, label, more = {}) => ({ key, ref: "e1." + key, label, probability: 50, acts: [], lines: [], drops: [], open: true, ...more });
+const event = { id: "e1", what: "季度财报", question: "收入高于指引吗？", awaited: true, due: "2027-01-20T21:00:00Z", after: [],
+  outcomes: [outcome("a", "高于指引"), outcome("b", "低于指引", { acts: [step("x1", "sell", null, { sell_pct: 50 })] })] };
+const base = { advisory_id: 13, written_at: "2027-01-01T15:00:00Z", price: 100, holding: "held", short_shares: 0, summary: "计划说明", budget: { equity: 10000, multiplier: 1 },
+  entries: [], targets: [], sells: [], stop: null, invalidation: null, notes: [], checkpoints: [], versions: [{ advisory_id: 13, moved: [] }], graph: { events: [event], previews: {} } };
+const flat = { holding: "flat", entries: [step("b1", "buy", 95, { weight_pct: 100, shares: 10 })] };
+const level = { id: "s1", price: 90, basis: "touch", why: "", crossed: false };
+
+// [name, what differs from the plan above, what each sentence says in Chinese and in English]
+const cases = [
+  ["held", { stop: stop({ shares: 10, held: 10, loss: -200, loss_pct_of_equity: -2 }) },
+    /现在不用动/, /季度财报（.*）。同时盯着 1 个价位/, /收盘跌破 90\.00，约亏 200 美元.*占账户净值的 2\.00%。跳空低开时可能亏得更多/,
+    /Nothing to do now/, /\$200.*2\.00%.*gap/i],
+  ["part under puts", { stop: stop({ shares: 4, held: 10, loss: -80, loss_pct_of_equity: -0.8 }) },
+    /现在不用动/, /季度财报/, /约亏 80 美元.*只算止损会卖的 4 股，你共持有 10 股/, /Nothing/, /\$80.*4.*10/],
+  ["equity unread", { stop: stop({ shares: 10, held: 10, loss: -200, loss_pct_of_equity: null }) },
+    /现在不用动/, /季度财报/, /约亏 200 美元.*没读到账户净值，算不出占比/, /Nothing/, /\$200/],
+  ["cost unread", { stop: stop({ shares: 10, held: 10, loss: null, loss_pct_of_equity: null }) },
+    /现在不用动/, /季度财报/, /缺少买入成本，算不出会亏多少美元/, /Nothing/, /cost/i],
+  ["no stop", {}, /现在不用动/, /季度财报（/, /这份计划没有止损/, /Nothing/, /no stop/i],
+  ["not held", { ...flat, invalidation: { ...level, projected: { shares: 10, loss: -50, loss_pct_of_equity: -0.5 } } },
+    /现在不用动/, /季度财报/, /你还没有持仓。按计划买齐后跌破 90\.00，约亏 50 美元.*0\.50%/, /Nothing/, /\$50.*0\.50%/],
+  // As an older service answers: without the projection.
+  ["not held, older data", { ...flat, invalidation: level }, /现在不用动/, /季度财报/, /你还没有持仓。止损线是跌破 90\.00，缺少/, /Nothing/, /./],
+  ["not held, no stop", flat, /现在不用动/, /季度财报/, /你还没有持仓。这份计划没有止损/, /Nothing/, /no stop/i],
+  ["holding unknown", { holding: "unknown", stop: stop({ shares: 0, held: 0, loss: null, loss_pct_of_equity: null }) },
+    /现在不用动/, /季度财报/, /没有你的持仓数据，算不出会亏多少美元/, /Nothing/, /./],
+  ["price only", { graph: { events: [], previews: {} }, targets: [step("t1", "target", 104, { sell_pct: 50 }), step("t2", "target", 130, { sell_pct: 50 })] },
+    /现在不用动/, /涨到 104\.00。这是最近的一个价位，一共盯着 2 个/, /没有止损/, /Nothing/, /no stop/i],
+  ["nothing ahead", { price: null, graph: { events: [], previews: {} } }, /现在不用动/, /没有在等的事件，也没有盯着的价位/, /没有止损/, /Nothing/, /no stop/i],
+  ["due", { stop: stop({ shares: 10, held: 10, loss: -200, loss_pct_of_equity: -2 }), targets: [step("t1", "target", 99, { sell_pct: 50, shares: 5, status: "due" })] },
+    /有 1 件事等你处理。[\s\S]*到价了 · 卖出持仓的 50%/, /季度财报/, /约亏/, /1 thing/, /\$200/],
+];
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+try {
+  const types = { js: "text/javascript", css: "text/css", json: "application/json", woff2: "font/woff2" };
+  for (const [width, height, lang, theme] of [[390, 844, "zh", "dark"], [390, 844, "en", "light"], [1440, 900, "zh", "light"], [1440, 900, "en", "dark"]]) {
+    const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/*", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/") return route.fulfill({ contentType: "text/html", body: pageHtml.replace("<!doctype html>", `<!doctype html><html lang="${lang}" data-theme="${theme}">`) });
+      if (path === "/api/session") return route.fulfill({ json: { language: lang } });
+      if (path.startsWith("/static/")) return route.fulfill({ body: await readFile(new URL(path.slice(8), web)), contentType: types[path.split(".").at(-1)] });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto("http://demo.invalid/");
+    await page.waitForFunction(() => window.ready);
+    const said = page.locator(".plan-brief dd");
+    for (const [name, change, act, wait, loss, english, lost] of cases) {
+      await page.evaluate((plan) => window.show(plan), { ...base, ...change });
+      await said.last().waitFor();
+      const [price, ...lines] = await said.allInnerTexts();
+      const where = `${name} ${lang} ${width}`;
+      assert.match(price, change.price === null ? (lang === "zh" ? /暂无报价/ : /No quote/i) : /100\.00/, where);
+      if (lang === "zh") [act, wait, loss].forEach((expected, at) => assert.match(lines[at], expected, where));
+      else {
+        assert.match(lines[0], english, where);
+        assert.match(lines[2], lost, where);
+        // Only what was written for the plan (an event's name) may stay in Chinese.
+        assert.doesNotMatch(lines.join(" ").replaceAll("季度财报", ""), /[\u4e00-\u9fff]/, where);
+      }
+      assert.equal(await page.locator("details .plan-brief, [hidden] .plan-brief").count(), 0, where);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, where + ": wider than the screen");
+    }
+    // What waits for the reader is one press away in the graph.
+    await page.locator(".plan-brief-asks button").click();
+    await page.locator('.pg [aria-pressed="true"]').waitFor();
+    // The graph comes before the sizing.
+    await page.evaluate((plan) => window.show(plan), { ...base, ...flat });
+    assert.ok(await page.evaluate(() => document.querySelector(".pg").compareDocumentPosition(document.querySelector(".plan-multiplier")) & 4));
+
+    // A word: opened by a tap or the keyboard, closed by Escape or by a press elsewhere, which still counts.
+    const words = page.locator("#words .term-word"), note = page.locator(".term-note");
+    assert.equal(await words.first().getAttribute("aria-expanded"), "false");
+    // Measured on the page and not in the window, which a click may scroll.
+    const place = () => page.locator("#other").evaluate((node) => node.getBoundingClientRect().top + scrollY);
+    const below = await place();
+    await words.first().click();
+    await note.waitFor();
+    assert.equal(await words.first().getAttribute("aria-expanded"), "true");
+    assert.equal(await words.first().getAttribute("aria-controls"), await note.getAttribute("id"));
+    assert.ok(await place() > below, "the explanation makes room and covers nothing");
+    await page.keyboard.press("Escape");
+    await note.waitFor({ state: "detached" });
+    assert.ok(await words.first().evaluate((node) => node === document.activeElement));
+    await page.keyboard.press("Enter");
+    await note.waitFor();
+    await words.last().click();  // another word: the first closes, this one opens
+    await page.waitForFunction(() => document.querySelectorAll(".term-note").length === 1);
+    assert.equal(await words.last().getAttribute("aria-expanded"), "true");
+    await page.evaluate(() => document.querySelector("#other").addEventListener("click", () => { window.pressed = true; }));
+    await page.locator("#other").click();
+    await note.waitFor({ state: "detached" });
+    assert.ok(await page.evaluate(() => window.pressed));
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log("OK", width, lang, theme);
+  }
+} finally {
+  await browser.close();
+}

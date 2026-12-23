@@ -6,14 +6,14 @@ import { BuyRange, TargetSize } from "./allocation.js";
 import { api } from "./api.js";
 import { Cited } from "./cite.js";
 import { ago, dateTime, integer, plain, price as money, usd } from "./format.js";
-import { html, t } from "./i18n.js";
+import { html, language, t } from "./i18n.js";
 import { useEffect, useMemo, useRef, useState } from "./lib.js";
 import { kept as leftForLater, openLongCard } from "./long-actions.js";
 import { Overlays } from "./overlays.js";
 import { AfterEvent, overBudget } from "./risk.js";
-import { atOnce, choiceOf, eventStands, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
+import { atOnce, choiceOf, eventDay, eventStands, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Account, Confirm, Notes, Prepared, PreparedStanding, SIDE, StandingConfirm, StandingRow, TYPE, useAuthorise, useSubmit } from "./ticket.js";
-import { Chip, Icon, Modal, toast, useLive } from "./ui.js";
+import { Chip, Icon, Modal, Term, toast, useLive } from "./ui.js";
 import { OptionOrder, prepareTogether, Slip, TogetherConfirm, topicAsks, topicBrief, topicOf, topics, unarranged, WaysWindow } from "./ways.js";
 
 const SENT = { submitted: t("已提交到券商"), refused: t("没有提交"), awaiting_approval: t("等待券商 App 审批"), unknown: t("结果未知"), not_sent: t("没有发出") };
@@ -1255,6 +1255,9 @@ function PlanActions({ symbol, plan, trading, working, onDraft, onOrders, onChan
     setChecking(false);
   };
   const shared = { symbol, plan, trading, onDraft, onOrders, onChanged, onDecide };
+  // On a phone what is picked opens inside the graph. With nothing picked and nothing asked of the reader,
+  // the panel follows the graph, so that the outcomes come first.
+  const after = narrow && !step && !onGraph && !toDecide(plan).length;
   const empty = !priceLines(plan).length && !atOnce(plan).length && !graph?.events.length;
   const opened = step ? html`<${StepPanel} step=${step} lineEditor=${[lineDraft, setLineDraft]} orders=${resting.get(step.id) || []} ...${shared} />`
     : onGraph ? html`<${EventPanel} picked=${picked} resting=${resting} ...${shared} />`
@@ -1269,8 +1272,8 @@ function PlanActions({ symbol, plan, trading, working, onDraft, onOrders, onChan
   }
   return html`<div class=${`plan-ahead-grid ${narrow ? "" : "open"}`}>
     <${PlanGraph} plan=${plan} now=${nowLine(plan)} resting=${resting} loose=${loose} picked=${picked} onPick=${onPick}
-      detail=${narrow ? opened : null} />
-    ${!narrow && opened}
+      detail=${narrow && !after ? opened : null} />
+    ${(!narrow || after) && opened}
   </div>
   ${together && html`<${PlanOrdersConfirm} symbol=${symbol} prepared=${together.prepared} steps=${together.steps}
     onClose=${() => setTogether(null)} onDone=${() => { setTogether(null); onChanged(); }} />`}`;
@@ -1408,6 +1411,95 @@ export function SettlementCheck({ symbol, plan, onChanged }) {
     </div></div>`;
 }
 
+/**
+ * What waits for the reader now: a check of a price ready to approve, an event whose time has come or
+ * whose outcome is proposed, a step that is due, a way of carrying out a step still to choose, and an
+ * option order they chose and have not placed. `pick` is what the graph opens for it, `topic` the choice.
+ */
+function toDecide(plan) {
+  const arrange = (plan.ways?.arrange || []).length;
+  return [
+    ...(plan.price_checks || []).filter((line) => coming(line) && line.result?.phase === "ready")
+      .map((line) => ({ key: `check-${line.id}`, state: t("待批准"), label: line.result.advice || line.label, check: true })),
+    ...inOrder(plan.graph?.events || []).filter((event) => eventState(event) === "due" || (event.awaited && event.proposed_outcome))
+      .map((event) => ({ key: event.id, state: event.proposed_outcome ? t("待批准") : t("待决定"), label: event.what, pick: event.id })),
+    ...planSteps(plan).filter((step) => step.kind !== "checkpoint" && step.status === "due")
+      .map((step) => ({ key: step.id, state: step.price == null ? t("该处理了") : t("到价了"), label: stepDoes(step), pick: step.id })),
+    ...topics(plan).filter((choice) => choice.asked.length > 0)
+      .map((choice) => ({ key: `way-${choice.topic}`, state: t("待你选做法"), label: topicAsks(choice.topic), topic: choice.topic })),
+    ...(arrange ? [{ key: "arrange", state: t("期权单待下"), label: t`${arrange} 张期权单还没有下`, pick: null }] : []),
+  ];
+}
+
+/** The next thing the plan waits for, in a sentence: an event and its day, or else the nearest price. */
+function waitsFor(plan) {
+  const lines = [...priceLines(plan), ...(plan.price_checks || [])].filter((line) => coming(line) && line.status !== "due" && line.price != null && !line.stopped);
+  const event = inOrder(plan.graph?.events || []).find((row) => eventState(row) === "awaited" && !row.proposed_outcome);
+  if (event) {
+    const when = eventDay(event);
+    return lines.length ? t`${event.what}（${when}）。同时盯着 ${lines.length} 个价位。` : t`${event.what}（${when}）。`;
+  }
+  if (!lines.length) return t("没有在等的事件，也没有盯着的价位。");
+  const next = plan.price == null ? lines[0] : lines.reduce((best, line) => (Math.abs(line.price - plan.price) < Math.abs(best.price - plan.price) ? line : best));
+  const said = next.kind === "review_up" ? t`涨到 ${money(next.price)}` : next.kind === "review_down" ? t`跌到 ${money(next.price)}` : lineWhen(next, plan.price);
+  return lines.length > 1 ? t`${said}。这是最近的一个价位，一共盯着 ${lines.length} 个。` : t`${said}。`;
+}
+
+/** An estimated loss, with how much of the account it is where the account's worth is known. */
+const lossOf = ({ loss, loss_pct_of_equity: pct }) => (pct == null
+  ? t`约亏 ${usd(-loss)}（没读到账户净值，算不出占比）` : t`约亏 ${usd(-loss)}，占账户净值的 ${plain(Math.abs(pct), 2)}%`);
+
+/**
+ * What falling to the stop costs, by the figures the stop's own step gives (`lossAtStop`): at the cost
+ * as it stands for what is held, and at the plan's average price for what is still to be bought. What is not
+ * known is said and never filled in. A list, each a sentence.
+ */
+function atTheStop(plan) {
+  const gap = t("跳空低开时可能亏得更多。");
+  if (plan.short_shares > 0) return [t("你持有的是空头，这份计划的止损只管多头持股。")];
+  if (plan.holding === "flat") {
+    const barrier = plan.invalidation;
+    if (!barrier) return plan.entries.some(coming) ? [t("你还没有持仓。这份计划没有止损，买入后会亏多少无法估算。")] : [t("你还没有持仓，没有股票需要止损。")];
+    const level = lineWhen({ ...barrier, kind: "stop" });
+    const loss = barrier.projected?.loss;
+    if (loss == null) return [t`你还没有持仓。止损线是${level}，缺少账户净值或股数，算不出会亏多少美元。`];
+    return loss < 0 ? [t`你还没有持仓。按计划买齐后${level}，${lossOf(barrier.projected)}。`, gap] : [t`你还没有持仓。按计划买齐后${level}，预计不亏。`, gap];
+  }
+  const stop = plan.stop;
+  if (!stop) return [t("这份计划没有止损，继续下跌会亏多少无法估算。")];
+  if (!coming(stop)) return [t("止损这一步已经处理过了。")];
+  const level = lineWhen(stop);
+  if (plan.holding !== "held") return [t`止损线是${level}。没有你的持仓数据，算不出会亏多少美元。`];
+  const action = stop.action || stop;
+  if (!(action.shares > 0)) return [t`止损线是${level}。${stepDoes(stop)}。`];
+  if (action.loss == null) return [t`止损线是${level}。缺少买入成本，算不出会亏多少美元。`];
+  const filled = stop.projected_stock_only;
+  return [
+    action.loss < 0 ? t`${level}，${lossOf(action)}。` : t`${level}，${lossAtStop(action)}。`,
+    action.held > action.shares && t`只算止损会卖的 ${integer(action.shares)} 股，你共持有 ${integer(action.held)} 股。`,
+    filled?.loss < 0 && filled.shares > action.held && t`按计划买齐后，${lossOf(filled)}。`,
+    action.loss < 0 ? gap : t("跳空低开时成交价会更低。"),
+  ].filter(Boolean);
+}
+
+/**
+ * The three things a reader asks of a plan before anything else, beside the price now: whether there is
+ * something to do, what is waited for, and what the stop would cost. Worked out from the plan by rule,
+ * never from a model's words, and never folded.
+ */
+function PlanBrief({ plan, loose, onSee }) {
+  const asked = toDecide(plan);
+  return html`<dl class="plan-brief">
+    <div class="plan-brief-price"><dt>现价</dt><dd class="num">${plan.price == null ? t("暂无报价") : money(plan.price)}</dd></div>
+    <div><dt>要不要动</dt><dd>${asked.length ? html`<b>${t`有 ${asked.length} 件事等你处理。`}</b>
+      <span class="plan-brief-asks">${asked.map((item) => html`<button type="button" class="ticket-link" key=${item.key} onClick=${() => onSee(item)}>
+        ${item.state} · ${item.label}<${Icon} name="chevron" size=${12} /></button>`)}</span>`
+      : html`<b>现在不用动。</b>${loose > 0 && html` ${t`有 ${loose} 个价位到了只提醒你，不会自动下单。`} <${Term} name="standing">什么是预授权<//>`}`}</dd></div>
+    <div><dt>在等什么</dt><dd>${waitsFor(plan)}</dd></div>
+    <div><dt>跌到止损</dt><dd>${atTheStop(plan).join(language === "en" ? " " : "")}</dd></div>
+  </dl>`;
+}
+
 export function PlanCard({ symbol, analysis, plan: written, trading, working, unsettled, optionOrders, onDraft, onOrders, onChanged, sizing, onMultiplier, onRetrySizing }) {
   const [amount, setAmount] = useState(null);
   useEffect(() => { setAmount(null); setTogether(null); }, [written.budget.multiplier, written.budget.lots, written.budget.target_shares]);
@@ -1434,21 +1526,57 @@ export function PlanCard({ symbol, analysis, plan: written, trading, working, un
   // What this version did to the orders confirmed in advance for the one before it.
   const kept = written.inherited?.kept || [], voided = written.inherited?.void || [];
   // Carried out with options (sized in whole lots), the uses of options are the plan's own way of doing
-  // its steps: open, right under the sizing. Otherwise they are an alternative, folded under the graph.
+  // its steps: open, right under the sizing. Otherwise they are an alternative, folded there.
   const byLots = (written.budget.lots ?? 0) > 0;
+  const loose = useMemo(() => looseLines(written, restingFor(written, working).byStep, trading).size, [written, working, trading?.standing]);
+  const card = useRef(null);
+  /** Take the reader to what waits for them: the choice of way opens, a step is picked in the graph. */
+  const see = (item) => {
+    if (item.topic) return setDeciding(item.topic);
+    if (!item.check) setPicked(item.pick);
+    return setTimeout(() => card.current?.querySelector(item.check ? ".review-panel.actionable" : '.pg [aria-pressed="true"]')
+      ?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
+  };
+  // A check of a price that has found something comes before the graph; those only followed come after it.
+  const found = (plan.price_checks || []).filter((line) => line.result), followed = (plan.price_checks || []).filter((line) => !line.result);
+  const checks = (lines) => lines.length > 0 && html`<div class="review-list">
+      <div class="row between wrap"><b>到价核对</b><span class="small muted">自动跟踪 · 操作前请你批准</span></div>
+      ${lines.map((line) => html`<${PositionCheck} key=${line.id} symbol=${symbol} plan=${plan} line=${line}
+        trading=${trading} onChanged=${onChanged} />`)}
+    </div>`;
   const options = html`<${Overlays} overlays=${written.overlays} symbol=${symbol} trading=${trading} working=${optionOrders}
     onChanged=${onChanged} folded=${!byLots} onDecide=${setDeciding} />`;
 
-  return html`<div class="stack loose">
-    ${plan.price_checks?.length > 0 && html`<div class="review-list">
-      <div class="row between wrap"><b>到价核对</b><span class="small muted">自动跟踪 · 操作前请你批准</span></div>
-      ${plan.price_checks.map((line) => html`<${PositionCheck} key=${line.id} symbol=${symbol} plan=${plan} line=${line}
-        trading=${trading} onChanged=${onChanged} />`)}
-    </div>`}
+  return html`<div class="stack loose" ref=${card}>
+    <${PlanBrief} plan=${written} loose=${loose} onSee=${see} />
     <${ClosingStop} row=${plan.graph?.events.find((e) => e.review?.closing_stop && e.outcomes.some((o) => o.happened))?.review} />
-    ${plan.graph?.events.filter((e) => e.awaited && (e.followup || (e.evidence_review && !e.proposed_outcome
-      && ["reading", "waiting_evidence", "retry"].includes(e.review?.status)))).map((event) =>
-      html`<div key=${event.id} class="stack tight"><b>${event.what}</b><${ReviewInfo} event=${event} /></div>`)}
+    ${checks(found)}
+    ${voided.length > 0 && html`<div class="note" role="status"><${Icon} name="alert" /><div class="stack tight">
+      <div>${html`<b>这一版让 ${voided.length} 条预授权作废了</b>`}：它们对应的步骤被改了或撤了，不会再自动提交。还需要的话，点对应的价位线或结果，按新计划重新预授权。</div>
+      <ul class="plan-outcome">${voided.map((row) => html`<li key=${row.id}>${row.condition} → ${row.summary}<div class="small muted">作废原因：${row.why}</div></li>`)}</ul>
+    </div></div>`}
+    ${reasked.length > 0 && html`<div class="note" role="status"><${Icon} name="info" /><div class="stack tight">
+      <div>${html`<b>这一版有 ${reasked.length} 步的做法要你重新决定</b>`}：你上次选的做法，新计划不再照原样给出。</div>
+      <ul class="plan-outcome">${reasked.map((row) => html`<li key=${row.step}>${row.step}<div class="small muted">${row.why}</div></li>`)}</ul>
+    </div></div>`}
+    <${SettlementCheck} symbol=${symbol} plan=${plan} onChanged=${onChanged} />
+    ${plan.holding === "flat" && html`<${FlatExitRecords} plan=${plan} working=${working} unsettled=${unsettled} symbol=${symbol} onOrders=${onOrders} onChanged=${onChanged} />`}
+    <div inert=${busy} aria-busy=${busy}>
+      <${PlanActions} key=${`${written.budget.multiplier}:${written.budget.lots}:${written.budget.target_shares}:${amount}:${busy}`} symbol=${symbol} plan=${plan} trading=${trading}
+        working=${working} onDraft=${onDraft} onOrders=${onOrders} onChanged=${onChanged} picked=${picked} onPick=${setPicked}
+        onDecide=${setDeciding} onTogether=${checkTogether} items=${items} preparing=${preparing} />
+    </div>
+    ${deciding && html`<${WaysWindow} key=${deciding} symbol=${symbol} plan=${written} topic=${deciding} trading=${trading} items=${items}
+      onClose=${() => setDeciding(null)} onChanged=${onChanged} onTogether=${checkTogether} />`}
+    ${together && html`<${TogetherConfirm} symbol=${symbol} prepared=${together} onClose=${() => setTogether(null)}
+      onDone=${() => { setTogether(null); onChanged(); }} />`}
+    ${plan.invalidation && html`<div class="small muted">${plan.invalidation.crossed
+      ? t`已触及买入失效线 ${money(plan.invalidation.price)}，不再执行等待中的买入。`
+      : t`买入失效线：${lineWhen({ ...plan.invalidation, kind: "stop" })}时，停止等待中的买入。`}</div>`}
+
+    ${!api.readOnly && (plan.entries.length || busy || sizing?.phase === "failed") ? sizingPanel : api.readOnly && plan.entries.length ? html`<details class="plan-more"><summary>仓位试算</summary>${sizingPanel}</details>` : hasBuys && html`<details class="plan-more"><summary>未来买入分支的仓位设置</summary>${sizingPanel}</details>`}
+    ${options}
+
     <div class="stack tight">
       ${plan.price_checks?.some((line) => line.legacy) && html`<div class="small muted">原计划中的到价核对已由系统接手，交易限制仍按原计划执行。</div>`}
       ${analysis && plan.summary && !olderCheck(plan.summary) && [analysis.summary, analysis.action.holders, analysis.action.non_holders].includes(plan.summary)
@@ -1460,36 +1588,13 @@ export function PlanCard({ symbol, analysis, plan: written, trading, working, un
       </div>
       ${(plan.moved?.length > 0 || kept.length > 0) && html`<div class="row wrap" style="gap: 6px">${(plan.moved || []).map((line) => html`<${Chip} key=${line} icon="refresh" wraps>${line}<//>`)}
         ${kept.length > 0 && html`<${Chip} icon="check" title=${kept.map((row) => `${row.condition} → ${row.summary}`).join("\n")}>这版计划沿用了 ${kept.length} 条预授权<//>`}</div>`}
-      ${voided.length > 0 && html`<div class="note" role="status"><${Icon} name="alert" /><div class="stack tight">
-        <div>${html`<b>这一版让 ${voided.length} 条预授权作废了</b>`}：它们对应的步骤被改了或撤了，不会再自动提交。还需要的话，点对应的价位线或结果，按新计划重新预授权。</div>
-        <ul class="plan-outcome">${voided.map((row) => html`<li key=${row.id}>${row.condition} → ${row.summary}<div class="small muted">作废原因：${row.why}</div></li>`)}</ul>
-      </div></div>`}
-      ${reasked.length > 0 && html`<div class="note" role="status"><${Icon} name="info" /><div class="stack tight">
-        <div>${html`<b>这一版有 ${reasked.length} 步的做法要你重新决定</b>`}：你上次选的做法，新计划不再照原样给出。</div>
-        <ul class="plan-outcome">${reasked.map((row) => html`<li key=${row.step}>${row.step}<div class="small muted">${row.why}</div></li>`)}</ul>
-      </div></div>`}
       ${plan.notes.map((note) => html`<div class="note" key=${note}><${Icon} name="shield" /><div><b>规则调整：</b>${note}</div></div>`)}
     </div>
 
-    <${SettlementCheck} symbol=${symbol} plan=${plan} onChanged=${onChanged} />
-
-    ${plan.entries.length || busy || sizing?.phase === "failed" ? sizingPanel : hasBuys && html`<details class="plan-more"><summary>未来买入分支的仓位设置</summary>${sizingPanel}</details>`}
-    ${plan.invalidation && html`<div class="small muted">${plan.invalidation.crossed
-      ? t`已触及买入失效线 ${money(plan.invalidation.price)}，不再执行等待中的买入。`
-      : t`买入失效线：${lineWhen({ ...plan.invalidation, kind: "stop" })}时，停止等待中的买入。`}</div>`}
-    ${plan.holding === "flat" && html`<${FlatExitRecords} plan=${plan} working=${working} unsettled=${unsettled} symbol=${symbol} onOrders=${onOrders} onChanged=${onChanged} />`}
-    ${byLots && options}
-    <div inert=${busy} aria-busy=${busy}>
-      <${PlanActions} key=${`${written.budget.multiplier}:${written.budget.lots}:${written.budget.target_shares}:${amount}:${busy}`} symbol=${symbol} plan=${plan} trading=${trading}
-        working=${working} onDraft=${onDraft} onOrders=${onOrders} onChanged=${onChanged} picked=${picked} onPick=${setPicked}
-        onDecide=${setDeciding} onTogether=${checkTogether} items=${items} preparing=${preparing} />
-    </div>
-    ${deciding && html`<${WaysWindow} key=${deciding} symbol=${symbol} plan=${written} topic=${deciding} trading=${trading} items=${items}
-      onClose=${() => setDeciding(null)} onChanged=${onChanged} onTogether=${checkTogether} />`}
-    ${together && html`<${TogetherConfirm} symbol=${symbol} prepared=${together} onClose=${() => setTogether(null)}
-      onDone=${() => { setTogether(null); onChanged(); }} />`}
-
-    ${!byLots && options}
+    ${plan.graph?.events.filter((e) => e.awaited && (e.followup || (e.evidence_review && !e.proposed_outcome
+      && ["reading", "waiting_evidence", "retry"].includes(e.review?.status)))).map((event) =>
+      html`<div key=${event.id} class="stack tight"><b>${event.what}</b><${ReviewInfo} event=${event} /></div>`)}
+    ${checks(followed)}
     <${AfterEvent} key=${symbol} symbol=${symbol} />
 
     ${plan.versions.length > 1 && html`<details class="plan-more"><summary>这份计划是怎么一步步改过来的（共 ${plan.versions.length} 版）</summary>
