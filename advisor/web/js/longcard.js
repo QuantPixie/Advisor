@@ -9,7 +9,7 @@ import { html, t } from "./i18n.js";
 import { useEffect, useRef, useState } from "./lib.js";
 import { useTicks } from "./live.js";
 import { Act, Advance, ClosingStop, EventDecision, PositionCheck, ReviewInfo, ReviewInventory, SettlementCheck, announceable, looseLines, planSteps, restingFor, restsAsSale, standingOpen } from "./plan.js";
-import { choiceOf, EVENT_STATE, eventState, eventWhen, inOrder, lineState, lineWhen, playOf, priceLines, stepDoes } from "./plangraph.js";
+import { choiceOf, EVENT_STATE, eventState, eventWhen, inOrder, lineState, lineWhen, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Confirm, StandingRow, WorkingOrders, OrderTicket, orderFromDraft, prepareChange } from "./ticket.js";
 import { Chip, Delta, Icon, Modal, Snapshot, SyncNotice, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
 import { OptionOrder, prepareTogether, TogetherConfirm, topicAsks, topics, unarranged, WaysWindow } from "./ways.js";
@@ -191,6 +191,7 @@ function Expected({ symbol, plan, items, onOpen, onAnswered }) {
           <span class=${`plan-status ${state === "due" ? "due" : ""}`}>${state === "due" ? EVENT_STATE.due : eventWhen(event)}</span></div>
         <div class="small" style="color: var(--ink-2)"><${Cited} text=${event.question} /></div>
         <${ReviewInfo} event=${event} />
+        ${event.unwatched && html`<div class="small muted">${UNWATCHED}</div>`}
         <ul class="long-outcomes">${event.outcomes.filter((outcome) => outcome.open).map((outcome) => html`<li key=${outcome.ref}>
           <b>${outcome.label}</b>${outcome.probability != null ? html`<span class="muted">${outcome.probability}%</span>` : ""}
           <span><${Cited} text=${(event.evidence_review && outcome.review_response) || outcome.then || t("按原计划继续")} /></span></li>`)}</ul>

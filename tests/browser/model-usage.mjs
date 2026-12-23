@@ -31,8 +31,9 @@ const alternate = "combo/compact";
 const standby = "combo/claude-opus-5-5";
 const direct = "anthropic/claude-opus-5-5";
 const task = "analysis";
-const settings = { llm: { tasks: { [task]: { model, effort: "none" } },
-  fallbacks: { [task]: "@auto" }, fallback_efforts: { [task]: "" },
+const blank = { model: "", effort: "" };
+const settings = { llm: { tasks: { [task]: { model, effort: "none" }, intraday: blank, calibration_judge: blank },
+  fallbacks: { [task]: "@auto" }, fallback_efforts: { [task]: "" }, second_reviewer: "",
   advisors: { enabled: true, models: [], effort: "none" }, concurrency: 3 },
   analysis: { web_research: true } };
 
@@ -62,6 +63,13 @@ function usage(language, days) {
   return result;
 }
 
+// The two tasks that take one model each time. A blind review has a second reader beside the first.
+const directLabel = { zh: { intraday: "日内计划和复盘", calibration_judge: "历史回放独立盲评" },
+  en: { intraday: "Intraday plans and reviews", calibration_judge: "Independent blind review of historical replay" } };
+const directRow = (language, name, extra) => ({ task: name, label: directLabel[language][name], direct: true, second: null,
+  has_effort: true, effort: "low", efforts: ["low", "high"], model: "maker-a-new", makers: [],
+  suggested: { model: "maker-a-new", effort: "low" }, ...extra });
+
 const pageHtml = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/styles.css"><main style="padding:12px;max-width:1150px;margin:auto"><div id="mount"></div></main>
 <script type="module">
@@ -89,6 +97,8 @@ try {
         assert.deepEqual(patch.llm.tasks[task], { model: alternate, effort: "low" });
         assert.equal(patch.llm.fallbacks[task], settingsReads === 1 ? standby : "@auto");
         assert.equal(patch.llm.fallback_efforts[task], settingsReads === 1 ? "high" : "");
+        assert.equal(patch.llm.second_reviewer, settingsReads === 1 ? "" : "maker-c");
+        assert.deepEqual(patch.llm.tasks.intraday, settingsReads === 1 ? blank : { model: "maker-c", effort: "high" });
         saved = patch;
         return route.fulfill({ json: saved });
       }
@@ -111,6 +121,12 @@ try {
           { id: direct, efforts: ["low", "max"], providers: ["anthropic"] },
           { id: "combo/mixed", efforts: ["high"], providers: ["anthropic", "openai"] },
           { id: standby, efforts: ["low", "high"], providers: ["anthropic"] },
+          { id: "combo/chain", route: ["maker-a-new"], efforts: ["low"], maker: "a", single: false },
+          { id: "relay/auto", efforts: ["low"], maker: "auto", single: false },
+          { id: "maker-a-new", efforts: ["low", "high"], maker: "a", single: true },
+          { id: "maker-a-old", efforts: ["low"], maker: "a", single: true },
+          { id: "maker-b", efforts: ["low", "high"], maker: "b", single: true },
+          { id: "maker-c", efforts: ["high"], maker: "c", single: true },
         ], mode: "shared" },
         plan: [{ task, label: taskLabel[language], has_effort: true, model: saved.llm.tasks[task].model,
           backup_automatic: true, backup_candidates: { anthropic: direct },
@@ -118,7 +134,11 @@ try {
           backup_effort: saved.llm.fallback_efforts[task] || "low",
           suggested: { model, effort: "high" }, verbosity: "medium",
           ...(saved.llm.tasks[task].model === model ? { effort: "high", fallback: "effort", efforts: ["low", "high"] }
-            : { effort: "low", efforts: ["low", "medium"] }) }],
+            : { effort: "low", efforts: ["low", "medium"] }) },
+        directRow(language, "intraday"),
+        directRow(language, "calibration_judge", { makers: ["a", "b"], second: { model: "maker-b", suggested: "maker-b" },
+          // Once a second reviewer is saved, the subscription the first seat would have taken is gone.
+          ...(saved.llm.second_reviewer && { model: "", suggested: { model: "", effort: "low" } }) })],
       } });
       if (path === "/api/models/usage") {
         const days = Number(url.searchParams.get("days"));
@@ -141,7 +161,7 @@ try {
     const promptResponse = page.waitForResponse("**/api/prompts");
     await section("tasks");
     await promptResponse;
-    const taskCell = page.locator(".task-table tbody tr");
+    const taskCell = page.locator(".task-table tbody tr").first();
     await taskCell.waitFor();
     assert.match(await taskCell.innerText(), /当前分配：combo\/gpt-6.3-astra|Assigned route: combo\/gpt-6.3-astra/);
     assert.match(await taskCell.innerText(), /生效强度：高|Assigned effort: High/);
@@ -190,11 +210,46 @@ try {
     assert.equal(await backupEffort.inputValue(), "high");
     await backup.selectOption("@auto");
     assert.equal(await backupEffort.inputValue(), "");
+
+    const row = (name) => page.locator(".task-table tbody tr").filter({ hasText: directLabel[language][name] });
+    const [desk, review] = [row("intraday"), row("calibration_judge")];
+    const [first, second] = [review.locator("input").first(), review.locator("input").last()];
+    const automatic = async (seat) => (await seat.getAttribute("placeholder")).split(/[：:]\s*/)[1];
+    const clash = review.getByText(/须用不同厂商|different (makers|companies)/);
+    assert.equal(await page.getByRole("combobox", { name: /备用模型|Fallback model for/i }).count(), 1);
+    const offers = (list) => page.locator(`#${list} option:is([value="combo/chain"], [value="relay/auto"])`).count();
+    assert.deepEqual([await offers("opencodex-models"), await offers("opencodex-single-models")], [2, 0]);
+    assert.deepEqual([await automatic(first), await automatic(second)], ["maker-a-new", "maker-b"]);
+    await second.fill("maker-a-old");  // the blank seat steps aside for the other family
+    assert.equal(await automatic(first), "maker-b");
+    assert.equal(await clash.count(), 0);
+    await first.fill("maker-a-new");
+    await clash.waitFor();
+    await first.fill("");
+    await second.fill("maker-c");  // one effort serves both, so only what both take can be chosen
+    assert.deepEqual(await review.locator("select option:not(:disabled)").evaluateAll((opts) => opts.map((o) => o.value)),
+      ["", "high"]);
+    const retest = desk.getByText(/须重新回测|backtest/i);
+    await desk.locator("input").fill("maker-a-new");  // what blank stands for, by its name
+    await desk.locator("select").selectOption("low");
+    assert.equal(await retest.count(), 0);
+    await desk.locator("select").selectOption("high");
+    await retest.waitFor();
+    await desk.locator("input").fill("maker-c");
+    await retest.waitFor();
+    await desk.locator("select").selectOption("high");
+    if (screenshots) for (const [name, node] of Object.entries({ desk, review }))
+      await node.screenshot({ path: resolve(screenshots, `${width}-${language}-${theme}-${name}.png`) });
+
     await page.getByRole("button", { name: /^(保存|Save)$/ }).click();
     await taskCell.getByText(/当前备用：|Assigned fallback:/).waitFor();
     assert.equal(settingsReads, 3);
     assert.equal(await backup.inputValue(), "@auto");
     assert.equal(await modelInput.inputValue(), alternate);
+    assert.equal(await automatic(first), undefined);  // no subscription of its own family to name
+    await second.fill("maker-a-old");
+    assert.equal(await automatic(first), "maker-b");
+    await second.fill("maker-c");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await section("metrics");
     await page.getByRole("button", { name: /用量与花费|Usage and cost/i }).click();

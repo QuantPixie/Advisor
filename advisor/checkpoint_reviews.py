@@ -345,6 +345,19 @@ class Reviews:
             )
         )
 
+    def priced(self, rule: market_checks.Rule) -> bool:
+        """Whether what is connected can give a rule its price: without one it waits and reports nothing.
+
+        The simulator settles nothing either, but it stands in for a source, so it shows what one would do.
+        """
+        research = self.app.research
+        if research.data_mode == "simulated" or rule.basis not in ("touch", "close", "open"):
+            return True
+        if rule.basis == "touch":
+            return execution_quotes(research.market)
+        needs = ("regular_closes", "intraday_minutes", "intraday_calendar")
+        return all(hasattr(research.history, name) for name in needs[: 1 if rule.basis == "close" else 3])
+
     def _current(self, advisory: dict, point: dict) -> bool:
         if not self.store.watch(advisory["symbol"]):
             return False

@@ -21,6 +21,7 @@ from .store import check_snapshot, isolate_recovery, online_backup
 
 STAMP = "%Y%m%dT%H%M%S%fZ"
 NAME = re.compile(r"advisor-(\d{8}T\d{12}Z)-([a-f0-9]{64})\.sqlite3")
+LATE = 36  # hours: with one snapshot a day, the last one is then half a day overdue
 
 
 class BackupError(ValueError):
@@ -96,15 +97,27 @@ def restore(snapshot: Path, directory: Path, *, drill: bool = False) -> dict:
         return {"snapshot": snapshot.name, **report}
 
 
-def rehearse(directory: Path, max_age_hours: int) -> dict:
-    _private(directory, directory=True)
+def newest(directory: Path) -> tuple[Path, datetime] | None:
+    """The latest snapshot published there and when it was begun, by its name alone."""
     snapshots = sorted(directory.glob("advisor-*.sqlite3"))
     if not snapshots or not (match := NAME.fullmatch(snapshots[-1].name)):
+        return None
+    return snapshots[-1], datetime.strptime(match[1], STAMP).replace(tzinfo=UTC)
+
+
+def current(begun: datetime, max_age_hours: int = LATE) -> bool:
+    """False also for a snapshot from the future: one of the two clocks was wrong."""
+    return 0 <= (datetime.now(UTC) - begun).total_seconds() <= max_age_hours * 3600
+
+
+def rehearse(directory: Path, max_age_hours: int) -> dict:
+    _private(directory, directory=True)
+    if (last := newest(directory)) is None:
         raise BackupError(wording.say("找不到最新快照，请检查挂载点和每日备份日志。"))
-    age = datetime.now(UTC) - datetime.strptime(match[1], STAMP).replace(tzinfo=UTC)
-    if not 0 <= age.total_seconds() <= max_age_hours * 3600:
+    snapshot, begun = last
+    if not current(begun, max_age_hours):
         raise BackupError(wording.say("最新快照已过期或时间异常，请检查系统时钟和每日备份日志。"))
-    return restore(snapshots[-1], directory, drill=True)
+    return restore(snapshot, directory, drill=True)
 
 
 def main() -> int:
@@ -121,7 +134,7 @@ def main() -> int:
     backup.add_argument("--allow-same-device", action="store_true", help=wording.say("仅供同盘测试。"))
     drill = commands.add_parser("drill", help=wording.say("临时恢复最新快照并核验，结束后移除临时副本。"))
     drill.add_argument("directory", type=Path)
-    drill.add_argument("--max-age-hours", type=int, default=36)
+    drill.add_argument("--max-age-hours", type=int, default=LATE)
     recover = commands.add_parser("restore", help=wording.say("在空目录中生成已核验的 recovered.sqlite3。"))
     recover.add_argument("snapshot", type=Path)
     recover.add_argument("directory", type=Path)

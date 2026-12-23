@@ -70,6 +70,36 @@ _PLAIN = (
 )
 
 
+# How a plan words a condition on a quoted price in words no rule reads. The word before a figure tells
+# it from any other sum.
+_SUM = r"(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,4})?"
+_QUOTE = r"收盘|成交价|股价|报价|现价|价格|盘中|单日"
+_MOVE = r"跌|涨|突破|升破|触及|回落|回升|回到|重回|重返|收复|反弹|升[至到]|降[至到]|站上|站稳|守住|失守"
+_LINE = r"均线|前高|前低|支撑|阻力|压力位"
+_LEVEL = re.compile(
+    # 回到 48 至 51 美元, 突破 $51
+    rf"(?:{_QUOTE}|{_MOVE})[^，。；、？\d$＄]{{0,12}}(?:[$＄]?{_SUM}(?:(?:美元|美金)?[至到或和与、~～–—-][$＄]?{_SUM})*"
+    rf"(?:美元|美金|USD)|[$＄]{_SUM}(?![\d.,]*[亿万]))"
+    # 站上 50 日均线, 支撑是否守住
+    rf"|(?:{_QUOTE}|{_MOVE})[^，。；、？]{{0,8}}(?:{_LINE})|(?:{_LINE})[^，。；、？]{{0,6}}(?:{_MOVE})"
+    # 单日跌幅超过 8%
+    rf"|(?:{_QUOTE}|高点|低点)[^，。；、？\d]{{0,8}}(?:{_MOVE})[^，。；、？\d]{{0,8}}\d+(?:\.\d+)?[%％]"
+)
+_NOUN = r"\b(?:prices?|stock|shares|clos\w+|trad\w+|quot\w+)\b"
+_VERB = r"\b(?:falls?|drops?|dips?|rises?|climbs?|rebounds?|breaks?|reclaims?|holds?|touch(?:es)?|returns?)\b"
+_LEVEL_EN = re.compile(
+    rf"(?:{_NOUN}|{_VERB})[^$\d]{{0,48}}\${_SUM}(?![\d.,]*\s?(?:[bmk]\b|bn|billion|million))"
+    rf"|{_NOUN}[^%]{{0,48}}(?:\d%|\d-(?:day|week)\b.{{0,12}}\baverage)",
+    re.I,
+)
+# Figures a plan also gives in dollars or per cent that no quote shows: they are reported, or agreed on.
+_REPORTED = re.compile(
+    r"每股(?!价)|股息|分红|派息|目标价|收购|要约|私有化|合约|售价|收入|营收|利润|毛利|成本|需求|订单|份额|销量|出货|"
+    r"库存|产能|保证金|EPS\b|earnings|dividend|target|offer|contract|revenue|sales|margin|cost|demand",
+    re.I,
+)
+
+
 @dataclass(frozen=True)
 class AfterResults:
     """A relative clock starts on the actual release day, never the estimated date."""
@@ -458,6 +488,27 @@ def observation(point: dict, symbol: str) -> Rule | None:
         if middle and tuple(map(float, middle.groups())) == (lower, upper):
             return Rule("≥", upper, "minute", clock, band=lower)
     return None
+
+
+def on_price(point: dict, symbol: str) -> bool:
+    """Whether a question turns on a price or an indicator, be it in words the rules here read or not.
+
+    A disclosure is looked for whatever price it is put beside. An event on another subject may mention
+    a price in passing, so it counts only where the event is named for one.
+    """
+    if point.get("check") or point.get("slower"):
+        return True
+    if rule := observation(point, symbol):
+        return rule.basis not in ("fill", "deadline")
+    kind = checkpoints.kind(point)
+    if kind in ("earnings", "filing", "holdings", "court", "news"):
+        return False
+    text = checkpoints.criteria(point) if kind in ("", "close") else point.get("what") or ""
+    return any(
+        level and not (_REPORTED.search(clause) and not re.search(r"股价|收盘|现价|成交价", level[0]))
+        for clause in re.split(r"[，。；？！\n]|[,.;?!](?=\s|$)", text)
+        for level in (_LEVEL.search(re.sub(r"\s+", "", clause)), _LEVEL_EN.search(clause))
+    )
 
 
 def recurring(point: dict, symbol: str) -> Rule | None:

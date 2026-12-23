@@ -250,7 +250,7 @@ TASKS: dict[str, Task] = {
     ),
 }
 # A separate opt-in is needed for steps that can settle a plan event or judge an
-# order condition. Intraday and calibration select their own models independently.
+# order condition. The tasks asked directly (``DIRECT_TASKS``) never have a backup.
 AUTO_BACKUP = "@auto"  # outside the model id alphabet, so this can never be sent as a model
 AUTO_BACKUP_TASKS = frozenset(
     {
@@ -2097,6 +2097,106 @@ def fallback_problem(primary: str, backup: str, rows: list[dict[str, Any]]) -> s
     return None
 
 
+# An intraday idea and the two blind reviewers of a replay do not go through a backend. Modules of
+# their own (``intraday_agents.py``, ``calibration_judges.py``) send one request to one named model,
+# with no tools and nothing standing in for it. A strategy is bound to the model it was replayed
+# with and a review to the pair the reader was shown, so neither takes a combo or a route that picks
+# by itself: another model can answer the second time. Blank in Settings takes the models evaluated for
+# the work, and those only off a subscription. One the reader picked by hand only has to be on offer.
+DIRECT_TASKS = frozenset({"intraday", "calibration_judge"})
+INTRADAY_MODEL = "gpt-6.3-astra--fast"
+_REVIEWERS = (("openai", r"gpt-6(?:\.\d+)?-astra"), ("anthropic", r"claude-opus-\d+(?:-\d+)?"))
+
+
+def direct_problem(model: str, rows: list[dict[str, Any]]) -> str | None:
+    """Why ``model`` cannot do a task that takes one model on one line, so far as the catalogue says."""
+    base = model.removesuffix("--fast")
+    chains = {row["id"].removesuffix("--fast") for row in rows if "route" in row}
+    picks = re.search(r"(^|-)auto(-|$)", model_options.family(base))  # jev-auto, cursor/auto-balance
+    if base in chains or base.startswith("combo/") or picks:
+        return wording.say(
+            "这项任务只能选单个模型。组合和自动路由会更换型号，前后两次的回答可能来自不同的模型。"
+        )
+    return choice_problem(model)
+
+
+def picked(config: dict[str, Any], task: str, key: str = "model") -> str:
+    """What the reader chose for ``task`` in the ``llm`` settings, or nothing."""
+    return str(config["tasks"].get(task, {}).get(key) or "")
+
+
+def direct_effort(task: str, models: Iterable[str], config: dict[str, Any]) -> str:
+    """How hard the task's models think: as Settings says, held to what every one of them takes."""
+    effort = picked(config, task, "effort") or TASKS[task].effort
+    for model in models:
+        effort = model_options.supported_effort(model, "codex", effort)
+    return effort
+
+
+def direct_failure(model: str, reason: str, seconds: float) -> str:
+    """What went wrong with one of these requests, in the reader's words."""
+    if reason == "timeout":
+        return wording.say("{model} 在 {seconds} 秒内没有答完。", model=model, seconds=f"{seconds:g}")
+    if reason == "http":
+        return wording.say("{model} 所在的线路没有完成这次请求，请检查账号和额度。", model=model)
+    if reason == "model":
+        return wording.say("应答的型号不是 {model}，这次结果没有采用。", model=model)
+    if reason in ("changed", "unavailable"):
+        return wording.say("模型设置或线路刚刚变动，请再试一次。")
+    return wording.say("{model} 的回答不符合规定格式，这次结果没有采用。", model=model)
+
+
+def _offered(model: str, rows: list[dict[str, Any]]) -> bool:
+    return any(row["id"] == model for row in rows) and not direct_problem(model, rows)
+
+
+def intraday_model(config: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    """The standard model of an intraday step, or nothing where it is not on offer."""
+    if chosen := picked(config, "intraday"):
+        return chosen if _offered(chosen, rows) else ""
+    row = next((row for row in rows if row["id"] == INTRADAY_MODEL), {})
+    subscribed = row.get("provider") == "openai" and row.get("metered") is False and "route" not in row
+    return INTRADAY_MODEL if subscribed else ""
+
+
+def reviewers(config: dict[str, Any], rows: list[dict[str, Any]]) -> list[str]:
+    """The two blind reviewers, seat by seat, with nothing where none is on offer.
+
+    A seat left blank takes the newest confirmed subscription of its own family, or of the other's
+    where the reader has filled the other seat with a model by the same maker.
+    """
+    own = []
+    for vendor, pattern in _REVIEWERS:
+        names = [
+            row["id"]
+            for row in rows
+            if standard_subscription(row) == vendor and re.fullmatch(pattern, row["id"].rsplit("/", 1)[-1])
+        ]
+        own.append(max(names, key=lambda name: (list(map(int, re.findall(r"\d+", name))), name), default=""))
+    chosen = (picked(config, "calibration_judge"), config.get("second_reviewer") or "")
+    panel = []
+    for seat, model in enumerate(chosen):
+        if model:
+            panel.append(model if _offered(model, rows) else "")
+        else:
+            taken = model_options.maker(chosen[1 - seat]) == _REVIEWERS[seat][0]
+            panel.append(own[1 - seat if taken else seat])
+    return panel
+
+
+def assigned(row: dict[str, Any]) -> str:
+    """Every model a line of ``LLM.plan`` names: a blind review has two."""
+    second = (row.get("second") or {}).get("model", "")
+    return wording.joined(name for name in (row["model"], second) if name)
+
+
+def reviewers_problem(first: str, second: str) -> str | None:
+    """Two votes by one maker's models are not two opinions."""
+    if first and second and model_options.maker(first) == model_options.maker(second):
+        return wording.say("两位评审须用不同厂商的模型，请换掉其中一位。")
+    return None
+
+
 def _head(model: str, heads: dict[str, str]) -> str:
     """The model a chain begins with, its priority alias included; anything else as it is."""
     return heads.get(model) or heads.get(model.removesuffix("--fast")) or model
@@ -2216,6 +2316,7 @@ class LLM:
         for backend in self._backends:
             if isinstance(backend, OpencodexBackend):
                 backend.fallbacks = {}
+        self._config = config
         self.opencodex.configure(config["opencodex"])
         self._backends = [
             OpencodexBackend(
@@ -2376,6 +2477,17 @@ class LLM:
             return None
         return choice_problem(actual, effort, harness)
 
+    def direct_choice_problem(self, task: str, choice: dict[str, Any], second: str = "") -> str | None:
+        """The same check for a task asked directly, whose requests never go through a harness."""
+        models = [str(choice.get("model") or "").strip()]
+        if task == "calibration_judge":
+            models.append(second.strip())
+        rows, effort = self.opencodex.last_catalogue, str(choice.get("effort") or "")
+        for model in models:
+            if problem := direct_problem(model, rows) or choice_problem(model, effort, "codex"):
+                return problem
+        return reviewers_problem(*models) if len(models) > 1 else None
+
     async def proxy_status(self) -> dict[str, Any]:
         """Give the picker the same choices for a newly selected model as for a saved one."""
         proxy = await self.opencodex.status()
@@ -2387,6 +2499,8 @@ class LLM:
                 "efforts": list(model_options.efforts(_head(row["id"], heads), self.harness)),
                 "providers": sorted(model_options.providers(row["id"], models)),
                 "standard_subscription": bool(standard_subscription(row)),
+                "maker": model_options.maker(row["id"]),
+                "single": not direct_problem(row["id"], models),
             }
             for row in models
         ]
@@ -2413,13 +2527,11 @@ class LLM:
         active = self._backends[0] if self._backends else None
         rows = []
         for name, task in TASKS.items():
+            if name in DIRECT_TASKS:
+                rows.append(await self.direct_row(name))
+                continue
             model, effort, problem, suggested, fallback = "", "", "", ("", ""), ""
-            if name == "intraday":
-                model, effort = "gpt-6.3-astra--fast", task.effort
-            elif name == "calibration_judge":
-                # The two reviewers are selected together at preview, never a task fallback.
-                model, effort = "Astra + Claude Opus", task.effort
-            elif active is not None:
+            if active is not None:
                 try:
                     if isinstance(active, OpencodexBackend):
                         model, effort, fallback = await active.resolve(name)
@@ -2459,6 +2571,54 @@ class LLM:
                 }
             )
         return rows
+
+    async def direct_row(self, name: str) -> dict[str, Any]:
+        """The same line of the Models page for a task asked directly (``DIRECT_TASKS``): its model or,
+        for a blind review, both of its reviewers, checked against what the proxy serves now."""
+        task, config, problem, catalogue = TASKS[name], self._config, None, []
+        try:
+            catalogue = await self.opencodex.models()
+        except OpencodexError as error:
+            problem = str(error)
+        if name == "intraday":
+            chosen, suggested = [picked(config, name)], [INTRADAY_MODEL]
+            seats = [intraday_model(config, catalogue)]
+        else:
+            chosen = [picked(config, name), config.get("second_reviewer") or ""]
+            seats, suggested = reviewers(config, catalogue), reviewers({"tasks": {}}, catalogue)
+        for model, seat in zip(chosen, seats, strict=True):
+            if problem or seat:
+                continue
+            if model:
+                problem = direct_problem(model, catalogue) or wording.say(
+                    "当前模型清单里没有 {model}，请换一个型号。", model=model
+                )
+            else:
+                problem = wording.say("没有找到默认型号的订阅线路，请手动选择型号。")
+        if len(seats) > 1:
+            problem = problem or reviewers_problem(*seats)
+        return {
+            "task": name,
+            "label": wording.say(task.label),
+            "purpose": wording.say(task.purpose),
+            "research": False,
+            "helper": False,
+            "prompt": PROMPT_OF[name],
+            "has_effort": True,
+            "model": seats[0],
+            "effort": direct_effort(name, seats, config),
+            "efforts": [
+                level
+                for level in ("none", *EFFORTS)
+                if all(level in model_options.efforts(seat, "codex") for seat in seats)
+            ],
+            "suggested": {"model": suggested[0], "effort": task.effort},
+            "second": {"model": seats[1], "suggested": suggested[1]} if len(seats) > 1 else None,
+            "makers": [vendor for vendor, _ in _REVIEWERS] if len(seats) > 1 else [],  # seat by seat
+            "direct": True,
+            "problem": problem or "",
+            "usage": self._usage.get(name),
+        }
 
     async def counsel(self) -> dict[str, Any]:
         """Who the advised tasks may consult on the backend in use, and how readily."""
@@ -2585,7 +2745,7 @@ class LLM:
             return reply, reply.assignment or job.label(backend.name)
         raise failure
 
-    def _record(
+    def record(
         self, task: str, *, model: str = "", seconds: float = 0.0, tokens: int = 0, error: str = ""
     ) -> None:
         usage = self._usage.setdefault(
@@ -2719,13 +2879,13 @@ class LLM:
                 if configured is self._backends:
                     self.last_task = {"task": task, "ok": False, "at": time.time()}
                 spent = sum(took.tokens for took in receipts)
-                self._record(task, seconds=time.monotonic() - started, tokens=spent, error=str(error))
+                self.record(task, seconds=time.monotonic() - started, tokens=spent, error=str(error))
                 raise
         seconds, tokens = time.monotonic() - started, sum(took.tokens for took in receipts)
         if configured is self._backends:
             self.last_task = {"task": task, "ok": True, "at": time.time()}
         told = receipts[0]  # the part that looked things up and asked the advisors: the others only wrote
-        self._record(task, model=told.model, seconds=seconds, tokens=tokens)
+        self.record(task, model=told.model, seconds=seconds, tokens=tokens)
         return result, told._replace(
             draft_verified=draft_check is not None and schema_model is Analysis,
             seconds=round(seconds, 1),

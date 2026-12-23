@@ -48,9 +48,16 @@ To opt in, copy the four units into `~/.config/systemd/user/`, then run
 `systemctl --user enable --now quantpixie-backup.timer quantpixie-drill.timer`.
 The timers run daily at 02:15 and Sundays at 04:15 local time, catching up missed runs at activation.
 Ensure the user manager runs unattended and the drive stays mounted. Check `systemctl --user list-timers`
-and `journalctl --user -u quantpixie-backup.service -u quantpixie-drill.service`. Alert independently
-on nonzero exits or no successful backup in 36 hours. A failed drill never silently selects an older copy.
-Check the mount, permissions, free space for a full extra copy and database locks. Preserve suspect files.
+and `journalctl --user -u quantpixie-backup.service -u quantpixie-drill.service`.
+A failed drill never silently selects an older copy.
+
+After a first manual backup you can set `ADVISOR_BACKUP_DIR` to the backup directory in the service's
+environment and restart it. The service then looks at the newest snapshot's filename every hour. It
+raises a notice once nothing has arrived for 36 hours and repeats it weekly while that lasts. This check
+never reads a snapshot, so look in the journal for the result of a drill.
+
+When a backup or a drill fails, preserve suspect files and check the mount, permissions, free space for
+a full extra copy and database locks.
 
 Choose a shorter interval if a day of lost order history is unacceptable. Keep at least seven daily
 and four weekly copies plus the pre-upgrade snapshot. Monitor space and arrange retention separately.

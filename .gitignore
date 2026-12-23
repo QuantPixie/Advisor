@@ -15,7 +15,6 @@ dist/
 *.pem
 *.key
 data/
-.pre-main-*/
 private-intraday/
 intraday-*.json
 intraday-*.csv

@@ -75,6 +75,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "opencodex": {"mode": "shared", "port": 0, "harness": "codex"},
         # Model and effort per task on the opencodex channel; empty means "choose for me".
         "tasks": {task: {"model": "", "effort": ""} for task in TASKS},
+        # A replay's blind review has two readers: the task's own model above, and this one beside it.
+        "second_reviewer": "",
         # An explicit empty string disables automatic failover and survives a settings round trip.
         "fallbacks": {task: AUTO_BACKUP if task in AUTO_BACKUP_TASKS else "" for task in TASKS},
         "fallback_efforts": dict.fromkeys(TASKS, ""),

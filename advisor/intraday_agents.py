@@ -1,4 +1,8 @@
-"""One bounded pipeline for a replay and a live idea. No assistant tools, orders, web, or fallbacks."""
+"""One bounded pipeline for a replay and a live idea. No assistant tools, orders, web, or fallbacks.
+
+A step for the standard model goes by ``astra`` in a strategy, its counters and its digests, which are
+on file under that name. Which model answers it is the reader's choice on the Models page.
+"""
 
 from __future__ import annotations
 
@@ -12,16 +16,15 @@ from uuid import uuid4
 
 import httpx
 
-from . import consult, metering
+from . import consult, metering, model_options, wording
 from .analytics.intraday import HUMAN, PUBLICATION, VERSION, Step, Strategy, applicable, rule
 from .decision_wire import Choice
 from .jev import MIN_CONFIDENCE, MIN_PROBABILITY, choice
-from .llm import TASKS
+from .llm import INTRADAY_MODEL, direct_effort, direct_failure, intraday_model, picked
 from .opencodex import PROXY_TOKEN, OpencodexError
 
 TASK = "intraday"
-ASTRA = "gpt-6.3-astra--fast"
-OUTPUT = 640
+OUTPUT = 640  # for the answer itself, at an effort that reasons little (``model_options.output_room``)
 SECONDS = 15
 CHOICES = {
     "take": "The facts support the proposed long trade within its risk limits.",
@@ -38,6 +41,29 @@ SCHEMA = {
     },
     "required": ["action", "reason", "next"],
     "additionalProperties": False,
+}
+
+
+# What the test on the Models page asks about. Nothing in it is a real stock or a real quote.
+SAMPLE = {
+    "role": "plan",
+    "focus": "",
+    "observed": {
+        "move_bp": 62,
+        "vwap_bp": 18,
+        "location": 0.81,
+        "news": [{"age_sec": 420, "title": "Demo Corp raises full-year revenue guidance"}],
+    },
+    "long": {
+        "hold_minutes": 30,
+        "stop_bp": 100,
+        "target_bp": 200,
+        "delay_minutes": 2,
+        "cost_each_side_bp": 2.2,
+        "limit_bp": 25,
+    },
+    "prior": [],
+    "setup": {"trigger": "price", "direction": "up", "rank": "move", "minimum_bp": 20, "condition": "any"},
 }
 
 
@@ -130,11 +156,7 @@ def _unique(pairs: list) -> dict:
 
 
 def _parsed(body: dict) -> dict:
-    if (
-        body.get("model") not in (ASTRA, ASTRA.removesuffix("--fast"))
-        or body.get("status") != "completed"
-        or body.get("error")
-    ):
+    if body.get("status") != "completed" or body.get("error"):
         raise ValueError("invalid model response")
     (msg,) = [m for m in body["output"] if m["type"] != "reasoning"]
     (part,) = msg["content"]
@@ -178,16 +200,10 @@ class Agents:
             if checks:
                 policy["checks"] = metering.fingerprint(checks)
         if s.needs("astra"):
-            llm = self.engine.llm
+            llm, config = self.engine.llm, self.engine.settings["llm"]
             try:
-                models = await llm.opencodex.models()
-                if not any(
-                    r.get("id") == ASTRA
-                    and r.get("metered") is False
-                    and r.get("provider") == "openai"
-                    and not r.get("route")
-                    for r in models
-                ):
+                model = intraday_model(config, await llm.opencodex.models())
+                if not model:
                     raise IntradayError("astra_off")
                 base = await llm.opencodex.ensure()
             except (OpencodexError, httpx.HTTPError, OSError, AttributeError) as e:
@@ -195,36 +211,45 @@ class Agents:
             if not re.fullmatch(r"http://127\.0\.0\.1:\d+", base):
                 raise IntradayError("astra_off")
             policy.update(
-                astra=ASTRA,
+                astra=model,
                 prompt=metering.fingerprint(llm.told(TASK)),
-                route=metering.fingerprint([base, TASKS[TASK].effort, SCHEMA]),
+                route=metering.fingerprint([base, self._effort(model), SCHEMA]),
             )
         return policy
 
-    async def _astra(self, state: dict, policy: dict) -> dict | None:
+    def _effort(self, model: str) -> str:
+        return direct_effort(TASK, [model], self.engine.settings["llm"])
+
+    async def _astra(self, state: dict, policy: dict, limit: asyncio.Timeout) -> dict:
+        """One request to the model of the policy. A failure comes back as its reason, never as an answer.
+
+        ``limit`` is the time of the whole step, which may have waited for the one before it.
+        """
         llm = self.engine.llm
+        model, effort = policy["astra"], self._effort(policy["astra"])
         prompt = llm.told(TASK)
         base = await llm.opencodex.ensure()
         if (
-            not re.fullmatch(r"http://127\.0\.0\.1:\d+", base)
-            or metering.fingerprint([base, TASKS[TASK].effort, SCHEMA]) != policy["route"]
+            model != (picked(self.engine.settings["llm"], TASK) or INTRADAY_MODEL)
+            or not re.fullmatch(r"http://127\.0\.0\.1:\d+", base)
+            or metering.fingerprint([base, effort, SCHEMA]) != policy["route"]
             or metering.fingerprint(prompt) != policy["prompt"]
         ):
             raise IntradayError("changed")
-        data = consult._request(ASTRA, prompt, json.dumps(state, ensure_ascii=False), TASKS[TASK].effort)
+        data = consult._request(model, prompt, json.dumps(state, ensure_ascii=False), effort)
         data.setdefault("text", {})["format"] = {
             "type": "json_schema",
             "name": TASK,
             "strict": True,
             "schema": SCHEMA,
         }
-        data.update(max_output_tokens=OUTPUT, tools=[])
+        data.update(max_output_tokens=model_options.output_room(OUTPUT, effort), tools=[])
         receipt = {
             "task": TASK,
-            "model": ASTRA,
+            "model": model,
             "backend": "opencodex",
             "conversation": str(uuid4()),
-            "effort": TASKS[TASK].effort,
+            "effort": effort,
             "state": "failed",
             "search": False,
             "attachments": False,
@@ -233,6 +258,7 @@ class Agents:
             "schema_hash": metering.fingerprint(SCHEMA),
         }
         started = time.monotonic()
+        error = "invalid"
         try:
             async with httpx.AsyncClient(timeout=SECONDS, trust_env=False, follow_redirects=False) as client:
                 response = await client.post(
@@ -241,18 +267,69 @@ class Agents:
                     json=data,
                 )
             if response.status_code != 200:
-                return None
+                error = "http"
+                return {"error": error}
             body = json.loads(response.content, object_pairs_hook=_unique)
             receipt.update(metering.openai_usage(body.get("usage", {})))
             receipt["served_model"] = metering.identifier(body.get("model"))
+            if body.get("model") not in model_options.answers_to(model):
+                error = "model"
+                return {"error": error}
             result = _parsed(body)
-            receipt["state"] = "ok"
-            return result | {"model": ASTRA, "tokens": receipt.get("tokens") or 0}
-        except (httpx.HTTPError, ValueError, TypeError, KeyError, RecursionError, AttributeError):
-            return None
+            receipt["state"], error = "ok", ""
+            return result | {"model": model, "tokens": receipt.get("tokens") or 0}
+        except asyncio.CancelledError:
+            # Out of time, or the replay was stopped. Only the first says anything about the model.
+            error = "timeout" if limit.expired() else "cancelled"
+            raise
+        except httpx.TimeoutException:
+            error = "timeout"
+            return {"error": error}
+        except httpx.HTTPError:
+            error = "http"
+            return {"error": error}
+        except (ValueError, TypeError, KeyError, RecursionError, AttributeError):
+            return {"error": error}
         finally:
-            receipt["seconds"] = round(time.monotonic() - started, 3)
+            receipt.update(seconds=round(time.monotonic() - started, 3), error=error)
             (llm.ledger or self.engine.store.add_model_call)(receipt)
+            if error != "cancelled":
+                llm.record(
+                    TASK,
+                    model=model,
+                    seconds=receipt["seconds"],
+                    tokens=receipt.get("tokens") or 0,
+                    error=direct_failure(model, error, SECONDS) if error else "",
+                )
+
+    async def probe(self) -> dict[str, Any]:
+        """One made-up idea down the path a strategy takes. A model too slow for the desk, or unable to
+        keep to the answer's form, is found out here and not halfway through a replay."""
+        started = time.monotonic()
+        try:
+            policy = await self.policy(Strategy(steps=[Step(agent="astra", action="plan")]))
+            started = time.monotonic()
+            async with asyncio.timeout(SECONDS) as limit:
+                answer = await self._astra(SAMPLE, policy, limit)
+        except TimeoutError:
+            answer = {"error": "timeout"}
+        except (IntradayError, OpencodexError):
+            return {"ok": False, "detail": direct_failure("", "changed", SECONDS)}
+        model, reason = policy["astra"], answer.get("error", "")
+        seconds = f"{time.monotonic() - started:.1f}"
+        return {
+            "ok": not reason,
+            "model": model,
+            "seconds": float(seconds),
+            "detail": direct_failure(model, reason, SECONDS)
+            if reason
+            else wording.say(
+                "可用：{model}，{seconds} 秒，每步上限 {limit} 秒。",
+                model=model,
+                seconds=seconds,
+                limit=SECONDS,
+            ),
+        }
 
     async def call(
         self, s: Strategy, step: Step, state: dict, policy: dict, meter: dict, *, day: str = ""
@@ -263,7 +340,7 @@ class Agents:
         if (await self.policy(s)) != policy:
             raise IntradayError("changed")
         ask = question(step) if kind == "decision" else self.engine.llm.told(TASK)
-        identity = policy[kind] if kind == "decision" else [ASTRA, policy["prompt"], policy["route"]]
+        identity = policy[kind] if kind == "decision" else [policy[kind], policy["prompt"], policy["route"]]
         key = "answer:" + metering.fingerprint([VERSION, identity, state, ask])
         store = self.engine.store
         if historical and (cached := store.intraday_get_cache(key)):
@@ -271,9 +348,10 @@ class Agents:
             return json.loads(cached)
         # A conservative byte-based reservation. Hard caps are counts, not a token invoice.
         weight = 3 if kind == "astra" else 1
+        room = model_options.output_room(OUTPUT, self._effort(policy[kind])) if kind == "astra" else 0
         reserve = weight * (
             len(json.dumps([state, ask], ensure_ascii=False).encode())
-            + (OUTPUT + len(json.dumps(SCHEMA)) + 300 if kind == "astra" else 200)
+            + (room + len(json.dumps(SCHEMA)) + 300 if kind == "astra" else 200)
         )
         if day:
             meter.update(store.intraday_meter(day))
@@ -289,7 +367,7 @@ class Agents:
         start = time.monotonic()
         result = None
         try:
-            async with asyncio.timeout(SECONDS):
+            async with asyncio.timeout(SECONDS) as limit:
                 if kind == "decision":
                     if self.engine.jev.model_id != identity:
                         raise IntradayError("changed")
@@ -299,7 +377,7 @@ class Agents:
                         self.engine.jev.record(TASK, "applied" if result else "unavailable", asked=asked)
                 else:
                     async with self._lane:
-                        result = await self._astra(state, policy)
+                        result = await self._astra(state, policy, limit)
         except (TimeoutError, OpencodexError, httpx.HTTPError):
             pass
         ms = math.ceil((time.monotonic() - start) * 1000)

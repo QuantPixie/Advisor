@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from . import event_view, roles, wording
 from .analyst import TRIGGERS as ANALYSIS_TRIGGERS
 from .event_watch import SOURCE_JUDGES
+from .llm import assigned
 from .util import iso, utcnow
 
 if TYPE_CHECKING:
@@ -358,7 +359,8 @@ async def view(engine: Engine) -> dict[str, Any]:
     for key, role in ROLES.items():
         row = _role(key) | status[key] | events.get(key, {"figures": [], "detail": ""})
         row["models"] = [
-            {field: models[task][field] for field in ("task", "label", "model", "effort", "problem")}
+            {field: models[task][field] for field in ("task", "label", "effort", "problem")}
+            | {"model": assigned(models[task])}
             for task in role.tasks
             if task in models
         ]

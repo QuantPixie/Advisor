@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import math
 import re
+from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
+from itertools import zip_longest
 from typing import Any
 
 from .. import wording
@@ -2230,20 +2232,105 @@ def changes(previous: dict[str, Any] | None, current: dict[str, Any]) -> list[st
             moved.append(wording.say("止损位：{was} → {now}", **lines))
         else:
             moved.append(wording.say("止盈价位：{was} → {now}", **lines))
-    before = [(row["at"], row["what"]) for row in previous.get("checkpoints") or []]
-    after = [(row["at"], row["what"]) for row in current["checkpoints"]]
-    if before != after:
-        moved.append(wording.say("关键事件：{was} 个 → {now} 个", was=len(before), now=len(after)))
+    return [*moved, *_events_moved(previous, current), *_responses_moved(previous, current)]
 
-    def hanging(plan: dict[str, Any]) -> list[tuple[Any, ...]]:
-        """The steps a plan hangs on outcomes: what each is, at what price, after which outcome."""
-        later = plan.get("later") or {}
-        return sorted(
-            (kind, row.get("price") or 0.0, row.get("sell_pct") or row.get("weight_pct") or 0, *row["after"])
-            for kind in ("entries", "stops", "targets", "sells")
-            for row in later.get(kind, ())
+
+def _events_moved(previous: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    """Which events a new version waits for, which it no longer does, and which have another date.
+
+    An event is known by its own words. Its id only counts its place in one version, so events that
+    merely stand in another order have not changed.
+    """
+    gone = [(row["what"], row["at"]) for row in previous.get("checkpoints") or []]
+    new = []
+    for row in current.get("checkpoints") or []:
+        event = (row["what"], row["at"])
+        if event in gone:
+            gone.remove(event)
+        else:
+            new.append(event)
+    lines, dates = [], []
+    for what, now in list(new):
+        if event := next((event for event in gone if event[0] == what), None):
+            gone.remove(event)
+            new.remove((what, now))
+            days = [at and at[5:] for at in (event[1], now)]
+            if days[0] == days[1]:  # only the year was put right
+                days = [event[1], now]
+            was, now = (day or wording.say("日期待定") for day in days)
+            dates.append(wording.say("{what}（{was} → {now}）", what=what, was=was, now=now))
+    added, dropped = ([what for what, _ in events] for events in (new, gone))
+    if len(added) == len(dropped) == 1:
+        lines.append(wording.say("关键事件更换：{was} → {now}", was=dropped[0], now=added[0]))
+    else:
+        if added:
+            lines.append(wording.say("关键事件新增：{events}", events=wording.joined(added)))
+        if dropped:
+            lines.append(wording.say("关键事件移除：{events}", events=wording.joined(dropped)))
+    if dates:
+        lines.append(wording.say("关键事件改期：{events}", events=wording.joined(dates)))
+    return lines
+
+
+def _responses_moved(previous: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    """The events both versions wait for whose outcomes now call for something else.
+
+    An outcome is known by its name, as an event is by its words: its letter only counts its place.
+    """
+    listed = [plan.get("checkpoints") or [] for plan in (previous, current)]
+    words = [[row["what"] for row in rows] for rows in listed]
+
+    def calls(plan: dict[str, Any], rows: list[dict[str, Any]]) -> dict[tuple[Any, ...], dict[str, list]]:
+        """What each outcome of each event calls for. Two events of the same words go by their dates too."""
+        called = defaultdict(list)
+        for kind in ("entries", "stops", "targets", "sells"):
+            for step in (plan.get("later") or {}).get(kind, ()):
+                size = step.get("sell_pct") or step.get("weight_pct") or 0
+                for ref in step["after"]:
+                    called[ref].append((kind, step.get("price") or 0.0, size))
+        return {
+            (row["what"], row["at"] if any(side.count(row["what"]) > 1 for side in words) else None): {
+                outcome.get("label") or outcome["key"]: sorted(called[f"{row['id']}.{outcome['key']}"])
+                for outcome in row.get("outcomes") or ()
+            }
+            for row in rows
+        }
+
+    def differ(was: dict[str, list], now: dict[str, list]) -> bool:
+        both = was.keys() & now.keys()
+        # Those with a new name are compared in their order.
+        anew = ([steps for name, steps in side.items() if name not in both] for side in (was, now))
+        return any(was[name] != now[name] for name in both) or any(
+            before != after for before, after in zip_longest(*anew, fillvalue=[])
         )
 
-    if (was := hanging(previous)) != (now := hanging(current)):
-        moved.append(wording.say("以结果为条件的步骤：{was} 个 → {now} 个", was=len(was), now=len(now)))
-    return moved
+    was, now = (calls(plan, rows) for plan, rows in zip((previous, current), listed, strict=True))
+    changed = dict.fromkeys(event[0] for event in now if event in was and differ(was[event], now[event]))
+    return [wording.say("事件应对调整：{events}", events=wording.joined(changed))] if changed else []
+
+
+def in_title(line: str) -> str:
+    """A line of ``changes`` as the title of an alert has it.
+
+    The names of events are cut to the room there is, and both of them where one stands in for
+    another. A figure is kept or left out whole: half a price reads as another price.
+    """
+    head, colon, rest = line.partition("：" if "：" in line else ": ")
+    room = (44 if re.search(r"[一-鿿]", line) else 88) - len(head + colon)
+    if len(rest) <= room or not re.search(r"[^\W\d_]{2}", rest):  # it fits, or it is prices alone
+        return line
+
+    def cut(text: str, size: int) -> str:
+        if len(text) <= size:
+            return text
+        kept = text[: size - 1]
+        if re.match(r"[\d.,:-]", text[size - 1]):
+            kept = re.sub(r"[\d.,:-]+$", "", kept)
+        return kept.rstrip("、,，（( →") + "…"
+
+    was, arrow, now = rest.partition(" → ")
+    if arrow and all(was.count(left) == was.count(right) for left, right in ("（）", "()")):
+        half = (room - len(arrow)) // 2
+        sizes = (max(half, 2 * half - len(other)) for other in (now, was))
+        rest = arrow.join(cut(name, size) for name, size in zip((was, now), sizes, strict=True))
+    return head + colon + cut(rest, room)
