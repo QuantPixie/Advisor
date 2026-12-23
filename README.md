@@ -94,6 +94,7 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 | Guide | What it covers |
 | --- | --- |
 | [Desktop](docs/desktop.md) | Installers, local mode and server connections |
+| [Always on](docs/always-on.md) | Run on a spare computer, NAS or cloud host and check plans on your phone |
 | [From news to a plan](docs/workflow.md) | How evidence becomes a plan and where rules intervene |
 | [Intraday desk (Beta)](docs/intraday.md) | Build and compare workflows, budget model calls, approve a plan or recurring rules and review fills |
 | [Dashboard](docs/dashboard.md) | Overview, stock page, chart, alerts and settings |

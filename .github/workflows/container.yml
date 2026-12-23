@@ -1,0 +1,44 @@
+name: Advisor container
+on:
+  pull_request:
+  push:
+    tags: ["advisor-v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: docker build -t advisor-test .
+      - name: Check image tools and anonymous startup refusal
+        run: |
+          docker run --rm --entrypoint ocx advisor-test --version
+          docker run --rm --entrypoint advisor advisor-test opencodex --version
+          if timeout 20 docker run --rm advisor-test > refusal.txt 2>&1; then exit 1; fi
+          grep -F "Set ADVISOR_PASSWORD" refusal.txt
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Publish the revision and, for releases, the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags=(-t "$name:sha-$GITHUB_SHA")
+          if [[ $GITHUB_EVENT_NAME == push ]]; then tags+=(-t "$name:$GITHUB_REF_NAME"); fi
+          docker build "${tags[@]}" .
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push --all-tags "$name"

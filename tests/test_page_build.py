@@ -33,12 +33,14 @@ async def test_session_build_is_frozen_until_app_restart(tmp_path: Path, monkeyp
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         session = response.json()
+        assert bool(session.get("local_desktop")) is getattr(app.state, "desktop", False)
         assert session["auth_required"] is True and session["authenticated"] is False
         return session["build"]
 
     app = create_app(config)
     try:
         build = await get_build(app)
+        app.state.desktop = True
         assert re.fullmatch("[0-9a-f]{12}", build)
         script.write_bytes(b"const version = 2;")
         assert await get_build(app) == build

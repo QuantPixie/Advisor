@@ -77,6 +77,7 @@ ADVISOR_DEMO=1 uv run advisor
 | 指南 | 内容 |
 | --- | --- |
 | [桌面版](docs/zh/desktop.md) | 安装包、本机模式和服务器连接 |
+| [持续运行](docs/zh/always-on.md) | 用旧电脑、NAS 或云主机盯盘，手机查看计划 |
 | [从消息到计划](docs/zh/workflow.md) | 从采集、查证到规则复核和操作计划 |
 | [日内交易台（Beta）](docs/zh/intraday.md) | 助理拟订、步骤编排、回测与用量、逐笔确认、后台预授权和复盘 |
 | [看板](docs/zh/dashboard.md) | 概览、个股页、走势图、提醒和设置 |

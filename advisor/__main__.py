@@ -104,6 +104,7 @@ class AdvisorServer(uvicorn.Server):
 def serve(config: Config, sockets: list[socket.socket], *, desktop: bool = False) -> None:
     log = logging.getLogger("advisor")
     app = create_app(config)
+    app.state.desktop = desktop
     exposed = [host for host in config.hosts if host not in LOCAL_HOSTS]
     if exposed and not app.state.gate.required:
         log.warning(

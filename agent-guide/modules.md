@@ -4,6 +4,7 @@
 | --- | --- |
 | Desktop signing | `.github/workflows/desktop.yml`, `desktop/apple-signing.sh`, `dist.mjs` and `sign-python.cjs`. Check `desktop/signing.test.cjs` and the native runner verification before releasing. |
 | Interruptions and split warnings | `trading.py`, `planner.py`, `store.py`, `analytics/splits.py` and `research.py`. Check `tests/test_standing_recovery.py`, `test_share_units.py` and `test_shutdown.py`. |
+| Always-on deployment | `Dockerfile`, `compose.yaml`, `advisor/container.py`, `tests/test_container.py` and `.github/workflows/container.yml`. Keep host publishing on loopback. The local desktop warning uses `__main__.serve`, `api.session`, `web/js/app.js` and `desktop/src/main.rs`. |
 | Service health and data recovery | `health.py`, `backup.py`, `access.py`, `store.py` and [the recovery guide](../docs/backup.md). Optional service units stay inactive until installed. |
 | Alerts and news health | `notify.py`, `newsroom.py`, `engine.py` and `store.py`. Keep recovery notifications and dashboard read state distinct. |
 | Estimates and review | `spending.py`, `timing.py`, `analytics/track.py` and `tests/support/promptcheck.py`. Keep the denominators and unknown input counts. |
