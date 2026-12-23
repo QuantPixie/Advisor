@@ -1089,6 +1089,7 @@ class EventWatcher:
         *,
         armed: Callable[[], list[dict]],
         on_result: Callable[[dict, str, dict], Awaitable[None]],
+        observe: Callable | None = None,
         shadow: Callable[[], str] = lambda: "",
         on_shadow: Callable[[dict, dict], None] | None = None,
         on_outage: Callable[[dict], Awaitable[None]] | None = None,
@@ -1100,6 +1101,7 @@ class EventWatcher:
         self.sources[HEADLINE_SOURCE] = WireSource(wire, history)
         self.wire = wire
         self.jev, self.llm = jev, llm
+        self.observe = observe
         self.armed, self.on_result = armed, on_result
         # A second reader of the same text, beside the one the watch was signed for: what it finds is
         # kept to compare (``on_shadow``) and never acted on.
@@ -1160,6 +1162,20 @@ class EventWatcher:
         await asyncio.gather(*jobs, return_exceptions=True)
         self._polls.clear()
 
+    def _time_notice(self, arm, receipt, judged=None):
+        if not self.observe:
+            return
+        try:
+            self.observe(
+                arm["source"],
+                receipt.get("doc_id"),
+                receipt.get("published_at"),
+                receipt.get("received_at") or receipt.get("detected_at"),
+                judged,
+            )
+        except Exception:
+            log.warning("Notice timing unavailable")
+
     async def _poll(self, group, arms):
         source = self.sources[group[0]]
         try:
@@ -1181,6 +1197,13 @@ class EventWatcher:
                 continue
             session = (arm["id"], arm["armed_at"])
             docs = list(source.documents(arm, rows))
+            if self.observe:
+                # Time even a late arrival. The freshness gate below must not truncate the tail.
+                signed = max(clock_at(arm["armed_at"]), clock_at(arm.get("starts_at") or arm["armed_at"]))
+                for doc, _ in docs:
+                    at = clock_at(doc.get("published_at"))
+                    if not at or signed < at <= now:
+                        self._time_notice(arm, doc)
             current = arm["source"] in CURRENT_SOURCES
             if current and session in self._evaluating:
                 continue
@@ -1274,7 +1297,10 @@ class EventWatcher:
             if phase == "fast" and not eligible(arm, utcnow()):
                 receipt = receipt | {"outcome": "unknown", "reason": "signed window ended before judgment"}
             try:
-                await self.on_result(arm, phase, receipt | {"judged_at": iso(utcnow())})
+                judged = iso(utcnow())
+                if phase == "fast" and receipt.get("outcome") not in (None, "unknown", ""):
+                    self._time_notice(arm, receipt, judged)
+                await self.on_result(arm, phase, receipt | {"judged_at": judged})
             except Exception as error:
                 # Do not retry a callback that might already have had an effect. In particular, a
                 # failed delivery on the fast side must not cancel a pending independent review.

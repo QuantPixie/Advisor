@@ -3134,6 +3134,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         engine.jev,
         engine.llm,
         armed=engine.store.event_watches,
+        observe=engine.store.notice_seen,
         on_result=source_result,
         on_outage=source_outage,
         shadow=lambda: engine.settings["trading"]["source_shadow"],

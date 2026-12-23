@@ -398,6 +398,8 @@ class Bundles:
                 "per_document": [r["evidence"] for r in items],
                 "judged_at": iso(utcnow()),
             }
+        for doc in docs:
+            self.store.notice_seen(BUNDLE, doc.key, doc.published, iso(detected), result["fast"]["judged_at"])
         return result
 
     @staticmethod
@@ -580,6 +582,10 @@ class Bundles:
             answered = True
             self._outages.over(key)
             detected = utcnow()
+            for doc in docs:
+                at = clock_at(doc.published)
+                if not at or any(clock_at(a["armed_at"]) < at <= detected for a in arms):
+                    self.store.notice_seen(BUNDLE, doc.key, doc.published, iso(detected))
             # No replay of an event missed during downtime. Each arm has its own signed window.
             docs = [d for d in docs if (at := clock_at(d.published)) and at > self._started]
             batches = {}
