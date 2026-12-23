@@ -49,6 +49,7 @@ from . import brief as quick_read
 from . import team as roles
 from .analyst import TRIGGERS, Analyst
 from .analytics import cite, credibility, newsflow, track
+from .analytics import plan as plan_rules
 from .analytics.market import annual_volatility, regular_session
 from .analytics.peers import is_fund
 from .analytics.ticket import describe, draft_order
@@ -128,7 +129,6 @@ CONSULTED_DAYS = 30  # how far back the Models page counts the analyses that ask
 # more in case the last request was still being written down (``Engine._price_served``).
 SERVED_LOOKS = (5.0, 60.0)
 JEV_DAYS = 7
-TITLE_CHANGE = 44  # how much of what a new plan changed goes in the title of its alert, in characters
 BACKUP_REMINDER = 7 * 86400.0  # a daily snapshot that stays missing is told of again this much later
 DECISION_BENCHMARK = json.loads(
     (Path(__file__).parent / "decision_benchmark.json").read_text(encoding="utf-8")
@@ -3273,8 +3273,7 @@ class Engine:
         analysis = cite.plain_all(analysis)  # a push message is plain text: no markers
         plan = analysis.get("plan") or {}
         moved = plan.get("moved") or []
-        first = moved[0] if moved else ""
-        cut = len(first) > TITLE_CHANGE  # the title has its beginning then, and the text below all of it
+        first = plan_rules.in_title(moved[0]) if moved else ""
         stance = wording.say(STANCES[advisory["stance"]])
         if changed_from := analysis.get("stance_changed_from"):
             stance += wording.say("｜由“{stance}”调整", stance=wording.say(STANCES[changed_from]))
@@ -3285,7 +3284,7 @@ class Engine:
                 "{symbol}｜{stance}｜{change}",
                 symbol=advisory["symbol"],
                 stance=stance,
-                change=first[: TITLE_CHANGE - 1].rstrip("、, ") + "…" if cut else first,
+                change=first,
             )
             if moved
             else wording.say("{symbol}｜{stance}", symbol=advisory["symbol"], stance=stance)
@@ -3304,7 +3303,7 @@ class Engine:
                 grade=holdability["grade"],
                 swing=f"{analysis['short_term']['range_pct']:.0f}",
             ),
-            *moved[0 if cut else 1 :],
+            *moved[1 if moved[:1] == [first] else 0 :],  # in full where the title could not say it all
             *(
                 [wording.say("计划：{summary}", summary=analysis["plan"]["summary"])]
                 if (analysis.get("plan") or {}).get("summary")

@@ -1227,9 +1227,13 @@ def test_a_plan_written_before_events_had_named_outcomes_still_reads_as_one():
 
 
 def test_a_new_plan_says_which_events_it_changed_and_nothing_where_none_did():
-    def awaiting(*events, **later):
+    def awaiting(*events, outcomes=("通过", "否决"), **later):
         """A plan by its events alone, numbered by their place as a plan numbers them."""
-        rows = [{"id": f"c{n}", "at": at, "what": what} for n, (what, at) in enumerate(events, 1)]
+        named = [{"key": key, "label": label} for key, label in zip("abc", outcomes, strict=False)]
+        rows = [
+            {"id": f"c{n}", "at": at, "what": what, "outcomes": named}
+            for n, (what, at) in enumerate(events, 1)
+        ]
         return {"entries": [], "stop": None, "targets": [], "checkpoints": rows, "later": later}
 
     hearing, ruling, report = ("参院听证", "2026-12-03 15:30"), ("法院裁决", None), ("季度财报", "2027-01-28")
@@ -1252,12 +1256,61 @@ def test_a_new_plan_says_which_events_it_changed_and_nothing_where_none_did():
 
     # What an outcome calls for is compared under the event it belongs to, whatever number that has now.
     sale = {"id": "r1", "price": None, "sell_pct": 50}
-    held = awaiting(hearing, ruling, sells=[sale | {"after": ["c1.c"]}])
-    assert plan_rules.changes(held, awaiting(ruling, hearing, sells=[sale | {"after": ["c2.c"]}])) == []
-    assert plan_rules.changes(held, awaiting(ruling, hearing, sells=[sale | {"after": ["c1.c"]}])) == [
+    held = awaiting(hearing, ruling, sells=[sale | {"after": ["c1.b"]}])
+    assert plan_rules.changes(held, awaiting(ruling, hearing, sells=[sale | {"after": ["c2.b"]}])) == []
+    assert plan_rules.changes(held, awaiting(ruling, hearing, sells=[sale | {"after": ["c1.b"]}])) == [
         "事件应对调整：法院裁决、参院听证"
     ]
     assert plan_rules.changes(held, before) == ["事件应对调整：参院听证"]
+    # Two events of one name do not answer for each other.
+    first, second = (
+        awaiting(*twice_named, sells=[sale | {"after": [ref]}])
+        for twice_named, ref in (
+            ((report, ("季度财报", "2027-04-29")), "c1.b"),
+            ((report, ("季度财报", "2027-04-29")), "c2.b"),
+        )
+    )
+    assert plan_rules.changes(first, second) == ["事件应对调整：季度财报"]
+    assert plan_rules.changes(first, awaiting(report, ("季度财报", "2027-04-29"))) == [
+        "事件应对调整：季度财报"
+    ]
+
+    # An outcome is known by its name. The letter it stands under only counts its place.
+    def sold_on(letter, *outcomes):
+        return awaiting(ruling, outcomes=outcomes, sells=[sale | {"after": [f"c1.{letter}"]}])
+
+    rejected = sold_on("b", "通过", "否决")
+    responses = ["事件应对调整：法院裁决"]
+    assert plan_rules.changes(rejected, sold_on("a", "否决", "通过")) == []
+    assert plan_rules.changes(rejected, sold_on("b", "否决", "通过")) == responses
+    assert plan_rules.changes(rejected, sold_on("a", "否决", "延期")) == []
+    assert plan_rules.changes(rejected, sold_on("b", "获准", "驳回")) == []  # named anew, in their order
+    assert plan_rules.changes(rejected, sold_on("a", "获准", "驳回")) == responses
+    assert plan_rules.changes(rejected, sold_on("c", "通过", "否决", "延期")) == responses
+
+
+def test_the_title_of_an_alert_names_both_events_and_never_half_a_price():
+    prices = "止盈价位：128.5、136.25、145.75、151.5 → 126.5、134.25、143.75、149.5"
+    assert plan_rules.in_title(prices) == prices and len(prices) > 44
+    short = "关键事件更换：法院裁决 → 季度财报"
+    assert plan_rules.in_title(short) == short
+    # One event for another: both are named, and a short name leaves its room to the long one.
+    swapped = plan_rules.in_title("关键事件更换：" + "甲" * 30 + " → " + "乙" * 30)
+    assert swapped == "关键事件更换：" + "甲" * 16 + "… → " + "乙" * 16 + "…"
+    assert plan_rules.in_title("关键事件更换：" + "甲" * 40 + "（估算日期） → 乙") == (
+        "关键事件更换：" + "甲" * 32 + "… → 乙"
+    )
+    # A name may hold a figure of its own.
+    listed = "关键事件新增：" + "丙" * 27 + "、收盘跌破143.75美元"
+    assert plan_rules.in_title(listed) == "关键事件新增：" + "丙" * 27 + "、收盘跌破…"
+    dated = plan_rules.in_title(
+        "关键事件改期：" + "丁" * 20 + "（12-03 15:30 → 12-09）、戊（日期待定 → 01-15）"
+    )
+    assert dated == "关键事件改期：" + "丁" * 20 + "（12-03 15:30…"
+    results, meeting = "Third-quarter results and guidance call", "Annual meeting of shareholders in Boston"
+    assert plan_rules.in_title(f"Key event replaced: {results} → {meeting}") == (
+        "Key event replaced: Third-quarter results and guida… → Annual meeting of shareholders…"
+    )
 
 
 def test_a_plan_issued_again_inherits_what_was_done_and_what_had_happened():

@@ -33,8 +33,8 @@ export function eventState(event) {
 }
 
 export const EVENT_STATE = { resolved: t("已有结果"), due: t("待决定"), awaited: t("跟踪中"), later: t("还没轮到"), closed: t("不会发生了") };
-/** Where an event stands, as a node says it: one that nothing here follows is not being followed. */
-export const eventStands = (event) => (event.unwatched ? t("系统不核对") : EVENT_STATE[eventState(event)]);
+/** Where an event stands, as a node says it: a price nothing here is sure to check is not being followed. */
+export const eventStands = (event) => (event.unwatched ? t("不自动核价") : EVENT_STATE[eventState(event)]);
 
 const nyClock = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "America/New_York", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -44,8 +44,8 @@ export function reviewTime(iso) {
   return `${month}-${day} ${hour}:${minute} ET`;
 }
 
-/** What to know of an event only the reader can see come: a price with no date that nothing here checks. */
-export const UNWATCHED = t("系统无法自动核对这个价格条件，到价时也不会提醒你。请自己盯住价格，有结果后在这里选定。");
+/** What to know of an event only the reader is sure to see come: a price with no date that nothing here checks. */
+export const UNWATCHED = t("系统不会按行情核对这个价格条件，到价时可能没有提醒。请自己盯住价格，有结果后在这里选定。");
 
 /** When an event's outcome will be known, as a node says it. */
 export function eventWhen(event) {

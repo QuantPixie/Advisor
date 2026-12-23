@@ -2068,6 +2068,126 @@ def test_a_price_no_rule_can_read_is_the_readers_to_watch(app):
     assert [shown(point)[0] for point in (vague, price_question(), results)] == [True, True, False]
 
 
+VAGUE = {
+    "what": "第二档买入区间",
+    "when": "逐日核价",
+    "question": "股价是否回到51美元附近并在当日守住？",
+    "outcomes": [
+        {"key": "a", "label": "守住", "evidence": "跌到51美元附近后回升。", "then": "买入第二档"},
+        {"key": "b", "label": "跌穿", "evidence": "跌破51美元且没有收回。", "then": "取消第二档"},
+    ],
+}
+
+
+def test_a_condition_on_a_quoted_price_is_told_from_the_other_figures_a_plan_gives():
+    def asks(question, evidence=("成立。", "不成立。"), what="观察点"):
+        outcomes = [
+            {"key": key, "evidence": said, "then": ""} for key, said in zip("ab", evidence, strict=True)
+        ]
+        point = event(at=None, what=what, when="逐日核对", question=question, outcomes=outcomes)
+        assert not market_checks.observation(point, "TEST")  # words no rule reads
+        return market_checks.on_price(point, "TEST")
+
+    quoted = (
+        "股价是否回到51美元附近并在当日守住？",
+        "股价是否跌入48至51美元区间并企稳？",
+        "股价能否站上1,050美元并守住？",
+        "能否回到$51附近？",
+        "回到51 USD附近后能否守住？",
+        "能否重新站上50日均线？",
+        "能否突破前高？",
+        "单日跌幅超过8%？",
+        "收购消息落地后股价跌破40美元？",
+        "油价跌破70美元？",  # nothing here follows that price either
+        "Does the stock pull back to around $51 and hold?",
+        "Does the price hold above the 50-day moving average?",
+        "Do shares fall 8% in a day?",
+        "Falls below $1,050.50?",
+    )
+    reported = (
+        "每股收益是否突破2.10美元？",
+        "合约价格涨至4.5美元？",
+        "收购报价是否提高到60美元？",
+        "毛利率是否回落超过2%？",
+        "市值是否跌破$500亿？",
+        "失业率升至4.5%？",
+        "分红是否涨到0.5美元？",
+        "Does gross margin fall below 45%?",
+        "Does the takeover offer rise to $60?",
+        "Does revenue reach $51 billion?",
+        "Do earnings per share rise to $2.10?",
+    )
+    assert [question for question in quoted if not asks(question)] == []
+    assert [question for question in reported if asks(question)] == []
+    # The price may be in what each outcome looks for, or in the name of an event on something else.
+    assert asks("能否企稳？", ("股价守住51美元。", "跌破51美元。"))
+    assert asks("非农后是否收回？", what="跌破51美元")
+    # In passing, or beside a disclosure that is looked for whatever the price does, it makes no difference.
+    assert not asks("非农是否弱于预期，股价跌破51美元？", what="就业数据")
+    assert not asks("是否宣布增发，公告后股价守住40美元？")
+    assert not asks("是否宣布增发？", what="增发公告后股价跌破40美元")
+
+
+def test_a_price_the_reader_is_told_to_watch_is_one_the_plan_waits_for_and_nothing_follows(app, monkeypatch):
+    def rows(*points):
+        aid = save(app, points[0])
+        advisory = app.store.advisory(aid)
+        advisory["analysis"]["plan"]["checkpoints"] = list(points)
+        aid = app.store.add_advisory(advisory)
+        return aid, lambda: [row["unwatched"] for row in app.planner.view("TEST", None)["graph"]["events"]]
+
+    first, then = event(at=None, **VAGUE), event(id="c2", after=["c1.a"], at=None, **VAGUE)
+    aid, shown = rows(first, then)
+    assert shown() == [True, False]  # the second waits for an outcome of the first
+    # A source the reader signed over looks for it.
+    monkeypatch.setattr(app.planner, "source_watched", lambda advisory, step: step == "c1")
+    assert shown() == [False, False]
+    monkeypatch.undo()
+    app.store.mark_step(aid, "TEST", "c1", status="done", verdict={"answer": "a"}, settled_at=iso(DUE))
+    assert shown() == [False, True]
+    # A date says when it will be judged, and a reading asked for says who judges it.
+    assert rows(event(at="2031-01-09", **VAGUE))[1]() == [False]
+    aid, shown = rows(first)
+    app.store.schedule_review(aid, "c1", issuer="TEST", fiscal_period="", review_at=DUE, requested=True)
+    assert shown() == [False]
+
+
+def test_a_price_the_connected_source_cannot_give_is_the_readers_to_watch(app, monkeypatch):
+    market, history = app.research.market, app.research.history
+    touch = price_question(what="盘中核价", when="每个交易日美东15:30", question="报价是否达到或超过80美元？")
+    touch["outcomes"][0]["evidence"] = "当时报价大于或等于80美元。"
+    gap = price_question(
+        what="开盘跳空",
+        when="每个交易日检查正式开盘价",
+        question="是否从前收盘不低于80美元直接跳空开在80美元以下？",
+    )
+    gap["outcomes"][0]["evidence"] = "前一交易日收盘价不低于80美元，且当日正常交易时段开盘价低于80美元。"
+    assert [market_checks.observation(p, "TEST").basis for p in (touch, price_question(), gap)] == [
+        "touch",
+        "close",
+        "open",
+    ]
+
+    def shown(point):
+        save(app, point)
+        (row,) = app.planner.view("TEST", None)["graph"]["events"]
+        assert row["evidence_review"] is not row["unwatched"]
+        return row["unwatched"]
+
+    assert not any(shown(point) for point in (touch, price_question(), gap))  # the simulator
+    monkeypatch.setattr(market, "name", "feed")
+    monkeypatch.setattr(market, "execution_quotes", False, raising=False)
+    for name in ("intraday_minutes", "intraday_calendar"):
+        monkeypatch.setattr(history, name, AsyncMock(), raising=False)
+    assert all(shown(point) for point in (touch, price_question(), gap))
+    # One with a date keeps it: what becomes of it is said when that has come.
+    assert not shown(minute_question())
+    monkeypatch.setattr(market, "execution_quotes", True)
+    assert [shown(point) for point in (touch, price_question(), gap)] == [False, True, True]
+    monkeypatch.setattr(history, "regular_closes", AsyncMock(), raising=False)
+    assert not any(shown(point) for point in (touch, price_question(), gap))
+
+
 def test_an_edition_says_what_it_changed_in_todays_words(app):
     """What moved is read off the two editions, so words that have since been improved do not linger."""
     on_file = "关键事件：1 个 → 1 个"

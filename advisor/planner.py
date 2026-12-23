@@ -1048,6 +1048,8 @@ class Planner:
             due = parse_iso(review["review_at"]) if review else self._due_at(checkpoint, advisory)
             researching = self.reviews and self.reviews.owns(advisory, checkpoint, state)
             repeat = market_checks.observation(checkpoint, symbol) if researching else None
+            if repeat and not (review or self.reviews.priced(repeat)):
+                researching, repeat = False, None
             status, proposal = decisions.get(checkpoint["id"], (_reader_status(checkpoint, state), None))
             issuer = (review or {}).get("issuer") or timing_rules.issuer(checkpoint, symbol)
             sourced = self.source_watched(advisory["id"], checkpoint["id"])
@@ -1089,11 +1091,11 @@ class Planner:
                     ),
                     "evidence_review": bool(researching or review),
                     "source_watched": sourced,
-                    # A price nobody but the reader will see come: no date to judge it on, and nothing
-                    # here that reads the condition or is allowed to.
+                    # A price only the reader is sure to see come: no date to judge it on, and nothing
+                    # here that can read the condition, or its price, or is allowed to.
                     "unwatched": checkpoint["id"] in awaited
                     and status == "waiting"
-                    and not (due or researching or review or sourced)
+                    and not (due or researching or sourced)
                     and market_checks.on_price(checkpoint, symbol),
                     # The primary document the analyst expects to settle it, where it named one.
                     "source": checkpoint.get("source"),
