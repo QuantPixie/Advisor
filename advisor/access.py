@@ -43,7 +43,7 @@ class Gate:
         self._binding = "local"
         if self._fixed:
             salt = bytes.fromhex(previous[:32]) if ":" in previous else secrets.token_bytes(16)
-            self._binding = salt.hex() + ":" + _digest(self._fixed, salt)
+            self._binding = salt.hex() + ":" + _digest(self._sign("reader-token-generation"), salt)
         if previous:
             store.retire_reader_tokens(self._binding if self.required else "disabled")
 
@@ -145,6 +145,8 @@ class Gate:
         while recent and now - recent[0] >= 60:
             recent.popleft()
         if len(recent) >= 60:
+            if not self._store.reader_token_active(digest):
+                return False
             raise TooManyAttempts
         if not self._store.use_reader_token(digest):
             return False

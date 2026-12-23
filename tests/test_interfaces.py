@@ -141,6 +141,9 @@ def test_rule_9_reader_rate_and_fixed_password_change(store):
         assert restored.read_allowed(token)
     with pytest.raises(TooManyAttempts):
         restored.read_allowed(token)
+    store.revoke_reader_token(store.reader_tokens()[0]["id"])
+    assert not restored.read_allowed(token)
+    token = restored.create_reader_token("next")
     assert not Gate(store, "fixture-new").read_allowed(token)
     assert not Gate(store, "fixture-fixed").read_allowed(token)
 
@@ -250,3 +253,28 @@ def test_audit_links_back_to_prior_versions_and_rolls_back_with_the_plan(store):
     assert rows["advisories"][0]["id"] == original
     changes = [r for r in rows["audit_changes"] if r["kind"] == "advisories"]
     assert [(r["before_value"], r["after_value"]) for r in changes] == [("1", "2")]
+
+
+async def test_rule_9_password_change_while_body_arrives_cannot_mint_a_new_token(reader):
+    import httpx
+
+    client, store = reader
+    sign_in(client)
+
+    async def delayed_body():
+        client.app.state.gate.set_password("rotated-password")
+        yield b'{"name":"too late"}'
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=client.app), base_url="http://testserver"
+    ) as remote:
+        result = await remote.post(
+            TOKENS,
+            headers={
+                "content-type": "application/json",
+                "cookie": "advisor_session=" + client.cookies["advisor_session"],
+            },
+            content=delayed_body(),
+        )
+    assert result.status_code == 401
+    assert store.reader_tokens() == []

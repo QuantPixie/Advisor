@@ -2105,6 +2105,9 @@ class Store:
     def revoke_reader_token(self, ident: str) -> None:
         self.execute("DELETE FROM reader_tokens WHERE id=?", (ident,))
 
+    def reader_token_active(self, digest: str) -> bool:
+        return bool(self.scalar("SELECT 1 FROM reader_tokens WHERE digest=?", (digest,)))
+
     def use_reader_token(self, digest: str) -> bool:
         return bool(
             self.execute(

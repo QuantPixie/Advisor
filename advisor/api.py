@@ -564,20 +564,28 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     # --- session ------------------------------------------------------------------------
 
+    def require_reader(request: Request) -> None:
+        # The body may have taken time to arrive while a session was revoked.
+        if not gate.required or not gate.valid(request.cookies.get(SESSION_COOKIE)):
+            raise HTTPException(401, wording.say("需要登录"))
+
     @router.get("/reader-tokens")
-    async def tokens() -> list[dict[str, Any]]:
-        return engine.store.reader_tokens()
+    async def tokens(request: Request) -> list[dict[str, Any]]:
+        require_reader(request)
+        return store.reader_tokens()
 
     @router.post("/reader-tokens")
-    async def issue_reader_token(body: dict[str, str]) -> dict[str, str]:
+    async def issue_reader_token(body: dict[str, str], request: Request) -> dict[str, str]:
+        require_reader(request)
         try:
             return {"token": gate.create_reader_token(body.get("name", ""))}
         except ValueError as error:
             raise HTTPException(400, str(error)) from None
 
     @router.delete("/reader-tokens/{ident}")
-    async def revoke_reader_token(ident: str) -> dict[str, bool]:
-        engine.store.revoke_reader_token(ident)
+    async def revoke_reader_token(ident: str, request: Request) -> dict[str, bool]:
+        require_reader(request)
+        store.revoke_reader_token(ident)
         return {"ok": True}
 
     @router.get("/session")
@@ -727,14 +735,14 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         end: date,
         symbol: str = Query(pattern=r"^[A-Z][A-Z0-9.-]{0,14}$"),
     ) -> Response:
+        require_reader(request)
         try:
-            data = await asyncio.to_thread(audit.export, engine.store, symbol, start, end)
+            data = await asyncio.to_thread(audit.export, store, symbol, start, end)
         except OverflowError:
             raise HTTPException(413, wording.say("请缩短导出日期范围，起止日期最多相隔 365 天。")) from None
         except BlockingIOError:
             raise HTTPException(429, wording.say("正在导出审计包，请稍后再试。")) from None
-        if not gate.required or not gate.valid(request.cookies.get(SESSION_COOKIE)):
-            raise HTTPException(401, wording.say("需要登录"))
+        require_reader(request)
         return Response(
             data,
             media_type="application/zip",
@@ -3445,7 +3453,10 @@ def create_app(config: Config | None = None) -> FastAPI:
                 return Response(status_code=400, headers=headers)
             rows = engine.store.reader_feed(kind, int(limit))
             return JSONResponse(rows, headers=headers)
-        if any("qp_read_" in value for value in auth):
+        if any("qp_read_" in value for value in auth) or (
+            path not in {"/mcp/pages", "/mcp/tools"}
+            and any(value.lstrip().lower().startswith("bearer ") for value in auth)
+        ):
             return Response(status_code=403, headers=headers)
         private = path.startswith("/api/reader-tokens") or path == "/api/audit.zip"
         if private and not gate.required:
