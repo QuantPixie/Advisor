@@ -142,11 +142,13 @@ def closes(app, monkeypatch):
     return end
 
 
-async def look(app, monkeypatch, now: datetime) -> datetime:
+async def look(app, monkeypatch, now: datetime, *, afresh: bool = True) -> datetime:
+    """Let the service look at its plans, ``afresh`` with nothing left of what it read before."""
     monkeypatch.setattr(checkpoint_reviews, "utcnow", lambda: now)
     monkeypatch.setattr(planner, "utcnow", lambda: now)
-    app.reviews.reader.clear()
-    app.reviews._checked_close.clear()
+    if afresh:
+        app.reviews.reader.clear()
+        app.reviews._checked_close.clear()
     await app.reviews.cycle()
     await settle(app)
     return now
@@ -411,6 +413,26 @@ async def test_without_shares_nothing_is_asked_and_a_purchase_is_not_judged_by_a
     assert "持有 10 股" in "\n".join(told(app)[0]["lines"])
 
 
+async def test_an_empty_account_at_the_bell_is_noted_while_the_close_is_not_read_again(
+    app, held, monkeypatch
+):
+    """The close looked for just before the bell is not looked for again for three minutes."""
+    broker, _ = held
+    broker.shares = {}
+    await app.research.refresh_portfolio()
+    save(app, question(), "NVDA")
+    bell, source = datetime.combine(MONDAY, time(16), MARKET_TZ), app.research.history.regular_closes
+    await look(app, monkeypatch, bell - timedelta(minutes=1))
+    asked = source.await_count
+    await look(app, monkeypatch, bell, afresh=False)
+    assert source.await_count == asked
+    broker.shares = {"NVDA": 10.0}
+    await app.research.refresh_portfolio()
+    source.return_value = [session(MONDAY, 49)]
+    await look(app, monkeypatch, bell + timedelta(minutes=6))
+    assert source.await_count > asked and not told(app)
+
+
 async def test_what_to_buy_at_a_price_is_asked_of_anybody(app, held, closes):
     broker, _ = held
     broker.shares = {}
@@ -555,6 +577,21 @@ async def test_the_push_and_the_ticket_count_the_same_shares(app, held, closes):
     assert "exit" not in leave and "没有可以卖出的股份" in leave["unsold"]
 
 
+async def test_what_is_asked_keeps_the_shares_a_put_answers_for_out_of_the_ticket(app, held):
+    broker, _ = held
+    broker.shares = {"NVDA": 200.0}
+    await app.research.refresh_portfolio()
+    put = {"underlying": "NVDA", "contract": "NVDA-PUT", "kind": "put", "strike": 50.0, "contracts": 1.0}
+    app.research.option_holdings = {"NVDA": [put | {"expiry": "2099-01-15"}]}
+
+    def drafted(asked):
+        point = question(question=f"收盘价不高于50美元时，是否退出{asked}？")
+        point["outcomes"][0]["then"] = "按原计划执行"
+        return shown(app, save(app, point, "NVDA"))["outcomes"][0]["exit"]["shares"]
+
+    assert drafted("全部持仓") == 200 and drafted("全部未受保护持仓") == 100
+
+
 async def test_orders_that_cannot_be_read_leave_the_quantity_to_the_reader(app, held, monkeypatch):
     broker, _ = held
     aid = save(app, touched(), "NVDA")
@@ -656,10 +693,24 @@ async def test_a_question_stops_with_the_event_that_ends_it(app, held, closes):
     ended = shown(app, aid)
     assert ended["status"] == "waiting" and "已出现" in ended["observation"]["detail"]
     assert "停止核价" in ended["recurring"] and not app.planner.pending()
+    assert ended["ended"] and not ended["awaited"] and not any(row["open"] for row in ended["outcomes"])
+    with pytest.raises(ValueError, match="没有在等这件事"):
+        answer(app, "a")
     await closes(TUESDAY, 48)
-    assert len(told(app)) == 1
+    assert len(told(app)) == 1 and not app.planner.unsent()
     app.planner.resolve("NVDA", "c2", None)  # it had not come after all: the question is theirs again
-    assert shown(app, aid)["status"] == "due" and len(told(app)) == 1
+    again = shown(app, aid)
+    assert again["status"] == "due" and again["awaited"] and all(row["open"] for row in again["outcomes"])
+    assert not again["ended"] and len(told(app)) == 1
+
+
+async def test_an_answer_given_before_its_question_ended_stands(app, held, closes):
+    aid = plans(app, *ends_with("c2.a"))
+    await closes(MONDAY, 49)
+    answer(app, "a")
+    app.planner.resolve("NVDA", "c2", "a")
+    settled = shown(app, aid)
+    assert settled["status"] == "done" and settled["outcomes"][0]["happened"] and not settled["ended"]
 
 
 async def test_a_question_pauses_while_the_event_that_would_end_it_is_unsettled(app, held, closes):
@@ -669,6 +720,13 @@ async def test_a_question_pauses_while_the_event_that_would_end_it_is_unsettled(
     assert "暂停核价" in paused["recurring"] and "还没有定论" in paused["observation"]["detail"]
     await closes(MONDAY, 49)
     assert not told(app)
+
+
+async def test_news_of_what_a_plan_asks_beside_the_price_is_held_against_the_plan(app, held):
+    point = question()
+    point["outcomes"][0]["evidence"] = "正式收盘价不高于50美元，且公司下调全年指引。"
+    row = {"advisory_id": save(app, point, "NVDA"), "event_id": "c1", "symbol": "NVDA"}
+    assert app.discovery._route(row) == "checking"
 
 
 # ---------- beside a line to look at the holding again ----------
@@ -752,19 +810,31 @@ def another_condition():
     return other
 
 
+def another_scope():
+    return question(question="收盘价不高于50美元时，是否退出交易仓？")
+
+
 def another_sale():
     other = question()
     other["outcomes"][0]["then"] = "卖出一半"
     return other
 
 
-@pytest.mark.parametrize("other", [another_price, another_condition, another_sale])
+@pytest.mark.parametrize("other", [another_price, another_condition, another_scope, another_sale])
 def test_a_new_plan_that_asks_something_else_starts_over(other):
     before = question()
     for open_question in (True, False):
         assert not goes_on([before], [other()], state_of(before, open_question=open_question))
     both = [question(), question(id="c2", what="正式收盘价不高于50美元")]
     assert not goes_on([before], both, state_of(before, open_question=True))  # which of the two it was
+
+
+def test_a_price_that_came_beside_one_condition_does_not_count_for_another():
+    before, other = another_condition(), question()
+    other["outcomes"][0]["evidence"] = "正式收盘价不高于50美元，且成交量萎缩。"
+    for open_question in (True, False):
+        state = state_of(before, open_question=open_question)
+        assert goes_on([before], [another_condition()], state) and not goes_on([before], [other], state)
 
 
 def test_a_new_plan_that_starts_with_the_next_session_does_not_take_over_an_earlier_price():

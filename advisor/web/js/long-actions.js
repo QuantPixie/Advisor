@@ -67,6 +67,11 @@ export function keep(symbol, advisoryId, key, on = true) {
   window.dispatchEvent(new CustomEvent("qp:kept", { detail: { symbol } }));
 }
 
+/** Offer the sale an answer calls for again, however it was put off: it has just been given, or its order is asked for. */
+export function offerAgain(symbol, advisoryId, id) {
+  for (const key of kept(symbol, advisoryId)) if (key.startsWith(putOff(id, ""))) keep(symbol, advisoryId, key, false);
+}
+
 /** Where the card is drawn: once, at the top of the page, for whoever asks for it (`openLongCard`). */
 export function LongCardHost() {
   const [asked, setAsked] = useState(null);

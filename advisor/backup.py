@@ -144,6 +144,11 @@ def rehearse(directory: Path, max_age_hours: int) -> dict:
     return restore(snapshot, directory, drill=True)
 
 
+def _moment(text: str) -> datetime:
+    """A time on file, as long as it can be put on file again."""
+    return parse_iso(iso(parse_iso(text)))
+
+
 def last_drill(directory: Path) -> dict | None:
     """How the last drill went: when it was (``at``), what ended it (``fault``, None where it passed) and
     when one last passed (``passed_at``). None where no drill has left word."""
@@ -154,11 +159,11 @@ def last_drill(directory: Path) -> dict | None:
         word = json.loads(kept.read_text(encoding="utf-8"))
         fault, passed = word["fault"], word["passed_at"]
         return {
-            "at": parse_iso(word["at"]),
+            "at": _moment(word["at"]),
             "fault": None if fault is None else str(fault),
-            "passed_at": parse_iso(passed) if passed else None,
+            "passed_at": _moment(passed) if passed else None,
         }
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, ValueError, OverflowError, TypeError, KeyError, AttributeError):
         return None  # none was kept, or what is there was not left by a drill
 
 

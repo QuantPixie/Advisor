@@ -203,10 +203,11 @@ def dashboard(path: Path, port: int) -> Any:
             aid = e.store.add_advisory(current)
             await e.planner.watch(["NVDA"])
             await drain(e)
-        elif mode in ("asked", "beside"):
+        elif mode in ("asked", "beside", "ended"):
             # A close at a price whose consequences the plan leaves to the reader. "beside": with another
-            # condition next to it, and every share in a sale that is already working.
-            from test_price_asks import question
+            # condition next to it, and every share in a sale that is already working. "ended": by
+            # another event, before they have answered.
+            from test_price_asks import ends_with, question
 
             point = question(what="收盘跌至115美元或以下", question="收盘价不高于115美元时，是否退出？")
             for outcome in point["outcomes"]:
@@ -218,13 +219,19 @@ def dashboard(path: Path, port: int) -> Any:
             broker.working = [order | {"status": "new"}]
             e.research.history.regular_closes = AsyncMock(return_value=[])
             await e.research.refresh_portfolio()
-            analysis["plan"] = normal([]) | {"checkpoints": [point]}
+            others = []
+            if mode == "ended":
+                until, other = ends_with("c2.a")
+                point["when"], others = until["when"], [other]
+            analysis["plan"] = normal([]) | {"checkpoints": [point, *others]}
             aid = e.store.add_advisory(current)
             advisory, table = e.planner._current("NVDA")
             asks = e.reviews.asks
             reading_ = {"price": 111.0, "at": iso(now), "day": f"{now:%Y-%m-%d}", "source": "Example"}
             step = table["checkpoints"][0]
             asks.observe(advisory, step, asks.rule(advisory, step), now, reading_)
+            if others:
+                e.planner.resolve("NVDA", "c2", "a")
         elif mode == "warned":
             # A price to review the holding at, with no quantity to sell.
             from test_position_reviews import DOWN

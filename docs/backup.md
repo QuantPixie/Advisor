@@ -57,9 +57,10 @@ raises a notice once nothing has arrived for 36 hours and repeats it weekly whil
 
 Every drill leaves its result in `last-drill.json` in the backup directory, which the service reads too.
 A failed drill raises a notice with the reason and the time of the last one that passed. So does a last
-pass more than 8 days old with no newer result. Either is repeated weekly while it lasts, and anything
-found during quiet hours is raised when they end. Without a result file there is no notice, so run a
-drill by hand after enabling the timers. The service never reads a snapshot. The journal has the details.
+pass more than 8 days old with no newer result. Either is repeated weekly while it lasts. Anything found
+during quiet hours, or just before them, is raised when they end. Without a result file there is no
+notice, so run a drill by hand after enabling the timers. The service never reads a snapshot. The journal
+has the details.
 
 When a backup or a drill fails, preserve suspect files and check the mount, permissions, free space for
 a full extra copy and database locks.

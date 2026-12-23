@@ -8,7 +8,7 @@ import { Cited } from "./cite.js";
 import { ago, dateTime, integer, plain, price as money, usd } from "./format.js";
 import { html, t } from "./i18n.js";
 import { useEffect, useMemo, useRef, useState } from "./lib.js";
-import { itemKey, keep, kept as leftForLater, openLongCard, putOff } from "./long-actions.js";
+import { itemKey, kept as leftForLater, offerAgain, openLongCard } from "./long-actions.js";
 import { Overlays } from "./overlays.js";
 import { AfterEvent, overBudget } from "./risk.js";
 import { asksNow, atOnce, choiceOf, eventStands, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
@@ -1132,7 +1132,7 @@ export function ReviewInfo({ event }) {
         <b>${q.ref}${q.speaker && ` · ${q.speaker}`}</b> · ${q.quote}</div>`)}
       ${report.gaps?.map((gap) => html`<div class="muted">${gap}</div>`)}
     </details>`}
-    ${!event.proposed_outcome && html`<span class="muted">${scheduled && row.next_check
+    ${!event.proposed_outcome && !event.ended && html`<span class="muted">${scheduled && row.next_check
       ? t("系统会继续查证，暂时无需操作。") : event.asks ? t("到价只提醒你决定，系统不会替你下单。") : t("这次复核不会提交订单。")}</span>`}
   </div>`;
 }
@@ -1166,14 +1166,17 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
   const { event, outcome } = pickedOn(plan.graph, picked);
   const step = plan.checkpoints.find((point) => point.id === event.id);  // the event as a live step, while it is awaited
   const state = eventState(event);
+  const settledAs = (key, changes) => {
+    onChanged();
+    if (!key) return;
+    offerAgain(symbol, plan.advisory_id, event.id);
+    openLongCard({ symbol, planId: plan.advisory_id, answered: { event: event.id, key, changes } });
+  };
   const say = async (key) => {
     setBusy(true);
     await api.post(`/stocks/${symbol}/plan/events/${event.id}`, {
       outcome: key, advisory_id: plan.advisory_id, expected_status: key && ["waiting", "due"].includes(event.status) ? event.status : undefined,
-    }).then((result) => {
-      onChanged();
-      if (key) openLongCard({ symbol, planId: plan.advisory_id, answered: { event: event.id, key, changes: result.changes } });
-    }, failed(t("没有记上")));
+    }).then((result) => settledAs(key, result.changes), failed(t("没有记上")));
     setBusy(false);
   };
   const verdict = event.verdict?.answer ? event.verdict : null;
@@ -1186,7 +1189,7 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
     const quiet = outcome.acts.length + outcome.lines.length + outcome.drops.length === 0;
     const choosing = event.asks && event.awaited && outcome.open && !outcome.happened;
     const toSale = () => {
-      keep(symbol, plan.advisory_id, putOff(event.id, event.answered_at), false);  // asked for here, however it was put off
+      offerAgain(symbol, plan.advisory_id, event.id);
       openLongCard({ symbol, planId: plan.advisory_id, focus: itemKey("exit", event.id) });
     };
     return html`<div class="plan-detail">
@@ -1243,10 +1246,7 @@ function EventPanel({ symbol, plan, picked, resting, trading, onDraft, onOrders,
     ${event.evidence_review && olderCheck(event.when) && html`<details class="ticket-basis"><summary>原计划的核对条件</summary><div>${event.when}</div></details>`}
     <div style="line-height: 1.6"><${Cited} text=${event.question} /></div>
     <${ReviewInfo} event=${event} />
-    <${EventDecision} event=${event} plan=${plan} symbol=${symbol} onAnswered=${(_, selected, changes) => {
-      onChanged();
-      if (selected) openLongCard({ symbol, planId: plan.advisory_id, answered: { event: event.id, key: selected.key, changes } });
-    }} />
+    <${EventDecision} event=${event} plan=${plan} symbol=${symbol} onAnswered=${(_, selected, changes) => settledAs(selected?.key, changes)} />
     ${event.asks && event.awaited && html`<${Conditions} event=${event} />`}
     <ul class="plan-outcome">${event.outcomes.map((row) => html`<li key=${row.ref}><b>${row.label}</b>${row.probability == null ? ""
       : priceAfter(row) ? t`（${row.probability}%，股价预计 ${priceAfter(row)}）` : t`（${row.probability}%）`}：<${Cited} text=${row.then || t("按原计划继续")} /></li>`)}</ul>

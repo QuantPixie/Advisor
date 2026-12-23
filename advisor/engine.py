@@ -139,6 +139,7 @@ CONSULTED_DAYS = 30  # how far back the Models page counts the analyses that ask
 SERVED_LOOKS = (5.0, 60.0)
 JEV_DAYS = 7
 BACKUP_REMINDER = 7 * 86400.0  # a backup or a drill still in trouble is told of again this much later
+PUSH_RETRIES = timedelta(minutes=15)  # a push that does not connect is tried again for less than this long
 DECISION_BENCHMARK = json.loads(
     (Path(__file__).parent / "decision_benchmark.json").read_text(encoding="utf-8")
 )
@@ -3476,10 +3477,10 @@ class Engine:
 
         Whatever makes and rehearses them runs apart from the service, so its failures, and its never
         being started, would otherwise be found out the day a copy is needed. What is found in quiet
-        hours is said after them: a notice raised then would be filed and never pushed.
+        hours, or just before them, is said after them: a push they hold back is never sent.
         """
-        directory = self.config.backup_dir
-        if not directory or in_quiet_hours(self.settings["alerts"], utcnow()):
+        directory, rules, now = self.config.backup_dir, self.settings["alerts"], utcnow()
+        if not directory or in_quiet_hours(rules, now) or in_quiet_hours(rules, now + PUSH_RETRIES):
             return 3600.0
         if (last := await asyncio.to_thread(backup.newest, directory)) is None:
             said = wording.say("备份目录里找不到可用的快照。请检查目录是否已挂载、定时任务是否已启用。")
@@ -3517,13 +3518,12 @@ class Engine:
         await self._backup_notice("drill", iso(drill["at"]), title, *said)
 
     async def _backup_notice(self, topic: str, what: str, title: str, *said: str) -> None:
-        """Tell the reader of this once, and again each week while it lasts. One that could not be filed,
-        or that quiet hours came over in the meantime, is told of at the next look."""
+        """Tell the reader of this once, and again each week while it lasts."""
         if self.store.cache_get(f"backup:{topic}", BACKUP_REMINDER) == what:
             return
-        alert = await self.raise_alert(level="notice", title=title, body="\n".join(filter(None, said)))
-        if "held" not in alert["deliveries"]:
-            self.store.cache_put(f"backup:{topic}", what)
+        notice = {"level": "notice", "title": title, "body": "\n".join(filter(None, said))}
+        alert_id = self.store.backup_alert(topic, what, notice)
+        await self._deliver_alert(alert_id=alert_id, symbol="", advisory_id=None, **notice)
 
     def _backup_time(self, moment: datetime) -> str:
         return f"{moment.astimezone(ZoneInfo(self.settings['alerts']['timezone'])):%Y-%m-%d %H:%M}"

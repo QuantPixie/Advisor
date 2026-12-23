@@ -549,18 +549,20 @@ class Reviews:
             day -= timedelta(days=1)
         for watch in self.store.watchlist():
             symbol = watch["symbol"]
-            if symbol in self._closing or not (current := self.planner._current(symbol)):
+            if not (current := self.planner._current(symbol)):
                 continue
             advisory, table = current
-            last = self._checked_close.get(symbol)
-            if last and last[:2] == (advisory["id"], day) and now < last[2]:
-                continue
             if market_day(parse_iso(advisory["created_at"])) > day:
                 continue
-            if questions := self.market_questions(advisory, table, "close"):
-                self.asks.unheld(advisory, questions, now)
-                self._closing.add(symbol)
-                self.app._spawn(self._read_closes(advisory, questions, day, now))
+            if not (questions := self.market_questions(advisory, table, "close")):
+                continue
+            # At every look, also while the close itself is being read or was read a moment ago.
+            self.asks.unheld(advisory, questions, now)
+            last = self._checked_close.get(symbol)
+            if symbol in self._closing or (last and last[:2] == (advisory["id"], day) and now < last[2]):
+                continue
+            self._closing.add(symbol)
+            self.app._spawn(self._read_closes(advisory, questions, day, now))
 
     async def _read_closes(self, advisory: dict, questions: list, day: date, now: datetime) -> None:
         symbol, aid = advisory["symbol"], advisory["id"]

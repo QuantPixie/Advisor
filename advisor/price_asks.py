@@ -69,6 +69,18 @@ def _speaks_for(rule: market_checks.Rule) -> tuple | None:
     return None if rule.clock else (rule.value, rule.basis, rule.op in "≥>")
 
 
+def ended(rule: market_checks.Rule | None, step: str, states: dict) -> dict | None:
+    """What came about that ends a question nobody has answered: none of its answers can be given now."""
+    if not rule or not rule.asks or ((states.get(step) or {}).get("verdict") or {}).get("answer"):
+        return None
+    return rule.ended(states)
+
+
+def _sale(point: dict, outcome: dict) -> sale_words.Sale | None:
+    """The sale an answer calls for, which what is asked can hold to some of the shares."""
+    return sale_words.sale(outcome, f"{point['what']}。{point['question']}")
+
+
 def reading_of(state: dict) -> dict | None:
     """What was read when the question was put to the reader: while it is open, and after an answer."""
     verdict = state.get("verdict") or {}
@@ -127,7 +139,7 @@ def carry(symbol: str, before: dict, after: dict, states: dict, kept: dict) -> N
         table = plan.table(analysis["plan"], plan.happened(analysis["plan"], steps))
         for point in table["checkpoints"]:
             if (rule := rule_for(advisory, point)) and rule.valid(table, steps, {}):
-                sales = sorted(str(sale_words.sale(outcome)) for outcome in point["outcomes"])
+                sales = sorted(str(_sale(point, outcome)) for outcome in point["outcomes"])
                 key = (rule.op, rule.value, rule.basis, rule.clock, rule.requires, rule.partial, *sales)
                 found.setdefault(key, []).append((point, rule))
         return found
@@ -435,7 +447,7 @@ class PriceAsks:
         """The step after an answer that has the price watched again. None where the answer settles
         the question: it moves the plan, has shares sold, or says that this is the end of it."""
         rule = rule_for(advisory, point)
-        if not rule or not plan.comes_back(outcome) or sale_words.sale(outcome):
+        if not rule or not plan.comes_back(outcome) or _sale(point, outcome):
             return None
         written, states = advisory["analysis"]["plan"], self.store.plan_states(advisory["id"])
         occurred = [ref for ref in plan.happened(written, states) if ref.partition(".")[0] != point["id"]]
@@ -478,6 +490,7 @@ class PriceAsks:
     def arrange(
         self,
         advisory: dict,
+        point: dict,
         outcomes: list[dict],
         occurred: list[str],
         state: dict,
@@ -489,7 +502,7 @@ class PriceAsks:
         ``shares`` is None while nobody knows what they hold."""
         written = advisory["analysis"]["plan"]
         for outcome in outcomes:
-            sale, ref = sale_words.sale(outcome), outcome["ref"]
+            sale, ref = _sale(point, outcome), outcome["ref"]
             outcome["sells"] = sale is not None
             if (
                 not sale
@@ -511,7 +524,7 @@ class PriceAsks:
         return bool(
             outcome
             and rule_for(advisory, point)
-            and sale_words.sale(outcome)
+            and _sale(point, outcome)
             and not self._sold(advisory["symbol"], state["settled_at"])
         )
 

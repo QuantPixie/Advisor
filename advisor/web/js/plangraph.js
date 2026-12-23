@@ -36,8 +36,9 @@ export function eventState(event) {
 export const asksNow = (event) => Boolean(event.asks && event.awaited && event.status === "due");
 
 export const EVENT_STATE = { resolved: t("已有结果"), due: t("待决定"), awaited: t("跟踪中"), later: t("还没轮到"), closed: t("不会发生了") };
-/** Where an event stands, as a node says it: a price nothing here is sure to check is not being followed. */
-export const eventStands = (event) => (event.unwatched ? t("不自动核价") : EVENT_STATE[eventState(event)]);
+/** Where an event stands, as a node says it: a price nothing here is sure to check is not being followed,
+ * and one the plan asks nothing about any more may still come. */
+export const eventStands = (event) => (event.unwatched ? t("不自动核价") : event.ended ? t("不再询问") : EVENT_STATE[eventState(event)]);
 
 const nyClock = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "America/New_York", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -54,6 +55,7 @@ export const UNWATCHED = t("系统不会按行情核对这个价格条件，到�
 export function eventWhen(event) {
   if (event.proposed_outcome) return t("核对完成，待批准");
   if (asksNow(event)) return t("已到价，等你决定");
+  if (event.ended) return t("已停止核价");
   if (event.followup) return event.followup.next ? t`下次检查 ${reviewTime(event.followup.next)}` : t("暂缓操作");
   if (event.evidence_review && event.awaited) {
     if (event.review?.status === "reading") return t("正在核对原文");

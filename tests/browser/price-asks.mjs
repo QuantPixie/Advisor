@@ -131,9 +131,17 @@ const scenario = (width, language, theme, send = false) => visit(width, language
     await page.locator(".modal").last().waitFor();
     await preview(page, "warned-ticket" + suffix);
   });
-/** A sale put off is that of one answer, and an answer taken back takes its ticket with it. */
+/** A sale put off is that of one answer, and an answer changed elsewhere takes its ticket with it. */
 const second = (width, theme) => visit(width, "zh", theme, async ({ page, seed, attention, card, plan, button, suffix }) => {
   const review = button("核对卖出单");
+  const ticket = page.locator(".modal").last();
+  const said = page.getByText("这个决定已在别处更改，卖出单不再有效。");
+  /** The answer given elsewhere, or taken back there. */
+  const elsewhere = async (outcome) => {
+    const { plan: { advisory_id } } = await (await page.request.get(base + "/api/stocks/NVDA?card=true")).json();
+    const given = await page.request.post(base + "/api/stocks/NVDA/plan/events/c1", { data: { outcome, advisory_id } });
+    assert.equal(given.status(), 200);
+  };
   const outcome = async () => {
     await page.goto(base + "/#/stock/NVDA?see=plan");
     await plan.locator(".pg-event").first().click();
@@ -152,20 +160,59 @@ const second = (width, theme) => visit(width, "zh", theme, async ({ page, seed, 
   await review.waitFor();
   await button("暂不卖出").click();
   await button("完成").click();
-  await page.waitForTimeout(1100);  // an answer is told from the one before it by the second it was given in
   await plan.getByRole("button", { name: "撤回这个结果" }).click();
   await plan.getByRole("button", { name: "选定这个结果" }).click();
   await review.waitFor();
   await preview(page, "offered-again" + suffix);
   await review.click();
-  await page.locator(".modal").last().waitFor();
-  const { plan: { advisory_id } } = await (await page.request.get(base + "/api/stocks/NVDA?card=true")).json();
-  const taken = await page.request.post(base + "/api/stocks/NVDA/plan/events/c1", { data: { outcome: null, advisory_id } });
-  assert.equal(taken.status(), 200);
-  await page.locator(".modal").last().waitFor({ state: "detached" });
-  await page.getByText("这个决定已在别处更改，卖出单不再有效。").waitFor();
+  await ticket.waitFor();
+  await elsewhere(null);
+  await ticket.waitFor({ state: "detached" });
+  await said.waitFor();
   await button("选定 · 确认退出").waitFor();
   await preview(page, "taken-back" + suffix);
+
+  // Given anew before this page has looked again: the ticket was drafted for the answer before.
+  await button("选定 · 确认退出").click();
+  await review.click();
+  await ticket.waitFor();
+  await said.waitFor({ state: "detached" });
+  let look;
+  const looking = new Promise((resolve) => { look = resolve; });
+  const stock = (url) => url.pathname === "/api/stocks/NVDA";
+  await page.route(stock, async (route) => { await looking; await route.continue(); });
+  await page.waitForTimeout(1100);  // an answer is told from the one before it by the second it was given in
+  await elsewhere(null);
+  await elsewhere("a");
+  look();
+  await ticket.waitFor({ state: "detached" });
+  await said.waitFor();
+  await page.unroute(stock);
+  await review.click();
+  await ticket.waitFor();
+  await said.waitFor({ state: "detached" });
+  // Its sale is put off in another tab.
+  const tab = await page.context().newPage();
+  await tab.goto(base + "/");
+  await tab.locator(".attention .feed-item").filter({ hasText: "NVDA" }).first().click();
+  await tab.locator(".long-card").getByRole("button", { name: "暂不卖出" }).click();
+  await ticket.waitFor({ state: "detached" });
+  await said.waitFor();
+  assert.equal(await review.count(), 0);
+  await tab.close();
+
+  // Another event has ended the question: nothing is left to choose, and the plan says so.
+  assert.deepEqual(await seed("ended"), []);
+  await page.goto(base + "/#/stock/NVDA?see=plan");
+  await plan.locator(".pg-event").first().click();
+  await plan.getByText("计划里的结束条件已出现，不再核对这个价位。").first().waitFor();
+  assert.match(await plan.innerText(), /已停止核价/);
+  assert.doesNotMatch(await plan.innerText(), /到价只提醒你决定/);
+  assert.equal(await plan.getByRole("button", { name: /^选定/ }).count(), 0);
+  await preview(page, "ended-plan" + suffix);
+  await plan.locator(".pg-outcome").first().click();
+  await preview(page, "ended-outcome" + suffix);
+  assert.equal(await plan.getByRole("button", { name: /^选定/ }).count(), 0);
 
   // What else the plan asks for, and that there is nothing to sell, is said wherever it can be chosen.
   await seed("beside");

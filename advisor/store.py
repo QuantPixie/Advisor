@@ -3613,6 +3613,12 @@ class Store:
                 return self.add_alert(notice | {"created_at": iso(utcnow())})
         return None
 
+    def backup_alert(self, topic: str, what: str, notice: dict) -> int:
+        """File a notice about the backups together with what it is about, so that it is given once."""
+        with self.transaction():
+            self.cache_put(f"backup:{topic}", what)
+            return self.add_alert(notice | {"created_at": iso(utcnow())})
+
     def model_receipts(self, since: str) -> Iterator[dict[str, Any]]:
         """Bound memory and lock time even when the page reads all 90 days of individual receipts."""
         last = self.scalar("SELECT MAX(id) FROM model_calls") or 0

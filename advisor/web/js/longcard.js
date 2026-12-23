@@ -14,7 +14,7 @@ import { Confirm, StandingRow, WorkingOrders, OrderTicket, orderFromDraft, prepa
 import { Chip, Delta, Icon, Modal, Snapshot, SyncNotice, StanceBadge, toast, onDemand, useDialog, useAsync, useLive, useMeta } from "./ui.js";
 import { OptionOrder, prepareTogether, TogetherConfirm, topicAsks, topics, unarranged, WaysWindow } from "./ways.js";
 
-import { keep, kept, itemKey, LEVEL_ICON, LEVEL_TONE, putOff } from "./long-actions.js";
+import { keep, kept, itemKey, LEVEL_ICON, LEVEL_TONE, offerAgain, putOff } from "./long-actions.js";
 
 const RECENT_HOURS = 48;  // an alert older than this is no longer "what happened" when the card is opened without one
 const failed = (title) => (failure) => toast({ title, body: failure.message, icon: "alert", tone: "serious", sticky: true });
@@ -426,13 +426,15 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
   seen.current = data;
   const waiting = latest?.before === data;
   // A decision to sell that is changed elsewhere takes what was said of it here, and its ticket, with it.
+  // A ticket is of one answer: it goes as well when that is given anew, or its sale is put off.
   const decided = draft?.answer || (!waiting && latest?.outcome?.sells && latest.outcome.ref);
-  const undone = !!decided && !plan?.graph?.events.some((event) => event.outcomes.some((row) => row.ref === decided && row.happened));
+  const chosen = decided && plan?.graph?.events.find((event) => event.outcomes.some((row) => row.ref === decided && row.happened));
+  const undone = !!decided && (!chosen || (!!draft?.answer && (draft.left !== putOff(chosen.id, chosen.answered_at) || left.has(draft.left))));
   useEffect(() => {
     if (!undone) return;
     setDraft(null);
     setLatest(null);
-    show(itemKey("event", decided.split(".")[0]));
+    show(targetFor(plan, items, decided.split(".")[0]));
     toast({ title: t("这个决定已在别处更改，卖出单不再有效。"), icon: "info", tone: "accent" });
   }, [undone]);
   const active = !waiting && items.find((item) => item.key === open);
@@ -456,7 +458,10 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
     setOpen(null);
     changed();
   };
-  const answered = (event, outcome, changes) => completed(outcome ? settled(event, outcome) : t("已维持原计划。"), { event, outcome, changes });
+  const answered = (event, outcome, changes) => {
+    if (outcome) offerAgain(symbol, id, event.id);
+    completed(outcome ? settled(event, outcome) : t("已维持原计划。"), { event, outcome, changes });
+  };
   const finished = (result) => {
     if (!result?.status) return changed();
     const receipt = { skipped: t("已否决这一步"), done: t("已记为自行处理"), armed: t("已预授权"),
@@ -490,7 +495,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
     : item.kind === "event" ? html`<${Ahead} symbol=${symbol} plan=${plan} item=${item} trading=${trading} watches=${watches}
         onChanged=${finished} onAnswered=${answered} onSkip=${() => leave(item)} />`
     : item.kind === "exit" ? html`<${Exit} item=${item} buys=${working.filter((order) => order.side === "buy").length}
-        onDraft=${() => setDraft({ order: item.outcome.exit, answer: item.outcome.ref })} onOrders=${toOrders} onSkip=${() => leave(item)} />`
+        onDraft=${() => setDraft({ order: item.outcome.exit, answer: item.outcome.ref, left: item.left })} onOrders=${toOrders} onSkip=${() => leave(item)} />`
     : item.kind === "settlement" ? html`<${SettlementCheck} symbol=${symbol} plan=${plan} onChanged=${changed} />`
     : item.kind === "way" ? html`<div class="stack tight">
         <div class="small">${t`${item.count} 步可选正股或期权。先比较订单、成本和风险。`}</div>

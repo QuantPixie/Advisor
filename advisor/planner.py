@@ -1030,9 +1030,11 @@ class Planner:
         events, previews = [], {}
         for checkpoint in plan_rules.events(written):
             state, outcomes = states.get(checkpoint["id"]) or {}, []
+            rule = self.reviews.rule(advisory, checkpoint) if self.reviews else None
+            over = price_asks.ended(rule, checkpoint["id"], states)
             for outcome in checkpoint["outcomes"]:
                 ref = f"{checkpoint['id']}.{outcome['key']}"
-                way = plan_rules.way_to(written, ref, occurred)
+                way = None if over else plan_rules.way_to(written, ref, occurred)
                 brings: dict[str, list[dict[str, Any]]] = {"adds": [], "drops": []}
                 calls: dict[str, Any] = {"acts": [], "lines": []}
                 if ref in occurred:
@@ -1072,7 +1074,6 @@ class Planner:
             review = reviews.get(checkpoint["id"])
             due = parse_iso(review["review_at"]) if review else self._due_at(checkpoint, advisory)
             researching = self.reviews and self.reviews.owns(advisory, checkpoint, state)
-            rule = self.reviews.rule(advisory, checkpoint) if self.reviews else None
             repeat = rule if researching else None
             if repeat and not (review or self.reviews.priced(repeat)):
                 researching, repeat = False, None
@@ -1082,9 +1083,8 @@ class Planner:
             sourced = self.source_watched(advisory["id"], checkpoint["id"])
             asks = rule if rule and rule.asks else None
             if asks:
-                self.reviews.asks.arrange(
-                    advisory, outcomes, occurred, state, quote, None if holding == "unknown" else stock
-                )
+                shares = None if holding == "unknown" else stock
+                self.reviews.asks.arrange(advisory, checkpoint, outcomes, occurred, state, quote, shares)
             events.append(
                 {key: checkpoint[key] for key in ("id", "at", "when", "what", "question", "after")}
                 | {
@@ -1099,6 +1099,7 @@ class Planner:
                     # several conditions (``partial``): the others are theirs to look at.
                     "asks": bool(asks),
                     "partial": bool(asks and asks.partial),
+                    "ended": bool(over),  # by what else happened, before they answered it
                     "observation": observation,
                     "followup": None if review else (state.get("verdict") or {}).get("followup"),
                     "review_sources": self.reviews.reader.sources_for(checkpoint, issuer)
@@ -1135,7 +1136,7 @@ class Planner:
                     "source": checkpoint.get("source"),
                     # Decided by an indicator of the slower kind: it tells the reader, and sends nothing.
                     "advisory": plan_rules.advisory(checkpoint),
-                    "awaited": checkpoint["id"] in awaited,
+                    "awaited": checkpoint["id"] in awaited and not over,
                     "status": status,
                     "verdict": _as_shown(state.get("verdict")),
                     "answered_at": state.get("settled_at")
@@ -1499,8 +1500,11 @@ class Planner:
         advisory, now = current[0], iso(utcnow())  # type: ignore[index]
         if outcome is not None and outcome not in {row["key"] for row in event["outcomes"]}:
             raise ValueError(wording.say("这件事没有这样一个结果"))
-        asks = self.reviews.asks if self.reviews and self.reviews.asks.rule(advisory, event) else None
-        state = self._store.plan_states(advisory["id"]).get(event_id) or {}
+        states = self._store.plan_states(advisory["id"])
+        state, rule = states.get(event_id) or {}, price_asks.rule_for(advisory, event)
+        if outcome is not None and price_asks.ended(rule, event_id, states):
+            raise ValueError(wording.say("当前的计划没有在等这件事"))
+        asks = self.reviews.asks if self.reviews and rule else None
         asked = price_asks.reading_of(state) if asks else None
         kept: dict[str, Any] | None = None
         self._store.void_event_watches(

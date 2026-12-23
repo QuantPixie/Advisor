@@ -42,6 +42,7 @@ def read(
         ("≤50 touch held", {"when": "持仓期间", "question": "股价回落至50美元时，是否减仓30%？"}),
         (">80 close held", {"what": "收盘涨到80美元以上", "question": "是否兑现部分收益？"}),
         ("≥90 close held", {"question": "收盘价达到或高于90美元时，是否减仓三分之一？"}),
+        ("<50 close held", {"what": "收盘跌至50美元", "question": "收盘价严格低于50美元才退出？"}),
         # What the plan calls the price, before the figure or after it.
         ("<50 close held", {"question": "收盘跌破50美元这一关键支撑时，是否在次日开盘卖出全部持仓？"}),
         ("<56.22 close held", {"question": "收盘价跌破52周低点56.22美元时，是否退出？"}),
@@ -96,6 +97,7 @@ def read(
             },
         ),
         ("answers <50 close", {"question": "收盘价低于50美元时，是否退出？", "a": "收盘价低于50美元。"}),
+        ("<50 close held", {"what": "收盘跌破50美元", "a": "收盘价低于50美元，读者确认退出。"}),
         # A whole question as an analyst wrote it.
         (
             "≤52 close held",
@@ -158,6 +160,11 @@ def test_another_condition_beside_a_price_is_named_as_the_readers(said):
             "when": "每个交易日盘中核价",
             "question": "股价低于50美元时是否退出？",
         },
+        {"what": "收盘预警：博通", "question": "收盘价低于50美元时是否退出？"},
+        {"what": "收盘跌破50美元", "when": "每个交易日收盘后核对博通股价"},
+        {"what": "收盘跌破50美元", "when": "收盘后以台积电为准"},
+        {"what": "收盘跌破50美元", "when": "每个交易日收盘后按原油现价核对"},
+        {"what": "收盘跌破50美元", "a": "仅按博通股价核对，且读者确认退出"},
         {"question": "五日均价低于50美元时，是否退出？"},
         {"question": "撤销低于50美元的买单后，是否退出？"},
         {"question": "若停训令生效，收盘低于50美元则退出？"},
@@ -187,6 +194,7 @@ def test_another_condition_beside_a_price_is_named_as_the_readers(said):
         {"what": "收盘跌破50美元", "when": "仅每周五收盘复核"},
         {"what": "收盘跌破50美元", "when": "每个交易日14点30分"},
         {"what": "收盘跌破50美元", "a": "盘中价格不高于50美元"},
+        {"what": "股价跌破50美元", "when": "每个交易日盘中核价", "a": "仅美东10:30核对，且读者确认退出"},
         {"what": "股价跌破50美元，at official close", "when": "每日核对"},
     ],
 )
@@ -214,10 +222,18 @@ def test_a_price_in_any_doubt_is_left_to_the_reader(said):
         (100, "确认退出", "卖出全部持仓，看跌期权继续持有"),
         (100, "确认退出", "卖出全部可卖股数"),
         (100, "确认退出", "全部卖出，留意回执"),
+        (100, "确认退出", "取消剩余买单，停止后续加仓"),
+        (50, "确认退出", "只卖50%"),
         # How much is not said, is said twice, or is a share of something else than what is held.
         (None, "减仓", ""),
         (None, "确认退出", "卖出100股"),
         (None, "确认退出", "仅平掉50股"),
+        (None, "确认退出", "全部卖出，本次限100股"),
+        (None, "确认退出", "除100股外，全部卖出"),
+        (None, "确认退出", "只处理短线仓，全部卖出"),
+        (None, "确认退出", "全部卖出，暂不执行"),
+        (None, "确认退出", "仅撤单，持仓不变"),
+        (None, "卖出100股", "卖出全部"),
         (None, "是", "分批卖出"),
         (None, "退出", "先减仓，余下继续持有"),
         (None, "确认退出", "卖出两成交易仓"),
@@ -228,6 +244,7 @@ def test_a_price_in_any_doubt_is_left_to_the_reader(said):
         (None, "确认退出", "保留100股，其余全部卖出"),
         (None, "退出", "若跌破48美元则退出"),
         (None, "确认减仓", "卖出可用股数的一半"),
+        (None, "确认减仓", "按可用股数计算，卖出一半"),
         (None, "确认退出", "全部卖出，留一半"),
         (None, "确认退出", "卖出全部持仓，底仓除外"),
         (None, "确认退出", "卖出全部持仓，余下的继续持有"),
@@ -256,6 +273,32 @@ def test_an_answer_that_sells_says_how_much_or_leaves_it_to_the_reader(percent, 
 )
 def test_shares_that_a_put_protects_are_kept_out_of_a_sale_that_says_so(percent, then):
     assert sale_words.sale({"key": "a", "label": "确认", "then": then}) == (percent, True)
+
+
+@pytest.mark.parametrize(
+    ("expected", "then", "asked"),
+    [
+        ((100, True), "按原计划执行", "是否退出全部未受保护持仓？"),
+        ((100, True), "卖出全部持仓", "是否退出全部未受保护持仓？"),
+        ((50, True), "卖出一半", "是否减持未受保护持仓的一半？"),
+        ((None, False), "卖出全部持仓", "是否退出交易仓？"),
+        ((None, False), "按原计划执行", "是否卖出一半？"),
+        ((None, False), "", "是否卖出100股？"),
+        ((None, False), "", "是否退出？最多100股。"),
+        ((None, False), "", "除底仓外，是否退出？"),
+        # A limit on the price is none on the shares, nor is a part that was offered beside all of them.
+        ((100, False), "卖出全部持仓", "股价不超过50美元时是否退出？"),
+        ((100, False), "卖出全部持仓", "是否减仓一半或全部退出？"),
+    ],
+)
+def test_what_is_asked_can_hold_a_sale_to_some_of_the_shares(expected, then, asked):
+    assert sale_words.sale({"key": "a", "label": "确认退出", "then": then}, asked) == expected
+
+
+def test_what_proves_an_answer_can_say_that_protected_shares_stay_out_of_it():
+    outcome = {"key": "a", "label": "确认退出", "then": "按原计划执行"}
+    assert sale_words.sale(outcome | {"evidence": "读者确认退出未受保护持仓"}, "是否退出？") == (100, True)
+    assert sale_words.sale(outcome | {"evidence": "账户至少持有100股"}, "是否退出？") == (100, False)
 
 
 @pytest.mark.parametrize(

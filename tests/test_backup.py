@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -210,21 +210,43 @@ async def test_the_service_says_once_that_a_drill_failed_or_that_none_has_passed
     assert "没有按时" in (await told())[0]["title"]
 
 
-async def test_a_drill_notice_the_reader_did_not_get_is_given_at_a_later_look(service, monkeypatch):
+async def test_a_drill_notice_waits_for_the_end_of_quiet_hours(service):
+    """A push they hold back is never sent, nor is one that has to be tried again once they began."""
+
+    async def told(starts, ends):
+        now = datetime.now(UTC)
+        hours = {f"quiet_{name}": f"{now + away:%H:%M}" for name, away in (("start", starts), ("end", ends))}
+        service.engine.settings.update({"alerts": hours | {"quiet_enabled": True, "timezone": "UTC"}})
+        return await service.told()
+
     service.drilled("database")
-    monkeypatch.setattr("advisor.engine.in_quiet_hours", lambda rules, moment: True)
-    assert await service.told() == []
-    monkeypatch.setattr("advisor.engine.in_quiet_hours", lambda rules, moment: False)
-    with monkeypatch.context() as patch:
-        patch.setattr(service.engine, "raise_alert", AsyncMock(side_effect=sqlite3.OperationalError))
-        with pytest.raises(sqlite3.OperationalError):
-            await service.told()
-    with monkeypatch.context() as patch:  # quiet hours begin between the look and the notice
-        patch.setattr("advisor.notify.in_quiet_hours", lambda rules, moment: True)
-        assert "held" in (await service.told())[0]["deliveries"]
-    [given] = await service.told()
+    assert await told(timedelta(hours=-1), timedelta(hours=1)) == []
+    assert await told(timedelta(minutes=10), timedelta(hours=8)) == []
+    [given] = await told(timedelta(minutes=30), timedelta(hours=8))
     assert "无法读取" in given["body"] and "held" not in given["deliveries"]
     assert await service.told() == []
+
+
+async def test_a_drill_notice_is_filed_together_with_the_note_that_it_was(service, monkeypatch):
+    service.drilled("database")
+    with monkeypatch.context() as patch:
+        patch.setattr(service.engine.store, "add_alert", Mock(side_effect=sqlite3.OperationalError))
+        with pytest.raises(sqlite3.OperationalError):
+            await service.told()
+    with monkeypatch.context() as patch:  # cut off before its push, which is on file and tried again
+        patch.setattr(service.engine, "_deliver_alert", AsyncMock(side_effect=OSError))
+        with pytest.raises(OSError):
+            await service.told()
+    assert await service.told() == [] and service.engine.store.scalar("SELECT COUNT(*) FROM alerts") == 1
+
+
+@pytest.mark.parametrize("passed", ["0001-01-01T00:00:00Z", "0001-01-01T00:00:00+09:00"])
+async def test_a_time_that_cannot_be_kept_does_not_lose_the_next_failure(service, passed):
+    word = {"at": iso(datetime.now(UTC)), "fault": None, "passed_at": passed}
+    (service.vault / backup.DRILLED).write_text(json.dumps(word))
+    service.drilled("checksum")
+    [failed] = await service.told()
+    assert "校验和不符" in failed["body"] and "上次通过" not in failed["body"]
 
 
 async def test_a_file_that_is_no_snapshot_does_not_keep_a_failed_drill_from_the_reader(service):
