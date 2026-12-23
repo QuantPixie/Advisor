@@ -709,7 +709,9 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         return {"items": store.activity(limit) if limit else [], "latest_error_id": latest_error_id}
 
     @router.get("/execution-review")
-    async def execution_review(month: str = Query("", pattern=r"^([12][0-9]{3}-(0[1-9]|1[0-2]))?$")) -> dict:
+    async def execution_review(
+        month: str = Query("", pattern=r"^([12][0-9]{3}-(0[1-9]|1[0-2]))?$"), verify: bool = False
+    ) -> dict:
         research = engine.research
         month = month or market_day().strftime("%Y-%m")
         start, end = execution.bounds(month)
@@ -738,6 +740,9 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
                 )
 
         triggers, orders = await asyncio.to_thread(collect)
+        if session is not research.pricing_session or scope != account_scope():
+            raise HTTPException(409)
+        await research.execution_ends(orders, verify)
         if session is not research.pricing_session or scope != account_scope():
             raise HTTPException(409)
         days = research.recorded_sessions({row["symbol"] for row in triggers})

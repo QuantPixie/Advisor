@@ -64,6 +64,11 @@ try {
     await review.locator("summary").first().click();
     await review.getByText(/原计划 #|Original plan #/).first().waitFor();
     assert.ok(await review.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    const verified = page.waitForResponse((res) => res.url().includes("/execution-review?") && res.url().includes("verify=true"));
+    await review.getByRole("button", { name: /核对订单结果|Check order status/ }).click();
+    assert.ok((await verified).ok());
+    await review.getByRole("button", { name: /部分成交|Partly filled/ }).click();
+    await review.getByRole("button", { name: /被拒或未发出|Rejected or not sent/ }).click();
     await review.locator("input").fill("2020-02");
     await review.getByRole("button", { name: /触发 · 0|Triggered · 0/ }).waitFor();
     await page.close();

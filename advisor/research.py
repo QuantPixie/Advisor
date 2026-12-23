@@ -1194,10 +1194,65 @@ class Research:
         return True
 
     def _forget_fills(self) -> None:
+        self._execution_ends: dict[str, dict] = {}
         self._fills: list[dict[str, Any]] = []  # the account's executions, newest first
         self._fills_current = False
         self._reading_fills = asyncio.Lock()
         self.errors.pop("fills", None)
+
+    async def execution_ends(self, orders: list[dict], verify: bool) -> None:
+        """Only the monthly report can read these terminal quantities. Never settle a desk receipt."""
+        provider, known = self.broker, self._execution_ends
+        lookup = getattr(provider, "find_order", None)
+        if not lookup or self.account_mode != "live":
+            return
+        checks = 12 if verify else 0
+        deadline = time.monotonic() + 5
+        for row in orders:
+            key, request = row["client_order_id"], row["request"]
+            if not key or row["status"] != "submitted" or not row["broker_order_id"]:
+                continue
+            if known is not self._execution_ends or provider is not self.broker:
+                return
+            if key in known:
+                row.update(known[key])
+                continue
+            remaining = deadline - time.monotonic()
+            if not checks or remaining <= 0:
+                continue
+            checks -= 1
+            try:
+                found = await asyncio.wait_for(lookup(key), remaining)
+                if known is not self._execution_ends or provider is not self.broker:
+                    return
+                if not isinstance(found, dict) or found.get("status") not in (
+                    "filled",
+                    "expired",
+                    "canceled",
+                    "rejected",
+                    "replaced",
+                ):
+                    continue
+                qty, filled = finite(request.get("qty")), finite(found.get("filled"))
+                if (
+                    found.get("id") != row["broker_order_id"]
+                    or found.get("client_order_id") != key
+                    or found.get("symbol") != row["symbol"]
+                    or found.get("side") != request.get("side")
+                    or not qty
+                    or qty != finite(found.get("shares"))
+                    or filled is None
+                    or not 0 <= filled <= qty
+                    or (found["status"] == "filled" and filled != qty)
+                ):
+                    continue
+                at = iso(parse_iso(found["filled_at"])) if found.get("filled_at") else None
+                known[key] = dict(terminal=found["status"], executed=filled, filled_at=at)
+                row.update(known[key])
+                if len(known) > 1000:
+                    known.pop(next(iter(known)))
+            except (SourceError, TimeoutError, OSError, ValueError, TypeError, AttributeError):
+                continue
 
     async def fills(self, symbol: str = "") -> list[dict[str, Any]]:
         """What the account bought and sold of one stock (no symbol: of every stock), oldest first.

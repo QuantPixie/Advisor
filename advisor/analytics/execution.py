@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timedelta
-from math import floor
 
 from ..util import MARKET_TZ, finite, market_day, parse_iso
 
@@ -15,7 +14,7 @@ def bounds(month: str) -> tuple[datetime, datetime]:
 
 
 def _basis(row: dict) -> dict:
-    """Use only the original draft or the then-held stock. Never re-size from today's account."""
+    """The original draft is not a trigger-time position. Leave unrecorded quantities unknown."""
     plan, ticket = row["analysis"] or {}, row["ticket"] or {}
     later = plan.get("later") or {}
     kind = {"s": "stop", "b": "buy", "t": "target", "r": "sell"}[row["step_id"][0]]
@@ -24,16 +23,14 @@ def _basis(row: dict) -> dict:
     for key in ("entries", "targets", "sells", "stops"):
         lines.extend(later.get(key, []))
     step = next((r for r in lines if r and r["id"] == row["step_id"]), {})
-    qty = None
-    if kind == "buy":
-        if entries and step == entries[0] and ticket.get("side") == "buy":
-            qty = finite(ticket.get("shares"))
-    elif step and (held := floor(finite(row.get("held")) or 0)) > 0:
-        pct = 100 if kind == "stop" else finite(step.get("sell_pct"))
-        if pct:
-            qty = max(1, floor(held * pct / 100))
+    qty = finite(row.get("trigger_qty"))
+    event = row.get("event_ref")
+    after = (step.get("after") or []) if step.get("price") is None else []
     return dict(
         kind=kind,
+        events=[event] if event else after,
+        multiplier=row.get("plan_multiplier"),
+        lots=row.get("plan_lots"),
         price=finite(step.get("price")),
         shares=qty,
         stop=finite(ticket.get("stop_loss")) if kind == "buy" and qty else None,
@@ -43,44 +40,88 @@ def _basis(row: dict) -> dict:
 
 def _classify(row: dict, complete: bool, elapsed: bool) -> str:
     orders = row["receipts"]
-    if row["split_at"] or row.get("ambiguous") or row["blocked"]:
+    if row["split_at"] or row.get("ambiguous") or row.get("missing_ref") or row["blocked"]:
         return "unknown"
     if not orders:
         if not elapsed:
             return "waiting"
         return "idle" if complete and row["status"] != "done" else "unknown"
-    if any(r["status"] != "submitted" for r in orders):
+    if any(r["status"] in ("rejected", "failed") for r in orders):
+        return "rejected"
+    if any(
+        r["status"]
+        not in ("submitted", "canceled", "expired", "filled", "unfilled", "partially_filled", "replaced")
+        for r in orders
+    ):
+        return "unknown"
+    # A canceled remainder is not a second trade, and an unanswered lookup cannot prove cancellation.
+    active = [r for r in orders if r["executed"] != 0]
+    if not active:
+        return "unfilled"
+    if any(r["executed"] is None for r in active):
         return "unknown"
     buying = row["kind"] == "buy"
-    if any(r["side"] != ("buy" if buying else "sell") for r in orders):
+    if any(r["side"] != ("buy" if buying else "sell") for r in active):
         return "changed"
-    fills = [f for r in orders for f in r["fills"]]
+    qty = sum(r["executed"] for r in active)
+    row["filled"] = qty
+    fills = [f for r in active for f in r["fills"]]
     price = row["price"]
-    if fills and price:
-        qty = sum(f["shares"] for f in fills)
+    if price and sum(f["shares"] for f in fills) == qty:
         difference = sum((price - f["price"]) * f["shares"] for f in fills)
         row["difference"] = round(difference * (1 if buying else -1), 2)
-        row["filled"] = qty
-    if all(r["linked"] and r["completed"] for r in orders):
+    if any(r["partial"] for r in active) and (len(active) == 1 or not row["shares"] or qty < row["shares"]):
+        return "partial"
+    if all(r["linked"] and r["executed"] == r["qty"] for r in active):
         return "followed"
-    if any(r["replaced"] for r in orders):
+    if any(r["replaced"] for r in active):
         return "changed"
-    if row["kind"] == "stop" and any(r["stop"] and r["stop"] != price for r in orders):
+    if row["kind"] == "stop" and any(r["stop"] and r["stop"] != price for r in active):
         return "changed"
-    if buying and any(row[k] and r[k] and row[k] != r[k] for r in orders for k in ("stop", "target")):
+    if buying and any(row[k] and r[k] and row[k] != r[k] for r in active for k in ("stop", "target")):
         return "changed"
-    if any(not r["qty"] for r in orders):
+    if not row["shares"]:
         return "unknown"
-    if row["shares"] and abs(sum(r["qty"] for r in orders) - row["shares"]) > row["shares"] * 0.1:
+    if abs(qty - row["shares"]) > row["shares"] * 0.1:
         return "changed"
     if price and row["kind"] != "stop":
-        for order in orders:
-            prices = [f["price"] for f in order["fills"]] or [order["limit"]]
+        for order in active:
+            prices = [f["price"] for f in order["fills"]]
+            if sum(f["shares"] for f in order["fills"]) < order["executed"]:
+                prices.append(order["limit"])
             if None in prices:
                 return "unknown"
             if any(p > price if buying else p < price for p in prices):
                 return "changed"
-    return "followed" if row["shares"] else "unknown"
+    return "followed"
+
+
+def _settled(order: dict, receipt: dict, cutoff: str, now: datetime) -> None:
+    """Keep local submission, terminal status and actual fills distinct."""
+    actual = sum(f["shares"] for f in receipt["fills"])
+    wanted = receipt["qty"]
+    terminal = order.get("terminal")
+    standing = order.get("standing_status")
+    executed = finite(order.get("executed"))
+    if receipt["status"] == "submitted":
+        if terminal:
+            receipt["status"] = terminal
+        elif standing in ("failed", "unknown", "unfilled", "replaced"):
+            receipt["status"] = standing
+    if receipt["status"] == "unfilled":
+        executed = 0
+    if executed:
+        stamp = order.get("filled_at")
+        when = parse_iso(stamp) if stamp else now
+        if not parse_iso(order["created_at"]) <= when <= now or market_day(when).isoformat() > cutoff:
+            executed = None
+    if executed is None and actual:
+        executed = actual
+    if executed is not None and (not wanted or not actual <= executed <= wanted):
+        receipt["status"] = "unknown"
+        executed = None
+    receipt["executed"] = executed
+    receipt["partial"] = bool(executed and wanted and executed < wanted)
 
 
 def monthly(
@@ -134,15 +175,35 @@ def monthly(
         linked = order.get("origin") is not None
         candidates = []
         for row in by_symbol[symbol]:
-            direct = row["done_by"] == order["client_order_id"] or (
-                linked and row["advisory_id"] == order["origin"] and row["step_id"] == order["linked"]
+            exact = bool(row["done_by"] and row["done_by"] == order["client_order_id"])
+            same = linked and row["advisory_id"] == order["origin"]
+            ref = f"{order.get('linked')}.{order.get('branch')}"
+            event = same and ref in row["events"]
+            direct = exact or (same and (row["step_id"] == order["linked"] or event))
+            # Older records can lack a branch. Show a possible receipt without claiming a match.
+            possible = (
+                same
+                and str(order.get("linked")).startswith("c")
+                and not row["events"]
+                and row["kind"] in ("buy", "sell")
+                and row["price"] is None
             )
-            if linked and not direct:
+            if linked and not direct and not possible:
                 continue
-            if not direct and order["created_at"] < row["due_at"]:
+            if not linked and not direct and order["created_at"] < row["due_at"]:
                 continue
-            if day <= row["cutoff"]:
-                candidates.append(row)
+            if day > row["cutoff"]:
+                continue
+            if exact:
+                candidates = [row]
+                break
+            if linked and row["done_by"]:
+                continue
+            if linked and at < parse_iso(row["due_at"]) - timedelta(minutes=10):
+                continue
+            if possible:
+                row["missing_ref"] = True
+            candidates.append(row)
         receipt = dict(
             id=order["id"],
             at=order["created_at"],
@@ -174,14 +235,7 @@ def monthly(
                 receipt["fills"].append(
                     dict(at=f["at"], shares=finite(f["shares"]), price=finite(f["price"]))
                 )
-        receipt["completed"] = bool(
-            receipt["qty"] and sum(f["shares"] for f in receipt["fills"]) >= receipt["qty"]
-        )
-        if order.get("standing_status") == "filled" and order.get("settled_at"):
-            settled = parse_iso(order["settled_at"])
-            receipt["completed"] |= at <= settled <= now and market_day(settled).isoformat() <= row["cutoff"]
-        if order.get("standing_status") in ("unfilled", "failed", "unknown", "replaced"):
-            receipt["status"] = order["standing_status"]
+        _settled(order, receipt, row["cutoff"], now)
         for candidate in candidates:
             candidate["receipts"].append(receipt)
     result = []
