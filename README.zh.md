@@ -84,7 +84,7 @@ ADVISOR_DEMO=1 uv run advisor
 | [按用途选择数据源](docs/zh/sources.md) | 行情、图表推送、期权链、新闻、财报和券商功能对照 |
 | [行情与券商](docs/zh/connecting.md) | 行情源、券商、凭证与访问方式 |
 | [投资团队](docs/zh/team.md) | 调研、计划、助理，以及谁能执行 |
-| [模型与 OpenCodex](docs/zh/models.md) | 模型路由、提示词、联网查证与用量 |
+| [模型与 OpenCodex](docs/zh/models.md) | 模型路由、提示词、联网查证、用量与预算暂停开关 |
 | [研判材料](docs/zh/analysis-evidence.md) | 分析师看到了什么，如何核对 |
 | [助理](docs/zh/assistant.md) | 可以问什么、可以用哪些工具、怎样提出改动 |
 | [公开模拟盘](docs/zh/paper-demo.md) | 只读行情与 K 线、新闻、脱敏研判和独立模拟盘成交 |

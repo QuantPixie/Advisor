@@ -567,8 +567,11 @@ remain unlinked. Missing usage and unpriced tokens are shown separately and excl
 Under **Settings → Analysis & plans → Alert rules**, set **Daily model budget (USD)** to receive
 one reminder per New York calendar day when known usage across all models reaches that amount
 at API list prices. Zero (the default) turns it off. The service checks about once a minute while
-running. Restarting does not repeat that day's reminder. Normal delivery rules apply. The reminder
-does not pause models, change the daily analysis limit or affect orders.
+running. Restarting does not repeat that day's reminder. Normal delivery rules apply. By default the reminder changes nothing. On Models you can also set the budget and choose **Pause routine analyses at the budget**. Calls with incomplete pricing are counted separately. Only known costs count.
+Automatic initial, scheduled and anomaly analyses then wait in the queue until midnight ET.
+Running analyses, news and filing monitors, material news analyses, price checks, stop alerts,
+and checks and submissions for confirmed orders continue. A manual request gets a warning first.
+The daily analysis count limit stays the same.
 
 The estimate uses API list prices for comparison, including on subscriptions. Check your provider’s bill for actual charges. When OpenCodex
 provides request details, the dashboard reads the serving model, channel and speed tier from its logs,

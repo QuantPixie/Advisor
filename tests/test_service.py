@@ -292,6 +292,12 @@ async def test_material_news_becomes_an_advisory_and_an_alert(engine: Engine):
     assert first["trigger"] == "initial" and first["stance"] == "buy" and first["price"] > 0
     assert first["context"]["data_mode"] == "simulated" and first["analysis"]["position_cap_pct"] > 0
 
+    # A routine budget hold never interrupts news or a confirmed price check.
+    from test_model_budget import CALL
+
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2, "pause_routine": True}})
+    engine.store.add_model_call(CALL)
+    assert engine.model_budget()["reached"]
     # A fresh story from two outlets: one model call for triage, one analysis, one alert.
     engine.newsroom._store_articles(
         [
@@ -4101,6 +4107,12 @@ async def test_an_order_confirmed_in_advance_goes_out_when_its_step_comes_due_an
     shown = (await engine.stock("NVDA"))["plan"]["targets"][0]["standing"]
     assert [(row["status"], row["summary"]) for row in shown] == [("armed", prepared["summary"])]
 
+    # A routine budget hold never interrupts news or a confirmed price check.
+    from test_model_budget import CALL
+
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2, "pause_routine": True}})
+    engine.store.add_model_call(CALL)
+    assert engine.model_budget()["reached"]
     # Short of its price nothing happens; at it, the order goes out once, sized from what is held then.
     priced(engine, target - 1)
     await engine.planner.watch(["NVDA"])

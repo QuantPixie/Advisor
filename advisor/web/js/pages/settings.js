@@ -686,7 +686,7 @@ function Rules({ settings, onSaved }) {
         <${Text} form=${alerts} name="urgent_importance" label="紧急提醒的重要度" type="number" hint="紧急提醒无视免打扰与冷却" />
         <${Text} form=${alerts} name="cooldown_minutes" label="同一股票的提醒冷却（分钟）" type="number" />
         <${Text} form=${alerts} name="daily_model_budget_usd" type="number" label="每日模型预算（美元）"
-          hint="按美东自然日和 API 标价估算，达到预算每天提醒一次，继续运行。填 0 关闭。" />
+          hint="按美东自然日和 API 标价估算，达到预算每天提醒一次。可在模型页设置暂停。填 0 关闭预算。" />
         <${Text} form=${alerts} name="timezone" label="时区" placeholder="America/New_York" hint="免打扰与简报时间按此时区计算" />
         <${Field} label="定时简报时间" hint="用逗号分隔，工作日发送，例如 08:30, 16:30">
           <input class="input" value=${times} onInput=${(event) => setTimes(event.target.value)} /><//>

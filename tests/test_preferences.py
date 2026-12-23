@@ -11,7 +11,7 @@ from advisor.settings import DEFAULTS, Settings
 
 SETTINGS_PAGE = (WEB_DIR / "js" / "pages" / "settings.js").read_text(encoding="utf-8")
 RULE_CARDS = ("analysis", "alerts", "plan", "tuning")
-SET_ELSEWHERE = {"analysis.web_research"}  # a rule too, but its switch is on the Models page
+SET_ELSEWHERE = {"analysis.web_research", "alerts.pause_routine"}  # switches on the Models page
 
 
 def test_the_catalogue_is_the_rule_cards_and_nothing_that_connects_or_lets_an_order_out():

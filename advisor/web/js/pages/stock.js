@@ -2,7 +2,7 @@ import "../../vendor/lightweight-charts.js";
 // One stock: the verdict first, then every piece of evidence behind it.
 
 import { useQuoteFeed } from "../visitor.js";
-import { api, query } from "../api.js";
+import { confirmAnalysis, api, query } from "../api.js";
 import { JobUsage } from "../model-usage.js";
 import { AttemptTimes } from "../analysis-timing.js";
 import { OptionLadder, ProbabilityBar, QuarterBars, ScenarioRanges, scenarioName } from "../charts.js";
@@ -884,7 +884,8 @@ export function StockPage({ symbol }) {
     if (job) return;
     if (data.split_at && !confirm(t("请先向券商核实股数、报价和未结订单。已核实并要生成新计划吗？旧预授权不会恢复。"))) return;
     setRequestedJob("requesting");
-    api.post(`/stocks/${symbol}/analyze`).then((result) => {
+    confirmAnalysis().then(ok => ok && api.post(`/stocks/${symbol}/analyze`)).then((result) => {
+      if (!result) return setRequestedJob(null);
       setRequestedJob(result.state);
       reload();
     }, (failure) => {

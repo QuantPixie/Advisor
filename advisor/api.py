@@ -2642,6 +2642,12 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     async def models() -> dict[str, Any]:
         return await engine.models()
 
+    @router.get("/models/budget")
+    async def model_budget(warning: bool = False) -> dict[str, Any]:
+        if warning and not engine.settings["alerts"]["pause_routine"]:
+            return {"pause": False}
+        return await asyncio.to_thread(engine.model_budget)
+
     @router.get("/models/usage")
     async def models_usage(days: int = Query(30, ge=1, le=366)) -> dict[str, Any]:
         """What each model was asked, used and would cost, bucketed for the page's chart."""

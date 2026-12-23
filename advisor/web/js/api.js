@@ -31,6 +31,11 @@ export const api = {
   del: (path) => request("DELETE", path),
 };
 
+export async function confirmAnalysis() {
+  const budget = await api.get("/models/budget?warning=true");
+  return !budget.pause || !budget.reached || confirm(t("今天的模型用量按标价估算已达到预算。继续研判会增加用量，仍要开始吗？"));
+}
+
 let pageBuild = initialBuild;
 
 /** Keep the first build the page could read, even when its startup request failed. */

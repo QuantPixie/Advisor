@@ -6,7 +6,7 @@
 // A stock may have several conversations: a new one begins with nothing of the others, and the
 // earlier ones stay, to be read or taken up again.
 
-import { api, query } from "./api.js";
+import { confirmAnalysis, api, query } from "./api.js";
 import { openAssistant, sendKey, sendKeys } from "./assistant.js";
 import { ago } from "./format.js";
 import { html, t } from "./i18n.js";
@@ -77,6 +77,7 @@ function Message({ row, symbol, pin, onReanalysed, onWithdraw }) {
   const redo = async () => {
     setBusy(true);
     try {
+      if (!await confirmAnalysis()) return setBusy(false);
       await api.post(`/stocks/${symbol}/discussion/${row.id}/reanalyse`);
       toast({ title: t("已开始重新研判"), body: t("你的看法已记入背景档案；新的结论和计划出来后会提醒你。"), icon: "check", tone: "good" });
       onReanalysed();

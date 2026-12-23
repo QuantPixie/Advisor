@@ -102,7 +102,7 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 | [Choose providers by task](docs/sources.md) | Quotes, charts, streams, options, news, calendars and brokerage support |
 | [Market data and brokerage](docs/connecting.md) | Providers, feeds, credentials and access |
 | [Team](docs/team.md) | Research, planning, the assistant and who can act |
-| [Models and OpenCodex](docs/models.md) | Model routing, prompts, research and usage |
+| [Models and OpenCodex](docs/models.md) | Model routing, prompts, research, usage and optional daily budget pause |
 | [Analysis evidence](docs/analysis-evidence.md) | The data the analyst sees and how to check it |
 | [Assistant](docs/assistant.md) | Questions, tools and proposals |
 | [Public paper portfolio](docs/paper-demo.md) | Read-only charts, news, redacted reports and separate paper trades |

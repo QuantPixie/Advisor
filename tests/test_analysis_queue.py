@@ -155,3 +155,44 @@ async def test_a_merged_plan_request_keeps_its_exemption_when_absorbed_by_a_retr
     engine.settings.update({"analysis": {"daily_deep_limit": 0}})
     await cycle(engine)
     assert [row["symbol"] for row in engine.store.advisories()] == ["NVDA"]
+
+
+@pytest.mark.parametrize("trigger", ["scheduled", "initial", "anomaly"])
+async def test_budget_holds_only_routine_work_until_new_york_midnight(engine, monkeypatch, trigger):
+    from datetime import UTC, datetime
+
+    from test_model_budget import CALL
+
+    now = datetime(2026, 3, 8, 5, tzinfo=UTC)
+    monkeypatch.setattr("advisor.engine.utcnow", lambda: now)
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2, "pause_routine": True}})
+    engine.store.add_model_call(CALL | {"at": iso(now), "model": "unknown"})
+    assert engine.model_budget()["unpriced_calls"] == 1
+    assert engine.model_budget()["cost"] is None
+    engine.store.add_model_call(CALL | {"at": iso(now)})
+    ask(engine, "AMD", trigger)
+    ask(engine, "NVDA", "manual")
+    await cycle(engine)
+    assert [r["symbol"] for r in engine.store.advisories()] == ["NVDA"]
+    (row,) = engine.queue()["rows"]
+    assert row["waits"] == "budget" and row["until"] == "2026-03-09T04:00:00Z"
+    assert engine.job_state("AMD") is None
+    now += timedelta(hours=23)
+    await cycle(engine)
+    assert not engine.queue()["rows"]
+    assert engine.store.latest_advisory("AMD")["trigger"] == trigger
+
+
+async def test_budget_does_not_block_manual_upgrade_or_default_operation(engine):
+    from test_model_budget import CALL
+
+    engine.store.add_model_call(CALL)
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2}})
+    ask(engine, "AMD", "scheduled")
+    await cycle(engine)
+    assert engine.store.latest_advisory("AMD")
+    engine.settings.update({"alerts": {"pause_routine": True}})
+    ask(engine, "NVDA", "scheduled")
+    engine.request_analysis("NVDA", trigger="manual", delay=0)
+    await cycle(engine)
+    assert engine.store.latest_advisory("NVDA")["trigger"] == "manual"
