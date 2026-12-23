@@ -472,6 +472,7 @@ class Engine:
         self._news_poll_started: dict[str, float] = {}  # monotonic starts of the independent polls
         self._session_open = is_market_open()
         self.event_watcher: EventWatcher | None = None
+        self._budget_cache: tuple[datetime, int, dict] | None = None
         self._budget_start: datetime | None = None
         self.discovery = Discovery(self)
         self.plan_checks = PlanChecks(self)
@@ -1267,6 +1268,13 @@ class Engine:
             job = self._queue[symbol] = self._new_job(trigger, note, now + wait)
         # Requests merge under the foremost trigger; one that may not be skipped keeps the merged job alive.
         job["uncapped"] = job["uncapped"] or trigger in UNCAPPED
+        # Backfill is handled by the first review itself. Do not confuse its ordinary
+        # background stories with fresh, unanswered news that independently merits analysis.
+        if trigger == "initial" and any(
+            row["source"] not in MONITORED and symbol in self.newsworthy(row)
+            for row in self.store.news_by_ids(news_ids)
+        ):
+            job["material_news"] = True
         if trigger == "manual":
             job["checked_split"] = self.store.split_hold(symbol)
         if TRIGGER_PRIORITY.index(trigger) < TRIGGER_PRIORITY.index(job["trigger"]):
@@ -1349,7 +1357,7 @@ class Engine:
             "running"
             if symbol in self._running
             else "queued"
-            if waiting and "owed" not in waiting
+            if waiting and "owed" not in waiting and not self._budget_holds({symbol: waiting})
             else "onboarding"
             if symbol in self._onboarding
             else None
@@ -1413,6 +1421,40 @@ class Engine:
         owed while the model channel is taken to be at fault, not before the channel is next tried."""
         return max(job["due"], self._retry_at) if "owed" in job else job["due"]
 
+    def model_budget(self) -> dict[str, Any]:
+        start = utcnow().astimezone(MARKET_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+        revision = self.store.receipt_revision
+        cached = self._budget_cache
+        if cached is None or cached[:2] != (start, revision):
+            cached = self._budget_cache = start, revision, spending.budget_usage(self.store, start)
+        usage = cached[2]
+        alerts = self.settings["alerts"]
+        limit = alerts["daily_model_budget_usd"]
+        reached = limit > 0 and usage["cost"] is not None and usage["cost"] >= limit
+        return usage | {
+            "limit": limit,
+            "reached": reached,
+            "pause": alerts["pause_routine"],
+            "until": iso(start + timedelta(days=1)),
+        }
+
+    def _budget_holds(self, waiting: dict[str, dict[str, Any]]) -> dict[str, str]:
+        alerts = self.settings["alerts"]
+        if not alerts["pause_routine"] or not alerts["daily_model_budget_usd"]:
+            return {}
+        routine = [
+            s
+            for s, job in waiting.items()
+            if job["trigger"] in {"initial", "scheduled", "anomaly"}
+            and not job.get("material_news")
+            and not job.get("incoming_news")
+            and not job.get("read_along")
+            and s not in self._follow_ups
+        ]
+        if routine and (budget := self.model_budget())["reached"]:
+            return dict.fromkeys(routine, budget["until"])
+        return {}
+
     def _lined_up(self) -> list[str]:
         """The queued analyses whose time has come, in the order they are started.
 
@@ -1421,11 +1463,15 @@ class Engine:
         is out of the line while its own clock runs, and so never stands in front of the others.
         """
         now, waiting = time.monotonic(), self._waiting()
+        held = self._budget_holds(waiting)
         return sorted(
             (
                 symbol
                 for symbol, job in waiting.items()
-                if symbol not in self._running and symbol not in self._asking and self._ready_at(job) <= now
+                if symbol not in held
+                and symbol not in self._running
+                and symbol not in self._asking
+                and self._ready_at(job) <= now
             ),
             key=lambda symbol: (
                 TRIGGER_PRIORITY.index(waiting[symbol]["trigger"]),
@@ -1698,6 +1744,8 @@ class Engine:
         if self._queue.get(symbol) is job:
             # An owed retry already owns the admitted news; unread arrivals still go through the gate.
             job["incoming_news"] = incoming
+            if absorbed:
+                job["material_news"] = True  # survives subsequent retries even after absorbed_news is drained
         elif (news := incoming + ([] if saved else absorbed)) and self.store.watch(symbol):
             self.request_analysis(symbol, trigger="news", news_ids=news)
 
@@ -1900,8 +1948,12 @@ class Engine:
             ahead = 0 if place < free else place + len(self._running)
             rows.append(queued(symbol, waits="turn" if self.llm.ready else "model", ahead=ahead))
         later = [symbol for symbol in waiting if symbol not in ready and symbol not in self._running]
+        held = self._budget_holds(waiting)
         for symbol in sorted(later, key=lambda symbol: self._ready_at(waiting[symbol])):
             job = waiting[symbol]
+            if symbol in held:
+                rows.append(queued(symbol, waits="budget", until=held[symbol]))
+                continue
             its_own = "owed" not in job or job["due"] > self._retry_at
             waits = "settling" if "owed" not in job else "retry" if its_own else "channel"
             until = iso(moment + timedelta(seconds=max(self._ready_at(job) - now, 0.0)))
@@ -3453,7 +3505,7 @@ class Engine:
                     "body": wording.say(
                         "美东时间 {day} 按 API 标价估算已用 ${cost}，预算 ${limit}。"
                         "另有 {missing} 次调用未报告用量、{unknown} tokens 无法计价。"
-                        "实际账单可能不同。模型继续运行。",
+                        "实际账单可能不同。",
                         day=day,
                         cost=f"{usage['cost']:.4f}",
                         limit=f"{limit:g}",

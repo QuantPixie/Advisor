@@ -27,6 +27,7 @@ from . import (
     __version__,
     allocation,
     audit,
+    combined_accounts,
     community,
     decision_wire,
     event_policy,
@@ -1912,6 +1913,38 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     # --- settings -----------------------------------------------------------------------
 
+    @router.get("/read-accounts")
+    async def read_accounts() -> dict[str, Any]:
+        return {"accounts": combined_accounts.listed(combined_accounts.accounts(store))}
+
+    @router.post("/read-accounts")
+    async def add_read_account(request: Request) -> dict[str, Any]:
+        # A malformed credential form must never be echoed in a validation response.
+        content = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        try:
+            body = await request.json() if content == "application/json" else None
+        except ValueError:
+            body = None
+        try:
+            combined_accounts.add(store, body if isinstance(body, dict) else {})
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        engine.hub.publish("settings", {"sections": ["read_accounts"]})
+        return await read_accounts()
+
+    @router.delete("/read-accounts/{key}")
+    async def remove_read_account(key: str) -> dict[str, Any]:
+        combined_accounts.remove(store, key)
+        engine.hub.publish("settings", {"sections": ["read_accounts"]})
+        return await read_accounts()
+
+    @router.get("/read-accounts/combined")
+    async def combined_view() -> dict[str, Any]:
+        try:
+            return await combined_accounts.combined(engine)
+        except ValueError:
+            raise HTTPException(409, wording.say("账户已更换，请重新读取。")) from None
+
     @router.get("/settings")
     async def settings() -> dict[str, Any]:
         return engine.settings.public()
@@ -2692,6 +2725,12 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
     @router.get("/models")
     async def models() -> dict[str, Any]:
         return await engine.models()
+
+    @router.get("/models/budget")
+    async def model_budget(warning: bool = False) -> dict[str, Any]:
+        if warning and not engine.settings["alerts"]["pause_routine"]:
+            return {"pause": False}
+        return await asyncio.to_thread(engine.model_budget)
 
     @router.get("/models/usage")
     async def models_usage(days: int = Query(30, ge=1, le=366)) -> dict[str, Any]:

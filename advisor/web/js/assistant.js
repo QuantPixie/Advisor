@@ -3,7 +3,7 @@
 // applies or sets aside. Nothing it says changes anything by itself. Another conversation - the one
 // with the analyst about a stock - can be pinned to it, so that it knows what the reader is talking about.
 
-import { api, query } from "./api.js";
+import { confirmAnalysis, api, query } from "./api.js";
 import { EventEstimate } from "./event-estimate.js";
 import { ago, integer } from "./format.js";
 import { html, language, t } from "./i18n.js";
@@ -91,6 +91,7 @@ function Proposal({ made, onDecided }) {
     if (apply && made.kind === "unwatch" && !confirm(t`把 ${made.symbol} 移出自选？只和它有关的新闻、讨论记录会一并删除。`)) return;
     setBusy(true);
     try {
+      if (apply && made.kind === "analyse" && !await confirmAnalysis()) return setBusy(false);
       const answer = await (apply ? api.post(`/assistant/proposals/${made.id}`) : api.del(`/assistant/proposals/${made.id}`));
       const result = answer.proposals.find((other) => other.id === made.id);
       const outcome = result?.outcome;

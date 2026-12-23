@@ -1075,6 +1075,7 @@ class Store:
         self._standing_written = 0  # how often an order confirmed in advance was put on file or taken off
         self._model_calls_written = 0
         self._opened_at = iso(utcnow())
+        self.receipt_revision = 0
         self._last_news_id = 0  # the highest there was when articles were last deleted
         self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
@@ -3833,6 +3834,7 @@ class Store:
                 tuple(values.get(column) for column in columns),
             )
             self._model_calls_written += 1
+            self.receipt_revision += 1
             if self._model_calls_written % MODEL_CALLS_PRUNE_EVERY == 0:
                 cutoff = iso(utcnow() - timedelta(days=MODEL_CALLS_KEEP_DAYS))
                 self._conn.execute("DELETE FROM model_calls WHERE at < ?", (cutoff,))
@@ -3845,6 +3847,7 @@ class Store:
                 "UPDATE model_calls SET routed = ? WHERE id = ?",
                 (json.dumps(served, separators=(",", ":")), called),
             )
+            self.receipt_revision += 1
 
     def set_model_requests(self, called: int, requests: list[dict[str, Any]]) -> None:
         """One atomic snapshot, including any separately billed unsuccessful attempts."""
@@ -3853,6 +3856,7 @@ class Store:
                 "UPDATE model_calls SET model_requests = ? WHERE id = ?",
                 (json.dumps(requests, separators=(",", ":")), called),
             )
+            self.receipt_revision += 1
 
     def advisory_usage_job(self, advisory_id: int) -> str | None:
         return self.scalar(

@@ -184,7 +184,7 @@ def _add(total: dict, usage: dict) -> None:
         total["cost"] = (total["cost"] or 0) + usage["cost"]
 
 
-def _priced(row: dict) -> dict:
+def _priced(row: dict, *, budget: bool = False) -> dict:
     """Count a logical call once, pricing each physical receipt exactly as in the chart."""
     row.update(_decode(row["metering"], dict))
     result = _usage()
@@ -193,6 +193,8 @@ def _priced(row: dict) -> dict:
         cost, _, unknown = _charges(part, row["model"], row["kind"])
         if cost is not None:
             result["cost"] = (result["cost"] or 0) + cost
+        elif budget:
+            result["unpriced_calls"] = 1
         result["tokens"] += part.get("tokens") or 0
         result["unpriced_tokens"] += unknown
     result["unreported"] = int(row["tokens"] is None and not result["tokens"])
@@ -201,10 +203,13 @@ def _priced(row: dict) -> dict:
 
 def budget_usage(store: Store, start: datetime) -> dict:
     result = _usage()
+    result["unpriced_calls"] = 0
     until = iso(start + timedelta(days=1))
     for row in store.model_receipts(iso(start)):
         if row["state"] != "invalid" and row["at"] < until:
-            _add(result, _priced(row))
+            usage = _priced(row, budget=True)
+            _add(result, usage)
+            result["unpriced_calls"] += usage.get("unpriced_calls", 0)
     return result
 
 

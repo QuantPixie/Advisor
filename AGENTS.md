@@ -125,7 +125,7 @@ For example, a new option order touches the desk, providers, plans, options and 
 10. **Every model call names its task.** Register the task, owner, prompt, lane, effort, web policy
     and permitted consultations. Bound research separately from judgment. Keep interrupted leads
     unverified. Reuse only eligible, dated and validated memos. Preserve per-task usage records.
-    Include retries in job totals. Budget reminders do not change routes, tasks or trading.
+    Include retries in job totals. Budget reminders alone do not change work. Only the separate opt-in pause holds new routine analyses until New York midnight. Preserve event checks, material news in first reviews and retries, manual requests, routing and trading.
 11. **Use documented OpenCodex interfaces.** Isolate managed profiles and homes. Leave personal
     settings, sign-ins and consent decisions alone. Keep the dashboard on loopback, unproxied
     and unframed. Preserve argument validation and the reader's choice of harness.
@@ -146,8 +146,9 @@ For example, a new option order touches the desk, providers, plans, options and 
 17. **Progress is temporary.** A failed listener cannot fail work. Never persist or use a
     partial answer to produce advice. Keep timing records free of prompts, prose and account data.
 18. **Separate market and brokerage credentials.** Preserve explicit source and feed choices.
-    Discard stale responses and require a fresh preview after a main source change. Account
+    Discard stale responses and require a fresh preview after a main source change. Trading account
     changes turn off trading and invalidate prior authority while retaining outstanding receipts.
+    Extra accounts are read-only for combined display. They never enter trading, research or sizing.
 19. **Assistant tools only read.** Scope access to one answer and bound tool calls. Show proposals
     for the reader to apply. Revalidate their basis on application. Exclude the desk, passwords,
     connections and trading switches from proposal permissions.

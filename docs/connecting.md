@@ -2,12 +2,16 @@
 
 Languages: [English](connecting.md) | [中文](zh/connecting.md)　·　[Back to the README](../README.md)
 
-What the dashboard is connected to comes in two roles, each with credentials of its own and a card of its
-own on the Settings page:
+Settings keeps separate credentials for each connection.
 
 - **Market data and news**: where prices, bars, option chains and news come from. These keys only read.
 - **Brokerage account**: whose account is read for equity and positions and sent the orders you confirm.
-  One at a time.
+  Only one account can trade.
+- **Read-only accounts** under Settings → Brokerage account. Add up to five Alpaca or Tradier accounts with distinct names.
+  Enter the Alpaca key ID and secret or the Tradier access token and optional account number.
+  Use read-only credentials where available. The dashboard saves them privately and only lists the name and provider.
+  Choose **Read and combine** on Overview to check them. Remove a connection to erase its saved credentials.
+  This does not revoke a key at the broker or change the trading account.
 
 Use [sources by task](sources.md) to choose a main quote, daily history, intraday history,
 live chart, research option chain and market movers. Select any number of news and earnings sources.
