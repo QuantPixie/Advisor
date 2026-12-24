@@ -4189,7 +4189,7 @@ async def test_event_stop_restarts_on_recovery_and_reconnect(engine: Engine, mon
     def now():
         return start + timedelta(seconds=clock["at"] - 1000)
 
-    for module in ("util", "planner", "trading", "store"):
+    for module in ("util", "planner", "trading", "store", "research"):
         monkeypatch.setattr(f"advisor.{module}.utcnow", now)
     monkeypatch.setitem(globals(), "utcnow", now)
     monkeypatch.setattr("advisor.trading.monotonic", lambda: clock["at"])
