@@ -398,7 +398,7 @@ async def test_only_the_tools_that_read_are_offered_and_nothing_else_can_be_call
     asked = list(side.asked)
     for tool in (*WRITING, "budget_transfer", "exercise_option", "GET_PORTFOLIO", ""):
         for anybody in (robinhood, stranger):
-            with pytest.raises(SourceError, match="不是只读工具") as refusal:
+            with pytest.raises(SourceError, match="is not a read-only tool") as refusal:
                 await anybody.call(tool, {"symbol": "NVDA", "quantity": 1})
             assert refusal.value.refused
     assert side.asked == asked  # refused here: not one request left for Robinhood
@@ -427,7 +427,8 @@ async def test_a_tool_answers_in_text_whether_the_server_speaks_json_or_an_event
     with pytest.raises(SourceError, match="Unknown tool: get_nothing"):
         await robinhood.call("get_nothing", {})
     long = await robinhood.call("get_equity_historicals", {"symbol": "NVDA"})
-    assert long.startswith("x" * ANSWER_CHARS) and len(long) < ANSWER_CHARS + 100 and "缩小查询范围" in long
+    assert long.startswith("x" * ANSWER_CHARS) and len(long) < ANSWER_CHARS + 100
+    assert f"only the first {ANSWER_CHARS} are here: narrow the query" in long
     assert robinhood.status()["detail"] == ""  # whatever went wrong before, this went right
 
 

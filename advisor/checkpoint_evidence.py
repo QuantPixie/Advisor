@@ -39,7 +39,9 @@ OFFICIAL_ONLY = re.compile(
     r"|(?:不接受|不得|不可|禁止|排除).{0,6}(?:第三方|转录)"
     r"|(?:only|exclusively|require[ds]?|must).{0,25}\b(?:official|issuer|company|first.party)\b"
     r"|\b(?:official|issuer.published|company.published)\b.{0,24}\b(?:transcript|Q&A)\b"
-    r"|(?:no|exclude|without)\s+third.party",
+    r"|(?:no|exclude|without)\s+third.party"
+    r"|\b(?:do not|must not|cannot|never) (?:use|accept|rely on) (?:a |any )?third[- ]party\b"
+    r"|\b(?:issuer|company|first[- ]party) (?:sources?|publications?|transcripts?) only\b",
     re.I,
 )
 REMARKS = re.compile(r"prepared remarks|presentation slides|prepared comments|发言稿|演示文稿", re.I)
@@ -422,7 +424,13 @@ class EvidenceReader:
                 raise
             rows = index["filings"]
         earnings = checkpoints.kind(point) == "earnings"
-        agreements = bool(re.search("协议|合同|租赁|agreement|ex-10", checkpoints.criteria(point), re.I))
+        agreements = bool(
+            re.search(
+                r"协议|合同|租赁|agreement|ex-10|\b(?:contracts?|leases?)\b",
+                checkpoints.criteria(point),
+                re.I,
+            )
+        )
 
         def relevant(row):
             asked = point.get("source") or {}
@@ -979,7 +987,7 @@ class EvidenceReader:
             "reported_period": published["reported_period"],
         }
         b.documents = [d for d in b.documents if d["kind"] != "release" or d is published]
-        if not rule.average and re.search(r"均线|股价|报价|收盘价", checkpoints.criteria(point)):
+        if not rule.average and market_checks.NAMES_A_PRICE.search(checkpoints.criteria(point)):
             b.gaps.append(wording.say("尚未识别出唯一的核价条件，不根据财报推断股价。"))
         if staging or not rule.average:
             return
@@ -1353,7 +1361,7 @@ class EvidenceReader:
                     b.gaps.append(wording.say("收盘已触线，尚未取得当时最新的美国就业报告原文。"))
 
             work.append(read("BLS", payroll()))
-            if re.search(r"基金结构|无杠杆|跟踪标普", checkpoints.criteria(point)):
+            if checkpoints.FUND_STRUCTURE.search(checkpoints.criteria(point)):
                 through = min(now, parse_iso(row["review_at"]))
                 work.append(read("SEC", self._filings(b, point, through - timedelta(days=400), through)))
         elif kind in MACRO:

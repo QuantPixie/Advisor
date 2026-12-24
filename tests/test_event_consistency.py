@@ -1,3 +1,4 @@
+from advisor import wording
 from advisor.event_consistency import event_problems
 
 
@@ -26,3 +27,7 @@ def test_timely_filing_with_a_confirmed_restatement_cannot_enter_the_lesser_prob
     assert event_problems(judgment, plan) == []
     plan["entries"][0]["after"].append("q.c")
     assert any("q.c" in issue for issue in event_problems(judgment, plan))
+    chinese = event_problems(judgment, plan)
+    wording.use("en")
+    english = event_problems(judgment, plan)
+    assert len(chinese) == len(english) and any("q.c" in issue for issue in english)

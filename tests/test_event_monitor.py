@@ -10,13 +10,15 @@ import httpx
 import pytest
 from test_service import a_live_plan, asking, config, engine  # noqa: F401
 
-from advisor import event_monitor
+from advisor import event_meter, event_monitor, wording
 from advisor import event_policy as policy
 from advisor.api import create_app
 from advisor.event_meter import Allowance, Repeated, Unavailable
 from advisor.event_sources import halts
 from advisor.jev import Asked, Choice
+from advisor.llm import LLM
 from advisor.pagereader import Page
+from advisor.settings import DEFAULTS
 from advisor.sources import SourceError
 from advisor.store import Store
 from advisor.util import MARKET_TZ, iso, market_day, utcnow
@@ -719,7 +721,7 @@ def native_search(active, monkeypatch):
 
     channel = SimpleNamespace(subscription_providers=providers, models=models, ensure=base)
     monkeypatch.setattr(d.app.llm, "opencodex", channel, raising=False)
-    monkeypatch.setattr(d.app.llm, "told", lambda task: task, raising=False)
+    monkeypatch.setattr(d.app.llm, "told", lambda task, language=True: task, raising=False)
     monkeypatch.setattr(d.app.llm, "ledger", ledger.append, raising=False)
     return d._meter(d.store.monitors()[0]), ledger, billing
 
@@ -861,7 +863,7 @@ async def test_no_second_request_on_invalid_search_or_signed_judgment(native_sea
         if case == "billing":
             billing.clear()
         if case == "prompt":
-            monkeypatch.setattr(meter.app.llm, "told", lambda _: "changed")
+            monkeypatch.setattr(meter.app.llm, "told", lambda _, language=True: "changed")
         if case == "invalid":
             return httpx.Response(200, json={"status": "completed", "model": "gpt-6.3-astra", "output": []})
         return httpx.Response(400 if case == "refusal" else 503)
@@ -870,6 +872,39 @@ async def test_no_second_request_on_invalid_search_or_signed_judgment(native_sea
     with pytest.raises(Unavailable):
         await meter.subscription(event_monitor.Leads, task=task, user="EXM earnings", research=search)
     assert len(ledger) == 1
+
+
+async def test_another_language_of_the_pages_ends_no_signature_and_no_answer_under_way(
+    native_search, monkeypatch, tmp_path
+):
+    meter, ledger, _ = native_search
+    app, asked = meter.app, []
+    monkeypatch.setattr(app.llm, "told", LLM(DEFAULTS["llm"], tmp_path).told)
+    signed = event_meter.model_binding(app, media=True)
+    assert set(signed) == {"event_criteria", "event_review", "event_corroboration"}
+
+    async def send(client, url, **kw):
+        asked.append(str(kw["json"]))
+        app.apply_settings({"reader": {"language": "en"}})  # while the answer is being written
+        written = [{"type": "output_text", "text": '{"urls":[]}'}]
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-6.3-astra",
+                "status": "completed",
+                "output": [{"type": "message", "content": written}],
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", send)
+    for language in ("Simplified Chinese", "English"):
+        answer, _ = await meter.subscription(event_monitor.Leads, task="event_criteria", user="EXM")
+        assert answer.urls == [] and f"meant for the reader in {language}" in asked[-1]
+    assert [row["state"] for row in ledger] == ["ok", "ok"] and wording.language() == "en"
+    assert event_meter.model_binding(app, media=True) == signed
+    # What it is told to judge by is still what was signed: another prompt is another binding.
+    monkeypatch.setattr(app.llm, "told", lambda task, language=True: "changed")
+    assert event_meter.model_binding(app, media=True) != signed
 
 
 @pytest.mark.parametrize("free_first", [False, True])

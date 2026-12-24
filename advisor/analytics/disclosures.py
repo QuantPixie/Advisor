@@ -45,6 +45,22 @@ PERIOD = (
 )
 
 
+_CALL = re.compile(r"电话会|\b(?:earnings|results|conference|main) call\b", re.I)
+_RELEASE = re.compile(r"业绩稿|新闻稿|财报稿|\b(?:press|earnings|results) release\b", re.I)
+_REMARKS = re.compile(r"\bprepared (?:remarks|comments)\b", re.I)
+_CONSENSUS = re.compile(
+    r"一致预期|市场共识|超预期|市场预期|发布前.*预期|\b(?:consensus|market "
+    r"expectations?|pre[- ]release estimates?)\b",
+    re.I,
+)
+
+
+def _nand_shipments(text: str) -> bool:
+    return ("NAND" in text and "出货" in text) or bool(
+        re.search(r"\bNAND\b", text, re.I) and re.search(r"\b(?:shipments?|bit volume)\b", text, re.I)
+    )
+
+
 def compact(text: str) -> str:
     return " ".join(text.split())
 
@@ -456,7 +472,13 @@ def price_guard(
         rf"(?:(?:{MEMORY})\s*(?:的|product\s+)?(?:{CONTRACT})"
         rf"|(?:{CONTRACT})\s+(?:for|of)\s+(?:our\s+)?(?:{MEMORY}))"
     )
-    forward_only = bool(re.search("未来|今后|后续|下(?:一|个)?财?季", first.get("evidence", "")))
+    forward_only = bool(
+        re.search(
+            r"未来|今后|后续|下(?:一|个)?财?季|\b(?:next|coming|future|forward)\b",
+            first.get("evidence", ""),
+            re.I,
+        )
+    )
     future = (
         r"\b(?:will|expect(?:s|ed)?|project(?:s|ed)?|forecast(?:s)?|next|going forward|future)\b"
         r"|预计|将|未来|今后|下一?财?季"
@@ -824,19 +846,21 @@ class Bundle:
         kind = checkpoints.kind(point)
         if kind == "earnings":
             criteria = checkpoints.criteria(point)
-            if "NAND" in criteria and "出货" in criteria:
+            if _nand_shipments(criteria):
                 self.readings.pop("product_guidance", None)
                 if facts := shipment_answers(self.documents, self.period):
                     self.readings["product_guidance"] = facts
             if not self.complete("release"):
                 self.gaps.append(wording.say("未取得完整的当季业绩稿"))
             if re.search(
-                r"电话会|问答|Q&A|earnings call", checkpoints.criteria(point), re.I
+                r"电话会|问答|Q&A|(?:earnings|results|conference|main) call",
+                checkpoints.criteria(point),
+                re.I,
             ) and not self.complete("call"):
                 self.gaps.append(wording.say("未取得含问答及结束语的主场电话会全文"))
                 if self.complete("translated_call"):
                     self.gaps.append(wording.say("已取得电话会译稿，仍需核对主场原文"))
-            if "预备讲稿" in checkpoints.criteria(point) and not self.complete("remarks"):
+            if self._missing_remarks(criteria):
                 self.gaps.append(wording.say("尚未取得当季电话会预备讲稿"))
         if kind == "flows" and not self.readings.get("fund_flows"):
             self.gaps.append(wording.say("缺少同一基金相邻两个交易日的完整净申赎"))
@@ -865,11 +889,23 @@ class Bundle:
             when,
             re.I,
         )
-        if not together:
+        if not together and not re.search(
+            r"\b(?:after|once|wait for|require[sd]?) (?:both )?(?:the )?(?:full |complete )?"
+            r"(?:(?:earnings|results|press) )?release and (?:the )?(?:full |complete )?"
+            r"(?:(?:main|earnings|results|conference) ){0,2}call\b",
+            compact(point.get("when") or ""),
+            re.I,
+        ):
             return ""
         if not (self.complete("release") and self.complete("call")):
             return wording.say("必须先核对完整业绩稿和主场电话会问答")
         return ""
+
+    def _missing_remarks(self, text: str) -> bool:
+        """A complete main transcript includes the opening remarks, but not a separate script."""
+        return not self.complete("remarks") and (
+            "预备讲稿" in text or bool(_REMARKS.search(text) and not self.complete("call"))
+        )
 
     def complete(self, kind: str) -> bool:
         return any(d["kind"] == kind and not d["clipped"] for d in self.documents)
@@ -942,7 +978,7 @@ class Bundle:
                 return wording.say("缺少对应的官方发布原文引证")
             if (
                 kind == "jobs"
-                and re.search(r"基金结构|无杠杆|跟踪标普", text)
+                and checkpoints.FUND_STRUCTURE.search(text)
                 and not any(
                     d["kind"] == "filing"
                     and d.get("source") == "SEC EDGAR"
@@ -952,23 +988,40 @@ class Bundle:
                 )
             ):
                 return wording.say("就业数据不能证明基金结构，尚缺对应基金的最新披露引证。")
-            if re.search("一致预期|市场共识|超预期|市场预期|发布前.*预期", text) and not self.readings.get(
-                "prior_consensus"
-            ):
+            if _CONSENSUS.search(text) and not self.readings.get("prior_consensus"):
                 return wording.say("未保存发布前同口径的一致预期")
-            if "点阵图" in text:
-                previous = re.search("此前|上次|前次|上期|上个季度|去年|上月|[0-9]+月点阵图", text)
+            if re.search(r"点阵图|\bdot plot\b", text, re.I):
+                previous = re.search(
+                    r"此前|上次|前次|上期|上个季度|去年|上月|[0-9]+月点阵图|"
+                    r"\b(?:prior|previous|last quarter|last year)\b",
+                    text,
+                    re.I,
+                )
                 if not self.complete("previous_projections" if previous else "projections"):
                     return wording.say("缺少经济预测原表")
-            if kind == "fed" and re.search("基点|目标区间|加息|降息", text):
+            if kind == "fed" and re.search(
+                r"基点|目标区间|加息|降息|\b(?:bps?|basis points?|target range|rate (?:cuts?|hikes?))\b",
+                text,
+                re.I,
+            ):
                 if "change" not in self.readings.get("fed_rates_bp", {}):
                     return wording.say("缺少相邻两次声明可核对的目标利率区间")
-            if kind in ("cpi", "pce") and "核心" in text and re.search("环比|月率|月涨幅", text):
+            if (
+                kind in ("cpi", "pce")
+                and re.search(r"核心|\bcore\b", text, re.I)
+                and re.search(
+                    r"环比|月率|月涨幅|\b(?:m/m|mom|monthly|month[- ](?:over|on)[- ]month)\b", text, re.I
+                )
+            ):
                 if "core_mom" not in self.readings.get("inflation_pct", {}):
                     return wording.say("缺少官方核心月率")
-                if re.search("一致预期|市场共识|超预期|市场预期|发布前.*预期", text):
+                if _CONSENSUS.search(text):
                     fields = {"core_mom"}
-                    if kind == "cpi" and "总体" in text and "同比" in text:
+                    if (
+                        kind == "cpi"
+                        and re.search(r"总体|\bheadline\b", text, re.I)
+                        and re.search(r"同比|\b(?:y/y|yoy|year[- ](?:over|on)[- ]year)\b", text, re.I)
+                    ):
                         fields.update({"headline_mom", "headline_yoy", "core_yoy"})
                     if not fields.issubset(self.readings.get("inflation_comparison", {})):
                         return wording.say("未保存发布前同口径的一致预期")
@@ -983,7 +1036,11 @@ class Bundle:
         if kind in ("news", "") and not any(d["kind"] == "report" and not d["clipped"] for d, _ in cited):
             return wording.say("尚无能在完整新闻正文中定位的引证。")
         if kind == "news" and re.search(
-            r"两家|两个独立|两份独立|多家媒体|至少两方|two independent|multiple independent", text, re.I
+            r"两家|两个独立|两份独立|多家媒体|至少两方|two independent|multiple independent"
+            r"|\b(?:two|2|multiple) (?:separate |distinct |different "
+            r")?(?:publishers|news outlets|reports|sources)\b",
+            text,
+            re.I,
         ):
             reports = {
                 d["sha256"]: compact(d.get("publisher") or "").casefold()
@@ -1000,6 +1057,13 @@ class Bundle:
             if not flows and not (fallback and closing and closing <= float(fallback[1])):
                 return wording.say("未能核对两个相邻交易日的单基金净申赎")
             above = re.search(r"收盘(?:价)?高于\s*(\d+(?:\.\d+)?)\s*美元", evidence)
+            if not above:
+                above = re.search(
+                    r"\b(?:closes?|closing price)(?: is)? (?:above|over|>) (?:\$|USD )?(\d+(?:\.\d+)?)"
+                    r"(?![\d%]|\.\d)",
+                    evidence,
+                    re.I,
+                )
             if above and not (
                 closing
                 and closing > float(above[1])
@@ -1007,6 +1071,15 @@ class Bundle:
                 and all(d["net_flow"] > 0 for d in flows["days"])
             ):
                 return wording.say("收盘价或单基金净申赎不满足计划条件")
+            # An English fallback may veto a contradiction, never waive missing flows.
+            if not fallback:
+                fallback = re.search(
+                    r"\bor (?:the )?(?:stock )?(?:closes?|closing "
+                    r"price)(?: is)? (?:at or below|no higher than|≤) "
+                    r"(?:\$|USD )?(\d+(?:\.\d+)?)(?![\d%]|\.\d)",
+                    evidence,
+                    re.I,
+                )
             if (
                 fallback
                 and closing
@@ -1014,7 +1087,10 @@ class Bundle:
                 and flows
                 and (
                     all(d["net_flow"] > 0 for d in flows["days"])
-                    or ("净流出" in evidence and not any(d["net_flow"] < 0 for d in flows["days"]))
+                    or (
+                        re.search(r"净流出|\bnet outflows?\b", evidence, re.I)
+                        and not any(d["net_flow"] < 0 for d in flows["days"])
+                    )
                 )
             ):
                 return wording.say("收盘价和单基金净申赎与所选结果矛盾")
@@ -1104,24 +1180,38 @@ class Bundle:
                         not negative_test and not any(management(d, q, in_qa=True) for d, q in cited)
                     ):
                         return wording.say("还需在完整的主场电话会问答中核实管理层原话。")
-                if re.search(r"完整.{0,6}(?:业绩稿|新闻稿|财报稿)", need) and not self.complete("release"):
+                if re.search(
+                    r"完整.{0,6}(?:业绩稿|新闻稿|财报稿)|\b(?:full|"
+                    r"complete) (?:(?:earnings|press|results) )?release\b",
+                    need,
+                    re.I,
+                ) and not self.complete("release"):
                     return wording.say("未取得完整的当季业绩稿")
-            if (
-                re.search(r"完整.{0,15}(?:业绩|财报|电话会)|排除.{0,10}(?:合约|转弱)", need)
-                and "电话会" in text
-            ):
+            if _REMARKS.search(need) and self._missing_remarks(need):
+                return wording.say("尚未取得当季电话会预备讲稿")
+            if re.search(
+                r"完整.{0,15}(?:业绩|财报|电话会)|排除.{0,10}(?:合约|转弱)"
+                r"|\b(?:full|complete) (?:main |earnings |conference |results ){0,2}call\b"
+                r"|\brule out (?:weaker |weakening )?contract prices?\b",
+                need,
+                re.I,
+            ) and _CALL.search(text):
                 if not (self.complete("release") and self.complete("call")):
                     return wording.say("必须先核对完整业绩稿和主场电话会问答")
                 if "预备讲稿" in need and not self.complete("remarks"):
                     return wording.say("尚未取得当季电话会预备讲稿")
-            limited = "电话会" in text and re.search("业绩稿|新闻稿|财报稿", text)
+            limited = _CALL.search(text) and _RELEASE.search(text)
             statements = [
                 (d, q)
                 for d, q in cited
                 if (not limited or d["kind"] in {"release", "call"}) and management(d, q)
             ]
             sentences = issuer_sentences(self.documents, bool(limited))
-            if "GAAP" in text and "毛利率" in text and "合约" in text:
+            if ("GAAP" in text and "毛利率" in text and "合约" in text) or (
+                re.search(r"\bGAAP\b", text, re.I)
+                and re.search(r"\bgross margins?\b", text, re.I)
+                and re.search(CONTRACT, text, re.I)
+            ):
                 if limited and not any(d["kind"] in ("call", "release") for d, _ in cited):
                     return wording.say("需引用当季业绩稿或主场电话会原文")
                 return price_guard(
@@ -1132,7 +1222,7 @@ class Bundle:
                     self.complete("release") and self.complete("call"),
                     sentences,
                 )
-            if "NAND" in text and "出货" in text:
+            if _nand_shipments(text):
                 return nand_guard(
                     point,
                     answer,

@@ -37,19 +37,37 @@ class Candidate(BaseModel):
 
 class Peer(Candidate):
     kind: Literal["direct", "theme"] = Field(
-        description="direct：直接竞争者；theme：同主题或同一产业链、业务有实际交集"
+        description=(
+            "direct: a direct competitor / theme: in the same theme or the same supply chain, with business "
+            "that really overlaps"
+        )
     )
 
 
 class Comparisons(BaseModel):
-    peers: list[Peer] = Field(description="至多八家公司，直接竞争者在前；证据不足时给空列表")
-    sector_etf: Candidate | None = Field(description="最贴近主营业务的行业 ETF；不需要或证据不足时给 null")
+    peers: list[Peer] = Field(
+        description=(
+            "At most eight companies, direct competitors first; an empty list when the evidence is not enough"
+        )
+    )
+    sector_etf: Candidate | None = Field(
+        description=(
+            "The sector ETF closest to the main business; null when it is not needed or the evidence is not "
+            "enough"
+        )
+    )
     theme_etf: Candidate | None = Field(
-        description="最贴近公司主题的主题 ETF；不需要、没有贴近的或证据不足时给 null"
+        description=(
+            "The thematic ETF closest to the company's theme; null when it is not needed, none is close, or "
+            "the evidence is not enough"
+        )
     )
     shortfall: str = Field(
-        description="needed 里要的同行不到三家，或要的 ETF 留空时，用一句话说明原因；"
-        "不提 needed 以外的字段；都找到了就给空字符串"
+        description=(
+            "When needed asks for peers and fewer than three were found, or an ETF it asks for is left "
+            "empty, explain why in one sentence. Do not mention fields that are not in needed. An empty "
+            "string when everything was found"
+        )
     )
 
 

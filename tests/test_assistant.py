@@ -13,10 +13,19 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pagetext import CHINESE
 
 from advisor import wording
 from advisor.api import create_app
-from advisor.assistant import CALLS_PER_ANSWER, CHAIN_ROWS, KEY_VARIABLE, ROBINHOOD, Answer, Assistant
+from advisor.assistant import (
+    ANSWER_CHARS,
+    CALLS_PER_ANSWER,
+    CHAIN_ROWS,
+    KEY_VARIABLE,
+    ROBINHOOD,
+    Answer,
+    Assistant,
+)
 from advisor.config import Config
 from advisor.engine import Engine
 from advisor.llm import DASHBOARD, READ_PAGE, Job, LLMError, Receipt, _claude_arguments
@@ -117,7 +126,7 @@ async def test_the_tools_read_the_account_and_any_stock_and_say_what_is_being_lo
     account, stock, compared, watching, system, *wrong = engine.model.found  # type: ignore[attr-defined]
 
     held = json.loads(account[0])
-    assert account[1] is False and held["kind"].startswith("演示账户")  # never passed off as real money
+    assert account[1] is False and held["kind"].startswith("demo account")  # never passed off as real money
     nvda = next(row for row in held["positions"] if row["symbol"] == "NVDA")
     assert nvda["shares"] == 40.0 and nvda["cost_basis"] > 0 and nvda["weight_pct"] > 0
     assert held["equity"] > held["cash"] == 60_000.0 and held["unrealised"]["cost"] > 0
@@ -132,7 +141,7 @@ async def test_the_tools_read_the_account_and_any_stock_and_say_what_is_being_lo
     assert rows["stocks"][0]["returns_pct"]["1y"] is not None and rows["stocks"][0]["holdability"]
 
     assert json.loads(watching[0])["watching"] == [] and "alpaca_secret_key" not in system[0]
-    assert all(failed and "参数不对" in text for text, failed in wrong)
+    assert all(failed and "arguments are wrong" in text for text, failed in wrong)
     told = [step["text"] for step in answer["steps"] if step["kind"] == "tool"]
     assert told[:3] == ["读取账户与持仓", "读取个股全貌：amd", "对比多只股票：NVDA、AMD、NOPE1"]
 
@@ -158,7 +167,11 @@ async def test_an_option_chain_is_read_from_the_market_source_in_the_window_aske
 
     chain = json.loads(near[0])
     rows = [dict(zip(chain["columns"], row, strict=True)) for row in chain["contracts"]]
-    assert chain["quotes"] == "模拟行情，仅供演示" and chain["symbol"] == "NVDA" and chain["price"] > 0
+    assert (
+        chain["quotes"] == "simulated quotes, for demonstration only"
+        and chain["symbol"] == "NVDA"
+        and chain["price"] > 0
+    )
     assert 0 < len(rows) <= CHAIN_ROWS and {row["kind"] for row in rows} == {"call", "put"}
     assert all(
         chain["window"]["strike_low"] <= row["strike"] <= chain["window"]["strike_high"] for row in rows
@@ -180,7 +193,7 @@ async def test_an_option_chain_is_read_from_the_market_source_in_the_window_aske
     assert len(leaps["expiries"]) > 8 and leaps["expiries"][-1]["days"] > 300
 
     assert all(failed for _, failed in wrong)
-    assert "YYYY-MM-DD" in wrong[0][0] and "call、put" in wrong[1][0]
+    assert "YYYY-MM-DD" in wrong[0][0] and "call, put" in wrong[1][0]
     told = [step["text"] for step in answer["steps"] if step["kind"] == "tool"]
     assert told[0] == "查询期权链：nvda"
     assert engine.research.chain("NVDA") is None  # a look at a window leaves the analyses' chain as it was
@@ -202,10 +215,13 @@ async def test_a_conversation_is_kept_and_the_next_answer_is_shown_what_was_said
     second = await asked(engine, "那 AMD 呢？", first["thread"])
     assert second["thread"] == first["thread"] and second["text"] == "第二次回答。"
     material = json.loads(engine.model.shown[-1].split("\n", 1)[1])  # type: ignore[attr-defined]
-    assert material["reader_now"] == "那 AMD 呢？" and material["dashboard"]["prices"] == "模拟行情（演示）"
+    assert (
+        material["reader_now"] == "那 AMD 呢？"
+        and material["dashboard"]["prices"] == "simulated quotes (demo)"
+    )
     assert material["conversation"] == [
-        {"who": "读者", "said": "帮我看看 NVDA"},
-        {"who": "你", "said": "查过了。"},
+        {"who": "the reader", "said": "帮我看看 NVDA"},
+        {"who": "you", "said": "查过了。"},
     ]
 
     other = await asked(engine, "另起一个话题")  # no thread named: a new conversation
@@ -274,10 +290,11 @@ async def test_a_message_sent_while_an_answer_is_written_waits_its_turn_or_steer
     await until(2)
     assert shown[1]["reader_now"] == "改问这个"
     assert shown[1]["conversation"][-2:] == [
-        {"who": "读者", "said": "长问题"},
+        {"who": "the reader", "said": "长问题"},
         {
-            "who": "你",
-            "said": "（这次回答还没答完就停下了：读者在它答完前发来了下一条消息）",
+            "who": "you",
+            "said": "(This answer was stopped before it was finished: the reader sent another message "
+            "before it was done)",
             "looked_up_before_stopping": ["查第 1 次"],
         },
     ]
@@ -351,15 +368,15 @@ async def test_the_news_library_is_searched_by_publisher_counted_whole_and_read_
     assert [row["title"] for row in bad["news"]] == ["Nvidia faces probe"] and bad["more"] is False
     assert [row["title"] for row in page["news"]] == ["Nvidia holds event", "Nvidia faces probe"]
     assert page["more"] is True and [row["id"] for row in rest["news"]] == [first] and rest["more"] is False
-    assert page["news"][0]["source_grade"] == "来源不明" and page["news"][0]["status"] == "已评级"
+    assert page["news"][0]["source_grade"] == "来源不明" and page["news"][0]["status"] == "graded"
 
     assert (story["title"], story["text"]) == ("Nvidia wins order", "The whole text.")
     assert [other["publisher"] for other in story["also_told_by"]] == ["Reuters"]
     trust = story["how_far_to_trust_it"]
-    assert trust["publishers"] == 2 and trust["measured_at"].startswith("现在") and trust["level"]
+    assert trust["publishers"] == 2 and trust["measured_at"].startswith("now") and trust["level"]
     assert story["analyses_it_set_off"] == []
     assert [failed for _, failed in found[6:]] == [True, True]
-    assert "没有这个 id" in found[6][0] and "不在自选里" in found[7][0]
+    assert "no story with this id" in found[6][0] and "not on the watchlist" in found[7][0]
 
     told_steps = [step["text"] for step in answer["steps"] if step["kind"] == "tool"]
     assert told_steps[0] == "统计新闻库：nvda、crypto briefing" and told_steps[5] == "读一条新闻"
@@ -386,8 +403,8 @@ async def test_a_pinned_discussion_is_shown_to_the_answer_as_it_stands_until_it_
     assert "NVDA" in pinned["what"] and "reader_now" in pinned["what"]
     (said,) = pinned["talk"]  # the answer still in the making is no part of it
     assert (said["who"], said["how"], said["about_this_passage"], said["said"]) == (
-        "读者",
-        "提问",
+        "reader",
+        "ask",
         "第二批定在 100",
         "为什么是这个价位？",
     )
@@ -399,7 +416,7 @@ async def test_a_pinned_discussion_is_shown_to_the_answer_as_it_stands_until_it_
     # As it stands: the analyst has answered since, and the next question sees that.
     engine.store.settle_discussion(pending, status="done", text="因为那里是支撑位。", model="m")
     await asked(engine, "那你怎么看？", first["thread"], pins=view["pins"])
-    assert [row["who"] for row in shown()["pinned_by_reader"][0]["talk"]] == ["读者", "分析师"]
+    assert [row["who"] for row in shown()["pinned_by_reader"][0]["talk"]] == ["reader", "analyst"]
     assert shown()["reader_now"] == "那你怎么看？"
 
     # Unpinned: the next question goes without it, and the conversation no longer carries it.
@@ -438,7 +455,7 @@ async def test_a_pinned_discussion_is_shown_to_the_answer_as_it_stands_until_it_
     latest, first, *nothing = engine.model.found  # type: ignore[attr-defined]
     assert json.loads(latest[0])["thread"] == 2 and all(failed for _, failed in nothing)
     assert [row["thread"] for row in json.loads(latest[0])["conversations"]] == [2, 1]
-    assert [row["who"] for row in json.loads(first[0])["talk"]] == ["读者", "分析师"]
+    assert [row["who"] for row in json.loads(first[0])["talk"]] == ["reader", "analyst"]
     assert len(engine.store.discussion("NVDA", 1)) == 2 and len(engine.store.discussion("NVDA", 2)) == 1
 
 
@@ -459,9 +476,20 @@ def test_a_question_comes_over_the_api_with_what_the_reader_pinned(tmp_path, mon
         assert gone.status_code == 409 and "不在了" in gone.json()["detail"]
 
 
+async def test_the_longest_prompt_is_read_whole_before_a_change_to_it_is_drawn_up(engine: Engine):
+    ours = SYSTEM["analyst"].text
+    assert len(ours) > ANSWER_CHARS  # longer than any other tool's answer may be
+    engine.model.uses = [("prompt", {"name": "analyst"})]  # type: ignore[attr-defined]
+    await asked(engine, "研判的提示词是怎么写的？")
+    [(text, failed)] = engine.model.found  # type: ignore[attr-defined]
+    assert not failed and "The content is too long" not in text
+    read = json.loads(text)  # cut short, it would not be whole JSON
+    assert read["in_force"] == ours and read["state"] == "builtin"
+
+
 async def test_a_prompt_changes_only_when_the_reader_applies_what_was_proposed(engine: Engine):
     ours = SYSTEM["analyst"].text
-    passage = "抓主要矛盾。"
+    passage = "Grasp the main issue."
     engine.model.uses = [  # type: ignore[attr-defined]
         ("prompt", {"name": "analyst"}),
         (
@@ -482,9 +510,9 @@ async def test_a_prompt_changes_only_when_the_reader_applies_what_was_proposed(e
     answer = await asked(engine, "让研判更偏长线")
     read, proposed, missing, same, unusable, replaced = engine.model.found  # type: ignore[attr-defined]
     assert json.loads(read[0])["in_force"] == ours and json.loads(read[0])["before_changing_it"]
-    assert not proposed[1] and "不要说已经改好" in proposed[0]
+    assert not proposed[1] and "do not say that it has been changed" in proposed[0]
     assert (missing[1], same[1], unusable[1], replaced[1]) == (True, True, True, False)
-    assert "一字不差" in missing[0] and "一样" in same[0] and "不能以" in unusable[0]
+    assert "character for character" in missing[0] and "the same as" in same[0] and "不能以" in unusable[0]
 
     added, swapped = answer["proposals"]
     assert (added["kind"], added["status"], added["title"]) == ("prompt", "open", "修改提示词“研判”")
@@ -513,7 +541,7 @@ async def test_a_prompt_changes_only_when_the_reader_applies_what_was_proposed(e
     # The next answer is told what became of what it proposed.
     await asked(engine, "改好了吗", answer["thread"])
     earlier = json.loads(engine.model.shown[-1].split("\n", 1)[1])["conversation"][1]  # type: ignore[attr-defined]
-    assert earlier["you_proposed"] == ["修改提示词“研判”（applied）", "修改提示词“研判”（dismissed）"]
+    assert earlier["you_proposed"] == ["修改提示词“研判” (applied)", "修改提示词“研判” (dismissed)"]
 
 
 async def test_the_watchlist_and_a_fresh_analysis_wait_for_the_reader_too(engine: Engine):
@@ -532,11 +560,11 @@ async def test_the_watchlist_and_a_fresh_analysis_wait_for_the_reader_too(engine
     answer = await asked(engine, "选一只同行")
     watchlist, stranger, _ = engine.model.found  # type: ignore[attr-defined]
     assert (
-        "AMD 已拟好" in watchlist[0]
-        and "NVDA 已经在自选里" in watchlist[0]
-        and "TSLA 不在自选里" in watchlist[0]
+        "AMD drafted" in watchlist[0]
+        and "NVDA is already on the watchlist" in watchlist[0]
+        and "TSLA is not on the watchlist" in watchlist[0]
     )
-    assert stranger[1] and "不在自选里" in stranger[0]
+    assert stranger[1] and "not on the watchlist" in stranger[0]
     watch, analyse = answer["proposals"]
     assert (watch["kind"], watch["symbol"], watch["name"]) == ("watch", "AMD", "AMD")
     assert engine.store.watch("AMD") is None and engine.job_state("NVDA") is None
@@ -576,9 +604,13 @@ async def test_a_setting_is_named_as_the_page_names_it_and_changes_only_when_the
     assert "访问与下单" in told["trading"]["on_the_page"] and told["trading"]["enabled"] is False
     assert "plan_rules" not in told and "alpaca_secret_key" not in system[0]
 
-    assert not proposed[1] and "设置 → 计划与节点" in proposed[0] and "不要说已经改好" in proposed[0]
+    assert (
+        not proposed[1]
+        and "设置 → 计划与节点" in proposed[0]
+        and "do not say that it has been changed" in proposed[0]
+    )
     assert (same[1], low[1], switch[1]) == (True, True, True)
-    assert "现在就是 5" in same[0] and "0.5 到 100" in low[0]
+    assert "is already 5" in same[0] and "0.5 到 100" in low[0]
     assert "没有这样一项" in switch[0]  # what lets an order be sent is not the assistant's to propose
 
     budget, days, quieter, reminder = answer["proposals"]
@@ -721,7 +753,7 @@ async def test_the_reader_is_told_in_their_language_and_the_model_in_ours(engine
         "Drafting a change to a prompt: analyst",
     ]
     drafted = engine.model.found[-2]  # type: ignore[attr-defined]
-    assert drafted[0].startswith("AMD 已拟好")  # what the model is answered is ours
+    assert drafted[0].startswith("AMD drafted")  # what the model is answered is ours
     watch, restore = answer["proposals"]
     assert (watch["title"], restore["title"]) == ("Add AMD to the watchlist", "Reword the prompt “Analysis”")
 
@@ -740,7 +772,7 @@ async def test_the_reader_is_told_in_their_language_and_the_model_in_ours(engine
         told["trading"]["on_the_page"]
         == "Settings → Access and orders (only the reader can change these, on the page)"
     )
-    assert system_tool["description"].startswith("看板现在的状态和设置")
+    assert system_tool["description"].startswith("The state and settings of the dashboard now")
     assert analyse["title"] == "Analyse NVDA again"
     assert engine._queue["NVDA"]["note"] == "The reader raised with the assistant: 毛利率下滑"
 
@@ -748,6 +780,30 @@ async def test_the_reader_is_told_in_their_language_and_the_model_in_ours(engine
     wording.use(wording.SOURCE)
     kept = engine.assistant.view(answer["thread"])["messages"][-1]["proposals"]
     assert [made["title"] for made in kept] == ["Add AMD to the watchlist", "Reword the prompt “Analysis”"]
+
+
+async def test_an_english_reader_is_served_by_tools_that_answer_in_english(engine: Engine):
+    engine.apply_settings({"reader": {"language": "en"}})
+    engine.store.add_watch("NVDA", "NVIDIA CORP", "0000000001")
+    found: dict[str, str] = {}
+    async with engine.assistant.session(0, lambda note: None) as door:
+
+        async def looked_up(name: str, **given: Any) -> Any:
+            text, failed = await engine.assistant._called(door, name, given)
+            assert not failed, (name, given, text[:200])
+            found[f"{name} {given}"] = text
+            return json.loads(text)
+
+        # The groups of settings are named as the page names them, and are asked for by those names.
+        groups = (await looked_up("system"))["advanced_groups"]
+        assert len(groups) == 5 and "Evidence and data" in groups
+        for group in [*groups, "fixed"]:
+            assert await looked_up("tuning_settings", group=group)
+        await looked_up("stock", symbol="NVDA")
+        await looked_up("compare", symbols=["NVDA", "AMD", "NOPE1"])
+        for name in ("account", "watchlist", "team", "prompts"):
+            await looked_up(name)
+    assert {asked: runs for asked, text in found.items() if (runs := CHINESE.findall(text))} == {}
 
 
 def test_the_tools_are_open_to_one_answer_and_only_while_it_is_in_the_making(tmp_path):
@@ -779,7 +835,7 @@ def test_the_tools_are_open_to_one_answer_and_only_while_it_is_in_the_making(tmp
         assert {"account", "stock", "compare", "news", "propose_prompt", "propose_watchlist"} <= set(names)
         assert {"news_tally", "story", "discussion"} <= set(names)
         assert not any("order" in name and name != "orders" for name in names)  # nothing that trades
-        assert spent["isError"] and "不能再查" in spent["content"][0]["text"]
+        assert spent["isError"] and "can make no more" in spent["content"][0]["text"]
         assert notes[0] == {"kind": "tool", "text": "查看提示词清单"}
         # The answer is given: its key opens nothing any more.
         assert (
@@ -822,7 +878,7 @@ async def test_signing_in_to_robinhood_puts_its_reading_tools_in_the_assistants_
     assert answer["steps"][0]["text"] == "查 Robinhood（get_portfolio）"
     async with engine.assistant.session(1, lambda note: None) as door:
         passed = next(spec for spec in door.specs if spec["name"] == f"{ROBINHOOD}get_portfolio")
-    assert passed["description"].startswith("【读者的 Robinhood 账户与行情】")
+    assert passed["description"].startswith("[The reader's Robinhood account and market data]")
 
 
 def test_the_assistant_says_why_it_cannot_answer_on_a_channel_without_tools(tmp_path, monkeypatch):

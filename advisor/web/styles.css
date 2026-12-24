@@ -159,10 +159,12 @@
   src: url("vendor/fonts/Inter-latin.woff2") format("woff2");
   unicode-range: U+00B1, U+00B7, U+00D7, U+00F7, U+2013-2014, U+2018-201F, U+2026;
 }
-:root:lang(en) {
+/* A prompt is English on a Chinese page too, and says so itself. */
+:root:lang(en), [lang="en"] {
   --font: "Inter", "Inter marks", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
     -apple-system, BlinkMacSystemFont, sans-serif;
 }
+[lang="en"] { font-family: var(--font); }
 
 :root:is([data-theme="dark"], [data-system-theme="dark"]:not([data-theme])) {
   color-scheme: dark;

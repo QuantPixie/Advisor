@@ -2011,7 +2011,8 @@ def test_a_readers_wording_of_a_prompt_follows_ours_only_while_it_keeps_ours_who
     assert revised("analyst", f"  {ours}\r\n") == revised("analyst", " ") == {"text": "", "base": ""}
 
     added = {"analyst": revised("analyst", f"先说结论。\r\n\r\n{ours}\n\n我只做长线。\n")}
-    assert state("analyst", added) == "added" and in_force("analyst", added).endswith("。\n\n我只做长线。")
+    assert state("analyst", added) == "added"
+    assert in_force("analyst", added) == f"先说结论。\n\n{ours}\n\n我只做长线。"
     ship("新的内置原文。")  # what the reader added now stands around the new text
     assert state("analyst", added) == "added"
     assert in_force("analyst", added) == "先说结论。\n\n新的内置原文。\n\n我只做长线。"

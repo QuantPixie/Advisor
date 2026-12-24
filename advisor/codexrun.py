@@ -445,7 +445,9 @@ async def turn(
         # prompt instead, which is how a run without a response format is told what to answer in.
         log.warning("a schema strict output does not accept was asked for in the prompt instead")
         shape = json.dumps(schema, ensure_ascii=False)
-        prompt = f"{prompt}\n\n只回答一个符合下面 JSON Schema 的 JSON 对象，不要写别的：\n{shape}"
+        prompt += (
+            f"\n\nAnswer with one JSON object that conforms to this JSON Schema, and nothing else:\n{shape}"
+        )
         schema = None
     settings = overrides(base_url, research, catalog_file, fail_fast=fail_fast) + servers(mcp, workdir)
     if verbosity:

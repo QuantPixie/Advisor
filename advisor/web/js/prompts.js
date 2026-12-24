@@ -18,8 +18,9 @@ const STANDING = {
 };
 const CONTEXT = 36;  // characters of unchanged text kept on each side of a change
 
-/** A text as the pieces a reader would call one statement: sentences with the marks that end them, and line breaks. */
-const pieces = (text) => text.match(/[^。；！？\n]+[。；！？]*|\n|[。；！？]+/g) || [];
+/** A text as the pieces a reader would call one statement: sentences with the marks that end them, and line breaks.
+ *  The marks of an English sentence end it only before a space: “item 5.02” is one piece. */
+const pieces = (text) => (text.match(/\n|[^\n]*?(?:[。；！？]+|[.;!?]+["”’)\]]*[^\S\n]+|(?=\n)|$)/g) || []).filter(Boolean);
 
 /** What turns `before` into `after`, statement by statement: `[kind, text]`, kind "same", "gone" or "new". */
 export function changes(before, after) {
@@ -60,7 +61,7 @@ function between(text, first, last) {
 export function Changes({ before, after }) {
   const runs = changes(before, after);
   if (runs.every(([kind]) => kind === "same")) return html`<div class="small muted">两者完全一样。</div>`;
-  return html`<div class="diff">${runs.map(([kind, text], index) => (kind === "same"
+  return html`<div class="diff" lang="en">${runs.map(([kind, text], index) => (kind === "same"
     ? between(text, index === 0, index === runs.length - 1)
     : kind === "gone" ? html`<del key=${index}>${text}</del>` : html`<ins key=${index}>${text}</ins>`))}</div>`;
 }
@@ -92,7 +93,7 @@ export function PromptDrawer({ prompt, limit, onClose, onSaved }) {
     <div class="stack tight">
       <div style="line-height: 1.7">${prompt.about}。</div>
       <div class="small muted">${prompt.tasks.length ? t`发给：${prompt.tasks.join(t("、"))}。` : prompt.role_tasks?.length ? t`拼在这些任务的提示词前面：${prompt.role_tasks.join(t("、"))}。` : t("发给研判时被请教的顾问模型。")}${prompt.before_title ? t`前面还会先加上“${prompt.before_title}”。` : ""}模型每次开工前先读到它，然后才看到材料。${STANDING[prompt.state]}</div>
-      ${language !== "zh" && html`<div class="small muted">${api.readOnly ? t("当前展示的是提示词的英文译文。") : t("提示词是用中文写的，模型读到的就是这段原文。")}</div>`}
+      ${language === "zh" && !api.readOnly && html`<div class="small muted">${t("提示词是用英文写的，模型读到的就是这段原文。你加的内容可以用中文写。")}</div>`}
     </div>
     ${prompt.state === "outdated" && html`<div class="banner info" style="margin: 0; align-items: flex-start"><${Icon} name="info" /><div class="grow stack tight">
       <div>内置版本在你改写之后更新过，下面是它改了什么。要不要并进你的版本由你决定；保存一次，这条提醒就会消失。</div>
@@ -100,7 +101,7 @@ export function PromptDrawer({ prompt, limit, onClose, onSaved }) {
     </div></div>`}
     ${prompt.caution && html`<div class="note"><${Icon} name="alert" /><div>${prompt.caution}</div></div>`}
     <div class="stack tight">
-      <textarea class="input prompt-text" spellcheck=${false} aria-label=${t`${prompt.title}的提示词`} value=${draft}
+      <textarea class="input prompt-text" lang="en" spellcheck=${false} aria-label=${t`${prompt.title}的提示词`} value=${draft}
         onInput=${(event) => setDraft(event.target.value)}></textarea>
       <div class="row between wrap small muted">
         <span class=${mine.length > limit ? "down" : ""}>${mine.length.toLocaleString("en-US")} / ${limit.toLocaleString("en-US")} 个字符</span>
@@ -118,7 +119,7 @@ export function PromptDrawer({ prompt, limit, onClose, onSaved }) {
     </div>
     ${mine !== prompt.built_in && html`<details class="ticket-basis"><summary>和内置版本的差别（划掉的是内置原文，底色标出的是你的写法）</summary>
       <div style="margin-top: 10px"><${Changes} before=${prompt.built_in} after=${mine} /></div></details>`}
-    ${prompt.appendix && html`<details class="ticket-basis"><summary>除了上面这段，系统还会接上固定的说明：怎么咨询顾问、答案分几步写</summary>
-      <div class="pre" style="margin-top: 10px; line-height: 1.7">${prompt.appendix}</div></details>`}
+    ${prompt.appendix && html`<details class="ticket-basis"><summary>除了上面这段，系统还会接上固定的说明：怎么咨询顾问、答案分几步写、用什么语言写</summary>
+      <div class="pre" lang="en" style="margin-top: 10px; line-height: 1.7">${prompt.appendix}</div></details>`}
   <//>`;
 }

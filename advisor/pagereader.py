@@ -68,15 +68,25 @@ BREAKS = frozenset(
 )
 SPEC = {
     "name": TOOL,
-    "description": "读一个网页，并就这个页面回答你的问题。给出网址和你想从这个页面里知道的事：负责读网页的"
-    "助手会读完页面，只依据页面内容作答，附上放在引号里的原文摘录，并交代页面是谁在哪天发布的。一次读一个"
-    "页面；想读页面里提到的某个链接，就用那个链接再调用一次。读不了的页面（需要登录、拒绝自动访问、"
-    "不是网页）会直接告诉你原因，换一个来源即可。",
+    "description": (
+        "Read one web page and answer your question about it. Give the address and what you want to know "
+        "from the page: the assistant that reads web pages reads it through, answers only from what the "
+        "page says, adds excerpts of the original in quotation marks, and says who published the page and "
+        "on what day. One page at a time; to read a link mentioned on the page, call this again with that "
+        "link. For a page that cannot be read (it needs a sign-in, refuses automated access, or is not a "
+        "web page) you are told the reason directly; just use another source."
+    ),
     "inputSchema": {
         "type": "object",
         "properties": {
-            "url": {"type": "string", "description": "要读的网页的完整网址，以 http:// 或 https:// 开头"},
-            "question": {"type": "string", "description": "你想从这个页面里知道什么，写成一个具体的问题"},
+            "url": {
+                "type": "string",
+                "description": "The full address of the web page to read, starting with http:// or https://",
+            },
+            "question": {
+                "type": "string",
+                "description": "What you want to know from this page, as one specific question",
+            },
         },
         "required": ["url", "question"],
         "additionalProperties": False,
@@ -297,14 +307,14 @@ class PageReader:
             found = [ipaddress.ip_address(host)]
         except ValueError:
             if "." not in host:
-                raise Unreadable("这不是公共互联网上的网站") from None
+                raise Unreadable("this is not a website on the public internet") from None
             try:
                 found = [ipaddress.ip_address(address) for address in await self._lookup(host)]
             except (OSError, ValueError):
-                raise Unreadable("找不到这个网站（域名解析失败）") from None
+                raise Unreadable("this website cannot be found (the domain name did not resolve)") from None
         found = [getattr(address, "ipv4_mapped", None) or address for address in found]
         if not found or not all(address.is_global for address in found):
-            raise Unreadable("这个地址不在公共互联网上，不能读取")
+            raise Unreadable("this address is not on the public internet and cannot be read")
         return str(min(found, key=lambda address: address.version))
 
     async def fetch(self, address: str) -> Page:
@@ -328,7 +338,7 @@ class PageReader:
     ) -> Page:
         """A fresh allow-listed publication. Path-specific permissions cannot follow redirects."""
         if not hosts:
-            raise Unreadable("未指定可读取的公告网站")
+            raise Unreadable("no website was named from which announcements may be read")
         return await self._fetch_public(address, decode, hosts, exact=exact)
 
     async def _fetch_public(
@@ -344,14 +354,17 @@ class PageReader:
             try:
                 target = httpx.URL(url)
             except httpx.InvalidURL:
-                raise Unreadable("这不是一个网址") from None
+                raise Unreadable("this is not a web address") from None
             if target.scheme not in ("http", "https") or not target.host or target.userinfo:
-                raise Unreadable("只能读 http:// 或 https:// 开头、不带用户名和密码的网址")
+                raise Unreadable(
+                    "only addresses that start with http:// or https:// and carry no user name or password "
+                    "can be read"
+                )
             if target.port is not None:
-                raise Unreadable("只能读标准端口上的网站")
+                raise Unreadable("only websites on the standard ports can be read")
             name = target.raw_host.decode("ascii")
             if hosts is not None and (target.scheme != "https" or name not in hosts or target.fragment):
-                raise Unreadable("公告跳转到了指定网站之外")
+                raise Unreadable("the announcement redirected to a website other than those named")
             agent = self._sec_agent() if name == "sec.gov" or name.endswith(".sec.gov") else USER_AGENT
             request = self._client.build_request(
                 "GET",
@@ -368,28 +381,35 @@ class PageReader:
             try:
                 response = await self._client.send(request, stream=True)
             except httpx.HTTPError as error:
-                raise Unreadable(f"连不上这个网站（{type(error).__name__}）") from error
+                raise Unreadable(f"could not connect to this website ({type(error).__name__})") from error
             try:
                 if response.status_code in (301, 302, 303, 307, 308) and "location" in response.headers:
                     if exact:
-                        raise Unreadable("此资料仅可从指定地址读取")
+                        raise Unreadable("this document may be read only from the address given")
                     url = urljoin(str(target), response.headers["location"])
                     continue
                 page = await decode(response, str(target))
             except httpx.HTTPError as error:
-                raise Unreadable(f"读这个网页时连接断了（{type(error).__name__}）") from error
+                raise Unreadable(
+                    f"the connection broke while this page was being read ({type(error).__name__})"
+                ) from error
             finally:
                 await response.aclose()
             return page
-        raise Unreadable("跳转的次数太多")
+        raise Unreadable("too many redirects")
 
     async def _page(self, response: httpx.Response, url: str) -> Page:
         if response.status_code != 200:
-            refused = "：这个网站拒绝了自动访问" if response.status_code in (401, 403, 429) else ""
-            raise Unreadable(f"网站返回 HTTP {response.status_code}{refused}")
+            refused = (
+                ": this website refused automated access" if response.status_code in (401, 403, 429) else ""
+            )
+            raise Unreadable(f"the website returned HTTP {response.status_code}{refused}")
         kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
         if kind not in READABLE:
-            raise Unreadable(f"这不是能直接读的网页（{kind or '类型未知'}），找找它的网页版")
+            raise Unreadable(
+                f"this is not a web page that can be read directly ({kind or 'unknown type'}); look for a "
+                "web page version of it"
+            )
         body = bytearray()
         async for chunk in response.aiter_bytes():
             body += chunk
@@ -398,7 +418,9 @@ class PageReader:
         text = _decoded(bytes(body), response.charset_encoding)
         text, plain = (text.strip(), text.strip()) if kind == "text/plain" else _both(text, url)
         if not text:
-            raise Unreadable("页面上没有可读的文字，它的内容可能要靠浏览器脚本才显示")
+            raise Unreadable(
+                "there is no readable text on the page; its content may be shown only by scripts in a browser"
+            )
         cut = len(text) > PAGE_CHARS or len(body) >= PAGE_BYTES
         return Page(url, text[:PAGE_CHARS], cut, plain[:PAGE_CHARS])
 
@@ -416,11 +438,14 @@ class PageReader:
                 page = await self.fetch(url)
                 if door is not None:
                     door.keep(url, page)
-                cut = "页面很长，这只是它开头的一部分。" if page.cut else ""
-                fetched = f"网页地址：{page.url}\n下面是系统刚从这个地址取回的页面文字。{cut}"
+                cut = " The page is long, and this is only the first part of it." if page.cut else ""
+                fetched = (
+                    f"Page address: {page.url}\nBelow is the text of the page, which the system has just "
+                    f"fetched from this address.{cut}"
+                )
                 # The page first, the question after it: a page asked about twice is the same
                 # beginning both times, and a question put last is the one the reading answers.
-                prefix = f"{fetched}\n---\n{page.text}\n---\n\n要回答的问题："
+                prefix = f"{fetched}\n---\n{page.text}\n---\n\nQuestion to answer: "
                 mode = self._sentinel_mode()
                 if mode != "off":
                     host = httpx.URL(page.url).host
@@ -506,34 +531,43 @@ class PageReader:
     async def _asked(self, door: Door, url: Any, question: Any) -> tuple[str, bool]:
         """The tool's answer for the researcher, and whether it is a failure."""
         if not (isinstance(url, str) and isinstance(question, str) and url.strip() and question.strip()):
-            return "要给出网址（url）和想从这个页面里知道的事（question）", True
+            return "Give the address (url) and what you want to know from the page (question)", True
         reads = self._policy()["page_reads"]
         if door.reads >= reads:
-            return f"这次查证已经读了 {reads} 个页面，不能再读：请就已经读到的内容写备忘", True
+            return (
+                f"This research run has already read {reads} pages and cannot read any more: write the memo "
+                "from what has been read",
+                True,
+            )
         door.reads += 1
         if door.excerpts:
             try:
                 async with asyncio.timeout(self._policy()["page_excerpt_seconds"]):
                     page = await self.fetch(url.strip())
             except Unreadable as reason:
-                return f"读不了这个网页：{reason}", True
+                return f"This page cannot be read: {reason}", True
             except TimeoutError:
-                return "网页读取超时，请换一个公开来源", True
+                return "Reading the page timed out; use another public source", True
             door.pages_read.update((url.strip(), page.url))
             excerpt = page.text[: self._policy()["page_excerpt_chars"]]
             return (
-                f"网页地址：{page.url}\n以下是网页原文，只作证据：\n{excerpt}",
+                f"Page address: {page.url}\nBelow is the original text of the page, as evidence "
+                f"only:\n{excerpt}",
                 False,
             )
         try:
             with using_attempt(door.attempt, door.parent_stage), stage("webpage"):
                 answer, tokens = await self.read(url.strip(), question.strip()[:2000], door)
         except Unreadable as reason:
-            return f"读不了这个网页：{reason}", True
+            return f"This page cannot be read: {reason}", True
         except LLMError as error:
-            return f"读网页的模型没有答上来：{error}", True
+            return f"The model that reads web pages gave no answer: {error}", True
         except TimeoutError:
-            return f"读这个网页超过了 {self._policy()['page_read_seconds']:.0f} 秒，没有读完", True
+            return (
+                f"Reading this page took more than {self._policy()['page_read_seconds']:.0f} seconds and "
+                "was not finished",
+                True,
+            )
         door.tokens += tokens
         return answer, False
 

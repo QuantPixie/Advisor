@@ -291,7 +291,9 @@ class DecisionRow(BaseModel):
 
 class BeyondSource(BaseModel):
     outcome: str
-    why: str = Field(description="用一句中文说明为什么在收到这份原文之后无法由它证明该走向")
+    why: str = Field(
+        description="One short sentence on why this document, once received, cannot prove that outcome"
+    )
 
 
 class CriteriaDraft(BaseModel):
@@ -353,9 +355,9 @@ def validated_checks(raw, keys):
             or item.outcome in excluded
             or not item.why.strip()
             or len(item.why) > 300
-            or not re.search(r"[\u3400-\u9fff]", item.why)
+            or not re.search(r"[\u3400-\u9fff]|\b[A-Za-z]{2,}\b.+\b[A-Za-z]{2,}\b", item.why)
         ):
-            raise ValueError("Invalid beyond-source outcome or missing Chinese explanation")
+            raise ValueError("Invalid beyond-source outcome or missing explanation")
         excluded.add(item.outcome)
     possible = set(keys) - excluded
     if not possible:
@@ -1533,7 +1535,7 @@ class EventWatcher:
                         "by": "baseline",
                         "quote": "",
                         "baseline_doc_id": base["doc_id"],
-                        "reason": "相关段落与上一期逐句相同，没有新增表述。",
+                        "reason": wording.say("相关段落与上一期逐句相同，没有新增表述。"),
                     }
                     continue
             found[key] = blocks

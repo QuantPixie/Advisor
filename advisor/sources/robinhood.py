@@ -44,7 +44,11 @@ ANSWER_CHARS = 60_000  # the most of one tool's answer that is passed on
 NOT_SIGNED_IN = "还没有登录 Robinhood：请先在设置里连接"
 # When in the day results are due, as Robinhood says it: before the open or after the close.
 TIMINGS = {"am": "before_open", "pm": "after_close"}
-READ_ONLY = "不是只读工具：经这里只能查询 Robinhood，不能下单、撤单，也不能动资金或改任何东西"
+# Said to the model that asked for the tool, never to the reader.
+READ_ONLY = (
+    "is not a read-only tool: through here Robinhood can only be queried. Orders cannot be placed or "
+    "canceled, and no money or anything else can be moved or changed"
+)
 
 
 def reads(tool: str) -> bool:
@@ -340,5 +344,8 @@ class Robinhood:
             self.require_grant(grant)
         if len(answer) <= ANSWER_CHARS:
             return answer
-        cut = f"\n……（这份答复共 {len(answer)} 个字符，这里只留了前 {ANSWER_CHARS} 个；缩小查询范围可以看全）"
+        cut = (
+            f"\n... ({len(answer)} characters in all, only the first {ANSWER_CHARS} are here: "
+            "narrow the query)"
+        )
         return answer[:ANSWER_CHARS] + cut

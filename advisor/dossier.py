@@ -108,7 +108,7 @@ class Dossier:
             result = await self._llm.structured(
                 Consolidation,
                 task="compaction",
-                user="请整理这份背景档案：\n" + json.dumps(request, ensure_ascii=False, indent=1),
+                user="Tidy this background file:\n" + json.dumps(request, ensure_ascii=False, indent=1),
             )
             rewritten = [
                 {"date": note.date, "kind": note.kind, "text": _plain(note.text)}

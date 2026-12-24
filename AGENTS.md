@@ -142,6 +142,8 @@ For example, a new option order touches the desk, providers, plans, options and 
     Keep signs, decimals, percentages and currency units significant in every quotation.
 15. **Prompts are editable.** Resolve the effective task prompt through the designated API.
     Enforce required behavior in code and schemas independently of prompt wording.
+    Write in English whatever only a model reads. Models think and search in English, and write
+    what the reader is shown in the reader's language. Bind nothing signed or cached to that choice.
 16. **Only the main quote can move a plan.** A pushed crossing must persist. Keep chart feeds
     separate, reconcile provisional bars and preserve unknown volume. Yield a contested stream
     and preserve the refresh interval. Never fight for a connection.
@@ -210,17 +212,18 @@ happening by accident.) Keep these true of every module:
 
 The language is the server's to keep (`reader.language`), because what the service writes for the
 reader is written in it too; choosing one loads the page again, since every module has said its words
-by then. What stays in Chinese whatever the language (what a model writes, and what was written before
-the language changed) is told to the reader in two places, the hint under the choice of language on
-the Settings page and the Limits of both READMEs: keep them in step. Check a page in both languages,
+by then. What is left as it is whatever the language (what was written before the language changed, an
+event a new plan carries over unchanged, and quotations of a source) is told to the reader in two places,
+the hint under the choice of language on the Settings page and the Limits of both READMEs: keep them in
+step. What only a model reads is English in either language (invariant 15). Check a page in both languages,
 as well as in both themes and at phone width. English runs longer than its Chinese and breaks only
 between words: where something sized for the Chinese cannot hold it (a chip, a select, a starter
 question), `styles.css` makes room under `:lang(en)` and leaves the Chinese layout as it was; Chinese,
 which may break between any two characters, keeps such things to one line. In English the marks a CJK
 face draws a full em wide (quotes, middle dots, dashes, ± × ÷) come from a Latin face (`Latin marks`),
 and only those: a Latin face on Linux may lack the weights in between, so letters keep the faces they had.
-Chinese shown on an English page (what a model wrote) takes those marks from it too, as it does wherever
-the system's own font is a Latin one.
+Chinese shown on an English page (what was written before the change) takes those marks from it too, as it
+does wherever the system's own font is a Latin one.
 
 ## Commands
 

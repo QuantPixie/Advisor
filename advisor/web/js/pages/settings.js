@@ -1061,7 +1061,7 @@ function Appearance() {
   return html`<${Card} title=${t("外观")} icon="sun" sub=${api.readOnly ? t("语言只影响当前演示，主题和配色保存在本机浏览器。") : t("主题和配色保存在这台设备的浏览器里；语言保存在看板上，每台设备都一样")}>
     <div class="stack">
       <div class="row between wrap"><span class="language-text"><span class="label">${LANGUAGE}</span>
-        <div class="small muted">${api.readOnly ? t("中英文版共用行情和研判。翻译在脱敏后生成，可在新闻详情中对照原文。") : t("页面和推送出去的提醒、简报都用选定的语言；模型写的内容（研判、新闻解读、分析师和助理的回答）仍是中文，换语言之前写下的也保持原样")}</div></span>
+        <div class="small muted">${api.readOnly ? t("中英文版共用行情和研判。翻译在脱敏后生成，可在新闻详情中对照原文。") : t("页面、提醒和简报，以及模型写给你看的内容（研判、新闻解读、分析师和助理的回答）都用选定的语言；换语言之前写下的、新计划原样沿用的事件和引用的原文保持原样。模型思考和查资料用英文")}</div></span>
         <${LanguageSwitch} /></div>
       <div class="row between wrap"><span class="label">${t("外观主题")}</span>
         <${Segmented} options=${THEMES} value=${theme} onChange=${(value) => choose("theme", value)} /></div>

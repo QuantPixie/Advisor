@@ -1396,12 +1396,13 @@ async def test_the_page_reader_fetches_only_from_the_public_web():
     ):
         await refused(inward)
     assert len(seen) == sent  # none of them was sent anything
-    assert "公共互联网" in await refused("https://news.example.com/inward")  # every redirect is checked again
+    # Every redirect is checked again.
+    assert "not on the public internet" in await refused("https://news.example.com/inward")
     assert seen[-1]["url"] == "https://93.184.216.34/inward"  # and the page it pointed inward to never asked
-    assert "跳转" in await refused("https://news.example.com/round")
+    assert "too many redirects" in await refused("https://news.example.com/round")
     assert "application/pdf" in await refused("https://news.example.com/paper.pdf")
-    assert "拒绝了自动访问" in await refused("https://news.example.com/members")
-    assert "没有可读的文字" in await refused("https://news.example.com/blank")
+    assert "refused automated access" in await refused("https://news.example.com/members")
+    assert "no readable text" in await refused("https://news.example.com/blank")
     await reader.close()
 
 

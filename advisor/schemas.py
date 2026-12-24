@@ -1,6 +1,7 @@
 """The shapes the model must fill in. One definition drives validation and the JSON schema.
 
-Field descriptions are written for the model: they are part of the prompt.
+Field descriptions are written for the model: they are part of the prompt, and like it in English. Which
+language the text in a field is written in is said after the prompt (``prompts.language_note``).
 """
 
 from __future__ import annotations
@@ -10,7 +11,15 @@ import functools
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, create_model, model_serializer, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    create_model,
+    model_serializer,
+    model_validator,
+)
 
 from .event_order import protective_first
 from .util import clamp
@@ -75,10 +84,17 @@ Stance = Literal["buy", "accumulate", "hold", "watch", "reduce", "avoid"]
 
 
 class TriageVerdict(BaseModel):
-    id: int = Field(description="输入中的新闻 id，原样返回")
-    relevant: bool = Field(description="是否真的在讲这家公司，或会实质影响它")
-    importance: Score = Field(description="对股价与公司价值的重要程度，0-100")
-    sentiment: Signed = Field(description="对股价的方向性影响，-100(重大利空) 到 100(重大利好)")
+    id: int = Field(description="The id of the story in the input, returned unchanged")
+    relevant: bool = Field(
+        description="Whether the story is really about this company, or will materially affect it"
+    )
+    importance: Score = Field(
+        description="How much it matters to the share price and the company's value, 0-100"
+    )
+    sentiment: Signed = Field(
+        description="The directional effect on the share price, from -100 (major bad news) to 100 (major "
+        "good news)"
+    )
     event_type: Literal[
         "earnings",
         "guidance",
@@ -96,10 +112,15 @@ class TriageVerdict(BaseModel):
         "other",
     ]
     novelty: Literal["new", "follow_up", "rehash"] = Field(
-        description="新事件 / 已知事件的进展 / 旧闻或观点重述"
+        description="A new event / a new development in a known event / old news or opinion retold"
     )
-    promotional: bool = Field(description="措辞是否带有推广色彩")
-    summary_zh: str = Field(description="一句不超过 40 字的中文，直接陈述发生了什么")
+    promotional: bool = Field(description="Whether the wording is promotional")
+    # Asked for as ``summary`` and kept under the name of its column: it is in the reader's language.
+    summary_zh: str = Field(
+        validation_alias=AliasChoices("summary", "summary_zh"),
+        description="One sentence of at most 25 words (40 characters in Chinese) that states directly what "
+        "happened",
+    )
 
 
 class TriageBatch(BaseModel):
@@ -107,110 +128,191 @@ class TriageBatch(BaseModel):
 
 
 class Event(BaseModel):
-    what: str = Field(description="用一两句话说清触发这次分析的事情；没有具体事件时说明是例行复评或行情异动")
-    new_information: bool = Field(description="是否包含市场此前不知道的新信息")
-    priced_in: Literal["not_yet", "partly", "mostly", "unclear"] = Field(description="股价是否已经反映这件事")
+    what: str = Field(
+        description="One or two sentences that say clearly what triggered this analysis; when there is no "
+        "particular event, say that it is a routine review or an unusual price move"
+    )
+    new_information: bool = Field(
+        description="Whether it contains new information the market did not know before"
+    )
+    priced_in: Literal["not_yet", "partly", "mostly", "unclear"] = Field(
+        description="Whether the share price already reflects it"
+    )
 
 
 class ShortTerm(BaseModel):
-    bias: Literal["up", "down", "sideways", "volatile"] = Field(description="未来几个交易日的方向倾向")
-    range_pct: float = Field(
-        description="窗口期内合理的单向波动幅度（百分比，正数），依据期权隐含波动与历史波动"
+    bias: Literal["up", "down", "sideways", "volatile"] = Field(
+        description="The directional leaning over the next several trading days"
     )
-    window_days: int = Field(description="上述判断覆盖的交易日数，通常 3-10")
-    reasoning: str = Field(description="两三句话说明依据")
+    range_pct: float = Field(
+        description="The reasonable size of a one-way move within the window (a percentage, positive), "
+        "based on the implied volatility of options and on historical volatility"
+    )
+    window_days: int = Field(description="How many trading days the judgment above covers, usually 3-10")
+    reasoning: str = Field(description="The grounds, in two or three sentences")
+
+
+# The three scenarios as a model is asked for them, and as they are kept: every analysis on file, the pages
+# and the public archive know them by their Chinese names.
+SCENARIOS = {"bull": "乐观", "base": "基准", "bear": "悲观"}
+
+
+def _scenario(name: Any) -> Any:
+    return SCENARIOS.get(name, name) if isinstance(name, str) else name
 
 
 class Scenario(BaseModel):
-    name: Literal["乐观", "基准", "悲观"]
-    probability: Score = Field(description="发生概率（百分数），三种情景合计 100")
-    price_low: float = Field(description="该情景下的价格区间下沿")
-    price_high: float = Field(description="该情景下的价格区间上沿")
-    horizon_days: int = Field(description="情景对应的时间跨度（自然日），通常 30-90")
-    narrative: str = Field(description="一两句话描述这种情景怎么发生")
-    trigger: str = Field(description="什么信号出现说明正在走向这种情景")
+    name: Annotated[
+        Literal["乐观", "基准", "悲观"],
+        BeforeValidator(_scenario, json_schema_input_type=Literal["bull", "base", "bear"]),
+    ]
+    probability: Score = Field(
+        description="How likely it is (a percentage); the three scenarios add up to 100"
+    )
+    price_low: float = Field(description="Lower end of the price range in this scenario")
+    price_high: float = Field(description="Upper end of the price range in this scenario")
+    horizon_days: int = Field(
+        description="The span of time the scenario covers (calendar days), usually 30-90"
+    )
+    narrative: str = Field(description="One or two sentences describing how this scenario comes about")
+    trigger: str = Field(description="What signal would show that things are heading for this scenario")
 
 
 class LongTerm(BaseModel):
-    potential: Score = Field(description="公司未来两三年的成长潜力，0-100")
-    thesis: str = Field(description="两三句话的长期逻辑：这家公司凭什么值得长期持有，或为什么不值得")
-    drivers: list[str] = Field(description="2-4 个长期增长驱动，每条不超过 20 字")
-    risks: list[str] = Field(description="2-4 个长期风险，每条不超过 20 字")
-    valuation_view: str = Field(description="一句话评价当前估值相对基本面是贵还是便宜，数据不足就直说")
+    potential: Score = Field(
+        description="The company's growth potential over the next two or three years, 0-100"
+    )
+    thesis: str = Field(
+        description="The long-term case in two or three sentences: why this company is worth holding for "
+        "the long term, or why it is not"
+    )
+    drivers: list[str] = Field(
+        description="2-4 drivers of long-term growth, each of at most 12 words (20 characters in Chinese)"
+    )
+    risks: list[str] = Field(
+        description="2-4 long-term risks, each of at most 12 words (20 characters in Chinese)"
+    )
+    valuation_view: str = Field(
+        description="One sentence on whether the present valuation is dear or cheap against the "
+        "fundamentals; when the data is not enough, say so directly"
+    )
 
 
 class Manipulation(BaseModel):
-    risk: Score = Field(description="这条消息被用来操纵股价的可能性，0-100")
-    verdict: str = Field(description="一两句话的结论：消息可信到什么程度、谁可能从中获益")
-    red_flags: list[str] = Field(description="0-4 个可疑之处，每条不超过 25 字；没有就给空列表")
-    confirm_by: str = Field(description="出现什么证据可以确认或推翻这条消息")
+    risk: Score = Field(
+        description="How likely it is that this story is being used to manipulate the share price, 0-100"
+    )
+    verdict: str = Field(
+        description="The conclusion in one or two sentences: how far the story can be believed, and who "
+        "might gain from it"
+    )
+    red_flags: list[str] = Field(
+        description="0-4 suspicious points, each of at most 15 words (25 characters in Chinese); an empty "
+        "list when there is none"
+    )
+    confirm_by: str = Field(description="What evidence, if it appeared, would confirm or refute this story")
 
 
 class IfWrong(BaseModel):
     holdable: Literal["yes", "conditional", "no"] = Field(
-        description="买入后若下跌，是否适合长期持有等待回升"
+        description="Whether the shares, if they fall after being bought, are fit to be held for the long "
+        "term to wait for a recovery"
     )
-    reasoning: str = Field(description="两三句话：凭基本面与历史回撤，为什么拿得住或拿不住")
-    worst_case: str = Field(description="一句话描述最坏情况：可能跌多少、多久回不来")
-    exit_condition: str = Field(description="什么条件下需要退出")
+    reasoning: str = Field(
+        description="Two or three sentences: on the fundamentals and the past drawdowns, why it can or "
+        "cannot be held through a fall"
+    )
+    worst_case: str = Field(
+        description="The worst case in one sentence: how far it could fall, and how long it might not come "
+        "back"
+    )
+    exit_condition: str = Field(description="Under what conditions it becomes necessary to exit")
 
 
 class Action(BaseModel):
-    holders: str = Field(description="给已持有者的具体建议，一两句话")
-    non_holders: str = Field(description="给未持有者的具体建议，一两句话")
-    entry_low: float | None = Field(description="值得分批买入的价格区间下沿；没有把握填 null")
-    entry_high: float | None = Field(description="值得分批买入的价格区间上沿；没有把握填 null")
+    holders: str = Field(
+        description="Concrete advice for those who already hold the stock, one or two sentences"
+    )
+    non_holders: str = Field(description="Concrete advice for those who do not hold it, one or two sentences")
+    entry_low: float | None = Field(
+        description="Lower end of the price range worth buying in tranches; null when not sure"
+    )
+    entry_high: float | None = Field(
+        description="Upper end of the price range worth buying in tranches; null when not sure"
+    )
     invalidation_price: float | None = Field(
-        description="仅凭价格即可止损全部未受保护持仓的失效位。仅退出某批、需人工或其他条件时填 null"
+        description="The level at which price alone is enough to stop out all the unprotected holdings. "
+        "Put null when only a particular lot is to be sold, or when a person's decision or "
+        "another condition is needed"
     )
 
 
 # How a step or an event says which outcome it hangs on: "e1.a" is outcome a of event e1. The lists
 # of them are asked for like every other field (``strict_schema``), but one that is left out can only
 # mean what an empty one says - "hangs on nothing" - and is read so, not sent back to be written again.
-CONDITION = "事件结果的编号，写成“事件编号.结果”，例如 e1.a"
+CONDITION = "ids of event outcomes, each written “event id.outcome key”, for example e1.a"
 
 
 class Tranche(BaseModel):
     price: float | None = Field(
-        description="这一批的买入限价，写具体价位，不要写区间；只有“某个结果出现时按当时的市价买入”才填 null"
+        description="The limit price for buying this tranche: a specific price, not a range; null only for "
+        "“buy at the market price of the moment when a certain outcome comes”"
     )
-    weight_pct: Score = Field(description="这一批占计划仓位的百分比；现在就生效的各批合计 100")
-    why: str = Field(description="为什么是这个价位，一句话，例如对应哪条支撑、均线、缺口或估值水平")
+    weight_pct: Score = Field(
+        description="This tranche as a percentage of the planned position; the tranches in force now add "
+        "up to 100"
+    )
+    why: str = Field(
+        description="Why this price, in one sentence, for example which support, moving average, gap or "
+        "valuation level it corresponds to"
+    )
     after: list[str] = Field(
         default_factory=list,
-        description=f"这一批从哪个结果出现起才生效：{CONDITION}，列出的任何一个出现就生效；"
-        "现在就可以挂单的填空列表",
+        description=f"The outcomes from which this tranche takes effect: {CONDITION}. Any one of those "
+        "listed is enough. An empty list when the order can be placed now",
     )
     until: list[str] = Field(
         default_factory=list,
-        description=f"哪个结果出现就撤掉这一批：{CONDITION}；不会因为某个结果而撤掉的填空列表",
+        description=f"The outcomes that withdraw this tranche: {CONDITION}. An empty list when no outcome "
+        "withdraws it",
     )
 
 
 class Exit(BaseModel):
     kind: Literal["stop", "target", "sell", "review_up", "review_down"] = Field(
-        description="stop 全仓止损 / target 止盈 / sell 事件发生时卖出（填 after）。"
-        "只需到价查证或分仓需批准时填 review_up（≥）或 review_down（≤），不授权订单"
+        description="stop: a stop for the whole position / target: take profits / sell: sell when an event "
+        "happens (fill in after). When reaching the price only calls for a check, or a split "
+        "has to be approved, put review_up (≥) or review_down (≤), which authorize no order"
     )
-    price: float | None = Field(description="触发卖出的具体价位；kind 为 sell 时填 null")
+    price: float | None = Field(
+        description="The specific price at which a stop or a target sells, or at which a review line "
+        "starts a check; null when kind is sell"
+    )
     sell_pct: Score = Field(
-        description="卖出届时持仓的百分比。复核价位只有 review_up 盘中触及才可填分仓建议比例，"
-        "纯观察、收盘、review_down 或分母不明填 0"
+        description="The percentage to sell of what is held at that time. Of the review levels, only a "
+        "review_up touched during the session may carry a suggested percentage for a split; "
+        "put 0 when it only watches, goes by the close, is a review_down, or when it is "
+        "unclear what the percentage is of"
     )
     basis: Literal["touch", "close"] = Field(
-        description="touch 盘中触及 / close 正式收盘。复核线只触发查证，不能预授权或提前挂单。"
-        "kind 为 sell 时没有价位可等，填 touch"
+        description="touch: touched during the session / close: the official close. A review line only "
+        "triggers a check, and cannot be confirmed in advance or placed as an order ahead of "
+        "time. When kind is sell there is no price to wait for: put touch"
     )
-    why: str = Field(description="说明价位或卖出依据，复核线写明要查的事实、分仓口径与约束")
+    why: str = Field(
+        description="The grounds for the level or the sale; for a review line, state the facts to check, "
+        "what the split is a percentage of, and its constraints"
+    )
     after: list[str] = Field(
         default_factory=list,
-        description=f"从哪个结果出现起才生效：{CONDITION}；从现在起就有效的填空列表。"
-        "某个结果出现后要换一个止损位，就再写一项 stop 并在这里填那个结果",
+        description=f"The outcomes from which it takes effect: {CONDITION}. An empty list when it is in "
+        "force from now on. To use another stop after a certain outcome, write one more stop "
+        "and put that outcome here",
     )
     until: list[str] = Field(
         default_factory=list,
-        description=f"哪个结果出现就撤掉这一步：{CONDITION}；不会被撤掉的填空列表",
+        description=f"The outcomes that withdraw this step: {CONDITION}. An empty list when nothing "
+        "withdraws it",
     )
 
     @model_validator(mode="before")
@@ -237,8 +339,16 @@ class EventSource(BaseModel):
     discovery: str = ""  # optional discovery recipe on the existing scalar wire
     kind: Literal["none", "sec_filing", "sec_event"] = "none"
     form: Literal["10-Q", "10-K", "8-K", "SEC-LR", "8-K+SEC-LR"] | None = None
-    period: str | None = Field(None, description="财报所属财季/年度的实际结束日期 YYYY-MM-DD，必须有可靠依据")
-    due: str | None = Field(None, description="有一手依据的申报截止日 YYYY-MM-DD；未知不填")
+    period: str | None = Field(
+        None,
+        description="The actual end date of the fiscal quarter or year the report covers, YYYY-MM-DD; it "
+        "must have reliable grounds",
+    )
+    due: str | None = Field(
+        None,
+        description="The filing deadline, YYYY-MM-DD, with grounds in a primary source; leave it out when "
+        "unknown",
+    )
 
     @model_serializer(mode="wrap")
     def as_written(self, handler):
@@ -249,19 +359,36 @@ class EventSource(BaseModel):
 
 
 class Outcome(BaseModel):
-    evidence: str = Field("", description="一手原文中必须明确披露什么才算这个走向；不把没提及当作否认")
-    key: Literal["a", "b", "c"] = Field(description="按顺序填 a、b、c")
+    evidence: str = Field(
+        "",
+        description="What the primary source must disclose explicitly for this outcome to count; do not "
+        "take silence as a denial",
+    )
+    key: Literal["a", "b", "c"] = Field(
+        description="a, b and c, in order; an event carried over from "
+        "previous_plan keeps its own keys and their order"
+    )
     label: str = Field(
-        description="这个结果的名字，不超过 12 个字，读者一眼能看懂，例如“官方确认违规”“没有结论”“指引上调”"
+        description="The name of this outcome, of at most 7 words (12 characters in Chinese), which the "
+        "reader understands at a glance, for example “Officials confirm the violation”, “No "
+        "conclusion” or “Guidance raised”"
     )
-    probability: Score = Field(description="你估计它出现的可能性（百分数）；同一件事的各个结果合计 100")
+    probability: Score = Field(
+        description="How likely you think it is to come (a percentage); the outcomes of one event add up "
+        "to 100"
+    )
     price_low: float | None = Field(
-        description="这个结果出现后的一周内，你估计股价大致落在的区间的下沿；看板用它和概率来算加不加保护各是"
-        "多少盈亏。这件事和短期股价没有明确关系、估不出来就填 null"
+        description="The lower end of the range in which you expect the share price roughly to lie within "
+        "a week after this outcome; the dashboard uses it with the probability to work out the "
+        "gain or loss with and without protection. Put null when this event has no clear "
+        "bearing on the short-term price and no estimate can be made"
     )
-    price_high: float | None = Field(description="同一个区间的上沿；下沿填 null 时这里也填 null")
+    price_high: float | None = Field(
+        description="The upper end of the same range; null when the lower end is null"
+    )
     then: str = Field(
-        description="这个结果出现后读者怎么做，一句话，要和以它为条件的步骤一致；不需要动就写“按原计划继续”"
+        description="What the reader does after this outcome, in one sentence that agrees with the steps "
+        "conditional on it; when nothing has to change, write “carry on as planned”"
     )
 
 
@@ -290,28 +417,46 @@ class PlanEvent(BaseModel):
         EventSource | None, BeforeValidator(_event_source, json_schema_input_type=str | None)
     ] = Field(
         None,
-        description="若一份正式财报可判定且两日期有依据，写 10-Q|财期结束日|截止日（年报用10-K；日期"
-        "YYYY-MM-DD）。临时报告写 8-K，SEC 民事诉讼公告写 SEC-LR，任一可证明写 8-K+SEC-LR，"
-        "否则 null。可在来源或 none 后附 ~监测方式|普通检索间隔秒|英文公开检索词。",
+        description="When one formal periodic report can settle it and both dates have grounds, write "
+        "10-Q|end of the fiscal period|filing deadline (10-K for an annual report; dates "
+        "YYYY-MM-DD). Write 8-K for a current report, SEC-LR for an SEC civil litigation "
+        "release, 8-K+SEC-LR when either can prove it, and otherwise null. After the source, "
+        "or after none, you may add ~monitoring methods|seconds between ordinary "
+        "searches|public search terms in English.",
     )
-    id: str = Field(description="本计划内的编号：e1、e2……")
+    id: str = Field(description="The id within this plan: e1, e2, ...")
     at: str | None = Field(
-        description="普通事件写美东 YYYY-MM-DD 或 YYYY-MM-DD HH:MM。需要核对披露时用"
-        "发布时间|复核时间|披露公司美股代码|财季，例如 2031-01-06 16:00|2031-01-07 15:30|EXM|2031Q1。"
-        "跨公司要写实际披露方。复核须等相关材料到齐，遵守看盘时间。未知项留空，全未知填 null"
+        description="For an ordinary event write US Eastern time, YYYY-MM-DD or YYYY-MM-DD HH:MM. When a "
+        "disclosure has to be checked, write time of publication|time of review|US ticker of "
+        "the disclosing company|fiscal quarter, for example 2031-01-06 16:00|2031-01-07 "
+        "15:30|EXM|2031Q1. When the disclosure is another company's, name the one that "
+        "actually makes it. Set the review for when the material the outcomes need is "
+        "complete; the reader's hours limit only when they can approve or act. previous_plan "
+        "gives the four parts apart, as at, review_at, issuer and fiscal_period: join them "
+        "again when the event is carried over. Leave unknown parts empty, and put null when "
+        "all are unknown"
     )
     when: str = Field(
-        description="用一句话写清材料发布时间和实际复核时间，at 为 null 时写明依据，"
-        "例如“公司发布 8-K 公告后的第一个交易日开盘前”"
+        description="One sentence that states when the material is published and when it is actually "
+        "reviewed, and the grounds when at is null, for example “before the open on the first "
+        "trading day after the company files its 8-K”"
     )
     what: str = Field(
-        description="这件事是什么，例如财报发布、议息会议、解禁日、合并条款公布，不超过 20 字；"
-        "只写外界会发生的事，不写要读者去办或去核实的事，也不写期权到期、行权这类用了期权才有的事"
+        description="What this event is, for example an earnings release, an FOMC rate decision, a lock-up "
+        "expiry or the publication of merger terms, in at most 12 words (20 characters in "
+        "Chinese). Write only things that happen in the outside world; do not write something "
+        "the reader has to do or verify, or something that exists only once options are used, "
+        "such as option expiry or exercise"
     )
-    question: str = Field(description="到时要回答的那个问题，一句话，答案必须能对上下面的某一个结果")
+    question: str = Field(
+        description="The question to be answered when the time comes, in one sentence; its answer must "
+        "match one of the outcomes below"
+    )
     outcomes: list[Outcome] = Field(
-        description="这件事可能出现的 2-3 个结果，按到时核对的顺序排：会卖出或撤掉买单的在前，会加仓的在后。"
-        "到时从第一个看起，第一个证据确立的结果算数"
+        description="The 2-3 outcomes this event may have, in the order in which they are checked when the "
+        "time comes: those that sell or withdraw buys come first, and those that add come "
+        "last. They are looked at from the first one on, and the first whose evidence is "
+        "established counts"
     )
     metric: Literal[
         "none",
@@ -325,79 +470,116 @@ class PlanEvent(BaseModel):
         "sector_vs_ma50_pct",
         "peers_above_ma50_pct",
     ] = Field(
-        description="恰好两个结果、并且能用一个指标直接判定时，写出指标：price 现价 / "
-        "gain_pct 读者持仓的浮动盈亏百分比 / "
-        "day_change_pct 当日涨跌幅 / rsi RSI(14) / volume_ratio 当日成交量相对近 20 日均量的倍数 / "
-        "vs_ma50_pct 现价相对 50 日均线的偏离百分比 / excess_1m_pct 近一个月相对标普 500 的超额百分比 / "
-        "sector_vs_ma50_pct 行业 ETF 相对其 50 日均线的偏离百分比 / "
-        "peers_above_ma50_pct 读者指定的同行里站上 50 日均线的百分比（材料里没有 market.peers 时不要用）；"
-        "后四个只用来提醒读者，不能预授权订单。要靠读新闻或综合判断的、或者有三个结果的，填 none"
+        description="When there are exactly two outcomes and one indicator can settle them directly, give "
+        "the indicator: price: the current price / gain_pct: the unrealized gain or loss on "
+        "the reader's holding, in percent / day_change_pct: the day's change, in percent / "
+        "rsi: RSI(14) / volume_ratio: the day's volume as a multiple of its average over the "
+        "last 20 days / vs_ma50_pct: how far the price is from its 50-day moving average, in "
+        "percent / excess_1m_pct: the return over the last month in excess of the S&P 500, in "
+        "percent / sector_vs_ma50_pct: how far the sector ETF is from its 50-day moving "
+        "average, in percent / peers_above_ma50_pct: the percentage of the peers the reader "
+        "named that stand above their 50-day moving average (do not use it when the material "
+        "has no market.peers). The last four only remind the reader, and cannot authorize an "
+        "order in advance. Put none when it takes reading the news or an overall judgment, or "
+        "when there are three outcomes"
     )
     op: Literal["above", "below"] = Field(
-        description="指标高于(above)还是低于(below)阈值时，出现的是第一个结果 a；否则是 b"
+        description="Whether the first outcome, a, is the one that has come when the indicator is above or "
+        "when it is below the threshold; otherwise, a reading equal to the threshold included, "
+        "it is b"
     )
-    value: float = Field(description="阈值；metric 为 none 时填 0")
+    value: float = Field(description="The threshold; 0 when metric is none")
     after: list[str] = Field(
         default_factory=list,
-        description=f"这件事只有在某个结果出现之后才需要看时，填那个结果：{CONDITION}；一开始就要等的填空列表",
+        description="When this event needs looking at only after a certain outcome has come, put that "
+        f"outcome here: {CONDITION}. An empty list when it is awaited from the start",
     )
 
 
 class OptionUse(BaseModel):
     protection: Literal["none", "put", "put_spread", "collar"] = Field(
-        description="要不要在下一件事之前给持仓加保护（已有的持仓，或者按这份计划买入之后的）："
-        "none 不需要，或者直接减仓更合适 / "
-        "put 买入看跌期权 / put_spread 看跌价差（便宜些，只保护到某个价位为止）/ "
-        "collar 领口（买看跌、卖看涨，成本低，但涨过行权价的部分让给别人）。没有持仓、计划也不买入时填 none"
+        description="Whether to add protection to the holding before the next event (the holding there is "
+        "now, or the one after buying by this plan): none: not needed, or reducing the "
+        "position outright is more suitable / put: buy a put / put_spread: a put spread "
+        "(cheaper, and protects only down to a certain price) / collar: a collar (buy a put "
+        "and sell a call; low in cost, but the rise above the strike goes to someone else). "
+        "Put none when there is no holding and the plan does not buy"
     )
     expiry: str = Field(
-        description="买保护时：从材料 options.overlay.protective_put 列出的几档到期日里选一档，原样填写"
-        "（YYYY-MM-DD），选刚好盖过你要防的那件事的那一档；看板按这个到期日给合约。不买保护填空字符串"
+        description="When buying protection: choose one of the expiries listed in "
+        "options.overlay.protective_put in the material and copy it as it is (YYYY-MM-DD), the "
+        "one that just covers the event you want to guard against; the dashboard gives the "
+        "contract by this expiry. An empty string when no protection is bought"
     )
     sell_calls: bool = Field(
-        description="止盈的价位要不要改用“卖出备兑看涨期权”来等：先收一笔权利金，到期时高于行权价就按行权价卖出"
+        description="Whether to wait for the target price by selling covered calls instead: a premium is "
+        "collected first, and if the price is above the strike at expiry the shares are sold "
+        "at the strike"
     )
     sell_puts: bool = Field(
-        description="买入的价位要不要改用“卖出现金担保看跌期权”来等：先收一笔权利金，到期时低于行权价就按行权价买入"
+        description="Whether to wait for the buying price by selling cash-secured puts instead: a premium "
+        "is collected first, and if the price is below the strike at expiry the shares are "
+        "bought at the strike"
     )
     buy_calls: bool = Field(
-        description="到价该买入的那一批，要不要改用“买入看涨期权”来代替买入正股：股数不变，最多亏掉权利金，"
-        "但期权到期前行情没有来，权利金就没了。怕买入后大跌、又不想错过上涨，而权利金里为时间付的部分不贵时用"
+        description="Whether the tranche due to be bought at its price should be calls in place of the "
+        "shares: for the same number of shares the most that can be lost is the premium, but "
+        "if the move has not come before the options expire, the premium is gone. Use it when "
+        "a sharp fall after buying is to be feared, the rise is not to be missed, and the part "
+        "of the premium paid for time is not dear"
     )
     stock_replacement: str = Field(
         default="",
-        description="长期看涨替代正股的独立研判：首选正股填 shares，等待填 wait，各有优势填 compare；"
-        "若首选一张长期看涨，填候选的 contract，或 full_chain 中有 replacement 指标的 symbol 原值。"
-        "缺少可比数据填空。why 里说明首选和备选各自的好处、代价及适用条件；不改变短期看涨 buy_calls。",
+        description="A separate judgment on replacing the shares with a long-dated call: put shares when "
+        "the shares are the first choice, wait when waiting is, and compare when each has its "
+        "advantages. If one long-dated call is the first choice, put the contract of a "
+        "candidate, or the exact symbol from full_chain that has the replacement measures. "
+        "Leave it empty when there is no comparable data. In why, explain the benefits and the "
+        "cost of the first choice and of the alternative, and the conditions under which each "
+        "applies. This does not change the near-term buy_calls.",
     )
     replacement_basis: Literal["new_tranche", "existing_shares"] = Field(
-        default="new_tranche", description="长期看涨是代替计划现在要买的一整批，还是卖掉已有的100股再替代？"
+        default="new_tranche",
+        description="Does the long-dated call stand in for a whole tranche the plan is to buy now, or are "
+        "100 shares already held sold and then replaced?",
     )
     why: str = Field(
-        description="第一句先说结论：这次用哪种期权做法，或者都不用。再用三四句平实的话，把它和直接操作正股的账"
-        "算给读者看：在哪几种情况下哪种做法更好、各赚多少亏多少、最多亏多少，这些情况各有多大可能、依据是"
-        "材料里的哪个数字（market_odds_pct、预期波动、隐含波动水平、事件结果的概率）。不用期权时同样用数字"
-        "说明正股的做法好在哪里；长期替代须单独检查账户能否承担整张合约"
+        description="State the conclusion in the first sentence: which option approach is used this time, "
+        "or none at all. Then, in three or four plain sentences, work out for the reader how "
+        "it compares with dealing in the shares directly: in which cases which approach is "
+        "better, how much each gains or loses, the most that can be lost, how likely those "
+        "cases are, and which figure in the material that rests on (market_odds_pct, the "
+        "expected move, the level of implied volatility, the probabilities of the event's "
+        "outcomes). When no options are used, show with figures in the same way what makes the "
+        "shares better. For a long-term replacement, check separately whether the account can "
+        "bear a whole contract"
     )
 
 
 class Plan(BaseModel):
-    summary: str = Field(description="一句话说清这份计划：打算怎么建仓或退出、分几步、最看重哪个条件")
+    summary: str = Field(
+        description="This plan in one or two sentences: how the position is to be built or left, in how "
+        "many steps, and which condition matters most"
+    )
     change: str = Field(
-        description="和材料里 previous_plan 相比改了哪些价位或步骤、为什么；没有上一版就写“首版计划”"
+        description="Which price levels or steps were changed from previous_plan in the material, and why; "
+        "an empty string when there is no earlier version"
     )
     entries: list[Tranche] = Field(
-        description="分批买入的每一批，写明价位和比例，按价位从高到低；现在就生效的 0-4 批，"
-        "另外可以有以某个结果为条件的批次。现在和将来都不建议买入就给空列表"
+        description="Each tranche of the buying, with its price and percentage, from the highest price to "
+        "the lowest: 0-4 tranches in force now, and besides them there may be tranches "
+        "conditional on an outcome. An empty list when buying is not advised now or later"
     )
     exits: list[Exit] = Field(
-        description="止损、止盈和以某个结果为条件的卖出：从现在起有效的止损一项、止盈一到三步，"
-        "另外可以有以某个结果为条件的止损、止盈和卖出"
+        description="The stops, the targets and the sales conditional on an outcome: at most one stop and "
+        "up to three targets in force from now on, and besides them there may be stops, "
+        "targets and sales conditional on an outcome"
     )
     options: OptionUse
     events: list[PlanEvent] = Field(
-        description="接下来会改变做法的事件，1-6 个，一件接一件写下去：每件事有哪几种结果、"
-        "每种结果之后怎么做、接下来再等什么"
+        description="The coming events that would change what to do, 1-6 of them, written one after "
+        "another: which outcomes each may have, what to do after each outcome, and what to "
+        "wait for next"
     )
 
     @model_validator(mode="after")
@@ -408,14 +590,27 @@ class Plan(BaseModel):
 
 
 class Finding(BaseModel):
-    claim: str = Field(description="联网查到并影响了判断的一条事实，一句话，能独立看懂")
-    source: str = Field(description="出处的名称，例如公司公告、SEC 文件、路透社；只写名称，链接放在 url 里")
-    url: str = Field(description="来源链接；确实没有就填空字符串，不要编造")
+    claim: str = Field(
+        description="One fact found on the web that affected the judgment, in one sentence that can be "
+        "understood on its own"
+    )
+    source: str = Field(
+        description="The name of the source, for example a company announcement, an SEC filing or Reuters; "
+        "only the name, since the link goes in url. For a fact taken from the research memo, "
+        "copy the name as it stands there"
+    )
+    url: str = Field(
+        description="The link to the source; an empty string when there really is none, and never a "
+        "made-up one"
+    )
     quote: str = Field(
         "",
-        description="来源原文里最能支持这条事实的一两句连续的话（说出关键事实的那句，不是日期、标题或套话）："
-        "原样照抄，保持原文的语言，不翻译、不改写、不加省略号，不超过 300 个字符。没有读到原文"
-        "（只看到搜索摘要、被付费墙挡住）就填空字符串，不要凭记忆补写",
+        description="One or two consecutive sentences of the original that best support this fact (the "
+        "ones that state the key fact, not a date, a headline or a set phrase): copied "
+        "exactly, in the language of the original, without translating, rewriting or adding "
+        "ellipses, at most 300 characters. An empty string when the original was not read "
+        "(only a search summary was seen, or it was behind a paywall); do not fill it in from "
+        "memory",
     )
 
 
@@ -423,10 +618,14 @@ class Memo(BaseModel):
     """What the researcher hands the analyst before a judgment is made."""
 
     findings: list[Finding] = Field(
-        max_length=12, description="查证到的事实，按对这次判断的重要性排序，最多 12 条；只写查到的，不写推测"
+        max_length=12,
+        description="The facts established, in order of importance to this judgment, at most 12; write "
+        "only what was found, and no conjecture",
     )
     unverified: list[str] = Field(
-        max_length=4, description="想查而没能查实、且足以影响判断的事，最多 4 条；没有就给空列表"
+        max_length=4,
+        description="What you wanted to check, could not establish, and is enough to affect the judgment, "
+        "at most 4 items; an empty list when there is nothing",
     )
 
 
@@ -434,8 +633,9 @@ class Reading(BaseModel):
     """What the model that read one web page tells the researcher who asked about it."""
 
     answer: str = Field(
-        description="对问题的回答，纯文本：先直接回答，再给依据和放在引号里的原文摘录，并交代这个页面是谁在哪天发布的；"
-        "页面里没有答案就直说没有"
+        description="The answer to the question, in plain text: first answer directly, then give the "
+        "grounds and the excerpts of the original in quotation marks, and say who published "
+        "this page and on what day; when the answer is not on the page, say so directly"
     )
 
 
@@ -443,74 +643,132 @@ class Bearing(BaseModel):
     """What fresh news means for the plan in force, as the model that weighed it says."""
 
     effect: Literal["none", "outcome", "rethink"] = Field(
-        description="none 不影响现有计划 / outcome 说明了计划正在等的某件事的结果 / "
-        "rethink 出现了计划没有预料到、足以改变做法的新情况"
+        description="none: does not affect the present plan / outcome: shows the outcome of something the "
+        "plan is waiting for / rethink: something has come up that the plan did not foresee "
+        "and that is enough to change what to do"
     )
-    event: str = Field(description="effect 为 outcome 时，那件事在计划里的编号（如 c1）；否则填空字符串")
-    outcome: str = Field(description="effect 为 outcome 时，出现的那个结果的 key；否则填空字符串")
-    reason: str = Field(description="一两句话：消息说了什么、为什么是这个判断")
+    event: str = Field(
+        description="When effect is outcome, the id of that event in the plan (such as c1); otherwise an "
+        "empty string"
+    )
+    outcome: str = Field(
+        description="When effect is outcome, the key of the outcome that has come; otherwise an empty string"
+    )
+    reason: str = Field(description="One or two sentences: what the story says, and why you judge it so")
 
 
 class BackgroundNote(BaseModel):
-    date: str = Field(description="这件事发生或披露的日期 YYYY-MM-DD；不确定就填空字符串")
-    kind: Literal["event", "fact", "question", "resolved"] = Field(
-        description="event 已发生的事件 / fact 关于公司的事实 / question 悬而未决的问题 / "
-        "resolved 此前的疑问有了定论"
+    date: str = Field(
+        description="The date on which it happened or was disclosed, YYYY-MM-DD; an empty string when it "
+        "is not certain"
     )
-    text: str = Field(description="一句独立成立的中文，以后脱离本次新闻也能看懂，不超过 80 字")
+    kind: Literal["event", "fact", "question", "resolved"] = Field(
+        description="event: something that has happened / fact: a fact about the company / question: an "
+        "open question / resolved: an earlier question that has been settled"
+    )
+    text: str = Field(
+        description="One sentence that stands on its own and can still be understood later without this "
+        "news, at most 50 words (80 characters in Chinese)"
+    )
 
 
 class DraftIssue(BaseModel):
     boundary_event: str | None = Field(
         None,
-        description="仅当只改一个事件的 evidence 就能解决、其他字段都应原样保留时填该事件原 id；否则 null",
+        description="Put the original id of an event only when changing the evidence of that one event is "
+        "enough to solve the problem and every other field should be kept as it is; otherwise "
+        "null",
     )
     part: Literal["judgment", "plan", "horizon"]
     problem: str = Field(
-        min_length=1, description="指出冲突的原句、具体账户限制或可同时出现的事件结果，以及需要改正的部分"
+        min_length=1,
+        description="Point out the sentence in conflict, the particular account restriction or the event "
+        "outcomes that can come at the same time, and the part that has to be corrected",
     )
 
 
 class DraftReview(BaseModel):
-    issues: list[DraftIssue] = Field(description="具体的不可执行建议或同一情形的矛盾指令。没有填空列表。")
+    issues: list[DraftIssue] = Field(
+        description="Concrete advice that cannot be carried out, or contradictory instructions for one and "
+        "the same circumstance. An empty list when there is none."
+    )
 
 
 class Consolidation(BaseModel):
-    brief: str = Field(description="修订后的常设简介，不超过 500 字")
-    notes: list[BackgroundNote] = Field(description="整理后的要点，按日期从早到晚排列")
+    brief: str = Field(
+        description="The revised standing introduction, at most 200 words (500 characters in Chinese)"
+    )
+    notes: list[BackgroundNote] = Field(
+        description="The points after tidying, in order of date from the earliest to the latest"
+    )
 
 
 class Analysis(BaseModel):
-    headline: str = Field(description="一句话结论，不超过 30 字，读者只看这一句也能明白该做什么")
-    stance: Stance = Field(description="总体建议")
-    conviction: Score = Field(description="对该建议的把握程度，0-100；取决于主要矛盾看得清不清楚")
-    importance: Score = Field(description="这件事值得打扰读者的程度，0-100")
-    horizon: Literal["days", "weeks", "months"] = Field(description="该建议主要适用的持有周期")
-    summary: str = Field(description="三到五句话的综合分析，结论先行；直接下判断，不要逐句加限定语")
+    headline: str = Field(
+        description="The conclusion in one sentence of at most 18 words (30 characters in Chinese), so "
+        "that a reader who reads nothing else understands what to do"
+    )
+    stance: Stance = Field(description="The overall advice")
+    conviction: Score = Field(
+        description="How sure you are of this advice, 0-100; it depends on how clearly the main issue can "
+        "be seen"
+    )
+    importance: Score = Field(description="How far this deserves to interrupt the reader, 0-100")
+    horizon: Literal["days", "weeks", "months"] = Field(
+        description="The holding period this advice mainly applies to"
+    )
+    summary: str = Field(
+        description="The whole analysis in three to five sentences, conclusion first; give your judgment "
+        "directly, and do not hedge every sentence"
+    )
     change_from_previous: str = Field(
-        description="与上一次建议相比观点有无变化及原因；没有上一次就写'首次分析'"
+        description="Whether the view has changed from the last advice, and why; an empty string when "
+        "there is no earlier advice"
     )
     event: Event
     short_term: ShortTerm
-    scenarios: list[Scenario] = Field(description="恰好三项：乐观、基准、悲观；描述未来一到三个月的走向")
+    scenarios: list[Scenario] = Field(
+        description="Exactly three, bull, base and bear, describing the course of the next one to three "
+        "months"
+    )
     long_term: LongTerm
     manipulation: Manipulation
     if_wrong: IfWrong
     action: Action
     plan: Plan
-    watch: list[str] = Field(description="2-4 个接下来需要盯的事件或指标，每条不超过 25 字")
-    caveats: str = Field(description="一句话：最可能推翻本次结论的那一个不确定因素。不要罗列没查清的次要细节")
+    watch: list[str] = Field(
+        description="2-4 events or indicators to keep an eye on next, each of at most 15 words (25 "
+        "characters in Chinese)"
+    )
+    caveats: str = Field(
+        description="One sentence: the single uncertainty most likely to overturn this conclusion. Do not "
+        "list secondary details that were not cleared up"
+    )
     research: list[Finding] = Field(
-        description="本次通过联网检索核实或补充的关键事实，最多 8 条，按重要性排序；没有联网就给空列表"
+        description="The key facts verified or added by web research, those of the research memo included, "
+        "at most 8, in order of importance; an empty list when there was no research to go by"
     )
     background_brief: str = Field(
-        description="更新后的背景简介：公司做什么、靠什么赚钱、市场当前关注的主线、悬而未决的事。"
-        "在材料 background.brief 的基础上增补修订，仍然有效的信息不要丢，不超过 600 字"
+        description="The updated background introduction: what the company does, how it makes money, the "
+        "main thread the market is following now, what is unresolved. Add to and revise "
+        "background.brief in the material without losing information that still holds, in at "
+        "most 220 words (600 characters in Chinese)"
     )
     background_notes: list[BackgroundNote] = Field(
-        description="这一次新了解到、以后还会影响判断的要点，0-4 条，宁缺毋滥；档案里已有的不要重复，"
-        "没有就给空列表"
+        description="The points learned this time that will still affect later judgments, 0-4 of them, and "
+        "a point left out is better than one too many; do not repeat what the file already "
+        "has, and give an empty list when there is none"
     )
+
+
+def as_asked(analysis: dict[str, Any]) -> dict[str, Any]:
+    """An analysis as a model is shown it: its scenarios under the names they are asked for by."""
+    asked = {kept: name for name, kept in SCENARIOS.items()}
+    scenarios = [
+        scenario | {"name": asked.get(scenario["name"], scenario["name"])}
+        for scenario in analysis.get("scenarios") or []
+    ]
+    return analysis | {"scenarios": scenarios} if scenarios else analysis
 
 
 # An answer written in parts. Where an answer is held to its schema while it is being written

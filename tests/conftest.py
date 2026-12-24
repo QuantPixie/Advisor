@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from advisor import codexrun, wording
-from advisor.llm import REUSED_RESEARCH_NOTE, Receipt, ReusedResearch
+from advisor import codexrun, prompts, wording
+from advisor.llm import Receipt, ReusedResearch
 from advisor.schemas import Analysis, Consolidation, TriageBatch, TriageVerdict
 from advisor.settings import ENV_OVERRIDES
 from advisor.sources.demo import DemoMarket
@@ -241,7 +241,7 @@ class FakeLLM:
             user = await refresh_material() or user
         if reused_research is not None:
             research = False
-            user += REUSED_RESEARCH_NOTE.format(hours=reused_research.hours) + reused_research.memo
+            user += prompts.memo_note("reused", reused_research.memo, hours=reused_research.hours)
         self.calls.append(f"{task}+web" if research else task)
         self.prompts.append(user)
         searches = ("nvidia guidance official release",) if research else ()

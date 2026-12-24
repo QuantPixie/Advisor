@@ -81,8 +81,8 @@ def subscription_model(app, task):
     return model
 
 
-def instructions(llm, task):
-    prompt = llm.told(task)
+def instructions(llm, task, *, language=True):
+    prompt = llm.told(task, language=language)
     if task in {"event_review", "event_criteria", "event_judge"}:
         prompt += "\n" + BUNDLE_INSTRUCTION
     return prompt
@@ -98,7 +98,8 @@ def model_binding(app, *, media=False):
         task: {
             "model": subscription_model(app, task),
             "effort": app.settings["llm"]["tasks"][task].get("effort") or TASKS[task].effort,
-            "prompt": metering.fingerprint(instructions(app.llm, task)),
+            # What is signed is how the task is told to judge. The language of the pages is no part of it.
+            "prompt": metering.fingerprint(instructions(app.llm, task, language=False)),
         }
         for task in tasks
     }
@@ -253,12 +254,15 @@ class Meter:
                 route = await self._route(channel, task)
                 base, primary, effort, backup, backup_effort = route
                 prompt = instructions(self.app.llm, task)
+                # A call under way still stands when only the language of the pages changes meanwhile.
+                bound = instructions(self.app.llm, task, language=False)
                 try:
                     return await self._native(
                         schema,
                         task,
                         user,
                         prompt,
+                        bound,
                         channel,
                         base,
                         primary,
@@ -273,6 +277,7 @@ class Meter:
                         task,
                         user,
                         prompt,
+                        bound,
                         channel,
                         base,
                         backup,
@@ -317,7 +322,19 @@ class Meter:
         return base, primary, effort, backup, model_options.supported_effort(backup, "codex", level)
 
     async def _native(
-        self, schema, task, user, prompt, channel, base, chosen, effort, *, seconds=None, fallback=""
+        self,
+        schema,
+        task,
+        user,
+        prompt,
+        bound,
+        channel,
+        base,
+        chosen,
+        effort,
+        *,
+        seconds=None,
+        fallback="",
     ):
         llm, settings = self.app.llm, self.app.settings
         search = task == "event_search"
@@ -367,7 +384,7 @@ class Meter:
             ):
                 if (
                     channel is not llm.opencodex
-                    or instructions(llm, task) != prompt
+                    or instructions(llm, task, language=False) != bound
                     or (not search and subscription_model(self.app, task) != chosen)
                 ):
                     raise Unavailable("route changed")
@@ -405,7 +422,7 @@ class Meter:
                 text, usage = consult._answer(body)
                 record.update(usage, served_model=chosen)
                 self.app.store.settle_event(held, 0, usage.get("tokens"))
-                if not self.valid() or instructions(llm, task) != prompt:
+                if not self.valid() or instructions(llm, task, language=False) != bound:
                     raise Unavailable("binding changed")
                 parsed = schema.model_validate(json.loads(text, object_pairs_hook=_unique), strict=True)
                 if search:

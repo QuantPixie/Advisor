@@ -141,7 +141,7 @@ class _Case:
         from .llm import LLMUnavailable
 
         price = finite((data.get("market") or {}).get("price"))
-        if not str(data.get("price_data") or "").startswith("模拟数据") or not price:
+        if data.get("price_data") != evidence.PRICE_DATA["simulated"] or not price:
             raise LLMUnavailable(
                 wording.say(
                     "内置回答只配合模拟行情使用。要分析真实行情，请去掉 ADVISOR_DEMO 后重新启动，再连接模型。"
@@ -184,9 +184,7 @@ def _judgment(case: _Case) -> dict[str, Any]:
             "它展示一份计划的写法：先定好止损，再写清{event}的三种结果各怎么做。请勿据此投资。",
             event=case.report,
         ),
-        "change_from_previous": wording.say("示例按最新的模拟价重算，做法不变")
-        if case.again
-        else wording.say("首次分析"),
+        "change_from_previous": wording.say("示例按最新的模拟价重算，做法不变") if case.again else "",
         "event": {
             "what": wording.say("演示中的例行分析，没有具体事件。"),
             "new_information": False,
@@ -276,7 +274,7 @@ def _plan(case: _Case) -> dict[str, Any]:
     }
     return {
         "summary": wording.say("先定好止损，等{event}出来，再按结果卖出、不动或加买。", event=case.report),
-        "change": wording.say("示例按最新的模拟价重算，做法不变") if case.again else wording.say("首版计划"),
+        "change": wording.say("示例按最新的模拟价重算，做法不变") if case.again else "",
         "entries": entries,
         "exits": [
             {

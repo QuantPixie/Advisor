@@ -129,8 +129,8 @@ AS_WRITTEN = {
     "model-usage.js": {"{0} 万", "{0} 亿"},
     # The choice of language is named in both at once, so that a reader of either finds it.
     "ui.js": {"语言 · Language"},
-    # What the model writes, in Chinese, as the change note of a first analysis and of a first plan
-    # (schemas.py asks for these words): compared with, never shown.
+    # What the change note of a first analysis and of a first plan said while the prompts were in Chinese.
+    # Advisories on file still say it: compared with, never shown.
     "pages/stock.js": {"首次分析"},
     "plan.js": {"首版计划"},
     # How a count of tokens is written in Chinese, in 万: reached only while Chinese is the language,
@@ -236,6 +236,25 @@ def test_chinese_is_said_as_written_and_another_language_is_looked_up_by_it(monk
     assert wording.labels({"reduce": "减仓", "new": "新的"}) == {"reduce": "Reduce", "new": "新的"}
 
     assert wording.use("tlh") == "zh" and wording.say("减仓") == "减仓"  # nobody wrote its table: Chinese
+
+
+def test_the_labels_of_a_record_are_said_whole_and_the_record_itself_is_left_alone(monkeypatch):
+    english = {"上升趋势": "Uptrend", "低": "Low"}
+    monkeypatch.setattr(wording, "table", lambda language: {} if language == wording.SOURCE else english)
+    record = {
+        "trend": {"label": "上升趋势", "score": 45},
+        "factors": [{"name": "低", "note": "低于均线"}, None],
+        "低": ("低", 1.5, True),
+    }
+    kept = json.loads(json.dumps(record))
+    assert wording.relabelled(record) is record  # in Chinese nothing is looked up
+    wording.use("en")
+    assert wording.relabelled(record) == {
+        "trend": {"label": "Uptrend", "score": 45},
+        "factors": [{"name": "Low", "note": "低于均线"}, None],  # a word inside a sentence is no label
+        "低": ["Low", 1.5, True],  # and neither is a key
+    }
+    assert json.loads(json.dumps(record)) == kept
 
 
 def test_what_the_service_says_in_fixed_words_has_its_english(spoken):

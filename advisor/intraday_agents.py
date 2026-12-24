@@ -212,7 +212,8 @@ class Agents:
                 raise IntradayError("astra_off")
             policy.update(
                 astra=model,
-                prompt=metering.fingerprint(llm.told(TASK)),
+                # How it is told to judge, whatever language it is to answer in (``LLM.told``).
+                prompt=metering.fingerprint(llm.told(TASK, language=False)),
                 route=metering.fingerprint([base, self._effort(model), SCHEMA]),
             )
         return policy
@@ -233,7 +234,7 @@ class Agents:
             model != (picked(self.engine.settings["llm"], TASK) or INTRADAY_MODEL)
             or not re.fullmatch(r"http://127\.0\.0\.1:\d+", base)
             or metering.fingerprint([base, effort, SCHEMA]) != policy["route"]
-            or metering.fingerprint(prompt) != policy["prompt"]
+            or metering.fingerprint(llm.told(TASK, language=False)) != policy["prompt"]
         ):
             raise IntradayError("changed")
         data = consult._request(model, prompt, json.dumps(state, ensure_ascii=False), effort)
@@ -340,8 +341,10 @@ class Agents:
         if (await self.policy(s)) != policy:
             raise IntradayError("changed")
         ask = question(step) if kind == "decision" else self.engine.llm.told(TASK)
+        # A cached answer is the same answer in whichever language its reasons were written.
+        bound = ask if kind == "decision" else self.engine.llm.told(TASK, language=False)
         identity = policy[kind] if kind == "decision" else [policy[kind], policy["prompt"], policy["route"]]
-        key = "answer:" + metering.fingerprint([VERSION, identity, state, ask])
+        key = "answer:" + metering.fingerprint([VERSION, identity, state, bound])
         store = self.engine.store
         if historical and (cached := store.intraday_get_cache(key)):
             meter["hits"] += 1

@@ -122,7 +122,7 @@ async def desk_fixture(engine, monkeypatch, scenario):  # noqa: F811
     monkeypatch.setattr("advisor.trading.stocks_trade", lambda: True)
     monkeypatch.setattr("advisor.trading.is_overnight", lambda: False)
     monkeypatch.setattr("advisor.event_sources.stocks_trade", lambda at: True)
-    monkeypatch.setattr(engine.llm, "told", lambda task: task, raising=False)
+    monkeypatch.setattr(engine.llm, "told", lambda task, language=True: task, raising=False)
     read = broker.quotes
 
     async def fresh(symbols):

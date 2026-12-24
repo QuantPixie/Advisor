@@ -1544,7 +1544,7 @@ def test_the_reader_can_read_and_reword_what_each_task_is_told(tmp_path):
         def reword(name: str, text: str) -> httpx.Response:
             return client.put(f"/api/prompts/{name}", json={"text": text})
 
-        mine = ours.replace("资深买方分析师", "谨慎的买方分析师")
+        mine = ours.replace("senior buy-side analyst", "cautious buy-side analyst")
         saved = reword("analyst", f"\n{mine}  ").json()
         assert (saved["state"], saved["text"], saved["built_in"]) == ("rewritten", mine, ours)
         assert engine.llm.wording("analyst") == mine  # in force from the next call on
@@ -1587,7 +1587,11 @@ async def test_a_reworded_prompt_and_the_models_choices_are_told_in_the_readers_
     logged = []
     for language in ("zh", "en"):
         wording.use(language)
-        for text in (f"{ours}\n\n我只做长线。", ours.replace("资深买方分析师", "谨慎的买方分析师"), ""):
+        for text in (
+            f"{ours}\n\n我只做长线。",
+            ours.replace("senior buy-side analyst", "cautious buy-side analyst"),
+            "",
+        ):
             engine.reword("analyst", text)
             logged.append(engine.store.activity(1)[0]["message"])
     assert logged == [
@@ -3188,7 +3192,8 @@ async def test_the_plan_spells_out_each_tranche_and_follows_what_the_reader_does
 ):
     engine.settings.update({"plan": {"availability": "anytime"}})
     advisory, levels, stop = await a_plan_for(engine)
-    assert "随时看盘和操作" in engine.llm.prompts[-1]  # the analyst plans around the reader's availability
+    # The analyst plans around the reader's availability.
+    assert "can watch the market and act at any time" in engine.llm.prompts[-1]
     assert advisory["analysis"]["action"]["entry_high"] == levels[0]  # the zone is the span of the tranches
 
     # Holding more than the planned position already, there is nothing left to buy: every tranche is 0.
@@ -3466,7 +3471,10 @@ async def test_a_reader_with_set_hours_gets_one_list_before_them_and_stops_at_on
     session = (clock["now"] + timedelta(minutes=60)).astimezone(zone)
     hours = {"availability": "scheduled", "act_days": list(WEEKDAYS), "act_time": f"{session:%H:%M}"}
     engine.settings.update({"plan": {**hours, "lead_minutes": 15}})
-    assert f"{session:%H:%M}" in engine.planner.availability() and "提前挂单" in engine.planner.availability()
+    assert (
+        f"{session:%H:%M}" in engine.planner.availability()
+        and "placed ahead of time" in engine.planner.availability()
+    )
 
     _, levels, stop = await a_plan_for(engine)
     priced(engine, levels[1] - 0.01)  # two tranches come due while the reader is away
@@ -3663,8 +3671,8 @@ async def test_what_the_reader_says_to_the_analyst_mid_answer_waits_its_turn_or_
         "queued",
     ]
     await until(2)
-    assert shown[1]["reader_now"]["says"] == "改问这个" and shown[1]["conversation"][-1]["who"] == "你"
-    assert "停下了" in shown[1]["conversation"][-1]["said"]
+    assert shown[1]["reader_now"]["says"] == "改问这个" and shown[1]["conversation"][-1]["who"] == "you"
+    assert "stopped unfinished" in shown[1]["conversation"][-1]["said"]
     release.set()
     await until(3)  # the steer is answered, and the queued remark is taken up by itself
     assert shown[2]["reader_now"]["says"] == "排队的"
@@ -3730,8 +3738,8 @@ async def test_a_new_conversation_with_the_analyst_begins_with_nothing_of_the_ot
     assert len(conversation()) == 4 and all("期权" not in turn["said"] for turn in conversation())
     assert engine.discussion.view("NVDA")["thread"] == first["thread"]
     assert [row["who"] for row in engine.discussion.transcript("NVDA", second["thread"])] == [
-        "读者",
-        "分析师",
+        "reader",
+        "analyst",
     ]
     assert len(engine.discussion.transcript("NVDA")) == 6  # unless told otherwise, the one last spoken in
 
@@ -3790,8 +3798,8 @@ async def test_what_the_analyst_cannot_look_up_it_offers_to_the_assistant_and_ha
     assert analyst["verdict"]["hand_over"] == "查一下新闻库里 Crypto Briefing 对 NVDA 发了多少利好、多少利空"
     assert engine.store.latest_assistant_thread() == 0  # nothing has been said to the assistant
     assert [(row["who"], row.get("how")) for row in engine.discussion.transcript("NVDA")] == [
-        ("读者", "提问"),
-        ("分析师", None),
+        ("reader", "ask"),
+        ("analyst", None),
     ]
 
 
@@ -6073,7 +6081,9 @@ async def test_news_may_say_how_an_awaited_event_turned_out_but_never_sends_an_o
     judged = engine.store.plan_states(first["id"])["c1"]
     assert (judged["status"], judged["verdict"]["answer"], judged["verdict"]["from"]) == ("due", "a", "news")
     analysed = next(
-        prompt for prompt in reversed(engine.llm.prompts) if prompt.startswith("以下是本次分析的材料")
+        prompt
+        for prompt in reversed(engine.llm.prompts)
+        if prompt.startswith("Material for this analysis:\n")
     )
     assert "计划里的“听证”已有结果：是。商务部公告确认了违规。" in analysed
     assert '"outcome":"a"' in analysed  # and the analyst is shown the plan with what has happened
@@ -6281,7 +6291,7 @@ def test_the_plan_and_the_discussion_over_the_api(tmp_path):
         }
         saved = client.put("/api/settings", json={"plan": hours}).json()["plan"]
         assert {key: saved[key] for key in hours} == hours
-        assert "每周二、四的 12:30" in client.app.state.engine.planner.availability()
+        assert "at 12:30 every Tuesday, Thursday" in client.app.state.engine.planner.availability()
 
         assert client.get("/api/stocks/NVDA").json()["plan"] is None  # no analysis yet, so no plan
         assert client.post("/api/stocks/NVDA/plan/steps/b1", json={"status": "done"}).status_code == 404
@@ -6977,7 +6987,7 @@ async def test_the_analyst_is_told_the_account_and_how_its_options_settle_and_as
     }  # fmt: skip
     # A broker that publishes no rules for the last day: the analyst says what it assumes.
     del broker.option_expiry
-    assert "写明这个假设" in expiry_rules(broker)
+    assert "state this assumption" in expiry_rules(broker)
 
 
 async def test_the_ceiling_a_plan_is_sized_from_is_the_readers_own_where_the_plan_has_a_stop(engine: Engine):
@@ -9088,7 +9098,7 @@ async def test_manual_judgment_receives_both_ends_of_chain_and_unabridged_eviden
     engine.request_analysis("NVDA", trigger="manual", delay=0)
     result = (await settle(engine, "NVDA", 1))[0]
     material = json.loads(
-        next(s for s in engine.llm.prompts if s.startswith("以下是本次分析")).split("\n", 1)[1]
+        next(s for s in engine.llm.prompts if s.startswith("Material for this analysis:\n")).split("\n", 1)[1]
     )
     received = material["options"]["full_chain"]
     unpacked = [dict(zip(received["columns"], r, strict=True)) for r in received["rows"]]
@@ -9333,6 +9343,47 @@ async def test_a_balance_that_changes_what_can_be_bought_during_review_stops_the
         await model.close()
     assert "正股买入" in str(stopped.value) and reviews == []
     assert engine.store.latest_advisory("NVDA")["id"] == previous["id"] and not broker.sent
+
+
+async def test_the_draft_check_decides_the_same_in_either_language(engine, monkeypatch):
+    from advisor import wording
+    from advisor.llm import DraftRejected
+
+    broker, _, watch, _ = await a_live_plan(engine, holding=False)
+    spot = engine.research.quote("NVDA")["price"]
+    plain = broker.account
+
+    async def short_of_cash():
+        return await plain() | {"buying_power": 1.0}
+
+    broker.account = short_of_cash
+    draft = analysis()
+    raw = draft.model_dump()
+    raw["plan"]["entries"] = [
+        {"price": round(spot + 5, 2), "weight_pct": 100, "why": "买入", "after": [], "until": []},
+    ]
+    raw["plan"]["options"].update(protection="put", stock_replacement="NOT-LISTED")
+    raw["plan"]["exits"] = [
+        {"kind": "stop", "price": 90, "basis": "close", "sell_pct": 100, "why": "只退出短线仓。"}
+    ]
+    draft = type(draft).model_validate(raw)
+    found = {}
+
+    async def answer(schema, *, draft_check, **_):
+        for language in ("zh", "en"):
+            wording.use(language)
+            found[language] = await draft_check(draft)
+        raise DraftRejected("both read")
+
+    monkeypatch.setattr(engine.llm, "answer", answer)
+    with pytest.raises(DraftRejected, match="both read"):
+        await engine.analyst.analyse(watch, trigger="manual", news_ids=[], web_research=False)
+    (facts, chinese), (same, english) = found["zh"], found["en"]
+    assert facts["_rule_codes"] == same["_rule_codes"]
+    assert {"equity", "options", "replacement", "exits"} <= set(facts["_rule_codes"])
+    assert len(chinese) == len(english) == len(facts["_rule_codes"])
+    assert facts["requires_plan_rewrite"] and same["requires_plan_rewrite"]
+    assert not any("\u4e00" <= letter <= "\u9fff" for issue in english for letter in issue)
 
 
 async def test_an_event_signed_over_to_its_document_is_no_longer_the_news_to_settle(engine, monkeypatch):

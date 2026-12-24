@@ -20,8 +20,16 @@ from .util import iso, parse_iso, utcnow
 
 
 class Original(BaseModel):
-    page: str = Field(max_length=400, description="已用 read_page 打开的发行人官网页面")
-    pdf: str = Field(default="", max_length=400, description="该页所列的电话会全文 PDF 直链，可留空")
+    page: str = Field(
+        max_length=400, description="A page on the issuer's own website that you opened with read_page"
+    )
+    pdf: str = Field(
+        default="",
+        max_length=400,
+        description=(
+            "The direct link to the PDF of the full call transcript listed on that page; may be left empty"
+        ),
+    )
 
 
 class Sources(BaseModel):
@@ -68,7 +76,9 @@ class CallSource:
             and roles.may_search(self.app.settings["team"], "checkpoint")
             and checkpoints.kind(point) == "earnings"
             and re.search(
-                r"电话会|业绩会|问答|Q&A|transcript|earnings call", checkpoints.criteria(point), re.I
+                r"电话会|业绩会|问答|Q&A|transcript|(?:earnings|results|conference|main) call",
+                checkpoints.criteria(point),
+                re.I,
             )
         )
 

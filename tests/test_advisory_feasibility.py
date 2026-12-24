@@ -1,9 +1,22 @@
+import re
 from datetime import date
 
 import pytest
 
+from advisor import wording
 from advisor.analytics.plan import sized
-from advisor.feasibility import account_facts, account_problems, card_problems, review_budget
+from advisor.feasibility import (
+    QUOTES,
+    Refusal,
+    account_facts,
+    account_problems,
+    advice_shift,
+    allowed_advice,
+    card_problems,
+    equity_capacity,
+    review_budget,
+)
+from advisor.prompts import HOLDING_UNKNOWN, NOT_HELD
 
 TODAY = date(2026, 12, 8)
 PROPOSAL = {"options": {"protection": "put", "expiry": "2026-12-14"}}
@@ -66,7 +79,7 @@ def test_nvda_40_shares_cannot_be_recommended_one_protective_put():
     context = snapshot()
     facts = account_facts(context, max_order_pct=50)
     assert facts["shares"] == 40 and facts["protectable_lots"] == facts["callable_lots"] == 0
-    assert any("40 股" in problem and "0 张" in problem for problem in account_problems(PROPOSAL, facts))
+    assert any("40 股" in p.text and "0 张" in p.text for p in account_problems(PROPOSAL, facts))
     assert check(context) and not check(
         context, {"options": {"protection": "none", "why": "40 股不能买一张保护。"}}
     )
@@ -74,7 +87,7 @@ def test_nvda_40_shares_cannot_be_recommended_one_protective_put():
     assert not check(snapshot(100))
     poor = snapshot(100)
     poor["account"]["options_buying_power"] = 250
-    assert any("购买力" in error for error in check(poor))
+    assert any("购买力" in error.text for error in check(poor))
 
 
 @pytest.mark.parametrize("unavailable", ["pending", "held", "stale", "unknown"])
@@ -107,8 +120,6 @@ def test_no_purchased_lot_can_back_a_sale_already_reserved_for_an_equity_exit():
 
 
 def test_zero_share_price_levels_are_reference_only_and_an_unfunded_buy_is_not_an_order():
-    from advisor.feasibility import equity_capacity
-
     facts = account_facts(snapshot(), max_order_pct=50)
     no_options = {"options": {"protection": "none"}}
     levels = {
@@ -123,7 +134,64 @@ def test_zero_share_price_levels_are_reference_only_and_an_unfunded_buy_is_not_a
         True,
     ]
     assert len(issues := card_problems(no_options, facts, sized=levels, chain=[], today=TODAY)) == 1
-    assert "b2" in issues[0] and "上限" in issues[0]
+    assert issues[0][:2] == ("equity", "b2") and "上限" in issues[0].text
     unknown = facts | {"account_current": False}
     assert equity_capacity(levels, unknown)[0]["executable"] is None
     assert not card_problems(no_options, unknown, sized=levels, chain=[], today=TODAY)
+
+
+def in_both_languages(judge):
+    """What ``judge`` returns while the reader's language is Chinese, and while it is English."""
+    found = []
+    for language in ("zh", "en"):
+        wording.use(language)
+        found.append(judge())
+    return found
+
+
+def test_no_holding_is_told_apart_from_an_account_that_was_not_read():
+    for position, shares in ((NOT_HELD, 0), (HOLDING_UNKNOWN, None)):
+        assert account_facts(snapshot() | {"reader_position": position})["shares"] == shares
+
+
+@pytest.mark.parametrize("case", ["small", "level", "stale", "covered", "quotes", "contracts", "equity"])
+def test_the_account_checks_decide_the_same_in_either_language(case):
+    context, proposal, chain, levels = snapshot(), PROPOSAL, CHAIN, SIZED
+    if case == "level":
+        context["account"]["options_level"] = None
+    elif case == "stale":
+        context["coverage"]["account_as_of"] = None
+    elif case == "covered":
+        proposal = {"options": {"protection": "none", "sell_calls": True}}
+    elif case == "quotes":
+        context, chain = snapshot(100), []
+    elif case == "contracts":
+        context = snapshot(100)
+        context["account"]["options_buying_power"] = 250
+    elif case == "equity":
+        levels = SIZED | {"entries": [{"id": "b2", "price": None, "shares": 100, "value": 12989}]}
+    facts = account_facts(context, max_order_pct=50)
+
+    def judge():
+        refusals = card_problems(proposal, facts, sized=levels, chain=chain, today=TODAY)
+        return refusals, allowed_advice(refusals, equity_capacity(levels, facts), None)
+
+    (chinese, decided), (english, same) = in_both_languages(judge)
+    assert chinese and [r[:2] for r in chinese] == [r[:2] for r in english] and decided == same
+    assert not any(re.search(r"[\u4e00-\u9fff]", refusal.text) for refusal in english)
+    assert all(a.text != b.text for a, b in zip(chinese, english, strict=True))
+
+
+def test_a_change_in_what_the_account_allows_is_found_in_either_language():
+    before = [Refusal("options", "collar", "one"), Refusal("options", QUOTES, "two")]
+    after = [Refusal("equity", "b1", "three"), Refusal("replacement", "long_call", "four")]
+    row = {"id": "b1", "executable": True, "shares": 100}
+    was = allowed_advice(before, [row], {"preferred": "C", "conditional_only": False})
+    now = allowed_advice(after, [row | {"executable": False}], {"preferred": None, "conditional_only": True})
+    reworded = [refusal._replace(text="the same refusal in other words") for refusal in before]
+    assert allowed_advice(reworded, [row], {"preferred": "C", "conditional_only": False}) == was
+    chinese, english = in_both_languages(lambda: advice_shift(was, now))
+    assert len(chinese) == len(english) == 6 and "正股买入 b1：现在受限" in chinese
+    assert "Share purchase b1: now restricted" in english and "Collar: no longer restricted" in english
+    assert not re.search(r"[\u4e00-\u9fff]", "".join(english))
+    assert in_both_languages(lambda: advice_shift(was, was)) == [[], []]

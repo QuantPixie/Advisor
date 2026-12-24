@@ -41,5 +41,16 @@
     since and shows what changed (`prompts.state`, `described`). So a prompt can ask for behaviour
     and never guarantee it: whatever must hold is enforced after the model has answered (the strict
     schema, `apply_guardrails`, `analytics/`), and a feature that leans on a prompt's wording says so
-    in that prompt's `caution`. A wording travels on a command line, so it enters only through
-    `prompts.revised`, by the door of its own in `api.py`; the Settings forms cannot write one.
+    in that prompt's `caution`. A wording may travel on a command line, so it enters only through
+    `prompts.revised`, by the door of its own in `api.py`; the Settings forms cannot write one. One too
+    long for an argument is handed to Claude Code in a file of the run's own (`llm.LONG_ARGUMENT`).
+    Whatever only a model reads is in English: the prompts, the descriptions of a schema and of a tool,
+    what a tool answers, and the fixed text around the material. `LLM.told` ends each prompt with
+    `prompts.language_note`: think and search in English, and write what the reader is shown in the
+    reader's language. That includes what an advisor is asked and what it answers, which the pages show
+    (`prompts.advisor_note`). A task in `prompts.ENGLISH_ONLY` writes nothing a page shows and answers in
+    English throughout. The language is the reader's to change at any time, so whatever is signed or cached is
+    bound to the wording without that note (`told(task, language=False)`), and an event carried over
+    unchanged is copied in the language it was written in (invariant 12). A label the pages show as well
+    keeps its Chinese in the code and is said through `wording.say`, in the material too. The model is
+    shown a stored analysis through `schemas.as_asked`, which names the scenarios as its schema does.

@@ -426,7 +426,7 @@ async def test_ask_by_version_keeps_each_original_member_and_only_replays_matchi
 
 
 async def test_a_large_lab_keeps_whole_named_strategies_and_can_expand_one_member(engine):  # noqa: F811
-    from advisor.assistant import ANSWER_CHARS
+    from advisor.assistant import LONGER_ANSWERS
 
     store, a = engine.store, engine.assistant
     member = study().model_dump(mode="json")["strategy"]
@@ -446,9 +446,8 @@ async def test_a_large_lab_keeps_whole_named_strategies_and_can_expand_one_membe
     answer = store.add_assistant(2, "assistant")
     async with a.session(answer, lambda _: None) as door:
         lab = await a._lab_material(door)
-        assert (
-            lab["limited"] and len(json.dumps(lab, ensure_ascii=False, separators=(",", ":"))) <= ANSWER_CHARS
-        )
+        size = len(json.dumps(lab, ensure_ascii=False, separators=(",", ":")))
+        assert lab["limited"] and size <= LONGER_ANSWERS["intraday_lab"]
         assert lab["runs"][-1]["id"] == "sample-000"
         assert "spec" not in lab["selected"] and "omitted" in lab["selected"]
         full = await a.intraday_lab(door, "sample-000", member=8)

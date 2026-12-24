@@ -362,8 +362,12 @@ async def test_the_assistant_is_told_what_an_article_came_to_for_each_stock(desk
     tools = SimpleNamespace(_engine=desk, _store=desk.store)
     story = await Assistant.story(tools, None, told["id"])
     assert story["for_each_stock"] == [
-        {"symbol": "AMD", "status": "对照过计划：不影响做法", "why": NOTHING["reason"]},
-        {"symbol": "NVDA", "status": "等着对照计划", "why": None},
+        {
+            "symbol": "AMD",
+            "status": "compared with the plan: it does not change what to do",
+            "why": NOTHING["reason"],
+        },
+        {"symbol": "NVDA", "status": "waiting to be compared with the plan", "why": None},
     ]
     assert "left_alone_because" not in story
 
@@ -372,8 +376,16 @@ async def test_the_assistant_is_told_what_an_article_came_to_for_each_stock(desk
     desk.store.settle_finding("NVDA", [shared], "rethink", "许可范围和计划假设不同。")
     story = await Assistant.story(tools, None, shared)
     assert story["for_each_stock"] == [
-        {"symbol": "AMD", "status": "旧版已处理，没有记下对这只股票的结论", "why": None},
-        {"symbol": "NVDA", "status": "要重新研判，研判还没写出来", "why": "许可范围和计划假设不同。"},
+        {
+            "symbol": "AMD",
+            "status": "handled by an earlier version, with no conclusion kept for this stock",
+            "why": None,
+        },
+        {
+            "symbol": "NVDA",
+            "status": "calls for a new analysis, which has not been written yet",
+            "why": "许可范围和计划假设不同。",
+        },
     ]
     assert story["left_alone_because"] == "只是预告。"  # which of them that was about is not known
 

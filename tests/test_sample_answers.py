@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from advisor import sample_answers, wording
+from advisor import evidence, sample_answers, wording
 from advisor.api import create_app
 from advisor.config import Config
 from advisor.engine import Engine
@@ -122,7 +122,13 @@ def test_the_other_tasks_say_that_no_model_is_switched_on(tmp_path, tried):
 
 def test_a_sample_plan_is_never_written_on_a_real_price(tmp_path):
     """Rule: the built-in plan stands on simulated prices only."""
-    for data in ({"price_data": "实时", "market": {"price": 100}}, {"price_data": "模拟数据，仅用于演示"}):
+    said, priced = evidence.PRICE_DATA, {"market": {"price": 100}}
+    assert sample_answers._Case({"price_data": said["simulated"]} | priced).price == 100
+    for data in (
+        {"price_data": said["live"]} | priced,
+        {"price_data": said["none"]} | priced,
+        {"price_data": said["simulated"]},
+    ):
         with pytest.raises(LLMUnavailable, match="只配合模拟行情"):
             sample_answers._Case(data)
 

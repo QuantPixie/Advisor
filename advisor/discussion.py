@@ -22,8 +22,9 @@ from .analytics import cite
 from .analytics import plan as plan_rules
 from .dossier import Dossier
 from .llm import LLM
+from .prompts import NOT_HELD
 from .research import Research
-from .schemas import STANCES
+from .schemas import as_asked
 from .store import Store
 from .util import iso, market_day, pct_change, utcnow
 
@@ -35,37 +36,58 @@ NOTE_CHARS = 400  # the most of what the reader said that goes on file as their 
 RETOLD_TURNS, RETOLD_CHARS = 16, 1500  # how much of a conversation somebody else is told
 TITLE_CHARS = 24  # how much of its opening words a conversation is known by
 HOWS = ("queue", "steer")  # while an answer is in the making: wait for it, or stop it and answer this
-STOPPED = "（这次回答还没答完就停下了：读者在你答完前发来了下一条消息）"
+# What the analyst is told in place of an answer that was stopped; the reader is shown what is on file.
+STOPPED = "(This answer was stopped unfinished: the reader sent their next message before you had finished.)"
 
 
 class Reply(BaseModel):
-    text: str = Field(description="给读者的回答：平实的中文，结论先行，不超过 300 字，纯文本")
-    changes_view: Literal["no", "partly", "yes"] = Field(
-        description="读者这次说的话是否改变了你对这只股票的结论或计划："
-        "no 不变 / partly 细节上有调整 / yes 需要改"
+    text: str = Field(
+        description=(
+            "The answer to the reader: plain, direct language, conclusion first, at most 190 words (300 "
+            "characters in Chinese), plain text"
+        )
     )
-    reanalyse: bool = Field(description="是否建议据此重新研判，让结论和计划正式更新")
+    changes_view: Literal["no", "partly", "yes"] = Field(
+        description="Whether what the reader said this time changes your conclusion or plan for this stock: "
+        "no: unchanged / partly: adjusted in the details / yes: it has to change"
+    )
+    reanalyse: bool = Field(
+        description=(
+            "Whether you advise a fresh analysis on this basis, so that the conclusion and the plan are "
+            "formally updated"
+        )
+    )
     remember: str = Field(
-        description="读者这次的话里以后每次研判都该照顾到的一句（以“读者”开头）：他对这只股票的做法和持有期限、"
-        "想在什么价位加仓或止盈、他掌握的事实、他能承受的风险；一时的疑问或只是这一次的打算不算，没有就填空字符串。"
-        "写下的这句会立刻记进背景档案"
+        description=(
+            "One sentence, with the reader as its subject, for what they said this time that every later "
+            "analysis should take into account: how they deal with this stock and how long they mean to "
+            "hold it, at what price they want to add or take profits, facts they know, the risk they can "
+            "bear. A passing question or an intention for this one time does not count; an empty string "
+            "when there is nothing. The sentence goes into the background file at once"
+        )
     )
     hand_over: str = Field(
         "",  # left out, it can only mean there is nothing to hand over
-        description="读者这次要的事里，你凭手头的材料做不了、而看板的全局助理做得了的那一部分：它能查新闻库并"
-        "按媒体做统计、读账户的成交和挂单、看别的股票、联网查证，也能把设置、提示词、自选股的改动拟好交给"
-        "读者确认。用读者的口吻把这件事写成一句完整的话，脱离这段对话也看得懂（带上股票代码，说清要查什么"
-        "或改什么）。系统会问读者要不要把它交给助理，读者同意才会转交。凭材料答得了的不要转交；没有就填空字符串",
+        description=(
+            "The part of what the reader wants this time that you cannot do from the material you have and "
+            "the dashboard's global assistant can: it can search the news library and count by outlet, read "
+            "the account's fills and working orders, look at other stocks and check facts on the web, and "
+            "it can draft changes to settings, prompts and the watchlist for the reader to confirm. Write "
+            "it in the reader's voice as one complete sentence that can be understood apart from this "
+            "conversation (with the ticker, and saying clearly what is to be looked up or changed). The "
+            "system asks the reader whether to hand it to the assistant, and passes it on only if they "
+            "agree. Do not hand over what the material can answer; an empty string when there is nothing"
+        ),
     )
 
 
 def digest(advisory: dict[str, Any]) -> dict[str, Any]:
     """An advisory as a model that talks about it is told it: what was concluded, in plain words."""
-    analysis = cite.plain_all(advisory["analysis"])  # the markers are for the page, not for talk
+    analysis = as_asked(cite.plain_all(advisory["analysis"]))  # the markers are for the page, not for talk
     plan = analysis.get("plan") if "stop" in (analysis.get("plan") or {}) else None
     return {
         "written_at": advisory["created_at"],
-        "stance": STANCES[advisory["stance"]],
+        "stance": advisory["stance"],
         "conviction": advisory["conviction"],
         "price_then": advisory["price"],
         "headline": advisory["headline"],
@@ -214,11 +236,11 @@ class Discussion:
         return {
             "symbol": symbol,
             "company": watch.get("name") or symbol,
-            "your_advice": advice or "还没有写过研判",
+            "your_advice": advice or "no analysis written yet",
             "background": self._dossier.material(symbol),
             "conversation": [
                 {
-                    "who": "读者" if row["role"] == "reader" else "你",
+                    "who": "reader" if row["role"] == "reader" else "you",
                     "said": STOPPED if row["status"] == "stopped" else row["text"],
                 }
                 for row in earlier[-self.policy()["discussion_turns"] :]
@@ -228,7 +250,7 @@ class Discussion:
                 "price": price,
                 "day_change_pct": quote.get("change_pct"),
                 "since_advice_pct": pct_change(price, advisory["price"]) if advisory else None,
-                "reader_position": self._research.position(watch, price) or "未持有",
+                "reader_position": self._research.position(watch, price) or NOT_HELD,
             },
             "reader_now": {
                 "kind": said["kind"],
@@ -242,7 +264,8 @@ class Discussion:
         material = self._material(watch, answer_id)
         reply, receipt = await self._llm.answer(
             Reply,
-            user="以下是这次讨论的材料：\n" + json.dumps(material, ensure_ascii=False, separators=(",", ":")),
+            user="Material for this discussion:\n"
+            + json.dumps(material, ensure_ascii=False, separators=(",", ":")),
             task="discussion",
         )
         if (row := self._store.discussion_message(answer_id)) is None or row["status"] != "pending":
@@ -269,10 +292,10 @@ class Discussion:
         return [
             {"at": row["created_at"]}
             | (
-                {"who": "读者", "how": KINDS[row["kind"]]}
+                {"who": "reader", "how": row["kind"]}
                 | ({"about_this_passage": row["quote"][:RETOLD_CHARS]} if row["quote"] else {})
                 if row["role"] == "reader"
-                else {"who": "分析师"}
+                else {"who": "analyst"}
             )
             | {"said": row["text"][:RETOLD_CHARS]}
             for row in said[-RETOLD_TURNS:]

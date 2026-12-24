@@ -15,19 +15,37 @@ Key = Literal["a", "b", "c"]
 class Condition(BaseModel, extra="forbid"):
     key: Key
     test: str = Field(
-        min_length=1, description="这项可由约定时点和来源核对的事实判据；统一指标、门槛和等号归属"
+        min_length=1,
+        description=(
+            "The factual test for this outcome, which can be checked at the agreed time and against the "
+            "agreed source. Use the same measure and the same threshold throughout, and say which side of "
+            "it equality falls on"
+        ),
     )
 
 
 class Boundary(BaseModel, extra="forbid"):
     event_id: str
-    cases: list[Condition] = Field(description="按优先级排的判据，先判哪一个由原计划的行动和退出条件决定")
-    otherwise: Key = Field(description="在证据齐全且前述判据均不成立时唯一剩余的原结果")
+    cases: list[Condition] = Field(
+        description=(
+            "The tests in order of priority; which one is judged first is decided by the actions and exit "
+            "conditions of the original plan"
+        )
+    )
+    otherwise: Key = Field(
+        description=(
+            "The one original outcome that remains when the evidence is complete and none of the tests "
+            "above holds"
+        )
+    )
 
 
 class BoundaryEdits(BaseModel, extra="forbid"):
     events: list[Boundary] = Field(
-        description="只改被点名事件的证据边界；若不能保留原有行动和结果名称，给空列表"
+        description=(
+            "Change only the evidence boundaries of the events that were named. An empty list when the "
+            "original actions and outcome names cannot be kept"
+        )
     )
 
 

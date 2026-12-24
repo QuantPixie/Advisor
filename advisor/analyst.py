@@ -27,8 +27,11 @@ from .analytics.ticket import describe_standing, draft_order
 from .consistency import check_consistency
 from .dossier import Dossier
 from .event_consistency import event_problems
+from .evidence import MATERIAL as MATERIAL_INTRO
+from .evidence import PRICE_DATA
 from .exit_consistency import Restrictions, exit_problems, invalidation_conflict
 from .feasibility import (
+    Refusal,
     account_facts,
     advice_shift,
     allowed_advice,
@@ -41,7 +44,7 @@ from .llm import LLM, DraftRejected, ReusedResearch
 from .narration import tell
 from .research import BENCHMARK, Research
 from .reuse import memo_clock, reuse_request, reuse_verdict
-from .schemas import BULLISHNESS, STANCES, Analysis
+from .schemas import BULLISHNESS, STANCES, Analysis, as_asked
 from .settings import Settings
 from .sources import SourceError
 from .sources.sec import FILING_TEXT_CHARS, LEGACY_FILING_CHARS, Sec
@@ -86,15 +89,18 @@ def expiry_rules(broker: Any) -> str:
     rules = getattr(broker, "option_expiry", None)
     if not rules:
         return (
-            "券商没有公布期权到期日怎么处理：按清算所的惯例估计（到期时实值 0.01 美元以上的自动行权），"
-            "并在给持有者的建议里写明这个假设"
+            "The broker has not published how it handles an option's expiration day. Estimate by the "
+            "clearing house's convention (options at least $0.01 in the money at expiration are exercised "
+            "automatically), and state this assumption in the advice for holders."
         )
     return (
-        f"{broker.label} 公布的规则：到期日美东 {rules['reviewed_from']} 起逐个检查当天到期的期权持仓，"
-        "不再接受开新仓或展期的委托；"
-        f"多头期权实值 {rules['itm_by']:g} 美元以上时，账户有足够的股票（看跌）或资金（看涨）就到期自动行权，"
-        "不够就趁它还在实值时被卖掉；平值和虚值的通常任其作废，略虚值的也可能被卖掉；"
-        f"行权指令收到 {rules['exercise_until']} 为止。"
+        f"Rules published by {broker.label}: on the expiration day, from {rules['reviewed_from']} Eastern "
+        "time, it reviews each option position expiring that day and accepts no more orders that open or "
+        f"roll a position. A long option at least ${rules['itm_by']:g} in the money is exercised "
+        "automatically at expiration when the account has enough shares (for a put) or cash (for a call); "
+        "when it does not, the option is sold while it is still in the money. Options at the money or out "
+        "of the money are usually left to expire worthless, and one slightly out of the money may also be "
+        f"sold. Exercise instructions are accepted until {rules['exercise_until']} Eastern time."
     )
 
 
@@ -120,6 +126,19 @@ STEADY = (
     "company_history",
     "previous_advice",
     "previous_plan",
+)
+# What was measured by rule: its labels are kept in Chinese, and said in the reader's language in the
+# material. The rest of the material holds words of the reader's, a model's or a publisher's.
+MEASURED = (
+    "market",
+    "options",
+    "fundamentals",
+    "valuation",
+    "earnings",
+    "filing_history",
+    "filing_signals_90d",
+    "holdability",
+    "manipulation_signals",
 )
 MOVE_STORIES = 200  # material stories read for the hours of one large move: the weightiest is named
 
@@ -536,7 +555,8 @@ class Analyst:
         def material() -> str:
             ordered = {key: context[key] for key in STEADY if key in context}
             ordered |= {key: value for key, value in context.items() if key not in STEADY}
-            return "以下是本次分析的材料：\n" + json.dumps(ordered, ensure_ascii=False, separators=(",", ":"))
+            ordered |= {key: wording.relabelled(ordered[key]) for key in MEASURED if key in ordered}
+            return MATERIAL_INTRO + json.dumps(ordered, ensure_ascii=False, separators=(",", ":"))
 
         async def refresh_material() -> str | None:
             nonlocal news_ids, note, trigger_news, signals
@@ -697,7 +717,7 @@ class Analyst:
                 and pending == []
             )
 
-            def judged(balances: dict) -> tuple[dict, list[str], dict, dict]:
+            def judged(balances: dict) -> tuple[dict, list[Refusal], dict, dict]:
                 # Everything but the balances is the reading just taken: shares, orders, contracts.
                 current = facts(
                     frame | {"account": {k: balances.get(k) for k in ACCOUNT_SHOWN} if balances else {}}
@@ -716,7 +736,14 @@ class Analyst:
                 replaced = replacement_for(draft, ruled, sized_now, current, orders_clear)
                 if replaced["conditional_only"]:
                     reasons.append(
-                        "长期看涨只能作条件比较；不可作为首选：" + ", ".join(replaced["limitations"])
+                        Refusal(
+                            "replacement",
+                            "long_call",
+                            wording.say(
+                                "长期看涨只能作条件比较；不可作为首选：{limits}",
+                                limits=", ".join(replaced["limitations"]),
+                            ),
+                        )
                     )
                 entries = equity_capacity(sized_now, current)
                 found = current | {
@@ -726,20 +753,20 @@ class Analyst:
                 }
                 return found, reasons, replaced, allowed_advice(reasons, entries, replaced)
 
-            found, reasons, checked_replacement, now = judged(current_account)
+            found, refusals, checked_replacement, now = judged(current_account)
             numbers_at = checked_at
             # A reading that failed, or found nothing, is never answered by an earlier one that did.
             if basis_account is not None and found["account_current"]:
-                kept, kept_reasons, kept_replacement, then = judged(basis_account)
+                kept, kept_refusals, kept_replacement, then = judged(basis_account)
                 if then != now:
                     raise DraftRejected(
                         wording.say(
                             "研判期间账户资金的变化改变了计划能否执行（{what}）。这份新计划未保存，"
                             "原有计划不变；下次研判会按最新账户来写。",
-                            what="；".join(advice_shift(then, now)),
+                            what=wording.say("；").join(advice_shift(then, now)),
                         )
                     )
-                found, reasons, checked_replacement = kept, kept_reasons, kept_replacement
+                found, refusals, checked_replacement = kept, kept_refusals, kept_replacement
                 numbers_at = basis_at
                 found["account_as_of"] = basis_at
             judgment = draft.model_dump()
@@ -750,14 +777,8 @@ class Analyst:
                 if invalidation_conflict(judgment["action"], restrictions):
                     found["requires_judgment_rewrite"] = True
             # Keep the rule of origin next to each refusal, without copying its text into timing.
-            codes = [
-                "equity"
-                if reason.startswith("正股买入 ")
-                else "replacement"
-                if reason.startswith("长期看涨只能作条件比较")
-                else "options"
-                for reason in reasons
-            ]
+            reasons = [refusal.text for refusal in refusals]
+            codes = [refusal.code for refusal in refusals]
             for code, problems in (
                 ("events", events),
                 ("exits", exits),
@@ -834,9 +855,12 @@ class Analyst:
                 updated
                 + first_receipt.memo
                 + (
-                    "\n\n以下是尚未发布的草稿。根据本次材料中的最新新闻重新检查所有部分，"
-                    "更新受到影响的判断和计划，保留仍然成立的内容。旧查证备忘可能未覆盖新增新闻。\n"
-                    + analysis.model_dump_json()
+                    "\n\nWhat follows is the draft, not yet published. Check every part again by the latest "
+                    "news in this material, update the judgments and the plan where they are affected, and "
+                    "keep what still holds. The earlier research memo may not cover the added news.\n"
+                    + json.dumps(
+                        as_asked(analysis.model_dump(mode="json")), ensure_ascii=False, separators=(",", ":")
+                    )
                 )
             )
         # What became of the research step: an earlier memo used again, none asked for, or what the
@@ -1281,7 +1305,7 @@ class Analyst:
                     "observations": fact_history.material(observed.get(article["id"], [])),
                     "published_at": article["published_at"],
                     "publisher": article["publisher"],
-                    "source_grade": TIER_LABELS[article["tier"]],
+                    "source_grade": wording.say(TIER_LABELS[article["tier"]]),
                     "title": article["title"],
                     "summary": article["summary_zh"] or article["summary"],
                     "excerpt": (article["content"] or "")[:FILING_TEXT_CHARS] or None,
@@ -1369,17 +1393,13 @@ class Analyst:
             }
         return {
             "as_of": iso(utcnow()),
-            "price_data": {
-                "live": "实时或延迟行情",
-                "simulated": "模拟数据，仅用于演示",
-                "none": "未配置行情源",
-            }[snapshot["data_mode"]],
+            "price_data": PRICE_DATA[snapshot["data_mode"]],
             "symbol": symbol,
             "company": {"name": snapshot["name"], **(snapshot["profile"] or {})},
             "reader_position": snapshot["position"]
-            or ("未持有" if self._research.account else "账户仓位未知"),
+            or (prompts.NOT_HELD if self._research.account else prompts.HOLDING_UNKNOWN),
             "reader_note": watch.get("note") or None,
-            "trigger": {"kind": TRIGGERS.get(trigger, trigger), "detail": note or None},
+            "trigger": {"kind": wording.say(TRIGGERS.get(trigger, trigger)), "detail": note or None},
             **self._news_context(symbol, trigger_news, coverage),
             "market": market,
             "options": options or None,
@@ -1400,7 +1420,7 @@ class Analyst:
             if previous is None
             else {
                 "at": previous["created_at"],
-                "stance": STANCES[previous["stance"]],
+                "stance": wording.say(STANCES[previous["stance"]]),
                 "headline": previous["headline"],
                 "price_then": previous["price"],
                 "conviction": previous["conviction"],

@@ -102,7 +102,7 @@ async def test_the_second_analysis_keeps_the_memo_and_citations_but_skips_the_we
     assert engine.llm.calls[-2:] == ["analysis+web", "analysis"]
     assert '"web_research":"memo"' in engine.llm.prompts[-1]
     assert engine.llm.prompts[-1].endswith(MEMO)
-    assert "这次没有重新联网" in engine.llm.prompts[-1]
+    assert "the web has not been searched again this time" in engine.llm.prompts[-1]
     assert [finding["quote"] for finding in second["analysis"]["research"]] == [QUOTE, ""]
     log = second["context"]["research"]
     assert (log["reused_from"], log["reused_hours"], log["reuse_chain"]) == (first["id"], 0.0, 1)
@@ -260,7 +260,7 @@ async def test_opencodex_with_existing_memo_only_runs_the_answer_and_keeps_it_th
         tools = command[command.index("--tools") + 1]
         runs.append((tools, prompt))
         assert tools == "" and prompt.count(MEMO) == 1
-        assert "2.5 小时前" in prompt and "这一步不能再联网检索" in prompt
+        assert "2.5 hours ago" in prompt and "This part cannot search the web again" in prompt
         schema = json.loads(command[command.index("--json-schema") + 1])
         shape = set(schema["properties"])
         if len(runs) == 1:

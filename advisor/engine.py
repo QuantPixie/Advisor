@@ -276,7 +276,7 @@ def _said(part: dict[str, Any] | None, *keys: str) -> dict[str, Any] | None:
 
 def _setting_said(setting: dict[str, Any] | None) -> dict[str, Any] | None:
     """What goes on around a stock as the page shows it: the trend of its sector's fund and of each
-    index said in the reader's language. The analyst's copy stays as it is measured."""
+    index said in the reader's language. The snapshot keeps them as they are measured."""
     if not setting:
         return setting
     market = setting.get("market")
@@ -3932,8 +3932,8 @@ class Engine:
         market = snapshot["market"]
         return {
             **snapshot,
-            # The snapshot is the analyst's material too, which stays Chinese: the page gets copies,
-            # with the labels it shows said in the reader's language.
+            # The snapshot is what the rules work from, and keeps its labels in Chinese: the page gets
+            # copies, with the labels it shows said in the reader's language.
             "market": market and market | {"trend": _said(market["trend"], "label")},
             "options": _said(snapshot["options"], "mood", "term_structure"),
             "holdability": _holdability_said(snapshot["holdability"]),

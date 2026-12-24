@@ -70,6 +70,25 @@ def labels[Key](names: Mapping[Key, str]) -> dict[Key, str]:
     return {key: say(label) for key, label in names.items()}
 
 
+def relabelled[Record](record: Record) -> Record:
+    """A copy of ``record`` with every fixed label in it said in the reader's language.
+
+    A label kept with what was measured (a trend, a grade, the name of a factor) is kept in Chinese,
+    because rules go by it. Where a whole record is handed on, to a model for one, this looks up every
+    text in it that is an entry of the table from its first character to its last. Not for a record
+    that holds what the reader or a model wrote: their words stay theirs, whatever entry they match.
+    """
+    if not _table:
+        return record
+    if isinstance(record, str):
+        return _table.get(record, record)  # type: ignore[return-value]
+    if isinstance(record, Mapping):
+        return {key: relabelled(value) for key, value in record.items()}  # type: ignore[return-value]
+    if isinstance(record, list | tuple):
+        return [relabelled(value) for value in record]  # type: ignore[return-value]
+    return record
+
+
 def joined(items: Iterable[str]) -> str:
     """Several items in one run of text, listed the way the language in force lists them: 甲、乙 or "a, b"."""
     return say("、").join(items)

@@ -390,10 +390,13 @@ known combos that start with it and Fast aliases. Only these three tasks can con
 triage, the analyst (a full analysis and a scheduled review share it), web research, the advisors,
 web reading, discussion, checkpoints, weighing news against a plan, background tidying and the global assistant; no kind of work runs under a prompt kept
 anywhere else. Open any
-of them from the task table on the Models page to read it in full and change it in place; the prompts
-are written in Chinese, and stay so when the interface is in English; each task is then told, after its
-prompt, to write for you in English, keeping the schema's fixed values, quotations and an event carried
-over unchanged as they are (the Models page shows that note with the prompt). A version that
+of them from the task table on the Models page to read it in full and change it in place, up to 60,000
+characters. The prompts are written in English whichever language the interface is in. After its prompt
+each task is told to think and search the web in English, and to write what you read in the language you
+chose, keeping the schema's fixed values, quotations and an event carried over unchanged as they are (the
+Models page shows that note with the prompt). What an advisor is asked and what it answers are shown to
+you too, so both are in your language. Work that no page shows, such as the research memo and web
+reading, is in English throughout. What you add to a prompt may be in either language. A version that
 only adds text before or after the built-in wording keeps following that wording: when a later release
 improves it, what you added is carried over. For a split analysis those additions surround the shared
 and per-part instructions. A rewrite of the built-in text is sent in full to every part, and when the

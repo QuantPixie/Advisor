@@ -83,15 +83,16 @@ def spec(panel: dict[str, str]) -> dict[str, Any]:
     return {
         "name": TOOL,
         "description": (
-            "把一个难判断的问题交给一位资深顾问，得到他的意见。顾问看不到你的材料，问题要自成一体："
-            "要判断什么、关键事实和数字、你倾向的结论、拿不准的地方。每位顾问每次只能问一次。"
-            "可选的顾问：" + "、".join(f"{name}（{panel[name]}）" for name in names)
+            "Put a hard question to a senior advisor and get their opinion. The advisor cannot see your "
+            "material, so the question has to stand on its own: what has to be judged, the key facts and "
+            "figures, the conclusion you lean towards, and what you are unsure of. Each advisor may be asked "
+            "only once. Advisors to choose from: " + ", ".join(f"{name} ({panel[name]})" for name in names)
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "advisor": {"type": "string", "enum": names, "description": "顾问的名称"},
-                "question": {"type": "string", "description": "自成一体的问题"},
+                "advisor": {"type": "string", "enum": names, "description": "The advisor's name"},
+                "question": {"type": "string", "description": "The question, standing on its own"},
             },
             "required": ["advisor", "question"],
             "additionalProperties": False,
@@ -139,11 +140,11 @@ async def serve(settings: dict[str, Any]) -> None:
     async def call(name: str, given: dict[str, Any]) -> tuple[str, bool]:
         advisor, question = str(given.get("advisor") or ""), str(given.get("question") or "").strip()
         if advisor not in panel:
-            return f"没有名为 {advisor} 的顾问；可选：{'、'.join(panel)}", True
+            return f"There is no advisor named {advisor}. Choose from: {', '.join(panel)}", True
         if not question:
-            return "问题是空的", True
+            return "The question is empty", True
         if advisor in asked:
-            return f"{advisor} 这次已经问过了，每位顾问只能问一次", True
+            return f"{advisor} has been asked already, and each advisor may be asked only once", True
         asked.add(advisor)
         model = panel[advisor]
         head = settings.get("heads", {}).get(model, model)
@@ -181,12 +182,12 @@ async def serve(settings: dict[str, Any]) -> None:
                 detail = (body.get("error") or {}).get("message") if isinstance(body, dict) else ""
                 raise RuntimeError(f"HTTP {answer.status_code} {detail or ''}".strip())
             if isinstance(body, dict) and body.get("status", "completed") != "completed":
-                raise RuntimeError("顾问回答未完成")
+                raise RuntimeError("the advisor's answer was not completed")
             if not opinion:
-                raise RuntimeError("顾问没有给出文字")
+                raise RuntimeError("the advisor gave no text")
         except (httpx.HTTPError, ValueError, RuntimeError) as error:
             row["error"] = str(error) or type(error).__name__
-            return f"没能问到 {advisor}：{row['error']}。请不靠这位顾问的意见继续。", True
+            return f"{advisor} could not be asked: {row['error']}. Go on without this opinion.", True
         else:
             row["opinion"] = opinion
             return opinion, False

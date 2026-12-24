@@ -8,6 +8,7 @@ import pytest
 from conftest import analysis
 from pydantic import ValidationError
 
+from advisor import evidence
 from advisor import llm as llm_module
 from advisor.jev import Asked
 from advisor.llm import LLM, LLMError, Reply
@@ -172,7 +173,7 @@ async def test_shadow_never_sends_originals_or_sets_any_field(tmp_path):
     old = [r | {"status": "waiting"} for r in reversed(p["exits"])]
     old.append(old[1].copy())
     user = (
-        "以下是本次分析的材料：\n"
+        evidence.MATERIAL
         + json.dumps({"previous_plan": {"steps": old}, "account": "ACCOUNT-PRIVATE"})
         + " end"
     )
@@ -250,7 +251,7 @@ async def test_broken_shadow_setup_cannot_discard_an_accepted_repair(tmp_path):
 # What follows goes through ``LLM.answer`` and ``told``, as a real analysis does: the plan is one part of
 # an answer written in parts, so its writer is told the role's prompt and the plan's own piece.
 
-MATERIAL = "以下是本次分析的材料：\n"
+JUDGMENT_PART = "[The “Judgment” part]"
 
 
 def shadow_judge():
@@ -293,7 +294,7 @@ async def in_parts(
 
     runner._complete = complete
     try:
-        user = MATERIAL + json.dumps({"previous_plan": {"steps": []}})
+        user = evidence.MATERIAL + json.dumps({"previous_plan": {"steps": []}})
         result, _ = await runner.answer(Analysis, user=user, task=task, research=False)
         if drain:
             await asyncio.gather(*runner._basis_observers)
@@ -322,9 +323,10 @@ async def test_default_staged_plan_writer_is_observed(tmp_path, variant):
     assert [row["basis"] for row in result["plan"]["exits"]] == ["touch", "close"]
     # The real writer is never told the analyst prompt alone: this is what the old comparison missed.
     assert told["plan"] == told["repair"] == plan_prompt != SYSTEM["analyst"].text
-    assert told["plan"] != told["judgment"] and "【“判断”这一步】" not in told["plan"]
+    assert told["plan"] != told["judgment"]
+    assert JUDGMENT_PART in told["judgment"] and JUDGMENT_PART not in told["plan"]
     assert ("计划专家，回答要短" in told["plan"]) == (variant == "role_reworded")
-    assert ("the reader reads English" in told["plan"]) == (variant == "english")
+    assert ("meant for the reader in English" in told["plan"]) == (variant == "english")
     j.ask.assert_awaited_once()
     assert j.ask.await_args.args[0] == "plan_basis"
     assert j.record.call_args.args == ("plan_basis", "shadow")
@@ -350,7 +352,26 @@ async def test_a_readers_own_analyst_prompt_is_still_not_observed(tmp_path, vari
     j.skipped.assert_called_once_with("plan_basis", "custom_prompt")
 
 
-@pytest.mark.parametrize("change", ["", "Keep the earlier targets, confirm on the close.", "。，；"])
+async def test_an_english_plan_gives_the_same_kinds_of_cue_and_keeps_its_own_words_here(tmp_path):
+    j = shadow_judge()
+    change = "Keeps the previous plan's take-profit, but the ACCOUNT-PRIVATE stop is no longer as before."
+    await in_parts(tmp_path, j, change=change, language="en")
+    j.ask.assert_awaited_once()
+    assert j.ask.await_args.args[1]["change_clues"] == [
+        *("retain", "[omitted]", "prior", "[omitted]", "target", "boundary", "exception", "[omitted]"),
+        *("stop", "[omitted]", "negation", "retain", "boundary"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "",
+        "Keep the earlier targets, confirm on the close.",
+        "Nothing noted on a small stopping point.",  # an English cue is a whole word
+        "。，；",
+    ],
+)
 async def test_no_cue_in_our_words_is_not_worth_a_question(tmp_path, change):
     j = shadow_judge()
     result, _, _ = await in_parts(tmp_path, j, change=change)

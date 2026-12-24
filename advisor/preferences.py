@@ -54,12 +54,14 @@ class Preference:
     kind: str  # "number" | "usd" | "switch" | "choice" | "time" | "times" | "days" | "zone"
     between: tuple[float, float] = (0, 0)  # a number's range, both ends included
     choices: dict[str, str] = field(default_factory=dict)  # a choice's values, and the page's words for each
-    does: str = ""  # what it does, in a sentence or two (``ABOUT``)
+    does: str = ""  # what it does, in a sentence or two (``ABOUT``); none where the label says it all
 
     @property
     def about(self) -> str:
         """What it does, in the reader's language."""
-        return wording.say(self.does)
+        if self.does:
+            return wording.say(self.does)
+        return wording.say("{label}。", label=wording.say(self.label))
 
 
 def _number(where: tuple[str, ...], label: str, low: float, high: float) -> Preference:
@@ -180,9 +182,7 @@ ABOUT = {
     ),
 }
 CATALOGUE = {name: replace(listed, does=ABOUT[name]) for name, listed in LISTED.items()} | {
-    f"tuning.{key}": replace(
-        _number((tuning.TITLE,), field.label, field.low, field.high), does=field.label + "。"
-    )
+    f"tuning.{key}": _number((tuning.TITLE,), field.label, field.low, field.high)
     for key, field in tuning.FIELDS.items()
 }
 # How a value is written out in a proposal, for the kinds whose answer is the same for every setting.
@@ -191,9 +191,9 @@ WRITTEN = {
     "usd": "USD >= 0 (0 = off)",
     "switch": "on / off",
     "time": "HH:MM",
-    "times": f"HH:MM，可以填几个（最多 {MOST_TIMES} 个），用逗号分隔；留空就是不发送",
-    "days": f"{' '.join(WEEKDAYS)} 中的一个或几个，用逗号分隔",
-    "zone": "IANA 时区名，例如 Asia/Shanghai",
+    "times": f"HH:MM, several allowed (at most {MOST_TIMES}), separated by commas; empty to send nothing",
+    "days": f"one or more of {' '.join(WEEKDAYS)}, separated by commas",
+    "zone": "an IANA time zone name, for example Asia/Shanghai",
 }
 
 
@@ -315,14 +315,14 @@ def shown(settings: Settings, *, advanced: str | None = None) -> list[dict[str, 
         if advanced and (section != "tuning" or tuning.group(key) != advanced):
             continue
         low, high = listed.between
-        written = f"{low:g}–{high:g}{' 之间的整数' if _whole(name) else ''}"
+        written = f"{low:g}–{high:g}{', a whole number' if _whole(name) else ''}"
         rows.append(
             {
                 "name": name,
                 "on_the_page": f"{place(name)} → {wording.say(listed.label)}",
                 "about": listed.about,
                 "now": settings[section][key],
-                "may_be": listed.choices or WRITTEN.get(listed.kind, written),
+                "may_be": wording.labels(listed.choices) or WRITTEN.get(listed.kind, written),
             }
         )
     return rows

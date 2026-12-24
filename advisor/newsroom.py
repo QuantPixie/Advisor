@@ -822,7 +822,7 @@ class Newsroom:
                 "symbols": row["symbols"],
                 "company": names.get(row["symbols"][0], ""),
                 "publisher": row["publisher"],
-                "source_grade": TIER_LABELS[row["tier"]],
+                "source_grade": wording.say(TIER_LABELS[row["tier"]]),
                 "published_at": row["published_at"],
                 "title": row["title"],
                 "summary": row["summary"][:400],
@@ -848,7 +848,7 @@ class Newsroom:
         batch = await self._llm.structured(
             TriageBatch,
             task="triage",
-            user="请判断以下新闻：\n" + json.dumps(payload, ensure_ascii=False, indent=1),
+            user="Judge the following stories:\n" + json.dumps(payload, ensure_ascii=False, indent=1),
         )
         counts = Counter(verdict.id for verdict in batch.items)
         verdicts = {verdict.id: verdict for verdict in batch.items if counts[verdict.id] == 1}

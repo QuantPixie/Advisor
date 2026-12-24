@@ -35,32 +35,35 @@ def test_a_part_is_told_what_every_part_shares_and_then_its_own():
     assert OURS == prompts.ANALYST_SHARED + "".join(prompts.ANALYST_STAGES.values())
     assert prompts.staged("analyst", "", {}) == prompts.in_force("analyst", {}) == OURS
     assert sum(map(len, told.values())) < 3 * len(OURS) * 0.75  # a quarter less to read, at the least
+    # What is said after the material names a part as that part's own section is headed.
+    assert list(prompts.PART_NAMES) == [label for label, _ in PARTS[Analysis]]
+    for stage, name in zip(stages, prompts.PART_NAMES.values(), strict=True):
+        assert f"[The “{name}” part]" in prompts.ANALYST_STAGES[stage]
     # What is in which piece: looking things up and the fields of the judgment; the plan's own rules;
     # the background file. The numbers are the ones the prompt's caution names them by.
-    assert "9. 主动查证" in told["judgment"] and "关于输出字段" in told["judgment"]
-    assert (
-        "12. 把建议落成一份读者执行得了的计划" in told["plan"] and "10. 利用并维护背景档案" in told["horizon"]
-    )
+    assert "9. Check for yourself" in told["judgment"] and "About the output fields" in told["judgment"]
+    assert "12. Turn the advice into a plan the reader can carry out" in told["plan"]
+    assert "10. Use the background file and keep it up" in told["horizon"]
     for stage, own in (
-        ("judgment", "9. 主动查证"),
-        ("plan", "12. 把建议落成"),
-        ("horizon", "10. 利用并维护"),
+        ("judgment", "9. Check for yourself"),
+        ("plan", "12. Turn the advice"),
+        ("horizon", "10. Use the background file"),
     ):
         assert all(own not in text for other, text in told.items() if other != stage)
     # What holds for every part is in every part: sources marked, the account's limits, the reader's choices.
     for shared in (
-        "13. 标明出处",
-        "14. 既看水平也看变化",
+        "13. Give the source",
+        "14. Look at the change as well as the level",
         "account_feasibility",
-        "账户仓位未知",
+        prompts.HOLDING_UNKNOWN,
         "reader_way",
     ):
         assert shared in prompts.ANALYST_SHARED
     # An event left alone is copied with everything it is known again by (``plan.inherited``).
-    kept = told["plan"][told["plan"].index("不改的事件") :][:160]
+    kept = told["plan"][told["plan"].index("For an event that does not change") :][:240]
     assert all(name in kept for name in ("what", "at", "when", "question", "source", "metric", "evidence"))
     # The reader may confirm an order in advance: the analyst is no longer told nothing is sent for them.
-    assert "不会让程序自动下单" not in OURS and "预授权" in prompts.ANALYST_SHARED
+    assert "never places an order" not in OURS and "confirm that step in advance" in prompts.ANALYST_SHARED
     # A prompt that is not told in pieces is the same whatever part is named.
     assert prompts.staged("triage", "plan", {}) == prompts.SYSTEM["triage"].text
     assert len(OURS) < prompts.MAX_CHARS * 0.8  # a reader's additions still fit beside it
@@ -83,54 +86,61 @@ def test_a_readers_own_wording_reaches_every_part_whole():
 
 def test_the_research_step_is_briefed_and_its_memo_says_what_became_of_it():
     brief = prompts.research_brief(7)
-    assert "最多不超过 7 次搜索" in brief and "不要读取本地文件" in brief and "不下投资结论" in brief
+    assert "never more than 7 searches" in brief and "Do not read local files" in brief
+    assert "draw no investment conclusion" in brief
     # The researcher verifies and stops; it is not told how to write a judgment.
     told = prompts.SYSTEM["research"].text
-    assert "什么时候停" in told and "最多 12 条" in told and "最多 4 条" in told and "输出：" in told
-    assert "stance" not in told and "这份答案分" not in brief
+    assert "When to stop" in told and "at most 12" in told and "at most 4 items" in told and "Output:" in told
+    assert "stance" not in told and "This answer is written in" not in brief
 
     assert prompts.MEMO_STATES == ("complete", "interrupted", "failed", "reused", "disabled")
     done = prompts.memo_note("complete", '{"findings":[]}')
-    assert done.startswith("\n\n联网查证已经完成，查证备忘如下。这一步不能再联网检索，")
-    assert done.endswith('research 字段据此填写。\n{"findings":[]}')
-    cut_short = prompts.memo_note("interrupted", "【hearing】Dec 3", error="超时")
-    assert "联网查证没有做完（超时），以下是中断前已经查到的原始结果" in cut_short and "只是线索" in cut_short
-    assert cut_short.endswith("\n【hearing】Dec 3")
-    failed = prompts.memo_note("failed", error="没有连上")
-    assert "联网查证没有成功（没有连上）" in failed and failed.endswith("research 给空列表。")
-    again = prompts.memo_note("reused", "备忘", hours=2.5)
-    assert "2.5 小时前" in again and "这次没有重新联网" in again and "这一步不能再联网检索" in again
+    closed = "This part cannot search the web again: "
+    assert done.startswith("\n\nThe web research is done, and the research memo follows. " + closed)
+    assert done.endswith('fill in the research field from the memo.\n{"findings":[]}')
+    cut_short = prompts.memo_note("interrupted", "[hearing] Dec 3", error="timed out")
+    assert "The web research was not finished (timed out)." in cut_short
+    assert "only a set of leads" in cut_short and cut_short.endswith("\n[hearing] Dec 3")
+    failed = prompts.memo_note("failed", error="no connection")
+    assert "The web research did not succeed (no connection)." in failed
+    assert failed.endswith("give an empty list for research.")
+    again = prompts.memo_note("reused", "memo", hours=2.5)
+    assert "2.5 hours ago" in again and "has not been searched again this time" in again and closed in again
     assert prompts.memo_note("disabled") == ""  # nothing was looked up and nothing is said of it
     with pytest.raises(TypeError):
-        prompts.memo_note("reused", "备忘")  # how old a borrowed memo is has to be said
+        prompts.memo_note("reused", "memo")  # how old a borrowed memo is has to be said
 
 
 def test_how_readily_advisors_are_asked_goes_by_the_weight_of_the_judgment():
     assert (
         list(prompts.CONSULT_WHEN) == ["hard", "weighty", "always"] and prompts.CONSULT_DEFAULT == "weighty"
     )
-    told = prompts.consult_note("advisor-a（a）、advisor-b（b）", "weighty")
-    for tier in ("- 不咨询：", "- 问一位顾问：", "- 问两位顾问"):
+    told = prompts.consult_note("advisor-a (a), advisor-b (b)", "weighty")
+    for tier in ("- Do not consult:", "- Ask one advisor:", "- Ask two advisors"):
         assert tier in told
     # An account nobody could read is not a holding, and advice merely kept is not asked about again.
-    assert "“未持有”和“账户仓位未知”都不算持有" in told and "你只是维持原来的建议" in told
-    assert "previous_advice" in told and "同一组事实只问一次" in told and "mcp__advisors__consult" in told
+    assert f"neither “{prompts.NOT_HELD}” nor “{prompts.HOLDING_UNKNOWN}” counts as holding" in told
+    assert "you are only keeping the earlier advice" in told and "previous_advice" in told
+    assert "Ask about one set of facts only once" in told and "mcp__advisors__consult" in told
     assert "subagent_type" in prompts.consult_note("a", "hard", "claude")
-    assert "每一次下结论之前都要先咨询" in prompts.consult_note("a", "always")
+    assert "Consult every time before you conclude" in prompts.consult_note("a", "always")
     # The advisor looks for the other reading of the facts and says which step it would change.
     advisor = prompts.SYSTEM["advisor"].text
-    assert "另一种说法" in advisor and "哪一步" in advisor and "300 字以内" in advisor
+    assert "another account" in advisor and "which step of the plan" in advisor
+    assert "within 190 words" in advisor
     # A later part does not ask again, and is held to the judgment it follows.
-    assert "{opinions}" in prompts.PART_HEARD and "沿用" in prompts.PART_HEARD
-    later = prompts.PART_NEXT.format(count=3, first="判断", label="操作计划", written="{}")
-    assert "stance、action 和 if_wrong" in later and later.endswith("已经写好的部分：\n{}")
+    assert "{opinions}" in prompts.PART_HEARD and "use their opinions as they are" in prompts.PART_HEARD
+    later = prompts.PART_NEXT.format(count=3, first="Judgment", label="Operating plan", written="{}")
+    assert "check its stance, action and if_wrong" in later
+    assert later.endswith("What is already written:\n{}")
 
 
 def test_a_judgment_an_order_may_wait_on_says_what_is_missing_and_guesses_nothing():
     checkpoint = prompts.SYSTEM["checkpoint"].text
-    assert "遇到第一个 yes 或第一个 unknown 就停" in checkpoint and "没读到不等于没发生" in checkpoint
-    assert "证据不足，就说缺的是哪个来源或哪条事实" in checkpoint and "answer 填 unclear" in checkpoint
-    assert "引用具体数字。" not in checkpoint  # a figure is quoted where the material has one, never demanded
+    assert "Stop at the first yes or the first unknown" in checkpoint
+    assert "not having read something does not mean it did not happen" in checkpoint
+    assert "put unclear and say what is missing" in checkpoint
+    assert "Quote specific figures." not in checkpoint  # quoted where the material has one, never demanded
     # The trader's readings of a signed text are as they were: verbatim proof, and unknown when unsure.
     judge, review = prompts.SYSTEM["event_judge"].text, prompts.SYSTEM["event_review"].text
     assert "copied verbatim" in judge and "answer unknown" in judge and "never name an outcome" in judge
@@ -138,15 +148,14 @@ def test_a_judgment_an_order_may_wait_on_says_what_is_missing_and_guesses_nothin
     assert "never loosen the signed criteria" in prompts.SYSTEM["event_criteria"].text
     # What the rules already found is not counted again by the reviewer of a draft.
     draft = prompts.SYSTEM["draft_check"].text
-    assert "rule_findings" in draft and "只报一次" in draft and "previous_findings" in draft
+    assert "rule_findings" in draft and "only once" in draft and "previous_findings" in draft
     # Short answers are asked for where a short answer is all that is used.
-    assert (
-        "不超过 40 字" in prompts.SYSTEM["triage"].text
-        and "恰好返回一条结果" in prompts.SYSTEM["triage"].text
-    )
-    assert "event_type" in prompts.SYSTEM["triage"].text and "40-59" in prompts.SYSTEM["triage"].text
-    assert "先看 needed" in prompts.SYSTEM["comparison"].text
-    assert "页面文字之后" in prompts.SYSTEM["reading"].text
+    triage = prompts.SYSTEM["triage"].text
+    assert "at most 25 words (40 characters in Chinese)" in triage
+    assert "Return exactly one result for each input" in triage
+    assert "event_type" in triage and "40-59" in triage
+    assert "Look at needed first" in prompts.SYSTEM["comparison"].text
+    assert "after the page text" in prompts.SYSTEM["reading"].text
 
 
 def test_an_event_left_alone_can_be_copied_whole_from_the_last_plan():
@@ -216,14 +225,20 @@ async def test_material_begins_with_what_stays_the_same_and_ends_with_this_momen
     # A story weighed against the plan: the plan first, then the clock, the quote and the story.
     engine._consider(await a_story(engine, "later", "Nvidia names a date for its investor day"))
     await settle(engine, "NVDA", 2)
-    weighed = shown(next(p for p in engine.llm.prompts if p.startswith("以下是要对照的计划和新消息")))
+    weighed = shown(
+        next(
+            p
+            for p in engine.llm.prompts
+            if p.startswith("The plan in force and the new stories to compare with it:")
+        )
+    )
     assert list(weighed)[:5] == ["symbol", "advice_in_force", "plan", "awaited_events", "as_of"]
     assert list(weighed)[5:8] == ["quote_now", "news", "observations"]
 
     # A talk about the analysis: the advice, the background and the talk so far, then now.
     engine.discuss("NVDA", "ask", "止损为什么放在这里？")
     await asyncio.gather(*list(engine._tasks))
-    talk = list(shown(next(p for p in engine.llm.prompts if p.startswith("以下是这次讨论的材料"))))
+    talk = list(shown(next(p for p in engine.llm.prompts if p.startswith("Material for this discussion:"))))
     assert talk == [
         "symbol",
         "company",
@@ -306,8 +321,8 @@ async def test_a_page_is_shown_before_the_question_asked_of_it():
     )
     await reader.read("https://www.banking.senate.gov/h", "听证是哪一天？")
     (material,) = asked
-    assert material.startswith("网页地址：https://www.banking.senate.gov/h\n")
-    assert material.endswith("\n---\nHearing on December 3, 2026.\n---\n\n要回答的问题：听证是哪一天？")
+    assert material.startswith("Page address: https://www.banking.senate.gov/h\n")
+    assert material.endswith("\n---\nHearing on December 3, 2026.\n---\n\nQuestion to answer: 听证是哪一天？")
 
 
 async def test_page_reuse_counts_identical_prefixes_across_questions_and_never_stores_the_url():

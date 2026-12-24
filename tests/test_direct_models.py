@@ -184,7 +184,7 @@ def idea(model=SONNET):
 def wire(store, monkeypatch):
     """A proxy that answers what it is given, or never, and a record of what the Models page is told."""
     fake = FakeLLM()
-    fake.told = lambda task: f"prompt for {task}"
+    fake.told = lambda task, language=True: f"prompt for {task}"
     fake.opencodex = SimpleNamespace(
         models=AsyncMock(return_value=rows()), ensure=AsyncMock(return_value=BASE)
     )
@@ -230,7 +230,7 @@ async def test_another_model_or_effort_is_another_policy_and_goes_out_with_every
     pick("")
     for place, name, moved in (
         (wire.llm.opencodex, "ensure", AsyncMock(return_value="http://127.0.0.1:12346")),
-        (wire.llm, "told", lambda task: "another prompt"),
+        (wire.llm, "told", lambda task, language=True: "another prompt"),
     ):
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(place, name, moved)

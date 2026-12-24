@@ -364,12 +364,102 @@ def _for_holders(told: str) -> bool:
     return bool(_HOLDS.search(rest)) and not _ENTRY.search(rest)
 
 
+# Keep a retained question on the original parser even when it quotes English terms.
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U000323af]")
+# A second test beside a price. A consequence ("and the thesis is wrong") does not
+# qualify. Keep this vocabulary shared with the draft check for executable lines.
+_STOCK_EN = r"(?:share |stock )?price|stock"
+_MEASURE_EN = (
+    r"earnings(?: estimates?)?|(?:forward )?guidance|(?:gross |operating )?margins?|volume|"
+    r"(?:free )?cash flow|revenue(?: growth)?|sales(?: growth)?|vix|(?:sector |broad market )?index|sector|"
+    r"peers|(?:broad(?:er)? )?market|yield|s&p 500|(?:(?:\d+|[#@])[- ]day )?(?:moving )?average"
+)
+
+
+def _test_of(metric: str) -> str:
+    metric = rf"(?:the )?(?:{metric})"
+    return (
+        rf"(?:{metric} (?:(?:also |still )?(?:(?:weaken|deteriorate|rise|fall|drop|break|climb|contract|"
+        r"turn|decline|increase|decrease|exceed|grow|recover|close|trade|spike|jump)s?|(?:miss|cross)(?:es)?)"
+        r"|(?:is|are|was|were) (?:also |still )?(?:above|below|over|under|higher|lower|raised|cut|lowered|"
+        r"weak|down|up|negative|positive|reduced|breaking|falling|rising|weakening|rolling over|turning)"
+        r"|(?:has|have) (?:also )?(?:turned|weakened|fallen|risen|broken|rolled over|deteriorated|"
+        r"been (?:cut|lowered|withdrawn)))\b"
+        r"|(?:the )?(?:company|management|board) (?:has |also )*(?:cuts?|lower(?:s|ed)|"
+        r"withdr(?:aws?|ew|awn)|suspend(?:s|ed)|warn(?:s|ed)|miss(?:es|ed))\b"
+        r"|(?:a )?(?:cut to|drop in|decline in) (?:the )?(?:earnings|guidance|revenue|margins?)\b"
+        rf"|(?:(?:it|{metric}) )?(?:(?:stays?|remains?|holds?) (?:there )?"
+        r"(?:above|below|under|over|for|through|until|at least)|fails? to (?:hold|recover|reclaim|break))\b)"
+    )
+
+
+CONDITION = _test_of(f"{_MEASURE_EN}|{_STOCK_EN}")
+# After "if", the stock's own price may only be the price just named, said again.
+ELSEWHERE = rf"(?:the )?(?:{_MEASURE_EN}|company|management|board)\b"
+
+
+# An English question can ask the reader about one explicit threshold. Consume the whole
+# question, timing and evidence. Do not turn this into a test that can answer itself.
+_EN_EXIT = r"(?:sell|exit|trim|reduce)(?: (?:all shares|the (?:entire )?position))?"
+_EN_ASK = rf"(?:should (?:we|I|the reader) |whether to ){_EN_EXIT}"
+_EN_BOUNDS = {
+    "<": ("below", "under", "less than", "<"),
+    ">": ("above", "over", "greater than", ">"),
+    "≤": ("at or below", "no higher than", "<=", "≤"),
+    "≥": ("at or above", "no lower than", ">=", "≥"),
+}
+_EN_OPS = {word: op for op, words in _EN_BOUNDS.items() for word in words}
+
+
+def _english(
+    symbol: str, fields: tuple[str, str, str], answers: tuple[tuple[str, str, str], ...]
+) -> Reading | None:
+    title, when, question = (" ".join(s.split()).strip(".?").lower() for s in fields)
+    if title and not re.fullmatch(
+        r"(?:(?:daily|intraday|closing) )?(?:price|exit|stop|position|risk)(?: (?:review|check|alert))?",
+        title,
+    ):
+        return None
+    name = rf"(?:{re.escape(symbol.lower())}|it|the stock)"
+    close = rf"(?:{name} closes?|(?:the )?(?:official )?clos(?:e|ing price)(?: is)?)"
+    touch = rf"(?:{name} trades?|(?:the )?(?:stock |share )?(?:price|quote)(?: is)?)"
+    side = "|".join(map(re.escape, _EN_OPS))
+    found = re.fullmatch(
+        rf"(?:(?:if|when) )?(?:(?P<close>{close})|{touch}) (?P<side>{side}) "
+        rf"(?:usd |\$ *)?(?P<price>{SUM})(?: dollars?| usd)?",
+        re.sub(rf"^{_EN_ASK} (?:if|when) |,? {_EN_ASK}$", "", question, flags=re.I),
+    )
+    if not found or not re.search(_EN_ASK, question, re.I):
+        return None
+    value = float(found["price"].replace(",", ""))
+    closing = bool(found["close"])
+    timing = r"(?:(?:check|review) )?(?:daily|(?:each|every) (?:trading )?day)"
+    timing += r"(?: after (?:the )?close)?" if closing else r"(?: during regular (?:trading )?hours)?"
+    if (closing and "intraday" in title) or (not closing and "closing" in title):
+        return None
+    if not value or (when and not re.fullmatch(timing, when)):
+        return None
+    for _, proof, _ in answers:
+        if proof and not re.fullmatch(
+            rf"(?:the )?reader (?:confirms?|approves?|declines?|rejects?|chooses?)"
+            rf"(?: (?:not )?(?:to )?(?:{_EN_EXIT}|hold|the (?:sale|exit)))?[.]?",
+            " ".join(proof.split()),
+            re.I,
+        ):
+            return None
+    return Reading(_EN_OPS[found["side"]], value, "close" if closing else "touch", "", (), False, True, ())
+
+
 @lru_cache(maxsize=1024)
 def read(
     symbol: str, issuer: str, fields: tuple[str, str, str], answers: tuple[tuple[str, str, str], ...]
 ) -> Reading | None:
     """The price a question turns on. ``issuer`` is a pattern of the company's names, ``fields`` the
     event's name, its time and its question, and ``answers`` each outcome's label, evidence and response."""
+    if re.search(_EN_ASK, fields[2], re.I) and not (
+        any(map(CJK.search, fields)) or any(CJK.search(word) for row in answers for word in row)
+    ):
+        return _english(symbol, fields, answers)
     names = "|".join(filter(None, (re.escape(symbol), issuer)))
     said = [_plain(text, names) for text in fields]
     if not any(map(FIGURE.search, said)):

@@ -239,7 +239,11 @@ async def test_news_never_answers_for_a_slower_indicator(engine):
     engine._consider(await a_story(engine, "lagging", "Nvidia trails the market by the most in a decade"))
     second = (await settle(engine, "NVDA", 2))[0]
 
-    gate = next(prompt for prompt in engine.llm.prompts if prompt.startswith("以下是要对照的计划和新消息"))
+    gate = next(
+        prompt
+        for prompt in engine.llm.prompts
+        if prompt.startswith("The plan in force and the new stories to compare with it:")
+    )
     asked = json.loads(gate.split("\n", 1)[1])
     assert asked["awaited_events"] == [heard]  # what news may settle: the hearing, not the indicator's event
     assert slow in {event["id"] for event in asked["plan"]["events"]}  # still part of the plan it is shown

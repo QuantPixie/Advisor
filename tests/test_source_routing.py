@@ -722,7 +722,7 @@ async def test_equity_history_keeps_accounts_modes_and_local_observations_separa
                 f"2026-12-{day:02}",
             )
     result = await e.assistant.account_history(None, "1W")
-    assert result["observations"] == 2 and "本地" in result["basis"]
+    assert result["observations"] == 2 and "local record" in result["basis"]
     assert result["days"] == [["2026-12-07", 125], ["2026-12-11", 120]]
     assert result["max_drawdown_pct"] == -4
 
@@ -732,7 +732,7 @@ async def test_equity_history_keeps_accounts_modes_and_local_observations_separa
         return [{"day": "2026-12-10", "equity": 1234}]
 
     broker.history = history
-    with pytest.raises(Unanswerable, match="变更"):
+    with pytest.raises(Unanswerable, match="has changed"):
         await e.assistant.account_history(None, "1Y")
 
 

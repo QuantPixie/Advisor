@@ -78,7 +78,9 @@ PRIVATE = re.compile(
     r"(?:账户|持仓|委托|下单|资金|仓位|买入|卖出|止损|限价|股数|成本价|密钥|[0-9]+\s*股|"
     r"账号|密码|身份证|口令|开户|电话|邮箱|秘钥|信用卡|\d{9,}|[a-zA-Z0-9_-]{32,}|"
     r"\b(?:shares|(?<!court )order|position|account|password|secret|api.?key|token|buy|sell|stop.loss|"
-    r"limit.price|brokerage|portfolio)\b|[@$])",
+    r"limit.price|brokerage|portfolio|passwords?|passcode|credentials?|"
+    r"(?:working|pending|limit|stop|buy|sell) orders?|stoploss|credit card|"
+    r"(?:core|trading) (?:lot|holding)|cash balance|buying power|email address|phone number)\b|[@$])",
     re.I,
 )
 # What a plan may say of its reader besides. No word of such a text is searched for, nor a query of the plan

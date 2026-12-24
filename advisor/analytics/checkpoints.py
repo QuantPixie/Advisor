@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, time, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..util import MARKET_TZ
 
@@ -21,10 +21,40 @@ ISSUERS = {
     "NVDA": r"英伟达|NVIDIA",
     "WULF": r"TeraWulf",
 }
+FUND_STRUCTURE = re.compile(
+    r"基金结构|无杠杆|跟踪标普|\b(?:fund structure|unleveraged|tracks? (?:the )?S&P)\b", re.I
+)
 REVIEW = r"复核|看盘|核对|核实|判断|复查|核价|review|check\b|decide"
 IMMEDIATE = re.compile(r"(?:发布|公布|披露)后?(?:即|立即|马上)(?:核|查|判断)")
 CLOCK = re.compile(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)")
 DAY = re.compile(r"(?:(\d{4})[年-])?(\d{1,2})月(\d{1,2})日|(\d{4})-(\d{2})-(\d{2})")
+# The same said in English, which is read with its spaces: a day after the disclosure, the first session it
+# can be acted on in, the time before the open, and a check that waits for nothing.
+_CHECKED = r"\b(?:re-?check|review|check|verif|read|judg|decid|settl|assess)\w*\b"
+_SOME = r"(?:(?:full|regular|normal|US|available) )*"
+_LATER_DAY = re.compile(
+    rf"\b(?:first|next|following) {_SOME}(?:trading|business|market) day\b"
+    r"|\b(?:next|following) (?:day|morning)\b|\bthe (?:day|morning) after\b",
+    re.I,
+)
+_FIRST_SESSION = re.compile(rf"\b(?:first|next|following) {_SOME}(?:(?:trading|market) )?session\b", re.I)
+_BEFORE_OPEN = re.compile(rf"\bbefore (?:the )?{_SOME}(?:(?:market|session) )?open(?:s|ing)?\b", re.I)
+_AT_ONCE = re.compile(
+    r"\b(?:immediately|at once|right away|straight away|as soon as (?!the (?:market|session|stock)\b))", re.I
+)
+_AFTER_CLOSE = re.compile(
+    rf"{_CHECKED}[^.;,]{{0,40}}\bafter (?:the )?{_SOME}(?:market )?close[sd]?\b(?! of\b)", re.I
+)
+_CLOCK_EN = r"([01]?\d|2[0-3]):([0-5]\d)(?: ?([ap])\.?m\b\.?)?"
+_REVIEW_CLOCK = (
+    re.compile(rf"{_CHECKED}[^.;\d]{{0,60}}?\b(?:at|from) {_CLOCK_EN}", re.I),
+    re.compile(rf"\b{_CLOCK_EN}(?: (?:US )?(?:ET|Eastern(?: time)?))? (?:review|check)\b", re.I),
+)
+_NOT_CHECKED = re.compile(rf"\b(?:not|never|don['’]t|no need to)\b[^.;]{{0,20}}{_CHECKED}", re.I)
+_ELSEWHERE = re.compile(
+    r"\b(?:UTC|GMT|BST|CET|HKT|JST|[PCM][SD]?T)\b"
+    r"|\b(?:Beijing|Shanghai|Hong Kong|Tokyo|London|Pacific|Central) time\b"
+)
 ORDINAL = r"一二三四1234"
 QUARTER = rf"(?:第?([{ORDINAL}])(?:财?季度|财季)|[Qq]([1-4]))"
 FISCAL = re.compile(r"(?:FY)?(20\d\d|(?<=FY)\d\d)(?:财年|年)?(?:的)?" + QUARTER, re.I)
@@ -63,18 +93,27 @@ def fiscal_period(point: dict) -> str:
         if match := FISCAL.search(re.sub(r"\s+", "", point.get(key) or "")):
             year, number, q = match.groups()
             return f"{2000 + int(year) % 100}Q{ORDINAL.index(number or q) % 4 + 1}"
+    # Only one period is usable. A future quarter in a question may refer to guidance.
+    periods = re.findall(r"\bF?Q([1-4])\s+(?:FY\s*)?(20\d\d)\b", point.get("what") or "", re.I)
+    if len(periods) == 1:
+        q, year = periods[0]
+        return f"{year}Q{q}"
     return ""
 
 
 def closing(point: dict) -> bool:
     text = subject(point)
     if re.search(
-        r"收盘价|收盘(?:检|确认|是否|高|低|跌|涨|不|超过)|正式收盘|official close|closing price", text, re.I
+        r"收盘价|收盘(?:检|确认|是否|高|低|跌|涨|不|超过)|正式收盘|official close|closing price"
+        r"|\b(?:close[sd]?|finish(?:es|ed)? the day) (?:at or )?(?:below|above|under|over|beneath)\b"
+        r"|\b(?:daily|session|regular[- ]session) close\b",
+        text,
+        re.I,
     ):
         return True
     if not point.get("check") and re.search(r"财报|业绩|earnings|results|成交情况", text, re.I):
         return False
-    return bool(re.search(r"收盘后|收盘时|after (?:the )?close", text, re.I))
+    return bool(re.search(r"收盘后|收盘时|after (?:the )?close\b(?! of\b)", text, re.I))
 
 
 def kind(point: dict) -> str:
@@ -95,25 +134,37 @@ def kind(point: dict) -> str:
     for name, pattern in (
         ("pce", r"\bPCE\b|核心PCE|PCE物价|个人收入与支出|personal consumption expenditures"),
         ("cpi", r"CPI|消费(?:者)?物价指数|consumer price index"),
-        ("jobs", r"非农|失业率|就业报告|nonfarm|employment situation"),
+        (
+            "jobs",
+            r"非农|失业率|就业报告|nonfarm|employment situation|jobs "
+            r"report|unemployment rate|non-farm payrolls?",
+        ),
         ("minutes", r"(?:FOMC|美联储|议息).*?(?:纪要|记录|minutes)"),
-        ("fed", r"FOMC|议息|联邦基金利率|点阵图"),
-        ("court", r"法院|裁定|禁令|诉讼|court order|injunction"),
-        ("flows", r"净流[入出]|净申赎|净赎回|fund flows?"),
-        ("holdings", r"前(?:十|1[0〇])大(?:重仓|持仓|成分)|top (?:ten|10) holdings"),
+        (
+            "fed",
+            r"FOMC|议息|联邦基金利率|点阵图|\b(?:fed funds|federal funds rate|dot plot|"
+            r"Fed (?:rate )?(?:meeting|decision|statement)|Federal Reserve rate decision)\b",
+        ),
+        ("court", r"法院|裁定|禁令|诉讼|court order|injunction|court ruling|court decision"),
+        ("flows", r"净流[入出]|净申赎|净赎回|fund flows?|\bnet (?:inflows?|outflows?|redemptions?)\b"),
+        ("holdings", r"前(?:十|1[0〇])大(?:重仓|持仓|成分)|top (?:ten|10) (?:holdings|constituents)"),
         (
             "earnings",
-            r"财报|业绩稿|业绩发布|业绩说明会|业绩公告|季度业绩|季度收入|电话会|earnings|"
-            r"\b(?:financial|quarterly|annual|full[- ]year|Q[1-4]) results\b",
+            r"财报|业绩稿|业绩发布|业绩说明会|业绩公告|季度业绩|季度收入|电话会|"
+            r"earnings|results call|quarterly conference call|"
+            r"\b(?:first|second|third|fourth)[- ]quarter (?:results|report)\b|"
+            r"\b(?:financial|quarterly|annual|full[- ]year|Q[1-4](?: (?:FY)?20\d\d)?) results\b",
         ),
         (
             "filing",
-            r"公告|披露|公开文章|8-K|10-[KQ]|季报|年报|合同|协议|招股|申报|增发|SEC\b|注册文件|正式变更|prospectus|filing",
+            r"公告|披露|公开文章|8-K|10-[KQ]|季报|年报|合同|协议|招股|申报|增发|SEC\b|注册文件|正式变更|prospectus|"
+            r"filing|official disclosure|SEC report|quarterly report|annual report",
         ),
         (
             "news",
             r"新闻|新闻稿|监管批准|产品发布|正式表态|官方声明|审批结果|独立证据|独立报道|"
-            r"多家媒体|交叉证实|press release|regulatory approval|independent confirmation",
+            r"多家媒体|交叉证实|press release|regulatory approval|independent "
+            r"confirmation|official statement|independent reports?",
         ),
     ):
         if re.search(pattern, text, re.I):
@@ -131,9 +182,12 @@ def qualifying_filing(point: dict, doc: dict) -> bool:
         return False
     tests = (
         (r"重述|不可再依赖|restatement|non.reliance", r"\brestat(?:e|ed|ement)|non.reliance|no longer rely"),
-        (r"租赁|付款表", r"\blease(?:s|d)?\b.{0,180}\b(?:payments?|obligations?|rent|maturit\w+)\b"),
         (
-            r"跟踪目标|杠杆|基金结构|持有方式",
+            r"租赁|付款表|\blease (?:payments?|obligations?|maturities)\b",
+            r"\blease(?:s|d)?\b.{0,180}\b(?:payments?|obligations?|rent|maturit\w+)\b",
+        ),
+        (
+            r"跟踪目标|杠杆|基金结构|持有方式|fund structure|tracking objective|leverage ratio",
             r"change.{0,75}(?:benchmark|investment objective|index|leverage)",
         ),
         (
@@ -157,7 +211,7 @@ def qualifying_filing(point: dict, doc: dict) -> bool:
             r"|\b(?:approv\w+|suspend\w*|suspension|halt\w*|recall\w*|defects?|safety)\b.{0,140}"
             r"\b(?:FSD|self.driving|autonomous|robotaxis?|autopilot)\b",
         ),
-        (r"强平|清算|强制卖出", r"liquidat(?:ion|ed)|forced sale"),
+        (r"强平|清算|强制卖出|liquidation|forced sales?", r"liquidat(?:ion|ed)|forced sale"),
         (r"长期协议|长协|合同|租约", r"\b(?:agreement|contract|lease)\b"),
         (
             r"建设|投产|项目",
@@ -168,7 +222,7 @@ def qualifying_filing(point: dict, doc: dict) -> bool:
             r"市场份额|市场占有率|竞争地位|market share",
             r"\b(?:market share|competitive position|share of (?:the )?market)\b",
         ),
-        (r"收购|合并", r"\b(?:merger|acqui\w+)\b"),
+        (r"收购|合并|\b(?:mergers?|acquisitions?)\b", r"\b(?:merger|acqui\w+)\b"),
     )
     patterns = [p for key, p in tests if re.search(key, subject(point), re.I)]
     if patterns:
@@ -233,6 +287,25 @@ def review_time(
             return None
         original = written
     local = original.astimezone(MARKET_TZ)
+    # Require a date, an explicit Eastern clock and a review verb together. A date
+    # offered as an estimate must not create a new appointment or move a signed one.
+    timing = " ".join((point.get("when") or "").split())
+    if not structured and (
+        appointment := re.fullmatch(
+            r"(?:review|check|verify|decide) (?:on )?(20\d\d-\d\d-\d\d) "
+            r"(?:at )?([01]?\d|2[0-3]):([0-5]\d) ET[.]?",
+            timing,
+            re.I,
+        )
+    ):
+        try:
+            day = date.fromisoformat(appointment[1])
+        except ValueError:
+            pass
+        else:
+            candidate = datetime.combine(day, time(int(appointment[2]), int(appointment[3])), MARKET_TZ)
+            if local <= candidate <= local + timedelta(days=14):
+                local = candidate
     if not structured and not re.search(r"北京时间|美西|伦敦时间|(?:UTC|GMT|PST|PDT)\b", when, re.I):
         for match in CLOCK.finditer(when):
             before, after = when[: match.start()], when[match.end() :]
@@ -266,7 +339,8 @@ def review_time(
     if (
         (
             closing(point)
-            or re.search(r"收盘后(?:复核|判断|核对)|after (?:the )?close", when, re.I)
+            or re.search(r"收盘后(?:复核|判断|核对)", when)
+            or _AFTER_CLOSE.search(timing)
             or ("收盘" in when and "买单" in subject(point) and "成交" in subject(point))
         )
         and local.time() < time(16, 5)
@@ -293,18 +367,51 @@ def _review_clock(when: str) -> time | None:
     return time(int(clock[1]), int(clock[2])) if clock else None
 
 
+class Told(NamedTuple):
+    """What an English sentence says of the review."""
+
+    clock: time | None = None  # in New York
+    later: bool = False  # on a trading day after the disclosure
+    before: bool = False  # before the open
+    session: bool = False  # in the first session after it, which may be the same day's
+
+
+def _in_english(point: dict) -> Told | None:
+    """The review as an English sentence puts it; None where the sentence is not in English.
+
+    A sentence that rules the check out, names another time zone or wants the check at once says nothing
+    here, and the review is due as soon as there is something to read."""
+    when = " ".join((point.get("when") or "").split())
+    if not re.search(r"[A-Za-z]", when) or re.search(r"[\u3400-\u9fff]", when):
+        return None
+    if _NOT_CHECKED.search(when) or _ELSEWHERE.search(when) or _AT_ONCE.search(when):
+        return Told()
+    clock = None
+    if found := next(filter(None, (pattern.search(when) for pattern in _REVIEW_CLOCK)), None):
+        hour, minute, half = int(found[1]), int(found[2]), (found[3] or "").lower()
+        clock = time(hour % 12 + 12 * (half == "p") if half else hour, minute)
+    return Told(
+        clock,
+        bool(_LATER_DAY.search(when)),
+        bool(_BEFORE_OPEN.search(when)),
+        bool(_FIRST_SESSION.search(when)),
+    )
+
+
 def publication_session(point: dict) -> tuple[time | None, bool, bool] | None:
     """An explicit exchange session, optional clock, and whether to wait for the next date.
 
     A later trade has no say over when a report can first be read. Restrict this to
     undated results. A signed event and an explicit review appointment keep their clocks.
     """
+    if kind(point) != "earnings":
+        return None
+    if told := _in_english(point):
+        if not (told.later or told.before or told.session):
+            return None
+        return told.clock or (time(9) if told.before else None), told.later, told.before
     when = re.sub(r"\s+", "", point.get("when") or "").replace("：", ":")
-    if (
-        kind(point) != "earnings"
-        or IMMEDIATE.search(when)
-        or re.search(r"北京时间|美西|伦敦时间|UTC|GMT|PST|PDT", when, re.I)
-    ):
+    if IMMEDIATE.search(when) or re.search(r"北京时间|美西|伦敦时间|UTC|GMT|PST|PDT", when, re.I):
         return None
     later = bool(re.search(r"(?:首个|第一个|下一(?:个)?)交易日|次日|第二天|翌日", when))
     before = "开盘前" in when
@@ -323,13 +430,16 @@ def after_publication(point: dict, published: datetime) -> datetime:
     """Earliest review after a real disclosure for an event with no reliable calendar date."""
     when = re.sub(r"\s+", "", point.get("when") or "").replace("：", ":")
     local = published.astimezone(MARKET_TZ)
-    if IMMEDIATE.search(when) or re.search(r"北京时间|美西|伦敦时间|UTC|GMT|PST|PDT", when, re.I):
+    if told := _in_english(point):
+        clock, later, before = told.clock, told.later, told.before
+    elif IMMEDIATE.search(when) or re.search(r"北京时间|美西|伦敦时间|UTC|GMT|PST|PDT", when, re.I):
         return local
-    clock = _review_clock(when)
-    later = re.search(r"首个(?:可操作)?交易日|第一个交易日|下一交易日|次日|第二天|翌日", when)
-    if not clock and "开盘前" not in when and not later:
+    else:
+        clock, before = _review_clock(when), "开盘前" in when
+        later = bool(re.search(r"首个(?:可操作)?交易日|第一个交易日|下一交易日|次日|第二天|翌日", when))
+    if not (clock or before or later):
         return local
-    at = clock or (time(9) if "开盘前" in when else local.time())
+    at = clock or (time(9) if before else local.time())
     first = datetime.combine(local.date(), at, MARKET_TZ)
     if first < local or later:
         first += timedelta(days=1)

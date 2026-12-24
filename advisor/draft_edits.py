@@ -23,18 +23,26 @@ CHANGED_LIMIT = 40  # past this many changed fields in one part, the part is nam
 
 class TextEdit(BaseModel):
     path: str = Field(
-        description="要改的文字字段在草稿里的路径，用点和从 0 开始的下标，例如 summary、action.holders、"
-        "plan.events.1.outcomes.0.then"
+        description=(
+            "The path in the draft of the text field to change, with dots and indexes counted from 0, for "
+            "example summary, action.holders or plan.events.1.outcomes.0.then"
+        )
     )
-    text: str = Field(min_length=1, description="这个字段改好后的完整文字")
+    text: str = Field(min_length=1, description="The complete corrected text of this field")
 
 
 class DraftEdits(BaseModel):
     edits: list[TextEdit] = Field(
-        description="只靠改写文字就能解决的问题，逐个字段给出改好的文字；只改问题所在的字段，其余一字不动"
+        description=(
+            "For problems that rewording alone can solve, the corrected text field by field. Change only "
+            "the fields the problem is in, and leave every other word as it is"
+        )
     )
     rewrite: list[Part] = Field(
-        description="还必须改价位、比例、步骤、结果、选项或其他非文字内容的部分；只改文字就够的不要列"
+        description=(
+            "The parts in which a price level, a percentage, a step, an outcome, a choice or anything else "
+            "that is not text also has to change. Do not list a part where changing the text is enough"
+        )
     )
 
 

@@ -9,9 +9,12 @@ import httpx
 import pytest
 from conftest import FakeLLM
 
+from advisor import wording
 from advisor.calibration_judges import MAX_OUTPUT, TASK, Judges
+from advisor.llm import LLM
 from advisor.opencodex import OpencodexError, catalogue
-from advisor.settings import Settings
+from advisor.prompts import language_note
+from advisor.settings import DEFAULTS, Settings
 
 ASTRA = "gpt-6.3-astra"
 OPUS = "claude-opus-5-6"
@@ -46,7 +49,7 @@ def models():
 @pytest.fixture
 def blind(store, monkeypatch):
     llm = FakeLLM()
-    llm.told = lambda name: f"role and prompt for {name}"
+    llm.told = lambda name, language=True: f"role and prompt for {name}"
     llm.opencodex = SimpleNamespace(
         models=AsyncMock(return_value=models()), ensure=AsyncMock(return_value=BASE)
     )
@@ -162,7 +165,7 @@ async def test_changed_selection_or_endpoint_never_dispatches(blind):
     for model, use in [("unknown", "research"), (ASTRA, "same_story"), (ASTRA, "screen")]:
         assert (await judges.ask(model, use, **CASE, stamp=stamp))["error"]
     original = judges.llm.told
-    judges.llm.told = lambda name: "different wording"
+    judges.llm.told = lambda name, language=True: "different wording"
     assert (await judges.ask(ASTRA, "research", **CASE, stamp=stamp))["error"] == "changed"
     judges.llm.told = original
     proxy.ensure.return_value = "http://example.invalid"
@@ -173,6 +176,27 @@ async def test_changed_selection_or_endpoint_never_dispatches(blind):
     proxy.models.side_effect = OpencodexError("secret")
     assert (await judges.ask(ASTRA, "research", **CASE, stamp=stamp))["error"] == "unavailable"
     assert not sent
+
+
+@pytest.fixture
+def told(tmp_path):
+    """How a task is told in earnest, made before the client these tests stand in."""
+    return LLM(DEFAULTS["llm"], tmp_path).told
+
+
+async def test_another_language_of_the_pages_asks_for_no_new_confirmation(told, blind):
+    judges, sent, replies = blind
+    judges.llm.told = told
+    stamp = (await judges.preview("research", [CASE]))["stamp"]
+    notes = {wording.language(): language_note(TASK)}
+    wording.use("en")
+    notes["en"] = language_note(TASK)
+    assert (await judges.preview("research", [CASE]))["stamp"] == stamp and notes["zh"] != notes["en"]
+    replies.append(answer())
+    assert not (await judges.ask(ASTRA, "research", **CASE, stamp=stamp))["error"]
+    # The reason is asked for in the language the pages are in now.
+    (asked,) = [part for part in json.loads(sent[0].content)["input"] if part["role"] == "developer"]
+    assert notes["en"] in asked["content"][0]["text"] and notes["zh"] not in asked["content"][0]["text"]
 
 
 @pytest.mark.parametrize(

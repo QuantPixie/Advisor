@@ -206,8 +206,30 @@ def draft(event, rows, price, quote=None, *, wire=False, headline=False, names=(
             "limit_price": round(limit, 2) if limit else None,
             "type": "limit",
         }
-        if re.search(r"盘前|盘后|after.hours|pre.market", o.get("then") or "", re.I):
+        then = o.get("then") or ""
+        # Do not infer extended hours from a prohibition or an earnings release time.
+        if re.search(r"盘前|盘后", then) or (
+            re.search(r"\b(?:after[- ]hours|pre[- ]market)\b", then, re.I)
+            and re.search(r"\b(?:buy|sell|place|submit|trade|execute)\b", then, re.I)
+            and not re.search(
+                r"\b(?:no|not|never|don['’]t|without|exclude|avoid|prohibit|regular (?:session|hours) only|"
+                r"release|report|earnings|announcement)\b",
+                then,
+                re.I,
+            )
+        ):
             extended = True
+    # All branches share this switch. A restriction in any one rules it out for the whole draft.
+    if any(
+        re.search(
+            r"\b(?:regular (?:session|hours) only|(?:no|never|not|don['’]t|avoid|exclude)\b"
+            r"[^.;\n]{0,48}\b(?:pre[- ]?market|after[- ]?hours|extended[- ]hours))\b",
+            o.get("then") or "",
+            re.I,
+        )
+        for o in event["outcomes"]
+    ):
+        extended = False
     return {
         "source": HEADLINE_SOURCE if form == HEADLINE_FORM else "sec_event" if current else "sec_filing",
         "wire_ready": wire,

@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from typing import NamedTuple
 
+from . import wording
 from .analytics import overlays
 from .analytics.plan import option_uses
 from .analytics.ticket import COMBINED, committed_to_sell, option_order
+from .prompts import NOT_HELD
 from .util import finite, parse_iso
+
+QUOTES = "quotes"  # what a refusal is about when no option use could be priced at all
+
+
+class Refusal(NamedTuple):
+    """One recommendation the account rules out. ``code`` and ``about`` say which, and are what the
+    program compares; ``text`` says it in the reader's language and is only ever shown."""
+
+    code: str  # "equity", "options" or "replacement"
+    about: str  # the tranche's id, the use of options (``overlays.NAMES``), or ``QUOTES``
+    text: str
 
 
 def account_facts(
@@ -27,7 +41,7 @@ def account_facts(
         finite(position.get("shares"))
         if isinstance(position, dict)
         else 0.0
-        if position == "未持有"
+        if position == NOT_HELD
         else None
     )
     if shares is not None:
@@ -84,29 +98,35 @@ def account_facts(
     }
 
 
-def account_problems(plan: dict, facts: dict) -> list[str]:
+def account_problems(plan: dict, facts: dict) -> list[Refusal]:
     """Firm option choices must fit at least one lot; conditional comparisons may stay in the prose."""
     issues = []
     for kind in option_uses(plan.get("options")):
-        name = overlays.NAMES[kind]
+        use = wording.say(overlays.NAMES[kind])
 
-        def reject(why: str, name: str = name) -> None:
-            issues.append(f"{name}：{why}")
+        def reject(text: str, kind: str = kind) -> None:
+            issues.append(Refusal("options", kind, text))
 
         if not facts["account_current"] or not facts["options_known"] or facts["shares"] is None:
-            reject("未读到当前账户、期权持仓或挂单，只能作条件比较。")
+            reject(wording.say("{use}：未读到当前账户、期权持仓或挂单，只能作条件比较。", use=use))
             continue
         account = facts["account"]
         level = account["options_level"]
         needed = max(overlays.NEEDS[kind], COMBINED if kind in ("put_spread", "collar") else 0)
         if level is None or level < needed:
-            reject(f"需要 {needed} 级期权权限，当前权限不足或未知。")
+            reject(wording.say("{use}：需要 {level} 级期权权限，当前权限不足或未知。", use=use, level=needed))
         if account["options_buying_power"] is None or not account["equity"] or facts["max_order_pct"] is None:
-            reject("期权购买力、净值或单笔上限不完整，不能确认可以下单。")
+            reject(wording.say("{use}：期权购买力、净值或单笔上限不完整，不能确认可以下单。", use=use))
         if kind in ("protective_put", "put_spread", "collar") and not facts["protectable_lots"]:
-            reject(f"持有 {facts['shares']:g} 股，扣除已买和在途保护后可新增 0 张；保护按每张 100 股计算。")
+            reject(
+                wording.say(
+                    "{use}：持有 {shares} 股，扣除已买和在途保护后可新增 0 张；保护按每张 100 股计算。",
+                    use=use,
+                    shares=f"{facts['shares']:g}",
+                )
+            )
         if kind in ("covered_call", "collar") and not facts["callable_lots"]:
-            reject("没有确认可用于备兑的整手正股。")
+            reject(wording.say("{use}：没有确认可用于备兑的整手正股。", use=use))
     return issues
 
 
@@ -139,13 +159,14 @@ def equity_capacity(sized: dict, facts: dict) -> list[dict]:
             or power is None
             or cap is None
         ):
-            reason, executable = "当前账户或本批金额不完整，只能作为条件价位。", None
+            reason, executable = wording.say("当前账户或本批金额不完整，只能作为条件价位。"), None
         elif shares < 1:
-            reason, executable = "按当前仓位上限和已有持仓，该档可买 0 股。", False
+            reason = wording.say("按当前仓位上限和已有持仓，该档可买 0 股。")
+            executable = False
         elif value > equity * cap / 100:
-            reason, executable = "本批金额超过当前单笔上限。", False
+            reason, executable = wording.say("本批金额超过当前单笔上限。"), False
         elif value > power:
-            reason, executable = "本批金额超过当前股票购买力。", False
+            reason, executable = wording.say("本批金额超过当前股票购买力。"), False
         price = entry.get("price")
         rows.append(
             {
@@ -161,13 +182,13 @@ def equity_capacity(sized: dict, facts: dict) -> list[dict]:
     return rows
 
 
-def allowed_advice(reasons: list[str], entries: list[dict], replacement: dict | None) -> dict:
+def allowed_advice(reasons: list[Refusal], entries: list[dict], replacement: dict | None) -> dict:
     """What the account checks decide, without the balances they quote: which uses are held back,
     whether each quoted tranche can be bought now, in how many whole lots, and whether a long call
     may come first. Two readings of one account that agree on this have not changed the advice,
     however many cents apart their balances are."""
     return {
-        "held_back": sorted({reason.split("：", 1)[0] for reason in reasons}),
+        "held_back": sorted({(reason.code, reason.about) for reason in reasons}),
         "entries": [
             [
                 row["id"],
@@ -186,23 +207,41 @@ def allowed_advice(reasons: list[str], entries: list[dict], replacement: dict | 
 
 def advice_shift(basis: dict, now: dict) -> list[str]:
     """How the advice the account allows differs between two readings, in the reader's words."""
-    said = [f"{key}：现在受限" for key in now["held_back"] if key not in basis["held_back"]]
-    said += [f"{key}：现在不再受限" for key in basis["held_back"] if key not in now["held_back"]]
+
+    def subject(code: str, about: str) -> str:
+        if code == "equity":
+            return wording.say("正股买入 {step}", step=about)
+        if code == "replacement":
+            return wording.say("以长期看涨作首选")
+        if about == QUOTES:
+            return wording.say("缺少报价的期权做法")
+        return wording.say(overlays.NAMES[about])
+
+    said = [
+        wording.say("{subject}：现在受限", subject=subject(*key))
+        for key in now["held_back"]
+        if key not in basis["held_back"]
+    ]
+    said += [
+        wording.say("{subject}：现在不再受限", subject=subject(*key))
+        for key in basis["held_back"]
+        if key not in now["held_back"]
+    ]
     before = {row[0]: row for row in basis["entries"]}
     after = {row[0]: row for row in now["entries"]}
     said += [
-        f"正股买入 {key}：能否买入或可买整手数变了"
+        wording.say("正股买入 {step}：能否买入或可买整手数变了", step=key)
         for key in dict.fromkeys([*before, *after])
         if before.get(key) != after.get(key)
     ]
     if basis["replacement"] != now["replacement"]:
-        said.append("长期看涨：能否作为首选变了")
+        said.append(wording.say("长期看涨：能否作为首选变了"))
     return said
 
 
 def card_problems(
     plan: dict, facts: dict, *, sized: dict, chain: list[dict], today: date, policy: dict | None = None
-) -> list[str]:
+) -> list[Refusal]:
     """Check the plan card's actual contracts and sized tranches with the desk's pure ticket rules.
 
     This checks capacity for the next regular session; fresh quotes and confirmation still belong
@@ -212,7 +251,11 @@ def card_problems(
     # A priced level with zero capacity may still guide a reader, and unknown-account plans
     # can be conditional. A market buy, or a reached and sized buy, is an actual recommendation.
     issues = [
-        f"正股买入 {row['id']}：{row['reason']}"
+        Refusal(
+            "equity",
+            row["id"],
+            wording.say("正股买入 {step}：{reason}", step=row["id"], reason=row["reason"]),
+        )
         for row in equity_capacity(sized, facts)
         if row["executable"] is False and row["at_price"] and (row["price"] is None or row["shares"])
     ]
@@ -223,7 +266,13 @@ def card_problems(
         return issues
     spot, shares, held, account = facts["spot"], facts["shares"], facts["held_options"], facts["account"]
     if not spot or not chain:
-        return ["未读到正股和期权报价，推荐的期权做法只能作条件比较。"]
+        return [
+            Refusal(
+                "options",
+                QUOTES,
+                wording.say("未读到正股和期权报价，推荐的期权做法只能作条件比较。"),
+            )
+        ]
     expiry = (plan.get("options") or {}).get("expiry") or None
     plays = overlays.overlays(
         chain,
@@ -271,8 +320,9 @@ def card_problems(
                 break
             blocked.extend(errors or [play["why_not"]])
         else:
-            reason = (
-                "；".join(dict.fromkeys(blocked)) or "当前批次的股数、到期日或挂牌报价无法组成可执行的一笔。"
+            reason = wording.say("；").join(dict.fromkeys(blocked)) or wording.say(
+                "当前批次的股数、到期日或挂牌报价无法组成可执行的一笔。"
             )
-            issues.append(f"{overlays.NAMES[kind]}：{reason}")
+            use = wording.say(overlays.NAMES[kind])
+            issues.append(Refusal("options", kind, wording.say("{use}：{reason}", use=use, reason=reason)))
     return issues

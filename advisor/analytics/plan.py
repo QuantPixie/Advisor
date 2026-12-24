@@ -144,8 +144,15 @@ _OTHER_BASIS = re.compile(
     r"|(?:可(?:卖出?|售|出售)|未受保护)(?:数量|部分|持仓|股数|股份)?(?:为分母|为基数|的?\d)"
     r"|(?:交易仓|短线仓|新增仓位)(?:为基数|为分母|的?\d)"
     r"|(?:只|仅)(?:作|做|供)?(?:观察|监测|跟踪|提醒)|暂不卖出|分母不明"
-    r"|\b(?:specific (?:lots?|shares)|(?:original|initial|available|free) (?:position|shares|holding)|"
-    r"only (?:the )?(?:trading|tactical) (?:lot|shares)|observe only)\b",
+    r"|\b(?:specific (?:lots?|shares)|"
+    r"(?:initial|original|available|free|sellable|unprotected|unencumbered) (?:positions?|holdings?|shares?)|"
+    r"(?:observe|watch|monitor|alert|notify|review)[- ]only|"
+    r"(?:do not|never|don['’]t) (?:sell|trim|exit) (?:yet|for now)|"
+    r"unknown denominator|denominator (?:is )?(?:unclear|unknown))\b"
+    r"|(?:\b(?:sell|exit|trim|reduce|liquidate)(?: only)?|"
+    r"(?:\d+(?:\.\d+)?\s*(?:%|percent)|\b(?:half|a quarter|one[- ]third)) of)"
+    r" (?:the |our )?(?:trading|tactical|short[- ]term|newly bought|incremental) "
+    r"(?:lots?|shares?|tranches?|positions?|sleeves?)\b",
     re.I,
 )
 
@@ -157,6 +164,15 @@ def review_terms_match(text: str, pct: float) -> bool:
     compact = re.sub(r"\s+", "", text)
     if _OTHER_BASIS.search(compact) or _OTHER_BASIS.search(text):
         return False
+    # Do not borrow a fraction from the probability of an outcome, a drawdown or another price.
+    for amount in re.findall(
+        r"\b(?:sell|trim|reduce|cut|exit)(?: (?:by|another|about|approximately))? "
+        r"(\d+(?:\.\d+)?)\s*(?:%|percent\b)",
+        text,
+        re.I,
+    ):
+        if float(amount) != pct:
+            return False
     if pct == 100 and re.search(r"底仓|保留|不动|长期仓|核心仓|\bcore\b", text, re.I):
         return False
     return all(
@@ -200,7 +216,8 @@ _DEED = (
     r"(?:[减砍降留]|(?<!超)出)掉?(?:一半|[一二三四五六七八九两]成)|[减砍留]\s*\d+(?:\.\d+)?\s*(?:%|％|[成股手张])|"
     r"控制在|[升降调减加增压][至到]|[上下]移|"
     r"\b(?:buy|sell|trim|cut|reduce|add|close|exit|cancel|hedge|raise|lower|move|roll|take|switch|unwind|"
-    r"liquidate|tighten|halve)\b)"
+    r"liquidate|tighten|halve|purchase|dispose of|scale (?:in|out)|sell off|take profits?|"
+    r"(?:increase|decrease) (?:the )?(?:position|stake|holding)|place (?:an? |the )?order)\b)"
 )
 _THING = (
     r"(?:仓位|底仓|持仓|头寸|敞口|保证金|\d+\s*股|期权|认沽|认购|限价单|挂单|(?:剩余|剩下|未成交|原有|全部)的?委托|[加减]仓单|"
@@ -216,7 +233,8 @@ UNDONE = re.compile(
     rf"{_DEED}(?:或?{_DEED}|[或、和及]?{_THING})*|"
     r"^\s*不因(?!.*(?:则|就|便|而是|直接|立即|马上)).*|"
     r"被(?:强制)?(?:出售|卖出|抛售|平仓)|"
-    rf"\b(?:not|never|don't|no need to|without)\s+(?:(?:to|yet|any|further|more)\s+)*{_DEED}(?:\s+{_THING})?",
+    r"\b(?:not(?: a reason to)?|never|don't|no need to|without)\s+"
+    rf"(?:(?:to|yet|any|further|more)\s+)*{_DEED}(?:\s+{_THING})?",
     re.I,
 )
 KEPT = re.compile(
@@ -252,9 +270,24 @@ def goes_on(outcome: dict) -> bool:
 # What the reader may say of a price they were asked about (``market_checks``), in the plan's words:
 # that they want to be asked again when it comes again, or that with this answer it is over.
 _LOOK = r"(?:复核|核[对实查价]|询问|提醒|跟踪|监测|观察|检查|判断|等待)"
-AGAIN = re.compile(rf"(?:再次?|重新|继续|下次|后续|下一?个?交易日).*{_LOOK}")
-OVER = re.compile(rf"(?:不再|不必|不用|无需|无须|停止|结束|取消).*{_LOOK}")
-PUT_OFF = re.compile(rf"(?:暂缓|暂停|推迟|延后|延迟|延期)(?:本次|立即|全部)*{_DEED}", re.I)
+_CHECK = r"(?:recheck|review|check|ask|monitor|watch|remind)(?:ing|s)?"
+AGAIN = re.compile(
+    rf"(?:再次?|重新|继续|下次|后续|下一?个?交易日).*{_LOOK}"
+    rf"|\b(?:continue|keep|resume) (?:to )?{_CHECK}\b"
+    rf"|\b{_CHECK} (?:me |the price |the reader )?(?:again|next (?:session|trading day))\b",
+    re.I,
+)
+OVER = re.compile(
+    rf"(?:不再|不必|不用|无需|无须|停止|结束|取消).*{_LOOK}"
+    rf"|\b(?:stop|end|cancel|discontinue|no (?:more|further)|do not|don['’]t|no need to) "
+    rf"(?:the |this )?{_CHECK}\b",
+    re.I,
+)
+PUT_OFF = re.compile(
+    rf"(?:暂缓|暂停|推迟|延后|延迟|延期)(?:本次|立即|全部)*{_DEED}"
+    r"|\b(?:defer|postpone|delay|pause) (?:the )?(?:sale|exit|purchase|selling|buying)\b",
+    re.I,
+)
 
 
 def comes_back(outcome: dict) -> bool:
@@ -829,7 +862,11 @@ def exit_buy_conflicts(plan: dict[str, Any]) -> list[str]:
             if path and (buys := table(plan, path)["entries"]):
                 levels = ", ".join(str(b["price"]) for b in buys)
                 conflicts.append(
-                    f"{ref} 要求全部卖出，但同一结果下买入档位 {levels} 仍有效；请用 until 撤掉对应买单。"
+                    wording.say(
+                        "{ref} 要求全部卖出，但同一结果下买入档位 {levels} 仍有效；请用 until 撤掉对应买单。",
+                        ref=ref,
+                        levels=levels,
+                    )
                 )
     return conflicts
 

@@ -25,13 +25,15 @@ NEWS_LIMIT = 10
 
 
 class BriefPoint(BaseModel):
-    text: str = Field(description="一句话：发生了什么")
-    bears_on: str = Field("", description="它关系到的计划步骤或事件的 id；都无关时留空")
+    text: str = Field(description="One sentence: what happened")
+    bears_on: str = Field(
+        "", description="The id of the plan step or event it bears on; leave it empty when it bears on none"
+    )
 
 
 class Brief(BaseModel):
-    points: list[BriefPoint] = Field(description="至多三条要点")
-    now: str = Field(description="一句话：按现行计划此刻该做什么")
+    points: list[BriefPoint] = Field(description="At most three points")
+    now: str = Field(description="One sentence: what the plan in force calls for at this moment")
 
 
 def material(engine: Engine, symbol: str) -> dict[str, Any] | None:

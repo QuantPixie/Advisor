@@ -12,7 +12,7 @@ import re
 from typing import NamedTuple
 
 from . import plan
-from .price_words import EXIT, FIGURE
+from .price_words import CJK, EXIT, FIGURE
 
 _ORDERS = r"(?:买入?单|卖出?单|挂单|订单|委托|[市限]价单|止[盈损]单)"
 _RULES = r"(?:要求|条件|计划|方案|步骤|规则|复核|监测|安排|预案)"
@@ -219,10 +219,47 @@ def _percent(label: str, then: str, asked: str) -> float | None:
     return None if doubt or (percent < 100 and len(sold.parts) > 1) else percent
 
 
+def _english_sale(outcome: dict, asked: str) -> Sale | None:
+    """Only a complete affirmative instruction. Unread qualifiers never supply a size."""
+    label, then, proof = (
+        " ".join((outcome.get(key) or "").split()).lower().rstrip(".")
+        for key in ("label", "then", "evidence")
+    )
+    if not re.fullmatch(
+        r"(?:yes|confirm(?:ed)?|approve(?:d)?|sell|exit|trim|reduce|confirm (?:sale|exit))?", label
+    ):
+        return None
+    if not re.fullmatch(r"(?:(?:the )?reader (?:confirms|approves)(?: (?:the )?(?:sale|exit))?)?", proof):
+        return None
+    sold = re.fullmatch(
+        r"(?:sell|trim|reduce|exit|liquidate) (?:by )?"
+        r"(?:(all|half|\d{1,3}(?:\.\d{1,2})?\s*(?:%|percent))(?: of)? |the (entire) )"
+        r"(?:the )?(unprotected )?(?:shares|position|holding)(?: now| immediately)?",
+        then,
+    )
+    if not sold:
+        if re.fullmatch(
+            r"(?:sell|exit|trim|reduce) (?:only )?(?:the )?(?:trading|tactical) (?:lot|shares|position)", then
+        ):
+            return Sale(None, False)
+        return None
+    portion = sold[1] or sold[2]
+    number = re.match(r"\d+(?:\.\d+)?", portion)
+    pct = float(number[0]) if number else 50.0 if portion == "half" else 100.0
+    # A separate question can restrict the shares too. Leave the amount blank if it is not empty.
+    return Sale(pct if not asked.strip() and 0 < pct <= 100 else None, bool(sold[3]))
+
+
 def sale(outcome: dict, asked: str = "") -> Sale | None:
     """The sale an answer calls for, or None where it leaves the shares alone. Its name decides where it
     says so or says that they are kept, unless what follows from it names a part of them to sell.
     ``asked``: the question it answers, which may be about some of the shares only."""
+    if (
+        re.search(r"\b(?:sell|exit|trim|reduce|liquidate)\b", outcome.get("then") or "", re.I)
+        and not CJK.search(asked)
+        and not any(CJK.search(outcome.get(key) or "") for key in ("label", "then", "evidence"))
+    ):
+        return _english_sale(outcome, asked)
     label, then, proof = (
         re.sub(r"\[[^\]]*\]|\s", "", outcome.get(key) or "") for key in ("label", "then", "evidence")
     )

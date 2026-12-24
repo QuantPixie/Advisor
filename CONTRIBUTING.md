@@ -121,7 +121,10 @@ the Chinese itself: `advisor/web/i18n/en.json` for the pages, `advisor/wording.e
 service. A text you add or change on a page needs its entry there (every module with words of its own
 takes its `html` from `i18n.js`, a new one too), and so does every sentence handed to `wording.say`,
 which is how the service writes for the reader (an alert, a digest, a step of a plan);
-`tests/test_wording.py` names whatever is missing or left over. Look at the page in both languages. [AGENTS.md](AGENTS.md#front-end) has the rules.
+`tests/test_wording.py` names whatever is missing or left over. Look at the page in both languages.
+What only a model reads is written in English whatever language the pages are in: a prompt, the
+description of a schema's field or of a tool, what a tool answers, and the fixed words around the
+material (`tests/test_model_language.py`). [AGENTS.md](AGENTS.md#front-end) has the rules.
 
 **Sources and brokers.** Only official APIs with the user's own key, SEC EDGAR, public feeds and the
 model vendor's own web search. No scraper that imitates a browser or gets past a site that says no.

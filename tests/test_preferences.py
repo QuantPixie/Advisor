@@ -123,7 +123,7 @@ def test_the_assistant_is_shown_each_preference_where_the_reader_will_find_it(st
     assert most["on_the_page"].endswith("一只股票最多让账户亏多少 → 带止损时单只股票的仓位上限（净值的 %）")
     assert (most["now"], most["may_be"]) == (20.0, "10–100")
     assert "没有止损时仍按规则原来的上限" in most["about"] and "把握程度" in most["about"]
-    assert shown["plan.lead_minutes"]["may_be"] == "1–240 之间的整数"
+    assert shown["plan.lead_minutes"]["may_be"] == "1–240, a whole number"
     assert shown["plan.availability"]["now"] == "anytime"
     assert shown["plan.availability"]["may_be"]["scheduled"] == "只在固定的时间操作"
     assert shown["analysis.weigh_news"]["may_be"] == "on / off"

@@ -69,6 +69,17 @@ def _legacy(analysis: dict) -> list[dict]:
     ):
         if not isinstance(text, str):
             continue
+        # A whole review instruction can restore a missing alert, never a split or an order.
+        if seen := re.fullmatch(
+            r"(?:manual )?(?:review|check|alert) only (?:if|when) (?:the )?"
+            r"(?:close|closing price)(?: is)? (?:at or below|no higher than|≤) "
+            r"(?:\$|USD )?(\d{1,6}(?:\.\d{1,4})?)(?: dollars?| USD)?[.]?",
+            " ".join(text.split()),
+            re.I,
+        ):
+            price = _amount(seen[1])
+            if price > 0 and price not in occupied:
+                found[price] = dict(kind="review_down", price=price, basis="close", sell_pct=0)
         for clause in re.split("[；;。！!?\n]", re.sub(r"\s+", "", text[:6000])):
             if not _REVIEW.search(clause):
                 continue
@@ -332,12 +343,20 @@ def open_buys(working: list[dict]) -> dict:
 
 def priority_exit(text: str) -> bool:
     """Only a veto. Prose can never supply a quantity for liquidation or cancel an order."""
+    text = re.sub(
+        r"\b(?:not|never|don['’]t|avoid|defer|postpone|cancel) "
+        r"(?:selling|liquidating|exiting|sell|exit|liquidate|close out)\b",
+        "",
+        text or "",
+        flags=re.I,
+    )
     return bool(
         re.search(
             r"(?:退出|卖出|清掉|平掉)(?:全部|所有)(?:剩余)?(?:正股|股票|持仓|仓位)"
             r"|(?:全部|所有)(?:剩余)?(?:正股|股票|持仓|仓位)(?:全部|一并)?(?:退出|卖出|清仓)"
             r"|(?:立即|直接|执行|手动|确认后)(?:全退|清仓|全部退出|全部卖出)"
-            r"|\b(?:liquidate|exit|sell) (?:the )?(?:entire position|all (?:remaining )?shares)\b",
+            r"|\b(?:liquidate|exit|sell|close out) (?:the )?(?:(?:entire|full|whole) (?:position|holding)|"
+            r"all (?:remaining )?(?:shares|holdings)|everything)\b|\b(?:exit fully|liquidate immediately)\b",
             text or "",
             re.I,
         )

@@ -30,17 +30,23 @@ MAX_OUTPUT = 1024  # for the verdict itself, at an effort that reasons little (`
 SECONDS = 90
 RULES = {
     "same_story": (
-        "能否把新报道当作早前报道的复述而跳过？先核对具体事件，不能只看公司或主题。"
-        "只有事件相同且没有新的重要事实时才允许。结果、决定、正式确认或否认、改变事件规模的数字、"
-        "新参与方均属重要进展。预告和实际结果要区分。单纯翻译、评论、行情反应不算新事实。"
+        "May the new report be skipped as a retelling of the earlier report? First check the specific "
+        "event; the same company or topic is not enough. Allow it only when the event is the same and there "
+        "is no new material fact. A result, a decision, an official confirmation or denial, a figure that "
+        "changes the scale of the event, and a new party are all material developments. Tell an advance "
+        "notice from the actual result. A mere translation, commentary or market reaction is not a new fact."
     ),
     "research": (
-        "能否直接沿用早前查证备忘录？只有已核实的证据覆盖新报道的全部关键事实时才允许。"
-        "逐项核对时间、数字、文件和相关方。未核实的事项与上次研判的说法不能作为核实依据。"
+        "May the earlier research memo be reused as it is? Allow it only when verified evidence covers "
+        "every key fact in the new report. Check the times, figures, documents and parties one by one. "
+        "Unverified items and what the last analysis said cannot serve as verification."
     ),
     "expedite": (
-        "能否绕过常规筛查，直接启动完整研判？只有上次研判后新披露且来源明确、影响重大的具体公司事件"
-        "才允许，例如指引变化、财报重述、签署并购协议或监管裁决。评论、猜测和旧闻复述均不允许。"
+        "May routine screening be bypassed and a full analysis started at once? Allow it only for a "
+        "specific company event that was newly disclosed after the last analysis, has a clear source and "
+        "has a major impact, for example a change in guidance, a restatement of results, a signed merger or "
+        "acquisition agreement, or a regulatory ruling. Never allow it for commentary, speculation or old "
+        "news retold."
     ),
 }
 SCHEMA = {
@@ -150,6 +156,8 @@ class Judges:
             return Selection()
         effort = direct_effort(TASK, panel, config)
         prompt = self.llm.told(TASK) + "\n\n" + RULES[use]
+        # What is confirmed is how a case is judged, whatever language its reason is written in.
+        judged = self.llm.told(TASK, language=False) + "\n\n" + RULES[use]
         routes = {model: [model] for model in panel}
         # Part of what is confirmed: a subscription that turns metered afterwards is not asked.
         metered = sorted(row["id"] for row in rows if row["id"] in panel and not direct_subscription(row))
@@ -158,7 +166,7 @@ class Judges:
             tuple(panel),
             effort,
             prompt,
-            metering.fingerprint([use, config["opencodex"], base, routes, prompt, effort, *metered]),
+            metering.fingerprint([use, config["opencodex"], base, routes, judged, effort, *metered]),
             bool(metered),
         )
 

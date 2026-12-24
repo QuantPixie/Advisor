@@ -20,7 +20,15 @@ from .util import MARKET_CLOSE, MARKET_OPEN, MARKET_TZ, finite, iso, market_day,
 def needed(point: dict) -> bool:
     """A condition on the proposed action can be absent from the disclosure question."""
     return checkpoints.kind(point) == "earnings" and any(
-        re.search(r"止损|stop[- ]loss|closing stop|close.based stop", row.get("then") or "", re.I)
+        re.search(
+            r"止损|\b(?:stop[- ]?loss|closing stop|close[- ]based stop|stop on (?:the )?close|"
+            r"(?:daily |official )?close (?:is |falls? |remains? )?(?:at or )?(?:below|above|under|over) "
+            r"(?:the )?stop|stop (?:at \$?\d+(?:\.\d+)? )?"
+            r"(?:(?:has |was |is )(?:not )?(?:been )?)?(?:hit|triggered|breached)|"
+            r"stop (?:at |of )?\$?\d+(?:\.\d+)? (?:on|at) (?:the )?close)\b",
+            row.get("then") or "",
+            re.I,
+        )
         for row in point.get("outcomes", ())
     )
 

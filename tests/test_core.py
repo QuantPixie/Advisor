@@ -50,7 +50,7 @@ from advisor.narration import Progress, Prose, listening, narrated, tell
 from advisor.notify import CHANNELS, Message, channel_defaults, describe_channels, dispatch
 from advisor.opencodex import Opencodex, OpencodexError, catalogue
 from advisor.pagereader import KEY_VARIABLE, READS_PER_RUN, PageReader
-from advisor.prompts import LANGUAGE_NOTES, SYSTEM, revised
+from advisor.prompts import SYSTEM, advisor_note, language_note, revised
 from advisor.schemas import Analysis, Reading, TriageBatch, mended, parts, strict_schema
 from advisor.settings import DEFAULTS, MASK, Settings
 from advisor.store import Store
@@ -247,7 +247,8 @@ async def test_a_slip_of_the_pen_in_an_answer_is_put_right_and_only_a_real_fault
     llm = make_llm(Consulting("codex", ['{"value": "oops"}', '{"value": 3}']))
     answer, receipt = await llm.answer(Answer, user="u", task="analysis")
     # Asked again from the start, the model is told what the advisors already said: they are not asked twice.
-    assert answer.value == 3 and "先减仓" in asked[1] and "不必再问" in asked[1] and len(receipt.advice) == 1
+    assert answer.value == 3 and "先减仓" in asked[1] and len(receipt.advice) == 1
+    assert "are not to be asked again" in asked[1]
 
 
 def properties(node: Any) -> int:
@@ -338,15 +339,18 @@ async def test_an_answer_in_parts_is_written_from_its_first_part_and_asked_again
         first[1].research
         and first[1].counsel
         and prompts.MANY_STORIES in first[2]
-        and "第 1 步“判断”" in first[2]
-        and "“计划”、“备忘”" in first[2]
+        and "this is part 1, “Judgment”" in first[2]
+        and "“计划” and “备忘” come in the later parts" in first[2]
     )
     for _, job, user in (plan, again, memo):  # the others only write: no lookups, no advisors
         assert not job.research and not job.counsel
         assert prompts.MANY_STORIES not in user
         assert user.startswith(material + "\n查证备忘") and judged.replace(" ", "") in user
-        assert "先减仓" in user and "不必再问" in user  # ... and what the advisors said to it
-    assert "“计划”这一步" in plan[2] and "未通过结构校验" in again[2] and "未通过结构校验" not in memo[2]
+        # ... and what the advisors said to it
+        assert "先减仓" in user and "There is no need to ask again in this part" in user
+    assert "Now write the part “计划”" in plan[2]
+    assert "did not pass the check of its structure" in again[2]
+    assert "did not pass the check of its structure" not in memo[2]
     # The receipt is the first part's, with what the whole answer took.
     assert (receipt.searches, receipt.tokens, receipt.memo) == (("what happened",), 400, "\n查证备忘")
     assert len(receipt.advice) == 1
@@ -433,25 +437,30 @@ async def test_every_task_is_told_its_prompt_in_the_readers_wording():
     llm = make_llm(Listening("codex", ['{"value": 1}'] * 4))
     await llm.structured(Answer, user="u", task="analysis")
     await llm.structured(Answer, user="u", task="triage")
-    # Each is told its role's shared prompt first (``roles.py``), then its own.
+    # Each is told its role's shared prompt first (``roles.py``), then its own, then which language to
+    # work in and which to write in.
     planner, researcher = SYSTEM["role_planner"].text + "\n\n", SYSTEM["role_researcher"].text + "\n\n"
-    assert told == [planner + SYSTEM["analyst"].text, researcher + SYSTEM["triage"].text]
+    screening = researcher + SYSTEM["triage"].text + "\n\n" + language_note("triage")
+    assert told == [planner + SYSTEM["analyst"].text + "\n\n" + language_note("analysis"), screening]
 
     llm.instruct({"analyst": revised("analyst", SYSTEM["analyst"].text + "\n\n我只做长线。")})
     await llm.structured(Answer, user="u", task="review")  # a routine look is the same judgment
     await llm.structured(Answer, user="u", task="triage")
     own = SYSTEM["analyst"].text + "\n\n我只做长线。"
-    assert told[2] == planner + own and told[3] == researcher + SYSTEM["triage"].text
+    assert told[2] == planner + own + "\n\n" + language_note("review") and told[3] == screening
 
     shown = llm.prompts()
     assert list(shown) == list(SYSTEM) and shown["analyst"]["tasks"] == ["深度研判", "定期复评"]
     assert shown["analyst"]["state"] == "added" and shown["analyst"]["text"] == own
-    assert "顾问" in shown["assistant"]["appendix"]
-    assert "顾问" in shown["analyst"]["appendix"]  # the judging tasks are also told how to consult
+    assert "About advisors" in shown["assistant"]["appendix"]
+    assert "About advisors" in shown["analyst"]["appendix"]  # the judging tasks are told how to consult too
     # ... and, their answer being written in parts, what each part is told after the material.
-    assert "分 3 步写" in shown["analyst"]["appendix"] and "“操作计划”" in shown["analyst"]["appendix"]
-    assert "步写" not in shown["assistant"]["appendix"]
-    assert shown["triage"]["appendix"] == "" and shown["advisor"]["tasks"] == []
+    assert "written in 3 parts" in shown["analyst"]["appendix"]
+    assert "“Operating plan”" in shown["analyst"]["appendix"]
+    assert "written in 3 parts" not in shown["assistant"]["appendix"]
+    # The rest are told the languages alone, and the advisors, who belong to no task, which one to answer in.
+    assert shown["triage"]["appendix"] == language_note("triage")
+    assert shown["advisor"]["tasks"] == [] and shown["advisor"]["appendix"] == advisor_note()
     assert [row["prompt"] for row in await llm.plan()] == [
         "comparison",
         "triage",
@@ -498,7 +507,7 @@ async def test_the_models_page_names_tasks_and_prompts_in_the_readers_language(t
     }
     monkeypatch.setattr(wording, "table", lambda language: {} if language == wording.SOURCE else english)
     llm = make_llm(Backend("codex", []))
-    chinese = llm.prompts()["analyst"]
+    chinese, in_chinese = llm.prompts()["analyst"], language_note("analysis")
     assert [chinese[key] for key in ("title", "about", "caution")] == [
         *analyst[:1],
         *analyst[2:3],
@@ -511,10 +520,11 @@ async def test_the_models_page_names_tasks_and_prompts_in_the_readers_language(t
     assert named == ["Analysis", "What the analyst is told", "What leans on it"]
     # A label the table does not have is said in Chinese, never left out.
     assert shown["tasks"] == ["Full analysis", TASKS["review"].label]
-    # What the model is told is its own: the prompt and what follows it, as written, and after that the
-    # language to write for the reader in.
-    assert shown["text"] == analyst.text
-    assert shown["appendix"] == f"{chinese['appendix']}\n\n{LANGUAGE_NOTES['en'].strip()}"
+    # What the model is told is in English for every reader, but for the language to write to them in.
+    assert shown["text"] == chinese["text"] == analyst.text
+    in_english = language_note("analysis")
+    assert shown["appendix"].endswith(in_english) and chinese["appendix"].endswith(in_chinese)
+    assert shown["appendix"].removesuffix(in_english) == chinese["appendix"].removesuffix(in_chinese)
     told = next(row for row in await llm.plan() if row["task"] == "analysis")
     assert (told["label"], told["purpose"]) == ("Full analysis", "The full analysis")
     assert (await llm.counsel())["tasks"][0] == "Full analysis"
@@ -693,6 +703,23 @@ def test_claude_code_event_stream_yields_the_answer_the_lookups_and_the_tokens()
     assert (
         quiet[quiet.index("--tools") + 1] == "" and "--allowedTools" not in quiet and "--effort" not in quiet
     )
+
+
+def test_a_prompt_too_long_for_a_command_line_is_handed_over_in_a_file(tmp_path):
+    job = Job("analysis", "m", "high", False)
+    ours = SYSTEM["analyst"].text
+    assert len(ours) > llm_module.LONG_ARGUMENT
+    arguments = _claude_arguments(ours, {"type": "object"}, job, workdir=tmp_path)
+    file = tmp_path / llm_module.PROMPT_FILE
+    assert arguments[arguments.index("--system-prompt-file") + 1] == str(file)
+    assert file.read_text(encoding="utf-8") == ours
+    assert "--system-prompt" not in arguments and ours not in arguments
+    file.unlink()
+    # A short one is told on the command line, and so is any where the run has no directory of its own.
+    for system, workdir in (("SHORT", tmp_path), (ours, None)):
+        plain = _claude_arguments(system, {"type": "object"}, job, workdir=workdir)
+        assert plain[plain.index("--system-prompt") + 1] == system
+        assert "--system-prompt-file" not in plain and not file.exists()
 
 
 async def test_the_opencodex_channel_follows_settings_and_falls_back_to_its_own_allocation(tmp_path):
@@ -921,7 +948,7 @@ async def test_research_is_a_bounded_first_step_and_an_interrupted_one_still_cou
     # A run that only answers stops at the first answer Claude Code turns down, which is then read here;
     # one that looked things up keeps Claude Code's own retries, or the lookups would be made again.
     assert verdict["env"] | ONE_ATTEMPT == verdict["env"] and not ONE_ATTEMPT.keys() & research["env"].keys()
-    assert "听证定于 12 月 3 日" in verdict["prompt"] and "联网查证已经完成" in reply.memo
+    assert "听证定于 12 月 3 日" in verdict["prompt"] and "The web research is done" in reply.memo
     environment = verdict["env"]
     for env in (environment, research["env"]):
         assert "ALPHA_API_KEY" not in env and "SOSO_API_KEY" not in env
@@ -944,12 +971,13 @@ async def test_research_is_a_bounded_first_step_and_an_interrupted_one_still_cou
         "senate hearing nvidia",
         "https://slow.example/page",
     )
-    assert "没有做完" in runs[1]["prompt"] and "Hearing on Dec 3" in runs[1]["prompt"]
+    assert "The web research was not finished" in runs[1]["prompt"]
+    assert "Hearing on Dec 3" in runs[1]["prompt"]
 
     # Research that found nothing does not sink the analysis either; a judgment that fails does.
     script[:] = [(1, ""), (0, claude_stream(answer={"value": 6}))]
     reply = await backend.complete("ANALYST", "MATERIAL", {"type": "object"}, job)
-    assert "只依据材料" in reply.memo and json.loads(reply.text) == {"value": 6}
+    assert "from the material alone" in reply.memo and json.loads(reply.text) == {"value": 6}
     script[:] = [(0, claude_stream(answer=memo)), (None, "")]
     with pytest.raises(LLMError, match="时间上限"):
         await backend.complete("ANALYST", "MATERIAL", {"type": "object"}, job)
@@ -974,7 +1002,7 @@ async def test_research_is_a_bounded_first_step_and_an_interrupted_one_still_cou
     ]
 
     lookups = _claude_trace(claude_stream(looked, pending))[1]
-    assert _gathered(lookups) == "【senate hearing nvidia】\nHearing on Dec 3"
+    assert _gathered(lookups) == "[senate hearing nvidia]\nHearing on Dec 3"
 
 
 def consultation(advisor: str, question: str, opinion: str, number: int = 0) -> list[str]:
@@ -1054,13 +1082,16 @@ async def test_only_advised_tasks_may_consult_advisors_and_what_was_said_is_kept
         "advisor-gpt-6-2-astra": "gpt-6.2-astra",
     }
     assert all(agent["effort"] == "max" and agent["tools"] == [] for agent in agents.values())
-    assert {agent["prompt"] for agent in agents.values()} == {"ADVISOR, AS THE READER WORDED IT"}
+    # The page shows what they were asked and said, so they answer in the reader's language.
+    assert {agent["prompt"] for agent in agents.values()} == {
+        f"ADVISOR, AS THE READER WORDED IT\n\n{advisor_note()}"
+    }
+    assert "think in English. Write your answer in Simplified Chinese" in advisor_note()
     assert (
         flag(runs[-1], "--tools") == "Agent" and "background=1" in runs[-1] and "seconds=1020.0" in runs[-1]
     )
-    assert "顾问" in flag(runs[-1], "--system-prompt") and "advisor-gpt-6-2-astra（gpt-6.2-astra）" in flag(
-        runs[-1], "--system-prompt"
-    )
+    told = flag(runs[-1], "--system-prompt")
+    assert "About advisors" in told and "advisor-gpt-6-2-astra (gpt-6.2-astra)" in told
     assert reply.advice == (
         {
             "advisor": "gpt-6.2-astra",
@@ -1072,10 +1103,9 @@ async def test_only_advised_tasks_may_consult_advisors_and_what_was_said_is_kept
     # How readily it asks is the reader's choice, told in words: by the weight of the call unless they
     # say otherwise - one advisor for a stance that changes or a holder told to sell, two for a
     # reversal, none for advice it merely keeps - and never something done for it.
-    told = flag(runs[-1], "--system-prompt")
-    assert "下结论之前就必须先按那一档咨询" in told and "previous_advice" in told
-    assert "每一次下结论" not in told and "你只是维持原来的建议" in told
-    assert "“未持有”和“账户仓位未知”都不算持有" in told
+    assert "you must consult at that grade before you conclude" in told and "previous_advice" in told
+    assert "Consult every time" not in told and "you are only keeping the earlier advice" in told
+    assert "neither “not held” nor “account position unknown” counts as holding" in told
 
     # The judge is never its own advisor; a chosen list replaces the automatic one.
     counsel["when"] = "always"
@@ -1084,7 +1114,7 @@ async def test_only_advised_tasks_may_consult_advisors_and_what_was_said_is_kept
         "A", "M", {"type": "object"}, Job("review", "anthropic/claude-fable-5-2", "medium", False)
     )
     assert list(json.loads(flag(runs[-1], "--agents"))) == ["advisor-gpt-6-2-astra"]
-    assert "每一次下结论之前都要先咨询" in flag(runs[-1], "--system-prompt")
+    assert "Consult every time before you conclude" in flag(runs[-1], "--system-prompt")
     counsel["models"] = ["anthropic/claude-opus-5-5", "--bad"]
     assert (await backend.counsel())["models"] == ["anthropic/claude-opus-5-5"]
 
@@ -1112,10 +1142,11 @@ async def test_only_advised_tasks_may_consult_advisors_and_what_was_said_is_kept
     assert json.loads(flag(command, "--mcp-config")) == {"mcpServers": {"dashboard": door.server}}
     (agent,) = json.loads(flag(command, "--agents")).values()
     assert agent["tools"] == [] and agent["disallowedTools"] == ["mcp__*"]
+    assert agent["prompt"].endswith(advisor_note())  # the reader is shown what was asked and said
     assert reply.advice[0]["advisor"] == "gpt-6.2-astra"
     # Its questions are no judgment about a stock: whatever the reader chose, it asks on hard cases only.
     told = flag(command, "--system-prompt")
-    assert "大多数情况下你应当直接下结论" in told and "每一次下结论" not in told
+    assert "In most cases you should conclude directly" in told and "Consult every time" not in told
     counsel["when"] = "hard"
     assert (await backend.counsel())["when"] == "hard" and llm_module.consult_when("sometimes") == "weighty"
 
@@ -1135,7 +1166,7 @@ async def test_only_advised_tasks_may_consult_advisors_and_what_was_said_is_kept
         assert (
             "--agents" not in runs[-1]
             and flag(runs[-1], "--tools") == ""
-            and "顾问" not in flag(runs[-1], "--system-prompt")
+            and "About advisors" not in flag(runs[-1], "--system-prompt")
         )
     streams[:] = [claude_stream(answer={"findings": [], "unverified": []}), answer]
     await backend.complete("S", "M", {"type": "object"}, Job("analysis", "gpt-6.2-sol", "high", True))
@@ -1240,8 +1271,8 @@ async def test_the_page_reader_answers_a_research_run_and_only_while_it_lasts():
         }
         task, shown = model.shown[0]
         # The page first and the question after it: a page asked about twice begins the same way.
-        assert task == "reading" and shown.startswith("网页地址：https://www.banking.senate.gov/h")
-        assert shown.endswith("\n---\n\n要回答的问题：证人是谁？")
+        assert task == "reading" and shown.startswith("Page address: https://www.banking.senate.gov/h\n")
+        assert shown.endswith("\n---\n\nQuestion to answer: 证人是谁？")
         assert "The witness will be: Mr. Jensen Huang, President" in shown
         assert (door.reads, door.tokens) == (1, 700)  # what reading cost is the research run's to report
 
@@ -1250,7 +1281,7 @@ async def test_the_page_reader_answers_a_research_run_and_only_while_it_lasts():
             ("https://club.example.com/members", "http://127.0.0.1/"), start=5
         ):
             failed = (await reader.answer(door, ask(number, url=unreadable, question="?")))["result"]
-            assert failed["isError"] and failed["content"][0]["text"].startswith("读不了这个网页：")
+            assert failed["isError"] and failed["content"][0]["text"].startswith("This page cannot be read: ")
         assert (await reader.answer(door, ask(7, url="https://x.example.com/")))["result"]["isError"]
         assert len(model.shown) == 1 and site.asked == [
             "www.banking.senate.gov/h",
@@ -1262,7 +1293,9 @@ async def test_the_page_reader_answers_a_research_run_and_only_while_it_lasts():
         over = (
             await reader.answer(door, ask(8, url="https://www.banking.senate.gov/h", question="再读一次"))
         )["result"]
-        assert over["isError"] and "不能再读" in over["content"][0]["text"] and len(model.shown) == 1
+        assert (
+            over["isError"] and "cannot read any more" in over["content"][0]["text"] and len(model.shown) == 1
+        )
     assert reader.door(f"Bearer {key}") is None  # the run is over, and so is its key
     await reader.close()
 
@@ -1336,7 +1369,7 @@ async def test_a_retry_after_malformed_output_keeps_the_research(tmp_path):
     answer, receipt = await make_llm(backend).answer(Answer, user="u", task="analysis")
     assert answer.value == 3 and receipt.researcher == "sol"
     assert receipt.memo == "\n\nMEMO"  # the caller can check a quoted passage against what was read
-    assert prompts[0] == "u" and prompts[1].startswith("u\n\nMEMO") and "未通过结构校验" in prompts[1]
+    assert prompts[0] == "u" and prompts[1].startswith("u\n\nMEMO\n\nThe last output did not pass")
 
 
 async def test_the_runner_returns_what_a_stopped_process_had_already_said(tmp_path):
@@ -1679,8 +1712,8 @@ def test_interrupted_research_shares_its_budget_including_the_last_lookup():
     rows.append({"who": "advisor", "what": "not a lookup", "found": "not evidence"})
     rows.append({"who": "", "what": "unanswered", "found": ""})
     memo = _gathered(rows)
-    assert len(memo) <= 12_000 and "【short】\ncomplete fact" in memo
-    assert all(f"【source {n}】\n" + str(n) * 1000 in memo for n in range(9))
+    assert len(memo) <= 12_000 and "[short]\ncomplete fact" in memo
+    assert all(f"[source {n}]\n" + str(n) * 1000 in memo for n in range(9))
     assert memo.count("…") == 9 and "not evidence" not in memo and "unanswered" not in memo
 
 

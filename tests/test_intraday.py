@@ -616,7 +616,7 @@ async def test_agent_pipeline_halts_on_weak_evidence_charges_once_and_enforces_l
         return dict(version=rules.VERSION, decision=model, astra=INTRADAY_MODEL, prompt="a", route="b")
 
     engine.jev = SimpleNamespace(model_id=model, intraday=ask)
-    engine.llm.told = lambda task: "prompt"
+    engine.llm.told = lambda task, language=True: "prompt"
     monkeypatch.setattr(agents, "policy", policy)
     monkeypatch.setattr(agents, "_astra", reply)
     p = await policy(s)

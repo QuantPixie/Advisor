@@ -9,6 +9,7 @@ from test_core import Backend, make_llm
 from test_service import a_live_plan, asking, confirmed_for
 from test_service import engine as engine
 
+from advisor import wording
 from advisor.analytics.plan import normalise, table
 from advisor.exit_consistency import exit_problems
 from advisor.llm import Reply, ReviewConflict
@@ -24,6 +25,32 @@ def check(*exits, condition="", holders="", summary="", invalidation=None, restr
     raw = {"events": [EVENT], "exits": exits, "summary": summary}
     plan = normalise(raw, stance="hold", action=action, price=100, now=datetime(2026, 1, 1, tzinfo=UTC))
     return exit_problems(judgment, raw, plan, restrictions=restrictions)
+
+
+def test_the_exit_rules_find_the_same_in_either_language():
+    cases = (
+        dict(exits=[STOP | {"why": "只退出短线仓。"}]),
+        dict(exits=[STOP], condition="收盘跌破81，且利润下滑才退出。"),
+        dict(exits=[STOP | {"sell_pct": 50}]),
+        dict(exits=[TARGET | {"why": "这一步须人工确认。"}]),
+        dict(exits=[TARGET], holders="反弹触及123.40美元但当天收盘回到其下，兑现四分之一。"),
+        dict(exits=[TARGET], holders="触及123.40美元，卖出可自由卖出正股的三分之一。"),
+        dict(exits=[], condition="收盘跌破81，且利润下滑才退出。", invalidation=81),
+    )
+    for case in cases:
+        found = []
+        for language in ("zh", "en"):
+            wording.use(language)
+            restrictions = {}
+            issues = check(
+                *case["exits"], **{k: v for k, v in case.items() if k != "exits"}, restrictions=restrictions
+            )
+            # A second look carries the restrictions of the first, whichever language it is in.
+            again = check(*case["exits"], restrictions=restrictions)
+            found.append((issues, len(again), restrictions))
+        chinese, english = found
+        assert chinese[0] and len(chinese[0]) == len(english[0]) and chinese[1:] == english[1:]
+        assert not any("\u4e00" <= letter <= "\u9fff" for issue in english[0] for letter in issue)
 
 
 def test_split_terms_are_checked_before_a_plan_can_propose_a_sale():

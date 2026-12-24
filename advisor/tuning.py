@@ -278,9 +278,9 @@ FIXED = {
     ),
     "O1": (
         "部署和提示词边界",
-        "OpenCodex 默认 10100/10190；启动等 45 秒、发现缓存 60 秒；提示词最多 20,000 字符",
+        "OpenCodex 默认 10100/10190；启动等 45 秒、发现缓存 60 秒；提示词最多 60,000 字符",
         "OpenCodex defaults to ports 10100/10190; 45s startup, 60s discovery cache; prompt "
-        "limit 20,000 characters.",
+        "limit 60,000 characters.",
     ),
     "W3/W7": (
         "计划结构及校验",

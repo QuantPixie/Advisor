@@ -88,6 +88,8 @@ _NOUN = r"\b(?:prices?|stock|shares|clos\w+|trad\w+|quot\w+)\b"
 _VERB = r"\b(?:falls?|drops?|dips?|rises?|climbs?|rebounds?|breaks?|reclaims?|holds?|touch(?:es)?|returns?)\b"
 _LEVEL_EN = re.compile(
     rf"(?:{_NOUN}|{_VERB})[^$\d]{{0,48}}\${SUM}(?![\d.,]*\s?(?:[bmk]\b|bn|billion|million))"
+    rf"|(?:{_NOUN}|{_VERB})[^$.!?\d]{{0,36}}\b(?:below|above|under|over|at|to|through)\s+"
+    rf"(?:USD\s+)?{SUM}(?:\s+(?:dollars?|USD))?(?![\w%]|\.\d|\s*(?:million|billion|basis points|days?)\b)"
     rf"|{_NOUN}[^%]{{0,48}}(?:\d%|\d-(?:day|week)\b.{{0,12}}\baverage)",
     re.I,
 )
@@ -139,6 +141,30 @@ class AfterResults:
         }
 
 
+# "10:05 ET on the first trading day at least 14 calendar days after the results are published". A limit
+# ("within 14 calendar days") is no delay.
+_SPELLED = (
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
+).split()
+_DAYS_AFTER = re.compile(
+    r"(?<!within )(?<!within the )(?<!up to )(?<!than )(?<!first )(?<!last )"
+    rf"\b(?:(\d{{1,2}}|{'|'.join(_SPELLED)})(?: or more| full)? calendar days?"
+    r"|(\d{1,2})(?:st|nd|rd|th) calendar day)\b[^.;]{0,24}?"
+    r"\b(?:after|following|from|since)\b[^.;]{0,60}?"
+    r"\b(?:results|earnings|report(?:ed|s)?|releas(?:e|es|ed)|publi(?:cation|shed)|announce(?:d|ment))\b",
+    re.I,
+)
+_OTHER_ZONE = re.compile(
+    r"北京时间|西部|UTC|\b(?:GMT|[PCM][SD]?T)\b|\b(?:Beijing|London|Pacific|Central) time\b"
+)
+# What is read off the market at the review itself, never off the results.
+NAMES_A_PRICE = re.compile(
+    r"均线|股价|报价|收盘价|\bmoving averages?\b|\b(?:share|stock|closing|market) price\b|\bquotes?\b"
+    r"|\b(?:stock|shares?) (?:is|are|trades?|closes?|falls?|holds?|stays?)\b",
+    re.I,
+)
+
+
 def after_results(point: dict) -> AfterResults | None:
     """Recognise a post-release calendar delay. Only a strict disjunction can settle on price."""
     if (
@@ -151,7 +177,11 @@ def after_results(point: dict) -> AfterResults | None:
         r"(?:财报|业绩)(?:实际)?(?:公布|发布|披露)(?:日|日期)?(?:为起点[，,]?|后)?满(\d{1,2})个?自然日(?:当天|当日)?(?:或之后)?的?首个交易日美东(?:时间)?",
         when,
     )
-    if not delay or not 1 <= int(delay[1]) <= 60 or re.search(r"北京时间|西部|UTC", when):
+    days = int(delay[1]) if delay else 0
+    if not days and (told := _DAYS_AFTER.search(" ".join((point.get("when") or "").split()))):
+        number = (told[1] or told[2]).lower()
+        days = int(number) if number.isdigit() else _SPELLED.index(number) + 1
+    if not 1 <= days <= 60 or _OTHER_ZONE.search(point.get("when") or ""):
         return None
     clocks = {
         f"{int(m[1]):02}:{m[2]}"
@@ -179,8 +209,8 @@ def after_results(point: dict) -> AfterResults | None:
             and re.match(rf"美东{clock}股价同时高于(?:当时的)?{first[1]}日均线和{re.escape(first[2])}美元", b)
             and not re.search(r"并且(?:以上|上述)|同时(?:还|须)|无论|除非|前提|仅当", a)
         ):
-            return AfterResults(int(delay[1]), quarter, clock, int(first[1]), first[2])
-    return AfterResults(int(delay[1]), quarter, clock, 0, "")
+            return AfterResults(days, quarter, clock, int(first[1]), first[2])
+    return AfterResults(days, quarter, clock, 0, "")
 
 
 def timely(stamp: str | None, now: datetime, seconds: int = 90) -> bool:
@@ -615,9 +645,50 @@ def over(point: dict, symbol: str, states: dict) -> dict | None:
     return rule.ended(states) if rule and rule.asks else None
 
 
+# "Or" in a single boundary is not an alternative condition. Neither is "and" in
+# an interval or a note about where a quote is taken from.
+_LIMIT = rf"(?:\$|USD )?{SUM}(?: dollars?| USD|%)?"
+_SINGLE_BOUND = re.compile(
+    rf"\bbetween {_LIMIT} and {_LIMIT}|\bat or (?P<side>above|below)\b"
+    rf"|{_LIMIT} or (?:higher|lower|more|less|above|below)\b",
+    re.I,
+)
+_SOURCE_NOTE = re.compile(
+    r"\b(?:sources?|data provider|price source)\s*:|"
+    r"\b(?:as (?:reported|published|provided) by|(?:and )?is (?:taken|sourced) from)\b",
+    re.I,
+)
+_EXTRA_TEST = re.compile(
+    r"\b(?:consecutive|in a row|opening (?:price|print)|previous (?:session['’]s )?close|"
+    r"prior close|previous trading day|yesterday|both (?:conditions |tests )?(?:must hold|are met)|"
+    r"(?:reader|user) (?:must )?(?:confirms?|approves?|decides?)|manual (?:approval|confirmation))\b"
+    rf"|\b(?:and|or|as well as|only if|unless|provided that) (?:if )?(?:{price_words.CONDITION}"
+    r"|(?:it |the stock )?(?:closes?|trades?|breaks?|falls?|rises?) (?:above|below|under|over)\b"
+    r"|(?:is )?(?:still )?(?:rising|falling)\b)",
+    re.I,
+)
+
+
+def needs_review(point: dict) -> bool:
+    """Additional tests, never a bare mention of a reader, an indicator or a data source."""
+    text = checkpoints.criteria(point)
+    if price_words.CJK.search(text):
+        return False
+    fields = [checkpoints.subject(point), *(o.get("evidence") or "" for o in point.get("outcomes", ()))]
+    for field in fields:
+        for clause in re.split(r"[;\n]|[.?!](?=\s|$)", field):
+            predicate = _SOURCE_NOTE.split(" ".join(clause.split()), maxsplit=1)[0]
+            if _EXTRA_TEST.search(_SINGLE_BOUND.sub(r"\g<side>", predicate)):
+                return True
+    return False
+
+
 def _answered(point: dict, symbol: str) -> Rule | None:
     outcomes = point["outcomes"]
     text = re.sub(r"\s+", "", checkpoints.subject(point)).replace("：", ":")
+
+    if needs_review(point):
+        return None
 
     def intraday(op: str, value: float) -> Rule | None:
         if len(outcomes) != 2 or "收盘" in text or "连续" in text or _EXTRA.search(text):

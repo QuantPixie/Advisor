@@ -20,7 +20,13 @@ from typing import Any
 from advisor.toolserver import respond
 from advisor.tuning import DEFAULTS
 
-MATERIAL = "以下是本次分析的材料：\n"
+MATERIAL = "Material for this analysis:\n"
+# What the material says of its prices, by the data mode they were read in.
+PRICE_DATA = {
+    "live": "live or delayed quotes",
+    "simulated": "simulated data, for demonstration only",
+    "none": "no market data source configured",
+}
 INLINE_BYTES = 200_000
 PAGE_ROWS = 40
 PAGE_BYTES = 10_000
@@ -148,9 +154,12 @@ def _attach_chain(data: dict[str, Any]) -> dict[str, Any]:
         attached_row_count=len(rows),
         expiry_counts=dict(sorted(index.items())),
         how_to_read=(
-            "全链逐行可查，未删除任何合约。按到期日、行权价、Delta、看涨/看跌或合约代码缩小查询，"
-            "用返回的 next_offset 和相同条件继续翻页。需要用期权行情支撑选择时先核对相关分档；"
-            "工具读不到或未查完时，在 caveats 说明局限，不把未核对的结果说成全链最优。"
+            "Every row of the full chain can be looked up, and no contract was removed. Narrow the query by "
+            "expiry, strike, Delta, call or put, or contract symbol, and go on with the returned next_offset "
+            "under the same filters. When a choice has to rest on option quotes, first check the expiries "
+            "and strikes it concerns. When the tool cannot be read, or the chain was not read to the end, "
+            "state that limit in caveats, and do not call a result you did not check the best of the whole "
+            "chain."
         ),
     )
     return {"columns": columns, "rows": rows}
@@ -182,7 +191,10 @@ def _attach_news(data: dict[str, Any], inline_bytes: int, budget: int) -> dict[s
         story["excerpt_attachment"] = {
             "tool": NEWS_TOOL,
             "characters": len(news[story["ref"]]),
-            "how_to_read": "按本条 ref 读取已保存正文，用 next_offset 翻页；仅依据已读内容。",
+            "how_to_read": (
+                "Read the stored text by the ref of this story, and page on with next_offset. "
+                "Rely only on what you have read."
+            ),
         }
         inline_bytes -= before - len(_json(story).encode())
     return news
@@ -232,9 +244,11 @@ def _attach_catalogs(data: dict[str, Any], *, policy: dict, force: bool = False)
             "preview_rows": len(data[key]),
             "rows_by_day": dict(sorted(days.items())),
             "how_to_read": (
-                "正文仅是预览。用本工具传入本栏目名作为 catalog，可按日期、重要度、关键词或 ref 查询。"
-                "用返回的 next_offset 和相同条件继续翻页，直到 null。优先核对可能改变结论的新闻；"
-                "没有查完的范围在 caveats 说明，不把未读内容当作不存在。"
+                "What stands here is only a preview. Pass the name of this section to this tool as catalog; "
+                "query by date, importance, keyword or ref. Go on with the returned next_offset under the "
+                "same filters until it is null. First check the news that could change the conclusion. "
+                "State in caveats what was not read to the end, and do not take what you did not read as "
+                "absent."
             ),
         }
         if key == "trigger_news" and any(
@@ -297,7 +311,10 @@ def attach(prompt: str, workdir: str, policy: dict | None = None) -> tuple[str, 
             "status": "over_inline_budget",
             "inline_bytes_before_notice": size,
             "target_inline_bytes": budget,
-            "note": "移出可分页的材料后，其余证据仍较长，这些材料未被裁剪。请在 caveats 标明未能核实的内容。",
+            "note": (
+                "With everything that can be paged moved out, the rest of the evidence is still long. "
+                "None of it was cut. Say in caveats what could not be verified."
+            ),
         }
     if not attached:
         return material() if size > budget else prompt, None

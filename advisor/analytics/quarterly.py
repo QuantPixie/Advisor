@@ -23,6 +23,18 @@ class Requirement:
     second_month: str = ""
 
 
+def needs_pair(point: dict) -> bool:
+    """A possible two-quarter test without a complete numerical rule still requires the reader."""
+    return bool(
+        re.search(
+            r"\b(?:(?:two|2) (?:consecutive|successive|straight) (?:fiscal |reported )?quarters|"
+            r"(?:two|2) (?:fiscal )?quarters in a row)\b",
+            checkpoints.criteria(point),
+            re.I,
+        )
+    )
+
+
 def requirement(point: dict) -> Requirement | None:
     """Only the explicit two-quarter, two-outcome patterns. No interpretation of a trade."""
     if any(point.get(k) for k in ("at", "check", "source", "slower")) or len(point.get("outcomes", [])) != 2:

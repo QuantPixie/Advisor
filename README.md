@@ -123,10 +123,12 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 ## Limits and license
 
 The dashboard and its built-in messages are available in Chinese and English.
-Models write analyses, discussions and the assistant's answers in the language you
-choose; the prompts are written in Chinese. What was written before you changed the
-language stays as written, and an event a new plan carries over unchanged keeps its
-wording, so an order confirmed for it stays valid.
+The prompts are in English, and the models think and search the web in English. They
+write analyses, discussions and the assistant's answers in the language you choose.
+What was written before you changed the language stays as written, and an event a new
+plan carries over unchanged keeps its wording, so an order confirmed for it stays
+valid. Quotations stay in the language of their source, and the checklist you sign for
+an announcement is always in English.
 Coverage is focused on US-listed stocks. Filing and financial coverage depends
 on SEC reporting, and feed coverage and delay depend on your data plan. Model
 and provider calls still use the network in a local installation. An analysis

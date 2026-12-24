@@ -12,7 +12,7 @@ from advisor import util
 from advisor.api import create_app
 from advisor.config import Config
 from advisor.engine import Engine
-from advisor.prompts import SYSTEM
+from advisor.prompts import MAX_CHARS, SYSTEM
 
 ROOT = "/api/community"
 HISTORY = ROOT + "/portfolio?start=2026-10-01&end=2026-10-31"
@@ -143,7 +143,7 @@ def test_bad_packages_never_enter_the_library(config):
             {"trading": {"enabled": True}},
             {"format": "other"},
             {"prompts": {}},
-            *({"prompts": {"analyst": text}} for text in ["--run", " ", "a" * 20001, 1, "a\x00b"]),
+            *({"prompts": {"analyst": text}} for text in ["--run", " ", "a" * (MAX_CHARS + 1), 1, "a\x00b"]),
             {"prompts": {"__proto__": "hello"}},
             {"portfolio": portfolio},
             *(

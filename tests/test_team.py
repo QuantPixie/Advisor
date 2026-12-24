@@ -179,13 +179,15 @@ def test_the_team_is_served_and_the_judges_are_checked(tmp_path, monkeypatch):
 
 def test_a_roles_shared_prompt_goes_before_each_of_its_tasks_and_can_be_reworded(tmp_path):
     from advisor.llm import LLM
-    from advisor.prompts import SYSTEM, revised
+    from advisor.prompts import SYSTEM, language_note, revised
     from advisor.roles import OWNER, ROLE_PROMPT
     from advisor.settings import DEFAULTS
 
     llm = LLM(DEFAULTS["llm"], tmp_path)
     told = llm.told("analysis")
-    assert told.startswith(SYSTEM["role_planner"].text) and told.endswith(SYSTEM["analyst"].text)
+    assert told == "\n\n".join(
+        (SYSTEM["role_planner"].text, SYSTEM["analyst"].text, language_note("analysis"))
+    )
     assert llm.told("event_judge").startswith(SYSTEM["role_trader"].text)
     assert all(OWNER[task] in ROLE_PROMPT for task in TASKS)  # every task has a role that is told something
     llm.instruct({"role_planner": revised("role_planner", "计划专家先说结论。")})
@@ -196,23 +198,38 @@ def test_a_roles_shared_prompt_goes_before_each_of_its_tasks_and_can_be_reworded
     assert shown["analyst"]["before"] == "role_planner" and "深度研判" in shown["role_planner"]["role_tasks"]
 
 
-def test_a_reader_of_english_is_written_to_in_english_whatever_the_prompt_says(tmp_path):
+def test_a_model_works_in_english_and_writes_for_the_reader_in_their_language(tmp_path):
     from advisor import wording
     from advisor.llm import LLM
-    from advisor.prompts import LANGUAGE_NOTES, SYSTEM, revised
+    from advisor.prompts import ENGLISH_ONLY, WRITES_IN, language_note, revised
     from advisor.settings import DEFAULTS
 
     llm = LLM(DEFAULTS["llm"], tmp_path)
-    assert llm.told("analysis").endswith(SYSTEM["analyst"].text)  # in Chinese, nothing is added
-    wording.use("en")
-    note = LANGUAGE_NOTES["en"].strip()
-    assert all(llm.told(task).endswith(note) for task in TASKS)
-    # A reworded prompt is still followed by it, and the Models page says what the model is told.
     llm.instruct({"analyst": revised("analyst", "只写一句话。")})
-    assert llm.told("analysis").endswith("只写一句话。\n\n" + note)
-    assert note in llm.prompts()["analyst"]["appendix"]
-    # The phrases the page hides by their wording are the ones the note keeps.
-    assert "首版计划" in note and "首次分析" in note
+    told: dict[str, dict[str, str]] = {}
+    for language in wording.LANGUAGES:
+        wording.use(language)
+        told[language] = {task: llm.told(task) for task in TASKS}
+        for task, prompt in told[language].items():
+            note = language_note(task)
+            assert prompt.endswith("\n\n" + note)
+            assert "think, plan and search the web in English" in note
+            # Work no page shows is in English throughout; the rest says what the reader reads.
+            written = "your whole answer in English" if task in ENGLISH_ONLY else WRITES_IN[language]
+            assert written in note, task
+        # A reworded prompt is still followed by it, and the Models page says what the model is told.
+        assert told[language]["analysis"].endswith("只写一句话。\n\n" + language_note("analysis"))
+        assert language_note("analysis") in llm.prompts()["analyst"]["appendix"]
+    assert ENGLISH_ONLY < set(TASKS) and all(told["zh"][task] == told["en"][task] for task in ENGLISH_ONLY)
+    assert all(told["zh"][task] != told["en"][task] for task in set(TASKS) - ENGLISH_ONLY)
+    # What a signature or a cached answer is bound to is the wording alone: another language of the pages
+    # changes nothing about what was signed.
+    bound = []
+    for language in wording.LANGUAGES:
+        wording.use(language)
+        bound.append({task: llm.told(task, language=False) for task in TASKS})
+    assert bound[0] == bound[1]
+    assert all("think, plan and search the web" not in text for text in bound[0].values())
 
 
 def test_a_roles_switches_only_narrow_what_its_tasks_may_do():
