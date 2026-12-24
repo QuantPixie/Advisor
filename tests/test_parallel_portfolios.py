@@ -1379,7 +1379,9 @@ def test_a_displaced_read_alerts_only_once_it_outlasts_a_packet(tmp_path, monkey
         ("moving", 1),
         ("good", 1),  # a stable read starts the count over
         ("moving", wire.MAX_AGE - 1),
-        ("broken", 1),  # alerts: in its own words. It read nothing stable, so the count runs on
+        ("broken", 1),  # alerts: in its own words. It has not seen the file, so the count starts over
+        ("moving", wire.MAX_AGE - 1),
+        ("moving", 1),
         ("moving", 1),  # alerts: it has lasted
         ("moving", 1),  # once
     ]
@@ -1430,7 +1432,7 @@ def test_a_displaced_read_alerts_only_once_it_outlasts_a_packet(tmp_path, monkey
         assert done.wait(15)
     why = {"off": {f.key: "publisher"}, "moving": {f.key: "replaced"}, "good": {}, "broken": {}}
     assert scanned == [([], why[state]) for state, _ in steps]
-    assert [(at, level) for at, level, _ in alerts] == [(0, "urgent"), (8, "urgent"), (9, "urgent")]
+    assert [(at, level) for at, level, _ in alerts] == [(0, "urgent"), (8, "urgent"), (11, "urgent")]
     said = ("信号源报告当前不可用", "并行策略读取异常", "读取期间文件发生替换")
     assert all(words in body for words, (_, _, body) in zip(said, alerts, strict=True))
     assert not b.attempts

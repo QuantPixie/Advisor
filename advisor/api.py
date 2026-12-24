@@ -3488,6 +3488,8 @@ def create_app(config: Config | None = None) -> FastAPI:
                     delay = 0.08
                 if monotonic() - last_scan > 0.3:
                     last_scan = monotonic()
+                    # A scan that breaks off has not seen the file, so no count runs on through it.
+                    since, moving = moving, {}
                     candidates, unavailable = board.candidates(now, desk._models_allowed())
                     # Alert once per cause in an outage. Normal waiting must
                     # never consume an alert for a later fault or the deadline.
@@ -3499,7 +3501,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                     # One slow rename can defeat both reads of a scan, and the next scan starts over.
                     # Buys wait at once. It is a fault when it lasts as long as a packet stays valid.
                     moving = {
-                        key: moving.get(key, last_scan)
+                        key: since.get(key, last_scan)
                         for key, code in unavailable.items()
                         if code == "replaced"
                     }

@@ -122,7 +122,7 @@ Execution additionally requires `contract.signed`, `roster.signed` and `signals.
 
 If `signals.signed` is atomically replaced during a read, the desk discards that read. It reads the file at most once more and checks the file, signature, roster and freshness again. A second collision, an invalid signature or an expired signal blocks new buys. This applies only to reading the signal file. Orders are never resent.
 
-The desk scans about three times a second. One slow file replacement can defeat both reads of a scan, and the next scan starts over. New buys are blocked for each scan that fails this way. The desk sends an alert once it has failed this way for six seconds, the lifetime of a signal packet, without a scan that read a stable version.
+The desk scans about three times a second. One slow file replacement can defeat both reads of a scan, and the next scan starts over. New buys are blocked for each scan that fails this way. The desk sends an alert once every scan has failed this way for six seconds, the lifetime of a signal packet. A scan that ends in any other way starts the count over.
 
 An unready publisher can sign a current, empty heartbeat with `available: false`, 64 zeros for `roster` and no offers. Keep the previous signed roster until the new one is ready. A still-fresh empty heartbeat from the prior date can also straddle midnight. The desk checks both signatures, the contract and freshness, and rejects a conflict with an existing roster lock. Returning to an empty roster after today's lock triggers an immediate alert. Once a new list is published, the empty marker can persist for at most six seconds. Neither packet can lock a roster or admit a trade. A silent wait cannot establish that data preparation is healthy.
 
