@@ -1324,6 +1324,7 @@ class Desk:
         start = utcnow().timestamp()
         if start >= slot.end or start < slot.at - clips.PREPARE:
             raise ValueError("slot")
+        deadline = monotonic() + (slot.end - start)
         prior = clips.prior(c, buying)
         volume = 0
         if prior and slot.kind != "fallback":
@@ -1333,9 +1334,13 @@ class Desk:
         now = await self._portfolio_snapshot(row, market, buy=buying)
         if not clips.matching(c, now):
             raise ValueError("position")
-        delay = slot.at - utcnow().timestamp()
-        if delay > 0:
-            await asyncio.sleep(delay)
+        # Event-loop timers can wake just before the requested instant. Recheck
+        # the clock outside the cash lock, without extending the original window
+        # or spinning on a delay rounded down to zero by a millisecond timer.
+        while (delay := slot.at - utcnow().timestamp()) > 0:
+            if delay > slot.at - start or monotonic() + delay >= deadline:
+                raise ValueError("clock")
+            await asyncio.sleep(max(delay, 0.001))
 
         # Calendar, order inventory and the account can be read while
         # other symbols prepare. Quotes and cash are checked at dispatch.
@@ -1543,7 +1548,8 @@ class Desk:
             clips.crossed(c, hits["cross"], utcnow().timestamp(), r)
             c["evidence"] = hits
 
-    async def _portfolio_manage(self, row: dict) -> None:
+    async def _portfolio_manage(self, row: dict) -> tuple[dict, wire.Bounds, clips.Slot] | None:
+        """Reconcile or monitor a position, returning the exact slice ready for checks."""
         c = row["context"]
         if clips.latest(c):
             await self._portfolio_reconcile(row)
@@ -1581,14 +1587,19 @@ class Desk:
             if row["state"] != "blocked" or c != self._store.portfolio_position(row["id"])["context"]:
                 self._store.portfolio_step(row, "blocked", c)
             return
+        if slot.kind != "buy" and c["bought"] < c["goal"]:
+            # The last buy window can pass without a new receipt. Record that
+            # transition once, even if the next sell is still hours away.
+            c["done_buying"] = True
         if at >= slot.at - clips.PREPARE:
-            # Persist an early exit trigger before an await which might be interrupted.
-            if c.get("trigger") and not self._store.portfolio_position(row["id"])["context"].get("trigger"):
-                if not self._store.portfolio_step(row, "holding", c):
-                    return
-                row = self._store.portfolio_position(row["id"])
-            await self._portfolio_dispatch(row, r, slot)
-            return
+            # Neither a failed check nor an interruption may erase a trigger or a gap.
+            if c.get("trigger") or c.get("guard_gap"):
+                saved = self._store.portfolio_position(row["id"])["context"]
+                if any(c.get(k) != saved.get(k) for k in ("trigger", "guard_gap")):
+                    if not self._store.portfolio_step(row, "holding", c):
+                        return
+                    row = self._store.portfolio_position(row["id"])
+            return row, r, slot
         if at - c.get("mark_checked", 0) > 30 and at + 3 < slot.at and not c.get("trigger"):
             c["mark_checked"] = at
             try:
@@ -1604,7 +1615,9 @@ class Desk:
         if c != self._store.portfolio_position(row["id"])["context"]:
             self._store.portfolio_step(row, "holding", c)
 
-    def _portfolio_failure(self, original: dict, reason: str, *, initial: bool) -> None:
+    def _portfolio_failure(
+        self, original: dict, reason: str, *, initial: bool, attempted: clips.Slot | None = None
+    ) -> None:
         current = self._store.portfolio_position(original["id"])
         at = utcnow().timestamp()
         if not current:
@@ -1630,15 +1643,20 @@ class Desk:
         if not grant:
             return
         rule = portfolio.locked(grant).group(c["offer"]["group"])
-        slot = clips.next_slot(c, rule, at, not c.get("done_buying"))
-        if slot and at >= slot.at - clips.PREPARE and slot.kind != "fallback":
-            c["next_buy" if slot.kind == "buy" else "next_sell"] = slot.at + (
-                rule.buy_every if slot.kind == "buy" else rule.sell_every
-            )
+        # A slow check may end in the next slice's preparation period. Only
+        # the attempted slice failed. Never consume its successor on that basis.
+        if attempted and attempted.kind == "buy":
+            c["next_buy"] = attempted.at + rule.buy_every
+        elif attempted and attempted.kind == "sell":
+            c["next_sell"] = attempted.at + rule.sell_every
+        slot = clips.next_slot(c, rule, at, True)
         if not slot or (slot.kind == "fallback" and at >= slot.end):
             self._store.portfolio_step(current, "blocked", c | {"issue": "residual"})
-        elif c["issue"] != reason or c != self._store.portfolio_position(current["id"])["context"]:
-            self._store.portfolio_step(current, "holding", c | {"issue": reason})
+        else:
+            if slot.kind != "buy" and c["bought"] < c["goal"]:
+                c["done_buying"] = True
+            if c["issue"] != reason or c != self._store.portfolio_position(current["id"])["context"]:
+                self._store.portfolio_step(current, "holding", c | {"issue": reason})
 
     async def advance_portfolio(self, original: dict) -> dict | None:
         """One task per symbol. No pre-existing ticket can be used across accounts."""
@@ -1651,6 +1669,7 @@ class Desk:
             if (initial and before) or (not initial and before != original):
                 return None
             row = {**original, "context": json.loads(json.dumps(original["context"]))}
+            slot = None
             try:
                 if initial:
                     grant = self._store.portfolio_grant(row["grant_id"])
@@ -1659,17 +1678,17 @@ class Desk:
                     slot = clips.next_slot(row["context"], rule, utcnow().timestamp(), True)
                     if not slot:
                         self._portfolio_failure(original, "late", initial=True)
-                    else:
-                        await self._portfolio_dispatch(row, rule, slot)
-                else:
-                    await self._portfolio_manage(row)
+                elif due := await self._portfolio_manage(row):
+                    row, rule, slot = due
+                if slot:
+                    await self._portfolio_dispatch(row, rule, slot)
             except Exception as error:
                 if not isinstance(error, (ValueError, SourceError, TradingRefused)):
                     log.warning("portfolio check failed (%s)", type(error).__name__)
                 reason = "conflict" if (self._store.portfolio_owner(name) and initial) else "checks"
                 if reason == "checks" and type(error) is ValueError and error.args:
                     reason = SLICE_REFUSALS.get(str(error.args[0]), "checks")
-                self._portfolio_failure(original, reason, initial=initial)
+                self._portfolio_failure(original if initial else row, reason, initial=initial, attempted=slot)
         after = self._store.portfolio_position(original["id"])
         if not after:
             return None
@@ -1678,7 +1697,10 @@ class Desk:
         changed = (
             not before
             or before["state"] != after["state"]
-            or any(prior.get(k) != current.get(k) for k in ("children", "issue", "trigger", "guard_gap"))
+            or any(
+                prior.get(k) != current.get(k)
+                for k in ("children", "issue", "trigger", "guard_gap", "done_buying")
+            )
         )
         return after if changed else None
 

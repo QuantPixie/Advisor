@@ -3411,11 +3411,6 @@ def create_app(config: Config | None = None) -> FastAPI:
                 )
                 await asyncio.sleep(1)
 
-    def portfolio_alert(row: dict) -> None:
-        title, message = portfolio.alert_text(row)
-        engine.hub.publish("intraday", {})
-        engine._spawn(engine.raise_alert(level="urgent", title=title, body=message, portfolio_id=row["id"]))
-
     def portfolio_issue(key: str, code: str) -> str:
         # Never put a file path, an exception or any producer-supplied text in a push.
         reasons = {
@@ -3454,7 +3449,10 @@ def create_app(config: Config | None = None) -> FastAPI:
             name = row["symbol"]
             try:
                 if result := await desk.advance_portfolio(row):
-                    portfolio_alert(result)
+                    engine.hub.publish("intraday", {})
+                    engine._spawn(
+                        engine.raise_alert(**portfolio.alert(row, result), portfolio_id=result["id"])
+                    )
                     if (
                         "version" not in row
                         and (old := result["context"].get("yields"))

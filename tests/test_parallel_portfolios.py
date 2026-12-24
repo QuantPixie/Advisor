@@ -321,6 +321,105 @@ async def test_new_slice_does_not_use_a_preparation_quote(rig, monkeypatch):
     assert not b.sent
 
 
+@pytest.mark.parametrize("offset", [0, 6, 60])
+async def test_an_early_timer_waits_for_the_same_slice_and_reads_a_fresh_book(rig, monkeypatch, offset):
+    b = rig.b
+    due = START + offset
+    if offset:
+        feed, _, ident = await begin(rig)
+        b.settle()
+        row = await tick(rig, ident, 0.25)
+        b.now = due - 0.5
+        feed.publish(b.now)
+    else:
+        feed = Feed(rig.root)
+        await authorise(rig.d, feed)
+        row = candidate(rig, feed, due - 0.5)
+    read = b.quotes
+    quotes = []
+    wakeups = iter([due - 0.0008, due - 0.0001])
+
+    async def wake(delay):
+        assert not rig.d._portfolio_cash.locked()
+        b.now = next(wakeups, b.now + delay)
+
+    async def book(symbols):
+        quotes.append(b.now)
+        return await read(symbols)
+
+    monkeypatch.setattr(trading.asyncio, "sleep", wake)
+    monkeypatch.setattr(b, "quotes", book)
+    previous = len(b.attempts)
+    result = await rig.d.advance_portfolio(row)
+    assert result["state"] == ("exiting" if offset == 60 else "entry")
+    assert len(quotes) == 2 and quotes[0] < due <= quotes[1] < due + rules.WINDOW
+    child = result["context"]["children"][-1]
+    assert due <= child["sent"] < due + rules.WINDOW
+    assert child["quote_at"] >= due
+    assert await rig.d.advance_portfolio(row) is None
+    assert len(b.attempts) == previous + 1
+
+
+@pytest.mark.parametrize(("wake_at", "issue"), [(START + rules.WINDOW, "window"), (START - 1, "checks")])
+async def test_the_deadline_or_a_clock_rollback_cannot_extend_the_slice(rig, monkeypatch, wake_at, issue):
+    feed = Feed(rig.root)
+    await authorise(rig.d, feed)
+    row = candidate(rig, feed, START - 0.5)
+
+    async def wake(delay):
+        rig.b.now = wake_at
+
+    monkeypatch.setattr(trading.asyncio, "sleep", wake)
+    result = await rig.d.advance_portfolio(row)
+    assert result["state"] == "miss" and result["context"]["issue"] == issue
+    assert not rig.b.attempts and not result["context"]["children"]
+    assert portfolio.alert(row, result)["level"] == "urgent"
+
+
+@pytest.mark.parametrize(("due", "following"), [(6, 12), (60, 64)])
+async def test_a_late_check_only_spends_the_attempted_slice(rig, monkeypatch, due, following):
+    feed, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    await tick(rig, ident, 0.2)
+
+    async def slow(symbol):
+        b.now = START + following - 0.5
+        return False
+
+    with monkeypatch.context() as patch:
+        patch.setattr(b, "portfolio_option_conflict", slow)
+        late = await tick(rig, ident, due)
+    assert late["context"]["issue"] == "window" and len(b.attempts) == 1
+    feed.publish(START + following)
+    row = await tick(rig, ident, following)
+    assert len(b.attempts) == 2
+    assert row["context"]["children"][-1]["sent"] == START + following
+
+
+async def test_guard_gap_survives_a_refused_exit_in_the_same_tick(rig, monkeypatch):
+    _, _, ident = await begin(rig, protective=True)
+    b = rig.b
+    b.settle()
+    await tick(rig, ident, 0.2)
+    before = await tick(rig, ident, 29)
+
+    async def gap(*args, **kwargs):
+        b.now = START + 60
+        return {"gap": True}
+
+    monkeypatch.setattr(b, "portfolio_tape", gap)
+    b.other_options = True
+    after = await tick(rig, ident, 58)
+    assert after["context"].get("guard_gap") and after["context"]["done_buying"]
+    alert = portfolio.alert(before, after)
+    assert alert["level"] == "urgent" and "保护监测曾中断" in alert["body"]
+    assert len(b.attempts) == 1 and after["context"]["issue"] == "checks"
+    b.other_options = False
+    await tick(rig, ident, 64)
+    assert len(b.attempts) == 2 and b.sent[-1]["side"] == "sell"
+
+
 @pytest.mark.parametrize("firm_after", [0.2, None])
 async def test_a_locked_book_at_the_decision_is_read_again_only_inside_the_window(
     rig, monkeypatch, firm_after
@@ -506,16 +605,135 @@ async def test_original_receipts_bound_both_sides_and_one_fallback(rig):
     assert row["context"]["left"] == 2 and row["context"]["pnl"] == pytest.approx(1.1)
     b.volume = 0
     await tick(rig, ident, 64)
-    await tick(rig, ident, 68)
+    before = await tick(rig, ident, 68)
     assert len(b.sent) == 3
     row = await tick(rig, ident, 69.1)
     assert row["context"]["children"][-1]["kind"] == "fallback" and b.sent[-1]["qty"] == "2"
+    assert portfolio.alert(before, row)["level"] == "urgent"
+    b.settle(1, "partially_filled", 98.0)
+    partial = await tick(rig, ident, 69.2)
+    assert portfolio.alert(row, partial)["level"] == "info"
     b.settle(price=98.0)
     row = await tick(rig, ident, 69.3)
     assert row["state"] == "closed" and row["context"]["pnl"] == pytest.approx(-2.7)
     assert not s.portfolio_open() and len(b.sent) == 4
     await tick(rig, ident, 70)
     assert len(b.sent) == 4
+
+
+async def test_only_entry_exit_results_and_exceptions_leave_the_dashboard(rig, monkeypatch):
+    from advisor import engine as engine_module
+
+    pushes = []
+
+    async def deliver(channels, message, **how):
+        pushes.append(message)
+        return dict.fromkeys(channels, "ok")
+
+    monkeypatch.setattr(engine_module, "dispatch", deliver)
+    rig.engine.settings.update({"alerts": {"quiet_enabled": False}, "channels": {"email": {"enabled": True}}})
+    feed = Feed(rig.root)
+    await authorise(rig.d, feed)
+    b = rig.b
+    row = candidate(rig, feed)
+
+    async def advance(offset):
+        nonlocal row
+        b.now = START + offset
+        feed.publish(b.now)
+        result = await rig.d.advance_portfolio(row)
+        if result:
+            await rig.engine.raise_alert(**portfolio.alert(row, result))
+        row = rig.store.portfolio_position(row["id"])
+
+    await advance(0)
+    b.settle(1, "partially_filled")
+    await advance(0.2)
+    b.settle()
+    await advance(0.4)
+    assert not pushes
+    b.volume = 0
+    await advance(6)
+    assert [m.level for m in pushes] == ["urgent"] and "盘口" in pushes[0].body
+    b.volume = 200
+    await advance(12)
+    b.settle()
+    await advance(12.4)
+    await advance(13)
+    assert [m.level for m in pushes] == ["urgent", "notice"]
+    assert "建仓" in pushes[-1].body and "4 股" in pushes[-1].body
+    await advance(60)
+    b.settle()
+    await advance(60.3)
+    await advance(64)
+    assert len(pushes) == 2
+    b.settle()
+    await advance(64.3)
+    assert [m.level for m in pushes] == ["urgent", "notice", "notice"]
+    assert "平仓" in pushes[-1].body and "卖出 4 股" in pushes[-1].body
+    alerts = list(reversed(rig.store.alerts()))
+    assert len(alerts) == 10 and sum(a["level"] == "info" for a in alerts) == 7
+    assert "委托 2 股，已成交 1 股" in alerts[1]["body"]
+    assert all(("held" in a["deliveries"]) == (a["level"] == "info") for a in alerts)
+
+
+async def test_partial_entry_has_one_result_when_the_remaining_windows_pass(rig):
+    _, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    before = await tick(rig, ident, 0.2)
+    b.now = START + 19
+    after = await rig.d.advance_portfolio(before)
+    assert after and after["state"] == "holding"
+    result = portfolio.alert(before, after)
+    assert result["level"] == "notice" and "目标 4 股" in result["body"] and "成交 2 股" in result["body"]
+    b.now += 1
+    assert await rig.d.advance_portfolio(after) is None
+    assert len(b.attempts) == 1
+
+
+@pytest.mark.parametrize("status", ["canceled", "external_cancel", "rejected", "expired"])
+async def test_no_fill_is_a_result_and_a_broker_failure_stays_urgent(rig, status):
+    _, _, ident = await begin(rig)
+    before = rig.store.portfolio_position(ident)
+    if status == "canceled":
+        cancel = await tick(rig, ident, 1.2)
+        assert cancel["state"] == "cancelling" and portfolio.alert(before, cancel)["level"] == "info"
+        before = cancel
+    rig.b.settle(0, "canceled" if status == "external_cancel" else status)
+    after = await tick(rig, ident, 1.5)
+    assert after["state"] == "miss"
+    alert = portfolio.alert(before, after)
+    assert alert["level"] == ("notice" if status == "canceled" else "urgent")
+    assert "未能入场" in alert["body"] and "建仓结束" not in alert["body"]
+    assert ("未发出撤单请求" in alert["body"]) == (status == "external_cancel")
+
+
+async def test_unsettled_buy_and_protection_gap_are_not_ordinary_progress(rig, monkeypatch):
+    _, _, ident = await begin(rig, protective=True)
+    b = rig.b
+    initial = rig.store.portfolio_position(ident)
+    b.settle(1, "partially_filled")
+    b.cancel_lost = True
+    blocked = await tick(rig, ident, 1.5)
+    alert = portfolio.alert(initial, blocked)
+    assert alert["level"] == "urgent" and "请勿重复下单" in alert["body"] and "建仓结束" not in alert["body"]
+    b.settle(1, "canceled")
+    held = await tick(rig, ident, 2)
+    assert portfolio.alert(blocked, held)["level"] == "notice"
+
+    async def gap(*args, **kwargs):
+        return {"gap": True}
+
+    monkeypatch.setattr(b, "portfolio_tape", gap)
+    broken = await tick(rig, ident, 3)
+    warning = portfolio.alert(held, broken)
+    assert warning["level"] == "urgent" and "保护监测曾中断" in warning["body"]
+    exit_order = await tick(rig, ident, 60)
+    assert portfolio.alert(broken, exit_order)["level"] == "info"
+    b.settle()
+    closed = await tick(rig, ident, 60.4)
+    assert portfolio.alert(exit_order, closed)["level"] == "notice"
 
 
 async def test_independent_grants_no_replay_cross_account_or_paper(rig):
@@ -1481,6 +1699,7 @@ def test_separately_approved_clock_through_the_real_http_adapter_and_ledger(tmp_
     from test_service import AlpacaApi
 
     from advisor import api
+    from advisor import engine as engine_module
     from advisor.sources import alpaca
 
     instant = START - 10
@@ -1490,6 +1709,13 @@ def test_separately_approved_clock_through_the_real_http_adapter_and_ledger(tmp_
 
     rows = {}
     sent = []
+    pushes = []
+
+    async def deliver(channels, message, **how):
+        pushes.append(message)
+        return dict.fromkeys(channels, "ok")
+
+    monkeypatch.setattr(engine_module, "dispatch", deliver)
     fixture = AlpacaApi()
     feed = Feed(tmp_path, protective=True)
 
@@ -1557,6 +1783,7 @@ def test_separately_approved_clock_through_the_real_http_adapter_and_ledger(tmp_
         connect(e, service)
         e.research.account = await service.account()
         e.settings.update({"trading": {"enabled": True, "standing": True}})
+        e.settings.update({"alerts": {"quiet_enabled": False}, "channels": {"email": {"enabled": True}}})
 
     monkeypatch.setattr(e, "start", start)
 
@@ -1589,15 +1816,27 @@ def test_separately_approved_clock_through_the_real_http_adapter_and_ledger(tmp_
             instant = START
             until(lambda: e.store.portfolio_open() and e.store.portfolio_open()[0]["state"] == "holding")
             assert len(sent) == 1 and sent[0]["qty"] == "2" and sent[0]["type"] == "limit"
+            until(lambda: sum("NVDA" in a["title"] for a in e.store.alerts()) >= 2)
+            assert not any("NVDA" in m.title for m in pushes)
+            feed.publish(START + 19)
+            instant = START + 19
+            until(lambda: any("建仓结束" in m.body for m in pushes))
+            feed.publish(START + 60)
             instant = START + 60
             until(lambda: not e.store.portfolio_open())
             [result] = c.get(url + "ledger").json()["rows"]
             assert result["state"] == "closed" and result["left"] == 0 and result["pnl"] == -1.0
             assert len(sent) == 2 and sent[-1]["side"] == "sell" and sent[-1]["type"] == "market"
             assert [k["order"] for k in result["children"]] == list(rows)
-            until(lambda: any(a["portfolio_id"] == result["id"] for a in e.store.alerts()))
-            alerts = [a for a in e.store.alerts() if a["portfolio_id"] == result["id"]]
-            assert all(a["level"] == "urgent" and not a["symbol"] for a in alerts)
+            until(lambda: any("平仓" in m.body for m in pushes))
+            alerts = c.get("/api/alerts").json()["items"]
+            levels = [a["level"] for a in reversed(alerts) if "NVDA" in a["title"]]
+            assert levels == ["info", "info", "notice", "info", "notice"]
+            assert [m.level for m in pushes if "NVDA" in m.title] == ["notice", "notice"]
+            recorded = [a for a in e.store.alerts() if a["portfolio_id"] == result["id"]]
+            assert len(recorded) == len(levels) and not any(a["symbol"] for a in recorded)
+            assert recorded[0]["title"].startswith("已平仓｜")
+            assert recorded[-1]["title"].startswith("系统跟踪中｜")
             path = "/api/intraday/portfolios/positions/"
             record = c.get(path + result["id"])
             assert record.json() == result and "no-store" in record.headers["cache-control"]

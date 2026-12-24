@@ -4338,7 +4338,6 @@
   "下单时刻报价不够新，未发出委托": "Quote too old at the order time. No order sent",
   "价差过宽或已低于止损线，未发出委托": "Spread too wide or bid at or below the stop. No order sent",
   "卖一价高于授权限价，未发出委托": "Ask above the approved limit. No order sent",
-  "盘口挂单量不足，未发出委托": "Displayed size too small. No order sent",
   "可用资金不足或无法核实，未发出委托": "Buying power insufficient or unverified. No order sent",
   "已错过本批的下单时间窗": "The order window for this slice was missed",
   "按现价计算，目标持仓总市值约 {0}。": "The target position is worth about {0} at the current price.",
@@ -5049,5 +5048,6 @@
   "要不要动": "Act now?",
   "在等什么": "Waiting for",
   "跌到止损": "At the stop",
-  "仓位试算": "Try position sizes"
+  "仓位试算": "Try position sizes",
+  "盘口挂单量或新增成交量不足，未发出委托": "Insufficient displayed size or new trading volume. No order sent"
 }

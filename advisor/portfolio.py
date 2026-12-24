@@ -57,6 +57,11 @@ def locked(g: dict) -> wire.Program:
     return p
 
 
+def _sentences(*parts: str) -> str:
+    separator = "" if wording.language() == wording.SOURCE else " "
+    return separator.join(part.strip() for part in parts if part)
+
+
 def alert_text(row: dict) -> tuple[str, str]:
     c = row["context"]
     if row["state"] == "blocked":
@@ -114,24 +119,26 @@ def alert_text(row: dict) -> tuple[str, str]:
 
 
 def receipt_summary(row: dict) -> str:
-    """Use the same validated child receipts in the dashboard and the urgent alert."""
+    """Use the same validated child receipts in the dashboard and the alert."""
     c = row["context"]
-    text = wording.say(
-        "原回执累计买入 {bought} 股，卖出 {sold} 股，差额 {left} 股。",
-        bought=c["bought"],
-        sold=c["sold"],
-        left=c["left"],
-    )
+    parts = [
+        wording.say(
+            "原回执累计买入 {bought} 股，卖出 {sold} 股，差额 {left} 股。",
+            bought=c["bought"],
+            sold=c["sold"],
+            left=c["left"],
+        )
+    ]
     if row["state"] in rules.FINAL:
-        return text
+        return parts[0].strip()
     if c.get("guard_gap"):
-        text += wording.say("保护监测曾中断，本轮已停止追加买入。")
+        parts.append(wording.say("保护监测曾中断，本轮已停止追加买入。"))
         if row["state"] != "blocked":
-            text += wording.say("请立即评估是否需要接管。")
+            parts.append(wording.say("请立即评估是否需要接管。"))
     if row["state"] == "blocked" or c.get("guard_gap"):
         if pending := rules.latest(c):
             outstanding = pending["qty"] - pending["filled"]
-            text += (
+            parts.append(
                 wording.say(
                     "最后一批尚有 {qty} 股未确认最终结果，可能继续成交，请勿重复下单。",
                     qty=outstanding,
@@ -140,8 +147,119 @@ def receipt_summary(row: dict) -> str:
                 else wording.say("最后一批仍缺终态回执，请勿重复下单。")
             )
         elif row["state"] == "blocked":
-            text += wording.say("本计划原单已全部结束。差额未计其他交易，不能作为可卖数量。")
-    return text
+            parts.append(wording.say("本计划原单已全部结束。差额未计其他交易，不能作为可卖数量。"))
+    return _sentences(*parts)
+
+
+def _entry_final(c: dict) -> bool:
+    """A stopped entry with a live buy still has no final quantity."""
+    if not c["bought"] or (c["bought"] < c["goal"] and not c.get("done_buying")):
+        return False
+    pending = rules.latest(c)
+    return not pending or pending["side"] != "buy"
+
+
+def alert(before: dict, row: dict) -> dict:
+    """Record every change, but push only results and new exceptions."""
+    old, c, state = before["context"], row["context"], row["state"]
+    entered = _entry_final(c) and not _entry_final(old)
+    child = c["children"][-1] if c["children"] else None
+    previous = old["children"][-1] if old["children"] else None
+    fallback = bool(child and child["kind"] == "fallback" and state == "exiting")
+    status = child["status"] if child and child != previous else None
+    issue = c.get("issue") if c.get("issue") != old.get("issue") else None
+    failed_check = issue and issue not in ("guard", "partial", "empty")
+    unexpected_cancel = status == "canceled" and not child.get("cancel")
+    problem = (
+        state == "blocked"
+        or (c.get("guard_gap") and not old.get("guard_gap"))
+        or (fallback and (not previous or previous["client"] != child["client"]))
+        or failed_check
+        or unexpected_cancel
+        or status in ("rejected", "expired")
+    )
+    result = entered or state in ("closed", "miss")
+    level = "urgent" if problem else "notice" if result else "info"
+    if state == "blocked":
+        stands = wording.say("需立即接管")
+    elif state == "miss":
+        stands = wording.say("未入场")
+    elif problem:
+        stands = wording.say("执行异常")
+    elif state == "closed":
+        stands = wording.say("已平仓")
+    else:
+        stands = wording.say("系统跟踪中")
+    title = wording.say(
+        "{status}｜并行策略 {key} · {symbol}", status=stands, key=row["strategy"], symbol=row["symbol"]
+    )
+    states = {
+        "cancelling": wording.say("已请求撤销本批余单，正在等待原订单的最终回执。"),
+        "closed": wording.say("原始成交回执已确认平仓。"),
+        "blocked": wording.say("仍有未核清的风险，请立即到券商核对订单和持仓。"),
+        "miss": wording.say("未能入场，请查看原因。"),
+    }
+    message = states.get(state, "")
+    if state == "holding" and not entered and not problem:
+        message = wording.say("系统正在跟踪已成交数量、保护条件和退出时间。")
+    elif fallback:
+        message = wording.say("已发出唯一一次兜底市价卖单，正在核对原单成交。")
+    elif child and state in ("entry", "exiting"):
+        qty, filled = child["qty"], child["filled"]
+        message = (
+            wording.say("本批买入委托 {qty} 股，已成交 {filled} 股，等待最终回执。", qty=qty, filled=filled)
+            if state == "entry"
+            else wording.say(
+                "本批卖出委托 {qty} 股，已成交 {filled} 股，等待最终回执。", qty=qty, filled=filled
+            )
+        )
+    entry = ""
+    if entered:
+        entry = wording.say(
+            "建仓结束，目标 {goal} 股，实际成交 {bought} 股，买入均价 {basis} 美元。",
+            goal=c["goal"],
+            bought=c["bought"],
+            basis=f"{c['basis']:.4f}".removesuffix("00"),
+        )
+    reasons = {
+        "book": wording.say("下单时刻的实时盘口一直是锁盘或交叉盘，没有有效的买卖报价，未发出委托。"),
+        "stale": wording.say("下单时刻没有足够新的实时报价，未发出委托。"),
+        "spread": wording.say("下单时刻买卖价差过宽或已低于止损线，未发出委托。"),
+        "ceiling": wording.say("下单时刻卖一价已高于授权限价，未发出委托。"),
+        "depth": wording.say("盘口挂单量或新增成交量不足，未发出委托。"),
+        "power": wording.say("可用资金不足或无法核实，未发出委托。"),
+        "window": wording.say("已错过本批的下单时间窗，本批未发出委托。"),
+        "late": wording.say("已错过首次入场时间，本轮不再买入。"),
+        "conflict": wording.say("其他策略已占用这只股票，本轮不再买入。"),
+    }
+    failures = {
+        "unsettled": wording.say("原订单的最终回执仍未核清。"),
+        "cancel_blocked": wording.say("无法安全撤单，请核实原委托是否仍在生效。"),
+        "refused": wording.say("本批委托未获接受。"),
+        "residual": wording.say("退出后仍有余股待核实。"),
+        "suspended": wording.say("交易权限或执行时段已结束。"),
+        "checks": wording.say("本批未通过执行检查。"),
+    }
+    reason = reasons.get(issue, "")
+    if status == "rejected":
+        reason = wording.say("券商拒绝了本批委托。")
+    elif status == "expired":
+        reason = wording.say("本批委托已到期。")
+    elif unexpected_cancel:
+        reason = wording.say("本批委托已撤销，交易台未发出撤单请求。")
+    elif status == "canceled":
+        reason = wording.say("本批未成交部分已撤销，实际成交 {filled} 股。", filled=child["filled"])
+    elif issue in failures:
+        reason = _sentences(
+            failures[issue],
+            wording.say("请立即到日内交易台的并行策略记录核对本批回执。")
+            if state not in ("miss", "blocked")
+            else "",
+        )
+    elif failed_check and not reason and state != "blocked":
+        reason = wording.say("有检查或成交未按计划完成，请立即核查。")
+    summary = "" if entered and state == "holding" and not c.get("guard_gap") else receipt_summary(row)
+    return dict(level=level, title=title, body=_sentences(entry, message, reason, summary))
 
 
 def display(row: dict) -> dict:

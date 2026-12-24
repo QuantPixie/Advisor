@@ -3340,5 +3340,18 @@
   "这是内置的示例摘要，没有模型读过新闻。": "This is a built-in sample summary. No model read the news.",
   "计划在等{event}。": "The plan is waiting for: {event}.",
   "计划里有 {count} 步到了时候，请先看看。": "{count} plan {count|step is|steps are} due. Look at {count|it|them} first.",
-  "现在不用动，等价位或消息。": "Nothing to do now. Wait for a price or for news."
+  "现在不用动，等价位或消息。": "Nothing to do now. Wait for a price or for news.",
+  "有检查或成交未按计划完成，请立即核查。": "A check or fill did not complete as planned. Verify now.",
+  "未能入场，请查看原因。": "No entry. Check the reason.",
+  "本批买入委托 {qty} 股，已成交 {filled} 股，等待最终回执。": "Buy order for {qty} {qty|share|shares}. Filled {filled} so far. Awaiting the final receipt. ",
+  "本批卖出委托 {qty} 股，已成交 {filled} 股，等待最终回执。": "Sell order for {qty} {qty|share|shares}. Filled {filled} so far. Awaiting the final receipt. ",
+  "建仓结束，目标 {goal} 股，实际成交 {bought} 股，买入均价 {basis} 美元。": "Entry complete. Bought {bought} of {goal} {goal|share|shares} at an average of ${basis}. ",
+  "券商拒绝了本批委托。": "The broker rejected this order. ",
+  "本批委托已到期。": "This order expired. ",
+  "盘口挂单量或新增成交量不足，未发出委托。": "Displayed size or new trading volume was insufficient. No order was sent.",
+  "已错过本批的下单时间窗，本批未发出委托。": "This slice missed its window. No order was sent for it.",
+  "已错过首次入场时间，本轮不再买入。": "The first entry window passed. No further buys will be attempted for this entry.",
+  "其他策略已占用这只股票，本轮不再买入。": "Another strategy already has this symbol. No further buys will be attempted for this entry.",
+  "本批未成交部分已撤销，实际成交 {filled} 股。": "This order was canceled after filling {filled} {filled|share|shares}.",
+  "本批委托已撤销，交易台未发出撤单请求。": "This order was canceled without a cancellation request from the desk."
 }

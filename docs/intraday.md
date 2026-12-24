@@ -98,6 +98,10 @@ These instructions apply to strategies installed on the host. They share one pri
 
 ### Execution and takeover
 
+Routine submissions, partial fills and cancellations of unfilled quantities appear only on the dashboard. When entry ends, the desk reports the target, the number bought and the average price from final order receipts. A smaller entry is reported once buying stops or the remaining windows pass. A missed entry and a confirmed close each produce one notification. Ordinary results respect quiet hours. Exceptions such as missed order windows, rejections, unexpected cancellations, uncertain receipts, gaps in protective monitoring and the fallback sale trigger urgent alerts.
+
+Each slice keeps its original schedule. If the timer wakes early, the desk waits for the window to open before reading the execution quote. A late check can skip that slice without extending its window or resending it. After a fill on the first slice, subsequent slices still have to pass their own checks.
+
 After a gap in protective monitoring or a blocked trade, the dashboard shows the shares bought and sold on the original receipts and the difference. It flags any quantity in the last slice that may still fill. Net fills exclude other trades and do not establish how many shares are available to sell. If you need to take over, address outstanding risks immediately and avoid duplicate orders.
 
 During the change of date in New York, the page shows when a strategy is waiting for its new roster. New buys remain blocked. If it is still waiting at 04:00 Monday through Friday, the desk sends an urgent alert. A weekend wait alone does not send one. An invalid signature, a stale signal or an unresolved position prevents silent waiting. During one continuous outage the desk reports each distinct cause once. If a different fault follows a late roster, the desk reports it too.
