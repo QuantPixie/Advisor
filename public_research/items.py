@@ -158,6 +158,9 @@ def _restore_report(db, previous, new, origin, missing) -> bool:
         or any(old[k] != new[k] for k in ("symbol", "created_at", "trigger", "news_ids"))
         or dependencies(old) != dependencies(new)
         or dependencies(old) & missing
+        # A stricter review can drop fields or sentences with no MASK.
+        # Never restore the prose that failed the current review.
+        or any(old[k] != new[k] for k in ("analysis", "context"))
         or _changed_mask(new, old)
     ):
         return False

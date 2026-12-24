@@ -245,6 +245,8 @@ async def test_previous_revision_is_bound_to_its_source_with_renumbered_versions
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
     for sql, params in [
         ("UPDATE display_origins SET origin=123 WHERE advisory_id=2", ()),
+        ("UPDATE advisories SET context=json_set(context,'$.advice',json('[]')) WHERE id=2", ()),
+        ("UPDATE advisories SET analysis=json_set(analysis,'$.summary','Reviewed') WHERE id=2", ()),
         ("UPDATE news SET title=? WHERE id=?", (MASK, news)),
         ("UPDATE news SET url='https://example.com/another' WHERE id=?", (news,)),
         ("UPDATE background_notes SET text=? WHERE text='Approved note'", (MASK,)),

@@ -284,7 +284,9 @@ def context(obj: dict) -> dict:
         "data_mode",
         news="id published_at publisher title url",
         sources=sources,
-        advice="advisor opinion question",
+        # The question is an internal prompt. It may repeat private notes
+        # or a reader's past decisions even when no account value appears.
+        advice="advisor opinion",
         research="available searches state",
         observations="claim denied first_disclosed_at later_claim latest_stage legacy needs_review "
         "news_id occurred_on origin prior_claim prior_news_id prior_url published_at recall received_at "

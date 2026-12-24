@@ -143,7 +143,7 @@ def test_allowlists_fail_closed_on_extra_nested_fields_and_user_notes():
         "reader_position": {"shares": 492},
         "orders": [{"note": "secret"}],
         "trading": {"api_key": "fake"},
-        "advice": [{"advisor": "A", "opinion": "收入增长", "secret": True}],
+        "advice": [{"advisor": "A", "opinion": "收入增长", "question": "Internal prompt", "secret": True}],
         "sources": {
             "d:position": {"kind": "data", "section": "position", "title": "private"},
             "n1": {"kind": "news", "id": 23987, "title": "results", "extra": "private"},
