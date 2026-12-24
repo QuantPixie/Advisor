@@ -41,6 +41,7 @@ from advisor.backup import FAULTS
 from advisor.config import Config
 from advisor.connections import PROVIDERS
 from advisor.discussion import KINDS
+from advisor.dossier import Dossier
 from advisor.engine import JEV_LABELS, JEV_USES, OUTAGE_HINTS, Engine
 from advisor.event_monitor import HALTED
 from advisor.event_watch import HEADLINE_RULES, SOURCE_JUDGES
@@ -236,6 +237,18 @@ def test_chinese_is_said_as_written_and_another_language_is_looked_up_by_it(monk
     assert wording.labels({"reduce": "减仓", "new": "新的"}) == {"reduce": "Reduce", "new": "新的"}
 
     assert wording.use("tlh") == "zh" and wording.say("减仓") == "减仓"  # nobody wrote its table: Chinese
+
+
+def test_a_limit_set_for_chinese_gives_english_the_room_it_takes(store):
+    dossier = Dossier(store, None, {"tuning": tuning.DEFAULTS})
+    brief = "x" * 3000  # says in English what 1,000 characters do in Chinese
+    assert wording.room(110) == 110
+    dossier.learn("NVDA", brief, [], 0)
+    assert store.background("NVDA")["brief"] == brief[:1500]
+    wording.use("en")
+    assert wording.room(110) == 330
+    dossier.learn("NVDA", brief, [], 0)
+    assert store.background("NVDA")["brief"] == brief
 
 
 def test_the_labels_of_a_record_are_said_whole_and_the_record_itself_is_left_alone(monkeypatch):

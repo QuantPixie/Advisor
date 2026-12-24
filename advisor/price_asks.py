@@ -372,8 +372,8 @@ class PriceAsks:
     @staticmethod
     def _choice(outcome: dict) -> str:
         then = cite.plain(plan.review_response(outcome)) or wording.say("按原计划继续")
-        if len(then) > CONSEQUENCE:
-            then = then[: CONSEQUENCE - 1] + "…"
+        if len(then) > (most := wording.room(CONSEQUENCE)):
+            then = then[: most - 1] + "…"
         return wording.say("· {outcome}：{then}", outcome=plan.outcome_named(outcome), then=then)
 
     def _account(self, symbol: str, holding: str | None, book: dict | None) -> list[str]:

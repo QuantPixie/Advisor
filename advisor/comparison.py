@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
+from . import wording
 from .analytics.peers import MARKET_ETFS, SECTORS, THEMES, TICKER, fresh
 from .research import BENCHMARK
 from .util import market_day
@@ -97,7 +98,7 @@ def _evidence(item: Candidate, pages: set[str]) -> dict[str, str] | None:
             return None
     except ValueError:
         return None
-    return {"symbol": symbol, "reason": reason[:280], "url": url}
+    return {"symbol": symbol, "reason": reason[: wording.room(280)], "url": url}
 
 
 def material(watch: dict[str, Any], fields: list[str], context: dict[str, Any]) -> str:
@@ -107,7 +108,7 @@ def material(watch: dict[str, Any], fields: list[str], context: dict[str, Any]) 
     if context.get("industry"):
         given["sec_industry"] = context["industry"]
     if background := (context.get("background") or "").strip():
-        given["background"] = background[:BACKGROUND_CHARS]
+        given["background"] = background[: wording.room(BACKGROUND_CHARS)]
     if hint := (watch.get("comparison_hint") or "").strip():
         given["reader_hint"] = hint[:HINT_CHARS]
     if "peers" in fields and (current := context.get("peers")):
@@ -135,7 +136,7 @@ async def discover(
         return Discovery(short={name: {"outcome": "fund"} for name in fields})
     found, receipt = await llm.answer(Comparisons, user=material(watch, fields, context), task="comparison")
     pages = set(receipt.pages_read)
-    shortfall = found.shortfall.strip()[:280]
+    shortfall = found.shortfall.strip()[: wording.room(280)]
     kept: dict[str, list[dict[str, str]]] = {}
     if "peers" in fields:
         # Do not compare an issuer with itself across share classes.

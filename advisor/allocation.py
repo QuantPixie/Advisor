@@ -69,8 +69,8 @@ def _candidate(engine: Engine, watch: dict[str, Any], quote: dict) -> dict[str, 
         advisory_id=advisory["id"],
         plan_date=advisory["created_at"],
         stance=advisory["stance"],
-        headline=cite.plain(advisory["headline"])[:260],
-        summary=cite.plain(table.get("summary") or "")[:360],
+        headline=cite.plain(advisory["headline"])[: wording.room(260)],
+        summary=cite.plain(table.get("summary") or "")[: wording.room(360)],
         conviction=advisory["conviction"],
         held=held,
         cap_pct=cap,
@@ -219,7 +219,7 @@ async def suggest(engine: Engine, symbol: str = "", advisory_id: int | None = No
                 "max_add": row["max_add"],
                 "price": row["price"],
                 "as_of": row["as_of"],
-                "reason": selection.reason.strip()[:480],
+                "reason": selection.reason.strip()[: wording.room(480)],
             }
         )
         if len(picks) == 3:

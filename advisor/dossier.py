@@ -14,13 +14,13 @@ import asyncio
 import json
 from typing import Any
 
+from . import wording
 from .llm import LLM
 from .schemas import Consolidation
 from .settings import Settings
 from .store import Store
 from .util import market_day
 
-BRIEF_CHARS = 1500  # the brief is asked to stay near 500 characters; this is the hard stop
 KEPT_MIN = 6
 
 
@@ -40,6 +40,10 @@ class Dossier:
             self._settings["tuning"]["dossier_minimum_notes"],
             int(self._settings["analysis"]["dossier_notes"]),
         )
+
+    def _brief_chars(self) -> int:
+        """The hard stop for a brief, which is asked to stay near a third of it."""
+        return wording.room(int(self._settings["tuning"]["brief_chars"]))
 
     def material(self, symbol: str) -> dict[str, Any]:
         """The dossier as the analyst reads it."""
@@ -64,7 +68,7 @@ class Dossier:
     def learn(self, symbol: str, brief: str, notes: list[dict[str, Any]], advisory_id: int) -> None:
         """File what an analysis found out, so the next one starts from it."""
         if brief.strip():
-            self._store.set_background_brief(symbol, brief[: self._settings["tuning"]["brief_chars"]])
+            self._store.set_background_brief(symbol, brief[: self._brief_chars()])
         self._store.add_background_notes(symbol, notes, advisory_id)
 
     def _open(self, symbol: str) -> list[dict[str, Any]]:
@@ -121,7 +125,7 @@ class Dossier:
             added = [note for note in rewritten if note["text"] not in on_file]
             self._store.consolidate_background(
                 symbol,
-                result.brief[: self._settings["tuning"]["brief_chars"]],
+                result.brief[: self._brief_chars()],
                 [note["id"] for note in notes if note not in staying],
                 added,
             )

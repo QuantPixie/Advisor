@@ -416,7 +416,8 @@ class Agents:
                 "target_bp": s.target_bp,
                 "limit_bp": s.limit_bp,
                 "prior": [
-                    {"action": r["action"], "reason": r.get("reason", "")[:180]} for r in plan["trace"]
+                    {"action": r["action"], "reason": r.get("reason", "")[: wording.room(180)]}
+                    for r in plan["trace"]
                 ],
             }
             reply = await self.call(s, step, state, policy, meter, day=day)
@@ -458,7 +459,10 @@ class Agents:
                         "cost_each_side_bp": s.slippage_bp + s.fee_bp,
                         "limit_bp": s.limit_bp,
                     },
-                    "prior": [{"action": r["action"], "reason": r.get("reason", "")[:180]} for r in trace],
+                    "prior": [
+                        {"action": r["action"], "reason": r.get("reason", "")[: wording.room(180)]}
+                        for r in trace
+                    ],
                 }
                 if step.agent == "astra":
                     selected = s.signals[c["slot"]]
@@ -473,7 +477,7 @@ class Agents:
                     state["closed"] = {k: closed.get(k) for k in ("reason", "bp", "duration")}
                     state["long"]["hold_minutes"] = closed.get("ticket", {}).get("hold", hold)
                     state["plan"] = [
-                        {"action": r["action"], "reason": r.get("reason", "")[:120]}
+                        {"action": r["action"], "reason": r.get("reason", "")[: wording.room(120)]}
                         for r in closed.get("decision", {}).get("trace", [])
                     ]
                 result = await self.call(s, step, state, policy, meter, day=day)

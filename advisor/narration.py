@@ -29,7 +29,7 @@ log = logging.getLogger("advisor")
 # ("fresh": in place of what came before, as when the answer begins after the model's thinking).
 Note = dict[str, Any]
 STEPS_KEPT = 80
-STEP_CHARS = 300  # of a step's text: a query, an address, the question put to an advisor
+STEP_CHARS = 900  # of a step's text: a query, an address, the question put to an advisor (in English)
 WRITING_KEPT = 1600  # characters of what a model is writing that are kept and shown
 SAY_SECONDS = 0.25  # what is being written is passed on this often at most
 CODE_CHARS = 24  # a value no longer than this, in plain letters without a space, is a code and not prose

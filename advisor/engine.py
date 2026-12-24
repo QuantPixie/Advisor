@@ -3438,7 +3438,10 @@ class Engine:
         what = analysis["event"]["what"]
         lines = [
             analysis["headline"],
-            wording.say("事件：{what}", what=what if len(what) <= 90 else what[:90].rstrip() + "…"),
+            wording.say(
+                "事件：{what}",
+                what=what if len(what) <= wording.room(90) else what[: wording.room(90)].rstrip() + "…",
+            ),
             wording.say("模型把握度：{conviction}/100", conviction=advisory["conviction"]),
             wording.say(
                 "操纵风险 {level}（{risk}）｜可持有性 {grade}｜短期波动 ±{swing}%",

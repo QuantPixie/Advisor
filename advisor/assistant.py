@@ -68,12 +68,14 @@ log = logging.getLogger("advisor")
 KEY_VARIABLE = "ADVISOR_TOOLS_KEY"  # carries an answer's key to Claude Code, never on a command line
 TOOL_SECONDS = 120.0  # one tool answered, or given up on
 CALLS_PER_ANSWER = 40  # an answer that asks for more has lost its way
-ANSWER_CHARS = 24_000  # the most of one tool's answer the model is handed
+# The most of one tool's answer the model is handed. English takes about half as many characters again
+# as Chinese to say the same, in fewer tokens: this has room for what an English reader's answers hold.
+ANSWER_CHARS = 36_000
 # A prompt is read whole before it is changed: room for the longest built-in one beside a reworded copy.
 # The intraday desk's rules take over a third of its answer, and must not crowd out the strategies it lists.
-LONGER_ANSWERS = {"prompt": 84_000, "intraday_lab": 30_000}
+# The team is every role, trigger and use at once, with each role's log and what waits for the reader.
+LONGER_ANSWERS = {"prompt": 84_000, "intraday_lab": 36_000, "team": 60_000}
 TEXT_CHARS = 4000  # the most the reader may say at a time
-TURNS_REMEMBERED, TURN_CHARS = 8, 2400  # how much of the talk so far an answer is shown
 # What a filing record holds for the rules alone: every 8-K's hour, by which a move's news is told.
 UNSHOWN_FILINGS = ("earnings_at", "disclosures", "disclosures_from")
 COMPARED = 12  # stocks one comparison may cover
@@ -393,7 +395,7 @@ class Assistant:
             }
         turn = {
             "who": "the reader" if row["role"] == "reader" else "you",
-            "said": row["text"][: self._engine.settings["tuning"]["assistant_turn_chars"]],
+            "said": row["text"][: wording.room(self._engine.settings["tuning"]["assistant_turn_chars"])],
         }
         if proposals := row["work"].get("proposals"):
             turn["you_proposed"] = [f"{made['title']} ({made['status']})" for made in proposals]
@@ -1558,7 +1560,11 @@ class Assistant:
                 "level": wording.labels(LEVELS).get(row["level"], row["level"]),
                 "symbol": row["symbol"],
             }
-            | {"title": row["title"], "body": row["body"][:400], "read": bool(row["read_at"])}
+            | {
+                "title": row["title"],
+                "body": row["body"][: wording.room(400)],
+                "read": bool(row["read_at"]),
+            }
             for row in self._store.alerts(limit=max(1, min(int(limit), 40)))
         ]
 
@@ -2221,7 +2227,8 @@ class Assistant:
             "title": title,
             "status": "open",
         }
-        door.proposals.append(made | {"reason": " ".join(reason.split())[:400], **carried})
+        said = " ".join(reason.split())[: wording.room(400)]
+        door.proposals.append(made | {"reason": said, **carried})
 
     @tool(
         "拟一处提示词修改",
@@ -2563,7 +2570,9 @@ class Assistant:
             note,
             symbol=symbol,
             # The trigger's note: the queue shows it to the reader, and the analysis is told it.
-            note=wording.say("读者与助理讨论后提出：{note}", note=" ".join(note.split())[:300]),
-            remember=" ".join(remember.split())[:400],
+            note=wording.say(
+                "读者与助理讨论后提出：{note}", note=" ".join(note.split())[: wording.room(300)]
+            ),
+            remember=" ".join(remember.split())[: wording.room(400)],
         )
         return "Drafted; the analysis starts after the reader clicks “Apply”."

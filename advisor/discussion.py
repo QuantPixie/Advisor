@@ -31,8 +31,6 @@ from .util import iso, market_day, pct_change, utcnow
 KINDS = {"explain": "解释这段", "ask": "提问", "challenge": "我有不同看法"}
 TURNS_REMEMBERED = 8
 QUOTE_CHARS, TEXT_CHARS = 1200, 1500
-HAND_OVER_CHARS = 400  # the most of a task the analyst may word for the assistant
-NOTE_CHARS = 400  # the most of what the reader said that goes on file as their note
 RETOLD_TURNS, RETOLD_CHARS = 16, 1500  # how much of a conversation somebody else is told
 TITLE_CHARS = 24  # how much of its opening words a conversation is known by
 HOWS = ("queue", "steer")  # while an answer is in the making: wait for it, or stop it and answer this
@@ -129,6 +127,10 @@ class Discussion:
         self.policy = lambda: DEFAULTS
         self._dossier = dossier
 
+    def _room(self, setting: str) -> int:
+        """The most kept of a text the model words for the reader, in their language."""
+        return wording.room(int(self.policy()[setting]))
+
     def view(self, symbol: str, thread: int = 0) -> dict[str, Any]:
         """A conversation about one stock as the page shows it, oldest first (the one last spoken in
         unless told otherwise), and the conversations there are about that stock."""
@@ -151,7 +153,11 @@ class Discussion:
         the passage, where it began with one to explain."""
         return [
             {key: row[key] for key in ("thread", "created_at", "turns")}
-            | {"title": ((row["kind"] == "explain" and row["quote"]) or row["text"])[:TITLE_CHARS]}
+            | {
+                "title": ((row["kind"] == "explain" and row["quote"]) or row["text"])[
+                    : wording.room(TITLE_CHARS)
+                ]
+            }
             for row in self._store.discussion_threads(symbol)
         ]
 
@@ -165,7 +171,8 @@ class Discussion:
         everything before it, "steer" stops the answer in the making (it is on file as stopped, and
         the caller ends its task) and answers this at once, with what was waiting its turn after it.
         The answer's status says which: pending or queued."""
-        text, quote = " ".join(text.split())[:TEXT_CHARS], quote.strip()[:QUOTE_CHARS]
+        text = " ".join(text.split())[: wording.room(TEXT_CHARS)]
+        quote = quote.strip()[: wording.room(QUOTE_CHARS)]
         if kind not in KINDS:
             raise ValueError(wording.say("不认识的讨论方式"))
         if how not in HOWS:
@@ -272,11 +279,11 @@ class Discussion:
             return  # stopped by a steer, or its conversation deleted, while it was being written
         verdict = {key: getattr(reply, key) for key in ("changes_view", "reanalyse", "remember")}
         # An offer the page puts to the reader; nothing is handed to the assistant but by their click.
-        verdict["hand_over"] = " ".join(reply.hand_over.split())[: self.policy()["discussion_handover_chars"]]
+        verdict["hand_over"] = " ".join(reply.hand_over.split())[: self._room("discussion_handover_chars")]
         self._store.settle_discussion(
             answer_id, status="done", text=reply.text.strip(), verdict=verdict, model=receipt.model
         )
-        if remembered := " ".join(reply.remember.split())[: self.policy()["discussion_note_chars"]]:
+        if remembered := " ".join(reply.remember.split())[: self._room("discussion_note_chars")]:
             # How the reader holds the stock is theirs to have remembered, whether or not what they said
             # calls for a fresh analysis: the next one reads it as their own note, and the advice stays.
             self._store.add_background_notes(
@@ -289,15 +296,16 @@ class Discussion:
         oldest first, the last of it. An answer still in the making, or one that failed, is left out."""
         rows = self._store.discussion(symbol, thread or self._store.latest_discussion_thread(symbol))
         said = [row for row in rows if row["status"] == "done" and row["text"]]
+        most = wording.room(RETOLD_CHARS)
         return [
             {"at": row["created_at"]}
             | (
                 {"who": "reader", "how": row["kind"]}
-                | ({"about_this_passage": row["quote"][:RETOLD_CHARS]} if row["quote"] else {})
+                | ({"about_this_passage": row["quote"][:most]} if row["quote"] else {})
                 if row["role"] == "reader"
                 else {"who": "analyst"}
             )
-            | {"said": row["text"][:RETOLD_CHARS]}
+            | {"said": row["text"][:most]}
             for row in said[-RETOLD_TURNS:]
         ]
 
@@ -317,8 +325,9 @@ class Discussion:
         view = said["text"] if said else ""
         remembered = " ".join(((answer["verdict"] or {}).get("remember") or "").split())
         note = (remembered or wording.say("读者认为：{view}", view=view))[
-            : self.policy()["discussion_note_chars"]
+            : self._room("discussion_note_chars")
         ]
+        most = wording.room(300)
         return note, wording.say(
-            "读者在讨论中提出：{view}。你当时的回应：{reply}", view=view[:300], reply=answer["text"][:300]
+            "读者在讨论中提出：{view}。你当时的回应：{reply}", view=view[:most], reply=answer["text"][:most]
         )

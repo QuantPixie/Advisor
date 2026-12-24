@@ -1529,7 +1529,7 @@ async def test_what_work_has_said_is_kept_and_passed_on_a_few_times_a_second(mon
     progress.hear({"kind": "task", "text": "深度研判"})
     progress.hear({"kind": "call", "text": "联网查证", "model": "sol"})
     progress.hear({"kind": "search", "text": "q" * 1000})
-    assert [change["step"]["n"] for change in sent] == [0, 1, 2] and len(sent[2]["step"]["text"]) == 300
+    assert [change["step"]["n"] for change in sent] == [0, 1, 2] and len(sent[2]["step"]["text"]) == 900
     for piece in "一二三四五":
         progress.hear({"kind": "say", "text": piece})
     assert [change["writing"] for change in sent[3:]] == ["一"]  # the first at once, the rest held back

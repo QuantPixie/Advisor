@@ -1814,7 +1814,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
 
     @router.post("/stocks/{symbol}/background/notes")
     async def add_background_note(symbol: str, body: BackgroundNote) -> dict[str, Any]:
-        note = {"kind": "user", "text": body.text[:400], "date": body.date}
+        note = {"kind": "user", "text": body.text[: wording.room(400)], "date": body.date}
         engine.store.add_background_notes(watched(symbol)["symbol"], [note])
         return engine.dossier.view(symbol.upper())
 

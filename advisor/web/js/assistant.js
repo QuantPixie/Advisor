@@ -295,7 +295,7 @@ function Conversation({ seed, onSeedUsed, wide, onWide, onClose }) {
         ${threads.length > 1 && html`<select class="select thread-pick" aria-label="历史对话" value=${fresh ? "" : view.thread}
           onChange=${(event) => { setFresh(false); load(Number(event.target.value)); }}>
           ${fresh && html`<option value="">新对话</option>`}
-          ${threads.map((row) => html`<option key=${row.thread} value=${row.thread}>${ago(row.created_at)} · ${row.text.slice(0, 24)}</option>`)}</select>`}
+          ${threads.map((row) => html`<option key=${row.thread} value=${row.thread}>${ago(row.created_at)} · ${row.text.slice(0, language === "zh" ? 24 : 72)}</option>`)}</select>`}
         <button class="btn ghost icon" onClick=${() => { setFresh(true); setPins([]); box.current?.focus(); }} title="开始一段新对话" aria-label="新对话"><${Icon} name="plus" /></button>
         ${messages.length > 0 && !waiting && html`<button class="btn ghost icon" onClick=${forget} title="删除这段对话" aria-label="删除"><${Icon} name="trash" /></button>`}
         <button class="btn ghost icon hide-narrow" onClick=${onWide} title=${wide ? t("收窄") : t("展开，给表格和长回答更多地方")} aria-label="宽度"><${Icon} name="expand" /></button>

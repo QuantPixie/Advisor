@@ -275,8 +275,8 @@ def _phase_text(row: dict, line: dict) -> str:
             price=f"{line['price']:g}",
         )
         why = cite.plain(line.get("why") or "")
-        if len(why) > WHY:
-            why = why[: WHY - 1] + "…"
+        if len(why) > (most := wording.room(WHY)):
+            why = why[: most - 1] + "…"
         return said + (wording.say("计划写的是：{why}", why=why) if why else "")
     if phase == "observed" and "entry_purchases" in row:
         bought = row["entry_purchases"]

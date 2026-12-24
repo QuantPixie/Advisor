@@ -3012,7 +3012,7 @@ class Store:
             self.execute(
                 "UPDATE news SET status = 'weighed', plan_note = ? "
                 f"WHERE id IN ({marks}) AND status NOT IN ('new', 'analyzed')",
-                (note[:300], *news_ids),
+                (note[:900], *news_ids),
             )
 
     def set_news_content(self, news_id: int, content: str) -> None:
@@ -3171,7 +3171,7 @@ class Store:
             " JOIN watchlist w ON s.symbol = w.symbol WHERE s.news_id = n.id)"
             " AND NOT EXISTS (SELECT 1 FROM news_symbols s JOIN watchlist w ON s.symbol = w.symbol"
             " WHERE s.news_id = n.id AND s.symbol NOT IN (SELECT symbol FROM restated))",
-            (cluster_id, note[:300], cluster_id),
+            (cluster_id, note[:900], cluster_id),
         )
 
     def cluster(self, cluster_id: int) -> list[dict[str, Any]]:
@@ -7613,7 +7613,7 @@ class Store:
     def log(self, kind: str, message: str, level: str = "info") -> None:
         cursor = self.execute(
             "INSERT INTO activity (at, kind, level, message) VALUES (?, ?, ?, ?)",
-            (iso(utcnow()), kind, level, message[:500]),
+            (iso(utcnow()), kind, level, message[:900]),
         )
         if cursor.lastrowid and cursor.lastrowid % ACTIVITY_PRUNE_EVERY == 0:
             self.execute("DELETE FROM activity WHERE id <= ?", (cursor.lastrowid - ACTIVITY_KEEP,))

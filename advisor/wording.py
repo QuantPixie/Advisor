@@ -65,6 +65,12 @@ def say(text: str, **values: Any) -> str:
     return counted.format(**values)
 
 
+def room(characters: int) -> int:
+    """The most characters a text is given in the language in force, for a limit set for Chinese. English
+    takes about three times as many to say the same."""
+    return characters if _language == SOURCE else 3 * characters
+
+
 def labels[Key](names: Mapping[Key, str]) -> dict[Key, str]:
     """A set of fixed labels (stances, alert levels, ...) in the reader's language, under the same keys."""
     return {key: say(label) for key, label in names.items()}

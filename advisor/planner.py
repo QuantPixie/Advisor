@@ -571,7 +571,9 @@ class Planner:
                     if self.reviews
                     else [],
                     "gaps": (report.get("gaps") or [])[:3],
-                    "reasoning": (verdict.get("reasoning") or (observed or {}).get("detail") or "")[:400],
+                    "reasoning": (verdict.get("reasoning") or (observed or {}).get("detail") or "")[
+                        : wording.room(400)
+                    ],
                     "proposal_only": bool(proposed),
                     "outcome": outcome.get("label"),
                     "then": plan_rules.review_response(outcome) if proposed else outcome.get("then"),
@@ -3057,7 +3059,7 @@ class Planner:
                                 "detail": wording.say("正在核对原文")
                                 if reading
                                 else next(iter(receipt.get("gaps") or []), verdict.get("reasoning", ""))[
-                                    :120
+                                    : wording.room(120)
                                 ],
                                 "next": None
                                 if reading
@@ -3084,8 +3086,8 @@ class Planner:
                         chosen = next(o for o in step["outcomes"] if o["key"] == proposal)
                         name = plan_rules.outcome_named(chosen)
                         advice = cite.plain(plan_rules.review_response(chosen))
-                        if len(advice) > 110:
-                            advice = advice[:109] + "…"
+                        if len(advice) > wording.room(110):
+                            advice = advice[: wording.room(110) - 1] + "…"
                         label = wording.say("{what} · 建议按“{outcome}”继续", what=step["what"], outcome=name)
                     items.append(
                         {

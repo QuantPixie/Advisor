@@ -30,8 +30,10 @@ from advisor.config import Config
 from advisor.engine import Engine
 from advisor.llm import DASHBOARD, READ_PAGE, Job, LLMError, Receipt, _claude_arguments
 from advisor.narration import tell
+from advisor.opencodex import OpencodexError
 from advisor.prompts import SYSTEM
 from advisor.sources import SourceError
+from advisor.team import ACTIVITY_PER_ROLE
 from advisor.util import iso, utcnow
 from tests.conftest import article
 
@@ -804,6 +806,25 @@ async def test_an_english_reader_is_served_by_tools_that_answer_in_english(engin
         for name in ("account", "watchlist", "team", "prompts"):
             await looked_up(name)
     assert {asked: runs for asked, text in found.items() if (runs := CHINESE.findall(text))} == {}
+
+
+async def test_the_team_is_told_whole_on_a_busy_day_and_without_opencodex(engine: Engine, monkeypatch):
+    """English is the longest it gets: every task saying it has no model, and every role a full log."""
+    engine.apply_settings({"reader": {"language": "en"}})
+
+    async def missing() -> str:
+        raise OpencodexError("There is no opencodex on this machine: " + "x" * 160)
+
+    monkeypatch.setattr(engine.llm.opencodex, "ensure", missing)
+    for area in ("assistant", "news", "analysis", "trade"):
+        for _ in range(ACTIVITY_PER_ROLE):
+            engine.store.log(area, "x" * 900)
+    async with engine.assistant.session(0, lambda note: None) as door:
+        text, failed = await engine.assistant._called(door, "team", {})
+    told = json.loads(text)  # cut short, it would not be whole JSON
+    assert not failed and told["on_the_page"] and told["decisions"]["uses"]
+    assert all(row["problem"] for role in told["roles"] for row in role["models"])
+    assert [len(told["activity"][role]) for role in ("lead", "researcher", "planner", "trader")] == [6] * 4
 
 
 def test_the_tools_are_open_to_one_answer_and_only_while_it_is_in_the_making(tmp_path):
