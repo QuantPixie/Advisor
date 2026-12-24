@@ -363,6 +363,30 @@ def library(path: Path):
         db.close()
 
 
+# What a report in Chinese still gives in another language: the words, name and link of a source, and
+# the name of an indicator.
+AS_GIVEN = frozenset({"quote", "source", "url", "metric"})
+HAN = re.compile(r"[\u3400-\u9fff]")
+LATIN = re.compile(r"[A-Za-z]{2,}")
+
+
+def in_english(value: Any, field: str = "") -> bool:
+    """Whether the analyst wrote any part of a report in English.
+
+    The privacy review tells the reader's own position from research by Chinese wording. In English it
+    let "keep the existing shares" through, which says that the reader holds the stock. Until it reads
+    English as well, a report with English prose in it is left out as a whole. That includes a report
+    in Chinese with an event carried over from an English one.
+    """
+    if isinstance(value, dict):
+        return any(in_english(child, key) for key, child in value.items())
+    if isinstance(value, list):
+        return any(in_english(child, field) for child in value)
+    if not isinstance(value, str) or field in AS_GIVEN or HAN.search(value):
+        return False
+    return len(LATIN.findall(value)) >= 3
+
+
 def reports(db: sqlite3.Connection) -> list[dict]:
     # The isolated change reader only needs library(), not the analyst.
     from advisor.analyst import TRIGGERS
@@ -378,7 +402,7 @@ def reports(db: sqlite3.Connection) -> list[dict]:
         ):
             data = analysis(json.loads(row["analysis"]))
             source = context(json.loads(row["context"]))
-            if source.get("data_mode") not in ("none", "live"):
+            if source.get("data_mode") not in ("none", "live") or in_english(data):
                 continue
             trigger = row["trigger"]
             source["trigger_label"] = TRIGGERS.get(trigger, "复评")

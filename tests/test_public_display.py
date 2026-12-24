@@ -20,7 +20,7 @@ from public_research.delivery import URL, Publisher, TemporaryFailure, deliver_f
 from public_research.presentation import read, strip_budget, write
 from public_research.preview import create
 from public_research.privacy import MASK, Redactor, checked, clean_link, collect, sensitive_values
-from public_research.reports import analysis, context, library
+from public_research.reports import analysis, context, library, reports
 from public_research.reviewer import LocalReview
 
 
@@ -195,6 +195,49 @@ def test_reader_cannot_access_account_or_private_metadata(tmp_path):
         ):
             with pytest.raises(sqlite3.DatabaseError):
                 limited.execute(sql)
+
+
+def test_a_report_the_privacy_review_cannot_read_is_left_out(tmp_path):
+    chinese = {
+        "headline": "毛利率回升，继续观察",
+        "summary": "收入增长，毛利率回升。",
+        "research": [
+            {
+                "claim": "管理层确认交付恢复",
+                "quote": "Shipments resumed in the third quarter.",
+                "source": "SEC EDGAR, Form 8-K, exhibit 99.1",
+                "url": "https://www.sec.gov/example",
+            }
+        ],
+        "plan": {"checkpoints": [{"id": "c1", "what": "第四季度财报", "check": {"metric": "vs_ma50_pct"}}]},
+    }
+    # Not one of these says how many shares, or at what price. Each says that the reader holds some.
+    english = {
+        "headline": "Keep the existing shares",
+        "summary": "Hold the existing shares through pullbacks.",
+    }
+    # The language was changed back, and an event written in English is carried over as it stands.
+    outcome = {"key": "a", "label": "Margin recovers", "then": "Sell the remaining shares at the close."}
+    carried = chinese | {"plan": {"checkpoints": [{"id": "c1", "outcomes": [outcome]}]}}
+    db = tmp_path / "original"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE watchlist(symbol TEXT)")
+        conn.execute("INSERT INTO watchlist VALUES ('NVDA')")
+        conn.execute(
+            "CREATE TABLE advisories(id INTEGER, symbol TEXT, created_at TEXT, trigger TEXT, news_ids TEXT,"
+            " price REAL, benchmark_price REAL, analysis TEXT, context TEXT, model TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO advisories VALUES (?,'NVDA',?,'scheduled','[]',100,500,?,?,'m')",
+            [
+                (number, f"2034-03-0{number}T15:00:00Z", json.dumps(report), '{"data_mode": "live"}')
+                for number, report in enumerate((chinese, english, carried), 1)
+            ],
+        )
+    with library(db) as limited:
+        shown = reports(limited)
+    assert [row["created_at"] for row in shown] == ["2034-03-01T15:00:00Z"]
+    assert shown[0]["analysis"]["research"][0]["quote"] == "Shipments resumed in the third quarter."
 
 
 def test_reviewer_only_classifies_new_fragments_and_keeps_no_plaintext(tmp_path, monkeypatch):

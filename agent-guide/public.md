@@ -20,9 +20,11 @@
     session and read-only transport. Only publish market and news data licensed for public
     display. The running service writes selected market files to a private directory. Review
     allowlisted research offline, remove personal holdings, costs, credit, contracts, orders,
-    trades and notes, and preserve public evidence and price conditions. The local classifier
-    may only suppress text. Render in an empty Advisor using the reviewed archive and market
-    files. Keep the delivery process separate from databases, models and broker credentials.
+    trades and notes, and preserve public evidence and price conditions. The review reads
+    Chinese, so leave out any report with English prose in it (`reports.in_english`). The local
+    classifier may only suppress text. Render in an empty Advisor using the reviewed archive
+    and market files. Keep the delivery process separate from databases, models and broker
+    credentials.
     Verify the dedicated signature and complete catalog before switching. Withdraw on request
     and expire after fifteen minutes. No visitor can start a model, a new analysis or a broker
     call. See [public display](../docs/paper-demo.md).
