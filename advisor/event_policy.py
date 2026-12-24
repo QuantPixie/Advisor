@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from . import event_search, wording
 from .analytics import checkpoints, market_checks, plan
+from .analytics.price_words import CJK
 from .decision_wire import PROVIDERS
 from .metering import fingerprint
 from .sources.publications import IR_FEEDS
@@ -73,6 +74,11 @@ WINDOWS = {
 INTERVALS = (10, 30, 60, 300, 900, 1800, 3600)
 TICKER = re.compile(r"[A-Z][A-Z0-9]{0,8}(?:[.-][A-Z])?")
 BIS = re.compile(r"\bBIS\b|出口管制|出口限[制令]|出口许可|export control|export licen[cs]e", re.I)
+_EXPORT_RULE = re.compile(
+    r"\b(?:Bureau of Industry and Security|(?:U\.?S\.?|American) (?:export restrictions?|"
+    r"restrictions? on (?:physical )?exports))\b",
+    re.I,
+)
 CASE = re.compile(r"(?<!\d)\d+:\d{2}-cv-\d{4,5}(?!\d)", re.I)
 PRIVATE = re.compile(
     r"(?:账户|持仓|委托|下单|资金|仓位|买入|卖出|止损|限价|股数|成本价|密钥|[0-9]+\s*股|"
@@ -95,6 +101,54 @@ PERSONAL = re.compile(
     r"\b(?:cost|usd)\W*(?!20\d\d(?!\d|[.,]\d))\d|\d\W*(?:usd|dollars?)\b",
     re.I,
 )
+_QUANTITY = r"(?<![\d.,])\d{1,9}(?:[.,]\d{1,6}){0,3}(?![\d.,]\d)"
+_SIZE_WORDS = r"one|two|three|four|five|six|seven|eight|nine|ten"
+_CONTRACTS = re.compile(rf"\b(?:{_QUANTITY}|{_SIZE_WORDS}) (?:(?:call|put|option) )?contracts?\b", re.I)
+_OPTION_TERMS = re.compile(r"\b(?:calls?|puts?|options?|strike|expir\w*)\b", re.I)
+_TRADE_DETAILS = re.compile(
+    r"\b(?:"
+    r"(?:your|the reader['’]s) (?:[\w.-]+ ){0,3}(?:price|sales?|profit)|"
+    r"(?:your|our|the (?:reader|client|investor)['’]s) (?:[\w.-]+ ){0,3}"
+    r"(?:holdings?|positions?|cash|balance|exposure|basis|costs?|broker|orders?|trades?|lots?|stake|"
+    r"investment|purchases?|entry|exit|stop|shares?|units?|margin|allocation|IRA|401k|401\(k\)|"
+    r"Roth|funds|average|calls?|puts?|options?|gains?|loss(?:es)?|savings|break-?even|loan|"
+    r"level|trimming|tranche|ceiling)|"
+    r"(?:I(?:['’]m|['’]ve)?|you(?:['’]re|['’]ve)?|the reader) "
+    r"(?:(?:currently|still|already|now|have|had|am|are) ){0,2}"
+    r"(?:owns?|holds?|holding|held|bought|sold|invested|long|short|paid|purchased|acquired|added)|"
+    r"(?:trading|protected) (?:lots?|holdings?)|(?:trial|first|last|partial) fill|"
+    r"(?:trial|planned) entry(?! into)|entry (?:plan|range)|(?:closing|trailing|protective) stop|"
+    r"unfilled (?:tickets?|orders?)|(?:pending|filled) (?:buys|sells)|"
+    r"(?:entry|fill) price|(?:tax|trading) lots?|holding size|broker (?:number|no\.?|code|ref)|"
+    r"(?:unrealized|unrealised) (?:gains?|loss(?:es)?)|reserved cash|units held|"
+    rf"(?:your average is|(?:you|the reader) (?:have|has)) {_QUANTITY}|"
+    rf"(?:average of|remaining|cost of|paid(?: at)?) {_QUANTITY}"
+    r"(?=$|[.,;!?]| \d| (?:at|each|in|on|and|before|after|held)\b)|"
+    rf"(?:entered|bought|sold|purchased|acquired|holding|hold|own|long|short|filled|stop|limit|"
+    rf"break-?even|exit) (?:(?:at|near|around|from|of) )?{_QUANTITY}"
+    r"(?=$|[.,;!?]| \d| (?:at|for|each|in|of|on|and|before|after)\b)|"
+    rf"{_QUANTITY} (?:sh|share(?! (?:split|buyback))|lots?|calls?|puts?|in cash)|"
+    rf"(?:{_SIZE_WORDS}) (?:lots?|calls?|puts?)"
+    r")(?!\w)",
+    re.I,
+)
+_PUBLIC_NUMBER = re.compile(
+    r"\b(?:(?:FY ?)?20\d\d(?![.,]\d)|FY ?\d\d|[1-4]Q|(?:10-[KQ]|8-K|6-K|20-F|S-[134])(?:/A)?)\b",
+    re.I,
+)
+_HINT_TRADE = re.compile(
+    r"\b(?:at|near|holds?|holding|own|bought|sold|long|short|keep|trim|add|acquired|purchased|paid|"
+    r"averages?|costs?|target|stop|units?|margin call|last|since|remaining|avg|basis(?! points?\b)|"
+    r"owned|buying|selling|reduce|weight|break-?even|strike)\b",
+    re.I,
+)
+_HINT_NUMBER = r"\b\d+(?:[.,]\d+){0,3}k?\b%?"
+_SIZED_WORD = r"\b(?:through|half|down|cash(?! (?:flow|management|transactions?)\b)|entry|stake|exposure)\b"
+_SIZED_HINT = re.compile(
+    rf"{_SIZED_WORD}[: ,=-]+{_HINT_NUMBER}|{_HINT_NUMBER}[: ,=-]+{_SIZED_WORD}"
+    rf"|{_HINT_NUMBER} [\w.-]+ through (?:earnings|results|the call)\b",
+    re.I,
+)
 QUERY_WORDS = 8  # a company and what the plan writer is asked for
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
 SEARCH_TERM = re.compile(r"[\w .,:，：、。+%/()（）\-\"'’]{1,180}")
@@ -102,8 +156,43 @@ SEARCH_TERM = re.compile(r"[\w .,:，：、。+%/()（）\-\"'’]{1,180}")
 
 def personal(text: str) -> bool:
     """Whether a text of a plan says anything of its reader."""
+    return _personal(text, True)
+
+
+def _personal(text: str, english: bool) -> bool:
+    """A Chinese plan's discovery hint may itself be entirely in English."""
     text = " ".join(text.split())
-    return bool(PRIVATE.search(text) or PERSONAL.search(text))
+    if PRIVATE.search(text) or PERSONAL.search(text):
+        return True
+    if not english or CJK.search(text):
+        return False
+    if _TRADE_DETAILS.search(text):
+        return True
+    return any(_CONTRACTS.search(s) and _OPTION_TERMS.search(s) for s in re.split(r"[.;!?]", text))
+
+
+def _private_hint(point: dict, query: str) -> bool:
+    # Unlike event prose, a search hint goes out with its numbers intact.
+    english = checkpoints.english(point)
+    if _personal(query, english):
+        return True
+    if not english or CJK.search(query):
+        return False
+    query = " ".join(query.split())
+    if re.search(r"\b(?:Roth|IRA|401(?:k|\(k\)))(?!\w)", query, re.I):
+        return True
+    stripped = _PUBLIC_NUMBER.sub(" ", CASE.sub(" ", query))
+    if _HINT_TRADE.search(query) and re.search(_HINT_NUMBER, stripped, re.I):
+        return True
+    # Ordinary business terms need a nearby amount. Rule and study numbers aren't amounts.
+    stripped = re.sub(r"\b(?:rule|regulation|section|phase) \d+\b", " ", stripped, flags=re.I)
+    # Keep the numbers available for any separate trade in the same hint.
+    metric = r"\b(?:revenue|sales|deliveries|shipments|enrollment|guidance)"
+    stripped = re.sub(rf"{metric} down (?=\d+(?:\.\d+)?%)", " ", stripped, flags=re.I)
+    stripped = re.sub(
+        rf"({metric} (?:growth of |exceeds )?{_HINT_NUMBER}) through\b", r"\1", stripped, flags=re.I
+    )
+    return bool(_SIZED_HINT.search(stripped))
 
 
 def clean_query(value: str) -> str:
@@ -182,7 +271,8 @@ def subject(point: dict, symbol: str) -> tuple[str, str]:
     kind = checkpoints.kind(point) or "news"
     if kind == "close":
         return "market", symbol
-    if BIS.search(checkpoints.subject(point)):
+    text = checkpoints.subject(point)
+    if BIS.search(text) or (checkpoints.english(point) and _EXPORT_RULE.search(text)):
         kind = "bis"
     return kind, checkpoints.issuer(point, symbol)
 
@@ -192,7 +282,10 @@ def query_for(point, kind, issuer, name="", *, listed=False):
         return MACRO_TERMS[kind]
     # Each text is looked at whole, before anything is taken from it or cut short. Of an open one no
     # number is taken either (``event_search.wording``).
-    opened = point | {key: "" for key in ("what", "question", "when") if personal(point.get(key) or "")}
+    english = checkpoints.english(point)
+    opened = point | {
+        key: "" for key in ("what", "question", "when") if _personal(point.get(key) or "", english)
+    }
     case = CASE.search(checkpoints.subject(opened))
     try:
         return clean_query(
@@ -255,7 +348,7 @@ def hinted(point: dict) -> str:
     """The plan writer's own query, where it has one that says nothing of the reader."""
     query = [*str(point.get("discovery") or "").split("|", 2), "", ""][2]
     try:
-        return "" if personal(query) else clean_query(query)
+        return "" if _private_hint(point, query) else clean_query(query)
     except ValueError:
         return ""
 
@@ -284,7 +377,7 @@ def recipe_for(point: dict, symbol: str, has_cik: bool, name: str = "") -> Recip
     # reader nothing is taken.
     hint = point.get("discovery")
     methods, period, query = [*str(hint or "").split("|", 2), "", ""][:3]
-    if personal(query):
+    if _private_hint(point, query):
         return recipe
     # Hardly any report has Chinese words, or every one of a long list.
     if not 0 < len(query.split()) <= QUERY_WORDS or CHINESE.search(query):

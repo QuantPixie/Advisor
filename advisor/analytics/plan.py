@@ -37,9 +37,10 @@ from typing import Any
 from .. import wording
 from ..schemas import BULLISHNESS
 from ..util import MARKET_TZ, cents, clamp, finite, parse_iso, pct_change, rounded
-from . import checkpoints
+from . import answer_words, checkpoints
 from .cite import plain
 from .overlays import NAMES as OPTION_NAMES
+from .price_words import CJK
 
 MAX_SAFE_SHARES = 2**53 - 1  # integral quantities that round-trip through the dashboard
 LOT = 100  # shares one option contract stands for: what a position is rounded up to at the reader's wish
@@ -264,6 +265,8 @@ def goes_on(outcome: dict) -> bool:
     of what stays as it is, or of what does not count."""
     text = re.sub(r"\[[^\]]*\]", "", outcome.get("then") or "")
     said = AS_PLANNED.match(text)
+    if said and not CJK.search(text):
+        return answer_words.quiet(answer_words.english(text[said.end() :]))
     return not text.strip() or bool(said and not any(map(_asks, CLAUSES.split(text[said.end() :]))))
 
 
@@ -294,6 +297,8 @@ def comes_back(outcome: dict) -> bool:
     """Whether a price the reader was asked about is watched again after this answer: the answer says
     so, its name says that they leave things as they are, or it has them do nothing."""
     label = outcome["label"]
+    if not CJK.search(f"{label}{outcome.get('then') or ''}"):
+        return answer_words.comes_back(*map(answer_words.english, (label, outcome.get("then"))))
     name = PUT_OFF.sub("", label)
     clauses = [name, *CLAUSES.split(re.sub(r"\[[^\]]*\]", "", outcome.get("then") or ""))]
     if any(map(OVER.search, clauses)):

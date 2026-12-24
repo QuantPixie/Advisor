@@ -12,7 +12,7 @@ from itertools import combinations
 
 from . import wording
 from .analytics.plan import review_terms_match
-from .analytics.price_words import CONDITION, ELSEWHERE
+from .analytics.price_words import CJK, CONDITION, ELSEWHERE
 from .schemas import BULLISHNESS
 from .util import cents, finite
 
@@ -121,6 +121,160 @@ _MANUAL = re.compile(
     rf"{_ASKED}|{_BY_HAND}|{_REVIEW})\b",
     re.I,
 )
+# More of the same for a text that is in English throughout. What is written in Chinese, or in both, is read
+# by the words above alone.
+_ACTION_EN = re.compile(
+    r"\b(?:sell(?:s|ing)?|sales?|sold|trim(?:s|med|ming)?|exit(?:s|ed|ing)?|reduc(?:e[sd]?|ing|tions?)|"
+    r"liquidat(?:e[sd]?|ing|ions?)|stops?|targets?|touch(?:es|ed|ing)?|breaks?|falls?|drops?|"
+    r"clos(?:e[sd]?|ing)|tak(?:e|es|ing) (?:partial |some )?(?:profits?|gains)|profit[- ]taking|"
+    r"cut(?:s|ting)? (?:(?:the|your|its|our) )?(?:exposure|positions?|holdings?|stake|shares))\b",
+    re.I,
+)
+_SCOPE_EN = re.compile(
+    r"\b(?:sell|trim|exit|reduce|cut|close) only (?:the |those |these )?(?:(?:new(?:est|ly \w+)?|latest|last|"
+    r"first|most recent|recent(?:ly \w+)?|added|extra|incremental) (?:[\w#]+ )?(?:shares|lots?|tranches?|"
+    r"batch|purchases?|buys?|additions?)|(?:(?:newest|latest|last|first) )?(?:[\d#@]+ )?shares (?:(?:that|"
+    r"which) (?:was|were) |you )?(?:\w+ )?(?:bought|purchased|added|acquired|"
+    r"from (?:\w+ )?(?:\w+['’]s )?(?:purchases?|buys?|"
+    r"additions?|tranche|lot)))\b",
+    re.I,
+)
+_FORBIDS = re.compile(
+    r"\b(?:(?:do not|don['’]t|never|cannot|can['’]t|must not|should not|may not) (?:sell|exit|trim|reduce|"
+    r"cut|close|liquidate|act|trade|execute)\b|no (?:sales?|exits?|trades?|orders?)\b|never\b)"
+    r"[^.;:!?，,]{0,60}?\bwithout\b",
+    re.I,
+)
+_DENIED = re.compile(
+    r"\b(?:no|not|never|nor|neither|cannot|without|unless|except\w*|forbid\w*|forbade|prohibit\w*|bann?ed|"
+    r"bans?|barr?(?:ed|s)|disallow\w*|unacceptable|illegal|violat\w*|breach\w*|wrong|mistake|refus\w*|"
+    r"reject\w*|"
+    r"avoid\w*|refrain\w*|abstain\w*|resist\w*|rule[sd]? out|off[- ]limits)\b|n['’]t\b",
+    re.I,
+)
+_MANUAL_EN = re.compile(
+    r"\bonly (?:after|with|on|upon|once|when|if|following|by) (?:you(?:['’]ve| have)? (?:\w+ )?(?:approved?|"
+    r"confirm(?:ed)?|agreed?|sign(?:ed)? off|verif(?:y|ied))|(?:(?:getting|receiving|obtaining) )?your "
+    r"(?:\w+ ){0,2}?(?:approval|confirmation|consent|sign[- ]?off|go[- ]ahead|permission))\b|"
+    r"\b(?<!not )(?<!n['’]t )(?<!never )(?<!longer )(?:needs?|requires?|awaits?) your (?:\w+ ){0,2}?"
+    r"(?:approval|confirmation|consent|sign[- ]?off|go[- ]ahead|permission)\b|"
+    r"\bmy (?:\w+ )?(?:approval|confirmation|consent|sign[- ]?off)\b|\bask me\b|\bI (?:have )?(?:approved?|"
+    r"confirm(?:ed)?|sign(?:ed)? off|agreed?)\b|\b(?<!was )(?<!were )(?<!been )(?<!already )(?:signed off|"
+    r"approved|confirmed|verified) by (?:(?:the )?(?:reader|user)|you|me)\b(?! (?:in advance|beforehand))|"
+    r"\b(?:confirm|check) with me\b|\b(?:do not|don['’]t|never) (?:submit|place|"
+    r"send) (?:\w+ ){0,3}automatically\b",
+    re.I,
+)
+_WAIVED_EN = re.compile(
+    r"\b(?:not|never|don['’]t|without) (?:wait(?:ing)?|ask(?:ing)?|paus(?:e|ing)) for (?:(?:a|any|"
+    rf"the) )?(?:{_REVIEW})\b",
+    re.I,
+)
+# "Take profits at 120 and exit the rest on a close at or below 90" has the close of the one line beside the
+# touch of the other. A clause about another price is left out where every word of it is known here, and
+# where nothing after it could be meant for both. In any other sentence a limit holds for each price.
+_ELSE = r"(?:USD\s*|\$\s*)?#(?:\s*(?:USD|dollars?))?"
+_STOPS_HERE = (
+    r"(?=\s*(?:$|[,，;.]|(?:and|but)\b|instead\b|to (?:guard|protect|preserve|limit|lock|secure|keep|"
+    r"bank)\b))"
+)
+_ITS_SHARES = (
+    r"(?: (?:all|any|the|your|its|an?|one|another|two|three|further|entire|whole|full|remaining|outstanding|"
+    r"rest|remainder|balance|unprotected|shares?|stock|positions?|holdings?|stake|half|thirds?|quarters?|of|"
+    r"what|you|hold|own|then|held|everything|out|fully|in full|profits?|on|whatever|is|left|remains?|still|"
+    r"every|else|\d+(?:\.\d+)? ?(?:%|percent)))*"
+)
+_ITS_PRICE = (
+    r"(?: (?:if|when|once|on|at|after))?(?: (?:an?|the|its|each|any|stock|shares?|price|it|official|daily|"
+    r"first|"
+    r"intraday|regular|session|two|three|consecutive|successive|straight)){0,4}"
+    r"(?: (?:clos(?:e[sd]?|ing)|finish(?:es)?|settles?|touch(?:es)?|trades?|falls?|drops?|breaks?|rises?|"
+    r"reach(?:es)?|hits?|at|to|of|back|price|or|below|above|under|over|beneath|lower|higher|less|more|"
+    r"than)){1,6}"
+    rf" {_ELSE}(?: or (?:less|below|lower|under|higher|above|more|better))?"
+    rf"(?:(?<=(?:below|under) \$#) on a closing basis)?"
+)
+_LOOKED_AT = (
+    r"(?:(?:closing|manual|reader|user|price|separate|further|final) )*(?:review|check|rule|alert|reminder)"
+)
+_ITS_REVIEW = (
+    r"(?:(?:an?|the|its|our|your|any|that|this|existing|current|old) ){0,2}"
+    rf"(?:{_ELSE} {_LOOKED_AT}|{_LOOKED_AT} (?:at|near|around|of) {_ELSE})"
+)
+# That there are shares to sell is no condition of selling them, and "each of $140 and $150" ties no other
+# price to these.
+_NO_TIE = re.compile(
+    r"\beach of \$[@#],? and \$[@#]|"
+    r"^\s*(?:once|if|when|while|after) (?:you(?:['’]re| are) )?(?:still )?(?:invested|filled|entry|a fill)\b"
+    r"|^\s*(?:once|if|when|while) you (?:still )?(?:have|hold|own) (?:any |the |an? )?(?:shares|stock|"
+    r"position)\b"
+    r"|\b(?:left|remaining|held) after (?:taking (?:some |partial )?profits|the (?:first|earlier|"
+    r"last) sale)\b",
+    re.I,
+)
+_OTHER_LINE = re.compile(
+    rf"(?:^\s*|[,，]\s*(?:(?:and|but|then) )*|\b(?:and|but)(?: then)? )"
+    r"(?:sell|exit|close|liquidate|trim|reduce|get out of|"
+    rf"take)(?:ing)?{_ITS_SHARES}{_ITS_PRICE}{_STOPS_HERE}"
+    # a line or a review that is only listed beside this one ("a target of $140 and a review at $160")
+    r"|(?:(?<=\btarget of \$@)|(?<=\bstop of \$@)|(?<=\btarget at \$@)|(?<=\bstop at \$@)|(?<=\$@ target)|"
+    r"(?<=\$@ profit target)|(?<=\$@ stop)|(?<=\$@ closing stop)) and (?:an?|the) "
+    rf"(?:{_ELSE} (?:official |daily |hard |protective )*closing stop|{_LOOKED_AT} (?:only )?(?:at|near|"
+    r"around) "
+    rf"{_ELSE}(?:,? with no automatic (?:sale|exit|trade|order)s? (?:there|at that (?:price|level)))?)"
+    r"(?=\s*(?:$|[,，;.]))",
+    re.I,
+)
+# A manual review of another price: one that ends, one that is kept for the other shares, and one that stays.
+_ENDED = re.compile(
+    rf"\b(?:retire|drop|cancel|withdraw|remove|replace|end|lift|delete|discontinue)(?:ing)? {_ITS_REVIEW}"
+    r"(?: after (?:review|(?:checking|reviewing|verifying) (?:the )?(?:earnings|results|report|filing|"
+    r"release)))?"
+    rf"{_STOPS_HERE}",
+    re.I,
+)
+_KEPT_FOR = re.compile(
+    rf"\b(?:keep|retain|leave|maintain|preserve)(?:ing)? {_ITS_REVIEW}(?: in (?:place|force)| unchanged)? "
+    r"(?:for|on) (?:(?:the |your )?(?:rest|remainder|balance|remaining shares|other half|"
+    r"shares (?:still held|left))|what(?:ever)? (?:is left|remains)|every remaining share|everything else)\b"
+    rf"{_STOPS_HERE}",
+    re.I,
+)
+_KEPT = re.compile(
+    rf"\b(?:keep|retain|leave|maintain|preserve)(?:ing)? {_ITS_REVIEW}"
+    rf"(?: in (?:place|force)| unchanged| as (?:is|it is|before))?{_STOPS_HERE}",
+    re.I,
+)
+# What could still have this sale wait for such a review, and the words that surely do not.
+_TIED = re.compile(
+    r"\b(?:its?|this|that|which|these|those|they|them|both|each|either|approv\w*|confirm\w*|verif\w*|sign\w*|"
+    r"agree\w*|complet\w*|clear\w*|pass(?:es|ed|ing)?|conting\w*|condition\w*|prerequisite|prior|before|"
+    r"beforehand|subject|depend\w*|pending|until|unless|only|afterwards?|release|wait\w*|review\w*|check\w*|"
+    r"outcome|provided|upon|manual\w*|reader|user|you)\b|(?:,|\band) then\b",
+    re.I,
+)
+# The same for a clause about another price that is left out. In what stays, these may bind it to both.
+_BOUND = re.compile(
+    rf"{_TIED.pattern}|\b(?:after|following|once|when|if|requir\w*|needs?|must|should|also|too|likewise|same|"
+    r"again|always|every|all)\b",
+    re.I,
+)
+_HELD_THEN = re.compile(
+    r"\b(?:what you (?:then )?(?:hold|own)(?: then)?|you (?:then |still )?(?:hold|own)(?: then)?|then held|"
+    r"held then|still held|what(?:ever)? (?:is (?:still )?(?:held|left)|remains)|(?<=shares )left)\b"
+    r"|\bon the (?:first|next) (?:regular )?(?:trading )?(?:day|session)(?: you can act)?"
+    r"(?: after the (?:release|report|results|announcement|earnings|decision|ruling))?\b"
+    r"|\bif (?:an?|any|the) (?:\w+ )?(?:exit|sale|liquidation) (?:has|had) (?:already )?(?:been )?\w+,"
+    r" (?:don['’]t|do not) sell(?: again| twice)?\b",
+    re.I,
+)
+_PLAIN = re.compile(
+    r"\b(?:sell|trim|exit|half|all|an?|the|one|two|three|thirds?|quarters?|of|your|remaining|rest|shares?|"
+    r"stock|position|holding|stake|now|today|immediately|at|on|by|in|next|first|regular|trading|session|day|"
+    r"open|close|"
+    r"eastern|et|am|pm|and|but|cancel|buy|orders?|bids?|do not|don['’]t|add|more|percent)\b",
+    re.I,
+)
 # "The position is closed below 95" sells at 95. It is the price that closes, ends or settles there.
 _ENDS = (
     r"close|closes|closing|(?<!\bis )(?<!\bare )(?<!\bbe )(?<!\bbeen )(?<!\bwas )closed|"
@@ -184,6 +338,37 @@ _MULTI = re.compile(
     r"(?:consecutive )?(?:trading )?(?:sessions?|days?|times?)\b",
     re.I,
 )
+_VOLUME = r"(?:trading )?volume (?:doubles|triples|surges|spikes|expands|picks up)"
+_JOIN_EN = re.compile(
+    # A limit after the price it is said of, or after a pair of them.
+    rf"(?:\bat {_AT}|{_LEVEL}{_AT})(?: (?:and|or)(?: again)?(?: (?:at|below|above))? (?:USD\s*|\$\s*)?#)?"
+    r"(?: or (?:higher|lower|better|above|below))?\s*(?:[,，—]\s*)?"
+    r"(?:(?:but |and )?only (?:if|when|after|with|once(?= \w))\b"
+    r"(?! (?:the )?(?:stock|shares|price|it) (?:trades?|touch(?:es)?|reach(?:es)?|gets?|hits?)\b)|"
+    rf"subject to\b|provided(?: that)?\b|if (?={ELSEWHERE}){CONDITION}|and (?:then )?(?:{CONDITION}|"
+    rf"{_VOLUME}\b)|once both\b)"
+    r"|@[,，]? (?:then )?(?:sell|exit|trim|reduce|cut|take)\b[^@#,，]{0,60}? (?:"
+    rf"if (?={ELSEWHERE}){CONDITION}|only (?:if|when|after|with|once|upon)\b"
+    r"(?! (?:the )?(?:stock|shares|price|it) (?:trades?|touch(?:es)?|reach(?:es)?|gets?|hits?|is)\b))"
+    # A condition on something else that opens the sentence.
+    rf"|(?:^|，)\s*(?:only )?(?:if|once|when|unless) (?={ELSEWHERE}){CONDITION}[^@#,，]{{0,60}}[,，] *"
+    r"(?:then )?(?:sell|exit|trim|reduce|cut|liquidate|take|close)\b[^@#]*@"
+    # A price that has to hold for days.
+    rf"|\b(?:stays?|holds?|remains?|trades?|sits?|closes?|settles?)(?: at or)? {_LEVEL}{_AT} (?:for |on )"
+    r"(?:at least )?(?:two|three|four|five|\d+|#) (?:(?:consecutive|straight|full|more) )?(?:trading )?"
+    r"(?:sessions?|days?|weeks?)\b"
+    r"|\b(?:stays?|holds|remains?|trades?|sits?)\b[^@#,，]{0,30}(?:@[^@#,，]{0,12})?\bfor (?:at least )?"
+    r"(?:two|three|four|five|\d+|#) (?:full |more |trading )?(?:minutes?|hours?|sessions?|days?|weeks?)\b"
+    r"|\b(?:two|three|four|five|\d+|#|second|third|fourth) (?:consecutive|successive|straight|back-to-back) "
+    r"(?:daily |weekly |official )?closes?\b|\bback-to-back (?:trading )?(?:days|sessions|closes)\b",
+    re.I,
+)
+# What the next sentence says of the sale just named, where that has one price.
+_OF_THAT = re.compile(
+    r"^\s*(?:(?:this|it) (?:requires?|needs?|must|should|is subject|may only)\b"
+    r"|(?:[^,，]{0,60} )?(?:this|that) (?:sale|exit|trim|order|step|level|price|target|line)\b)",
+    re.I,
+)
 # A multi-day confirmation can qualify an upgrade or keeping the remainder, at the same
 # price where the writer also advises taking profits. It is not a prerequisite for that sale.
 _OTHER_ACTION = re.compile(
@@ -204,18 +389,72 @@ _BUY_WINDOW = re.compile(
 )
 
 
-def _terms(text: str, price: float, *, own: bool = False, live_stop: bool = False) -> Iterator[str]:
+_SPELT = re.compile(
+    r"\b(?:(?P<us>U\.S\.)(?=\s+[a-z\d])|(?P<half>[AaPp])\.[Mm]\.(?=[,;)]|\s+(?:E[SD]?T\b|Eastern|New York|"
+    r"[a-z(])))"
+)
+
+
+def _in_english(*texts: str | None) -> bool:
+    return not any(CJK.search(text or "") for text in texts)
+
+
+def _finds(english: bool, text: str, known: re.Pattern, more: re.Pattern) -> bool:
+    """Whether a text has one of the words ``known``, or ``more`` of them where it is in English."""
+    return bool(known.search(text) or (english and more.search(text)))
+
+
+def _by_hand(text: str, english: bool) -> bool:
+    """Whether a sale is left to a person, waivers aside."""
+    if english:
+        waived = _WAIVED_EN.search(text)
+        rest = f"{text[: waived.start()]} {text[waived.end() :]}" if waived else text
+        if waived and not _DENIED.search(rest):
+            text = rest
+        # "Do not sell without approval" waives nothing.
+        if _finds(True, _WAIVED.sub(" ", _FORBIDS.sub(" only with ", text)), _MANUAL, _MANUAL_EN):
+            return True
+    return _finds(english, _WAIVED.sub(" ", text), _MANUAL, _MANUAL_EN)
+
+
+def _own_terms(text: str) -> str:
+    """A text in English about one sale, its prices marked, without the manual reviews of other prices that
+    have no say in it."""
+    rest = _HELD_THEN.sub(" ", text)
+    without = _KEPT_FOR.sub(" ", _ENDED.sub(" ", rest))
+    if without != rest and not _TIED.search(without):
+        return without
+    alone = _KEPT.sub(" ", without)
+    return text if re.search(r"[a-z]", _PLAIN.sub(" ", alone), re.I) else alone
+
+
+def _terms(
+    text: str, price: float, *, own: bool = False, live_stop: bool = False, english: bool | None = None
+) -> Iterator[str]:
     def mark(match: re.Match) -> str:
         return "@" if cents(float(match[0].replace(",", ""))) == price else "#"
 
-    for sentence in _SENTENCE.split(_CITATION.sub("", text)):
+    english = _in_english(text) if english is None else english
+    text = _CITATION.sub("", text)
+    if english:  # full stops that end no sentence
+        text = _SPELT.sub(lambda found: "US" if found["us"] else f"{found['half']}m", text)
+        text = re.sub(r"\bif and only if\b", "only if", text, flags=re.I)
+    last = ""  # sentence, where it named this price alone
+    for sentence in _SENTENCE.split(text):
         # A summary often lists a close stop and a target in the same sentence. Keep
         # "touch X, then close below it" together but separate "close below Y, sell at X".
         sentence = _ENTRY_WEIGHT.sub(r"\1仓位", sentence)
         marked = _NUMBER.sub(mark, _NO_ADDITION.sub("", sentence))
-        if not own and not _ACTION.search(marked):
+        if english and last and "#" not in marked and _OF_THAT.search(marked):
+            yield f"{last}，{marked}"
+        last = marked if "@" in marked and "#" not in marked else ""
+        if not own and not _finds(english, marked, _ACTION, _ACTION_EN):
             continue
-        if live_stop and "#" not in marked and "@" not in marked and _JOIN.search(marked):
+        if english and "#" in marked and "@" in marked:
+            alone = _OTHER_LINE.sub(" ", marked)
+            marked = _own_terms(marked if _BOUND.search(_NO_TIE.sub(" ", alone)) else alone)
+        joined = _finds(english, marked, _JOIN, _JOIN_EN)
+        if live_stop and "#" not in marked and "@" not in marked and joined:
             yield marked
             continue
         if "#" not in marked or (own and "@" not in marked):
@@ -224,7 +463,7 @@ def _terms(text: str, price: float, *, own: bool = False, live_stop: bool = Fals
             continue
         # A second condition can itself have a numerical threshold (e.g. volume).
         # Keep the conjunction in that case, without attaching an unrelated price line.
-        if "@" in marked and _JOIN.search(marked):
+        if "@" in marked and joined:
             yield marked
             continue
         # A standalone "不再新增仓位" must not hide the following "只卖最后一批".
@@ -264,6 +503,7 @@ def exit_problems(
         "summary": judgment.get("summary"),
         "plan.summary": raw.get("summary"),
     }
+    english = _in_english(*texts.values())
     later = plan.get("later") or {}
     issues = []
     # Compare the writer's own stance: a guardrail can separately withhold buys.
@@ -288,15 +528,21 @@ def exit_problems(
         if kind in ("review_up", "review_down"):
             pct = finite(step.get("sell_pct"))
             if pct:
-                terms = list(_terms(step.get("why") or "", price, own=True))
-                terms.extend(s for text in texts.values() if text for s in _terms(text, price))
+                why = step.get("why") or ""
+                terms = [(s, _in_english(why)) for s in _terms(why, price, own=True)]
+                terms.extend(
+                    (s, english)
+                    for text in texts.values()
+                    if text
+                    for s in _terms(text, price, english=english)
+                )
                 if (
                     kind != "review_up"
                     or step.get("basis") != "touch"
-                    or not review_terms_match(step.get("why") or "", int(pct))
-                    or any(_AVAILABLE.search(s) or _REVERSE.search(s) or _CLOSE.search(s) for s in terms)
-                    or (not step.get("after") and any(_JOIN.search(s) for s in terms))
-                    or (pct == 100 and any(not review_terms_match(s, 100) for s in terms))
+                    or not review_terms_match(why, int(pct))
+                    or any(_AVAILABLE.search(s) or _REVERSE.search(s) or _CLOSE.search(s) for s, _ in terms)
+                    or (not step.get("after") and any(_finds(en, s, _JOIN, _JOIN_EN) for s, en in terms))
+                    or (pct == 100 and any(not review_terms_match(s, 100) for s, _ in terms))
                 ):
                     issues.append(
                         wording.say(
@@ -362,7 +608,9 @@ def exit_problems(
         for ref in sale["after"]:
             limits = restrictions.setdefault(("sell", 0, (ref,)), set())
             for text in (sale["why"], actions.get(ref, "")):
-                if _SCOPE.search(_ALL.sub("", text)) or _MANUAL.search(_WAIVED.sub(" ", text)):
+                en = _in_english(text)
+                own_terms = _own_terms(_NUMBER.sub("#", _CITATION.sub("", text))) if en else text
+                if _finds(en, _ALL.sub("", text), _SCOPE, _SCOPE_EN) or _by_hand(own_terms, en):
                     limits.add("manual")
                 if sale["sell_pct"] < 100 and _AVAILABLE.search(text):
                     limits.add("available")
@@ -390,20 +638,22 @@ def exit_problems(
             if after:
                 limits.update(restrictions.get((kind, price, ()), ()))
             scope_source = None
-            terms = [("plan.exits.why", s) for s in _terms(row["why"], price, own=True)]
+            en = _in_english(row["why"])
+            terms = [("plan.exits.why", s, en) for s in _terms(row["why"], price, own=True)]
+            en = _in_english(*sources.values())
             terms.extend(
-                (name, s)
+                (name, s, en)
                 for name, text in sources.items()
                 if text
-                for s in _terms(text, price, live_stop=row is plan.get("stop"))
+                for s in _terms(text, price, live_stop=row is plan.get("stop"), english=en)
             )
-            for field, sentence in terms:
-                if _SCOPE.search(_ALL.sub("", sentence)):
+            for field, sentence, en in terms:
+                if _finds(en, _ALL.sub("", sentence), _SCOPE, _SCOPE_EN):
                     limits.add("scope")
                     scope_source = scope_source or field
                 if kind == "target" and row["sell_pct"] < 100 and _AVAILABLE.search(sentence):
                     limits.add("available")
-                if _MANUAL.search(_WAIVED.sub(" ", sentence)):
+                if _by_hand(sentence, en):
                     limits.add("manual")
                 if kind == "target" and _REVERSE.search(sentence):
                     limits.add("reverse")
@@ -413,7 +663,7 @@ def exit_problems(
                     (sentence.count("且") >= 2 and "才" in sentence) or _JOINT.search(sentence)
                 ):
                     limits.add("joint")
-                if _JOIN.search(sentence) or any(
+                if _finds(en, sentence, _JOIN, _JOIN_EN) or any(
                     not _OTHER_ACTION.match(sentence[m.end() :]) for m in _MULTI.finditer(sentence)
                 ):
                     limits.add("condition")

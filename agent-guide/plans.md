@@ -58,6 +58,7 @@
     calls for is a draft on the card, which the reader checks and confirms at the moment like any
     other order. In doubt its quantity is blank. `price_words.py` and `sale_words.py` look at every
     word: one they do not know is a condition or leaves the price unread, and is never passed over.
+    An answer in English is read by `answer_words.py` and `sale_words.py` with doubt on the same side.
     An unread price is watched by nobody, since no report is searched for one either, so compare any
     change of them with the plans on file. `plan_facts.py` checks
     additional required facts against the active plan and original account. A holding, an unrelated

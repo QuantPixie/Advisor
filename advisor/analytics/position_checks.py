@@ -15,8 +15,10 @@ from datetime import datetime
 
 from ..util import cents, finite, market_day, parse_iso
 from . import market_checks, plan
+from .answer_words import english
 from .market_checks import timely
 from .overlays import LOT
+from .price_words import CJK
 from .ticket import CLOSED, committed_to_sell
 
 _AMOUNT = r"[$＄]?\d{1,6}(?:\.\d{1,4})?(?:美元|美金)?"
@@ -341,8 +343,97 @@ def open_buys(working: list[dict]) -> dict:
     return {"count": len(entries), "remaining": remaining}
 
 
+# How English gives up the whole of a holding.
+_WHOLE = (
+    r"(?:(?:(?:the|your|our|its|their|this|that|any) )?"
+    r"(?:entire|full|whole|complete|remaining|(?:rest|remainder|balance) of (?:the|your|our)) "
+    r"(?:(?:then|still|currently) )?(?:(?:remaining|outstanding|current|existing) )?(?:(?:stock|share) )?"
+    r"(?:positions?|holdings?|stake|shares)"
+    r"|(?:all|every)(?: of)?(?: (?:the|your|our|its))?(?: (?:remaining|outstanding|last|then[- ]held|held))?"
+    r"(?: stock)? (?:shares?|holdings?|stock|positions?)|everything"
+    r"|100(?:\.0+)? ?(?:%|percent) of (?:(?:the|your|our) )?(?:(?:entire|remaining|current) )?"
+    r"(?:positions?|holdings?|stake|shares))"
+)
+_MUST = r"(?:should|must|has to|have to|needs? to|is to|are to) (?:(?:now|then) )?be"
+_ALL_OUT = re.compile(
+    r"\b(?:sell|selling|exit|exiting|liquidate|liquidating|(?<!the )close|closing|dispose of|get out of|"
+    rf"unwind)(?: off| out(?: of)?)? {_WHOLE}(?!\w)"
+    r"|\b(?:sell|exit|liquidate|close|unwind)(?: out)? (?:(?:(?:the|your|our|this) )?"
+    r"(?:position|holdings?|stake|shares) )?(?:in full|fully|completely|entirely)\b"
+    r"|\b(?:(?:fully|completely) (?:exit|liquidate|sell out)|(?:exit|liquidate) immediately|"
+    r"sell (?:down to zero|all of it|it all))\b"
+    r"|\b(?:confirm|approve|make|execute|carry out|requires?|calls? for|asks? for|proceed (?:to|with)|"
+    r"move to|immediate|manual)(?: on)?(?: (?:an?|the))?(?: (?:immediate|manual))? "
+    r"(?:full|complete|total) (?:exit|liquidation|sale)\b"
+    rf"|\b{_WHOLE} {_MUST} (?:fully )?(?:sold|liquidated|closed|exited|unwound)\b"
+    rf"|\b(?:position|holdings?|stake|shares) {_MUST} (?:(?:sold|liquidated|closed|exited|unwound)(?: out)? "
+    r"(?:in full|fully|completely|entirely)|fully (?:sold|liquidated|closed|exited|unwound))\b"
+    r"|\b(?:full|complete|total) (?:exit|liquidation|sale) is (?:required|needed|mandatory|due)\b"
+)
+# What surely makes a part of it: a lot or an account with a name of its own, shares bought at some time,
+# or what is left out or protected. Words not known here change nothing about it.
+_LONE = r"(?:(?:trading|tactical|short[- ]term|swing) positions?)"
+_LOTS = rf"(?:lots?|tranches?|batch|sleeves?|accounts?|portion|{_LONE})"
+_NAMED_LOT = (
+    r"(?:the|your|this|that|these|those|my|our|its) (?!(?:whole|entire|same|following|next|main|brokerage|"
+    r"combined|total|full|remaining|linked|two|three|four|five|several|equal|\d+)\b)"
+    r"(?!(?:\w+ )?(?:usual|normal|regular|standard|round|odd|board|staggered|separate|successive|"
+    r"small(?:er)?|large(?:r)?) )"
+    rf"(?:(?:[\w.-]+ ){{1,3}}?{_LOTS}|{_LONE})\b"
+)
+_PART_ONLY = re.compile(
+    r"^[ ,(—-]*(?:(?:that|which) )?(?:(?:is|are|was|were) )?(?:(?:then|still|not) )*"
+    r"(?:(?:un)?(?:protected|covered|hedged)\b(?! (?:(?:or|and|as well as) (?:not|(?:un)?\w+ed|otherwise)|"
+    r"calls?|puts?)\b)|without (?:an? )?(?:put|protection)\b|"
+    rf"(?:held |bought |acquired |purchased |added |only )*(?:of|in|from|within) (?:only )?{_NAMED_LOT}|"
+    rf"only {_NAMED_LOT})"
+    r"|^ (?:the|your|its) (?:[\w.-]+ ){0,2}?" + _LOTS + r"\b(?! included)"
+    r"|^[^;]{0,60}?\b(?:except(?:ing)?(?: for)?+|excluding|other than|apart from|aside from|save for) "
+    r"(?!(?:if|when|in|on|at|during|where|that|by|before|after|under|as|with|to|through|via|"
+    r"(?:(?:the|any|your|its|a|an|separate|protective|existing|open) )*(?:options?|puts?|calls?|bonds?|cash|"
+    r"notes?|warrants?|contracts?|spreads?))\b)"
+    r"|^[^;]{0,60}?\bbut (?:not|keep|leave|hold|retain|spare) (?:(?:the|your|any|a|of) )*"
+    r"(?!(?:before|until|till|after|at|on|by|in|now|yet|all|more|later|if|unless|when)\b)(?:[\w.-]+ )?"
+    rf"(?:core|{_LOTS}|shares|half|third|quarter|\d+ (?:shares|of)|those|ones)\b"
+    r"(?! (?:puts?|calls?|options?|contracts?))"
+)
+_BOUGHT = re.compile(r"^ (?:(?:that|which|you) )?(?:(?:were|was) )?(?:bought|acquired|purchased|added)\b")
+_HELD_BACK = re.compile(
+    r"(?:\b(?:not|never|no|nor|without|instead of|rather than|avoid(?:s|ing)?|defer(?:s|ring)?|postpone[sd]?|"
+    r"cancel(?:s|l?ing)?|cannot|unable|too (?:early|soon)|wrong|premature|unwise|mistake)|n't) (?:(?:to|yet|"
+    r"ever|simply|just|automatically|immediately|manually|necessarily|need|have|having|rush|rushing|moving|"
+    r"going|being|plan|attempt|try|intend|want|consider|contemplate|reason|case|basis|for|an?|the) )*$"
+)
+_TWICE = re.compile(r"(?:\b(?:not|never|no|nor|without|cannot)|n't)(?: \w+){0,2} $")  # "no reason not to"
+_RULED_OUT = re.compile(
+    r"^(?: (?:now|today|here|yet|at once|outright|(?:at|on|for|by|in) (?:(?:this|that|the|these|a) )?"
+    r"(?:\$?\d[\d.,]*|\w+)))?"
+    r" (?:(?:is|are|was|were|would be|remains?) (?:not|never|prohibited|forbidden|premature|ruled out|"
+    r"off the table|unnecessary|unwarranted)|(?:is|are|was|were)n't)\b"
+)
+_TOLD = re.compile(r"(?:sell|exit|liquidate|close|unwind|dispose|get)\b")
+
+
+def _all_out(said: str) -> bool:
+    """Whether a sentence in English has the whole of the holding sold."""
+    for found in _ALL_OUT.finditer(said):
+        before, after = said[max(found.start() - 80, 0) : found.start()], said[found.end() :]
+        held = _HELD_BACK.search(before)
+        if held and not _TWICE.search(before[: held.start()]):
+            continue
+        if not _TOLD.match(found[0]) and _RULED_OUT.match(after):
+            continue
+        bought = found[0].endswith(("share", "shares", "stock")) and _BOUGHT.match(after)
+        if bought or _PART_ONLY.match(after):
+            continue
+        return True
+    return False
+
+
 def priority_exit(text: str) -> bool:
     """Only a veto. Prose can never supply a quantity for liquidation or cancel an order."""
+    if text and not CJK.search(text):
+        return any(map(_all_out, re.split(r"[;!?\n]|\.(?!\d)", english(text))))
     text = re.sub(
         r"\b(?:not|never|don['’]t|avoid|defer|postpone|cancel) "
         r"(?:selling|liquidating|exiting|sell|exit|liquidate|close out)\b",

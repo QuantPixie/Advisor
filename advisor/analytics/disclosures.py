@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from .. import wording
 from . import checkpoints
+from .price_words import CJK
 
 # One full quarterly release and one full earnings call should fit together. Do not silently
 # treat an excerpt as proof of what a speaker did not say.
@@ -66,7 +67,7 @@ def compact(text: str) -> str:
 
 
 def report_period(text: str) -> str:
-    """Read the period actually being reported, not a forecast for a later quarter."""
+    """Keep existing release matches in both plan languages, then try additional English titles."""
     head = compact(text[:2000]).lower()
     options = []
     if m := re.search(
@@ -82,7 +83,10 @@ def report_period(text: str) -> str:
         options.append((m.start(), f"{m[1]}Q{m[2]}"))
     if options:
         return min(options)[1]
-    return checkpoints.fiscal_period({"what": head})
+    period = checkpoints.legacy_period({"what": head})
+    if period or CJK.search(text):
+        return period
+    return checkpoints.fiscal_period({"when": head})
 
 
 QA_START = re.compile(
@@ -609,11 +613,37 @@ def shipment_answers(documents: list[dict], period: str) -> list[dict]:
     return facts
 
 
+def _sequential_decline(text: str, *, forecast: bool = False) -> bool:
+    horizon = r"(?:next|coming|upcoming) (?:fiscal )?quarter"
+    volume = r"(?:our )?NAND (?:bit shipments?|bit volume|shipments? (?:measured )?in bits)"
+    direction = (
+        r"(?:(?:will|to|is expected to|are expected to) )?"
+        r"(?:declines?|falls?|drops?|decreases?|(?:be |is |are )?(?:down|lower)) "
+        r"(?:sequentially|quarter[- ](?:over|on)[- ]quarter|qoq|q/q)"
+    )
+    if forecast:
+        # A disjunction in the source does not establish a fall in either metric.
+        metric = volume
+    else:
+        price = rf"NAND (?:{ASP}|prices?)"
+        metric = rf"(?:(?:either )?{price}(?: {direction})?,? or )?{volume}"
+    claim = rf"(?:(?:we expect|management expects|management forecasts) )?{metric} {direction}"
+    return bool(
+        re.fullmatch(
+            rf"(?:(?:(?:in|for) (?:the )?)?{horizon},? {claim}|{claim} (?:in (?:the )?)?{horizon})\.?",
+            compact(text),
+            re.I,
+        )
+    )
+
+
 def independent_volume_decline(need: str) -> bool:
     """Only a stand-alone fall, or an explicit alternative to a fall in price.
 
     Do not satisfy a magnitude, joint or more complex test with a direction alone.
     """
+    if not CJK.search(need):
+        return _sequential_decline(need)
     rule = re.sub(r"\s+", "", need)
     volume = r"NAND(?:按)?比特(?:计(?:算)?)?的?出货量?环比下降"
     price = r"NAND(?:平均)?(?:售价|价格)环比下降[，,]?或(?:者)?"
@@ -709,6 +739,19 @@ def nand_guard(
         bits_ok = (cited_pair and "down" not in paired) or any(says(q, BITS, NON_DOWN) for q in forecasts)
         if decline or re.search(r"(?<!不)下降", need) or not (price_ok and bits_ok):
             return wording.say("没有同时核实 NAND 平均售价和按比特计的出货方向")
+    elif checkpoints.english(point) and independent_volume_decline(need):
+        if any(
+            next_quarter(s) and re.search(r"\bbits?\b", s, re.I) and re.search(NON_DOWN, s, re.I)
+            for s in sentences
+        ):
+            return wording.say("管理层对下一季度 NAND 比特出货量的指引相互矛盾")
+        if cited_pair and "down" in paired:
+            return ""
+        if not any(
+            _sequential_decline(s, forecast=True) and any(s.rstrip(".") in q for q in forecasts)
+            for s in sentences
+        ):
+            return wording.say("未核实 NAND 平均售价或按比特计的出货量环比下降")
     elif "下降" in need:
         if cited_pair and "down" in paired and independent_volume_decline(need):
             return ""
