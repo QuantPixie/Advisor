@@ -1360,6 +1360,82 @@ def test_scheduler_identifies_each_outage_once_and_keeps_the_grant(tmp_path, mon
         assert not e.store.portfolio_grants()[0]["paused_at"] and not b.attempts
 
 
+def test_a_displaced_read_alerts_only_once_it_outlasts_a_packet(tmp_path, monkeypatch):
+    """One slow rename can defeat both reads of a scan. Buys wait at once, the reader hears of it only
+    when no stable version turned up for as long as a signal packet stays valid."""
+    from threading import Event
+
+    from advisor import api
+
+    b = LocalMarket()
+    f = Feed(tmp_path)
+    # What each scan finds, and the seconds until the next one.
+    steps = [
+        ("off", 1),  # alerts: the publisher says so itself
+        ("moving", 1),  # a passing collision is no new cause
+        ("off", 1),  # nor does it make the same outage a new one
+        ("good", 1),
+        ("moving", wire.MAX_AGE - 0.5),
+        ("moving", 1),
+        ("good", 1),  # a stable read starts the count over
+        ("moving", wire.MAX_AGE - 1),
+        ("broken", 1),  # alerts: in its own words. It read nothing stable, so the count runs on
+        ("moving", 1),  # alerts: it has lasted
+        ("moving", 1),  # once
+    ]
+    clock, scanned, alerts, done = [1000.0], [], [], Event()
+    monkeypatch.setattr(api, "utcnow", b.at)
+    monkeypatch.setattr(trading, "utcnow", b.at)
+    monkeypatch.setattr(api, "monotonic", lambda: clock[0])
+    app = service_app(config(tmp_path, password="local-fixture"))
+    e, d = app.state.engine, desk_of(app)
+    original, read = d.portfolios.candidates, wire._read
+
+    async def start():
+        connect(e, b)
+        e.research.account = await b.account()
+        e.settings.update({"trading": {"enabled": True, "standing": True}})
+        await authorise(d, f)
+
+    def displaced(root, filename, *rest):
+        if filename == "signals.signed":
+            raise panel.Replaced("replaced")
+        return read(root, filename, *rest)
+
+    def scan(now, models):
+        if len(scanned) == len(steps):
+            done.set()
+            return [], {}
+        state, pause = steps[len(scanned)]
+        if state == "broken":
+            scanned.append(([], {}))
+            clock[0] += pause
+            raise RuntimeError("scan")
+        f.publish(b.now, offers=[], available=state != "off")
+        with monkeypatch.context() as patch:
+            if state == "moving":
+                patch.setattr(wire, "_read", displaced)
+            scanned.append(original(now, models))
+        clock[0] += pause
+        return scanned[-1]
+
+    def raised(**data):
+        alerts.append((len(scanned) - 1, data["level"], data["body"]))
+        return asyncio.sleep(0)
+
+    monkeypatch.setattr(e, "start", start)
+    monkeypatch.setattr(d.portfolios, "candidates", scan)
+    monkeypatch.setattr(e, "raise_alert", raised)
+    with TestClient(app):
+        assert done.wait(15)
+    why = {"off": {f.key: "publisher"}, "moving": {f.key: "replaced"}, "good": {}, "broken": {}}
+    assert scanned == [([], why[state]) for state, _ in steps]
+    assert [(at, level) for at, level, _ in alerts] == [(0, "urgent"), (8, "urgent"), (9, "urgent")]
+    said = ("信号源报告当前不可用", "并行策略读取异常", "读取期间文件发生替换")
+    assert all(words in body for words, (_, _, body) in zip(said, alerts, strict=True))
+    assert not b.attempts
+
+
 def _rollover(feed, now, **changes):
     day = datetime.fromtimestamp(now, MARKET_TZ).date()
     state = dict(

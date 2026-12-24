@@ -34,6 +34,7 @@ from . import (
     event_view,
     intraday_portfolio,
     portfolio,
+    portfolio_feed,
     portfolio_rules,
     preferences,
     roles,
@@ -3441,6 +3442,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         running: set[str] = set()
         again: dict[str, float] = {}
         missing: dict[str, set[str]] = {}
+        moving: dict[str, float] = {}
         last_scan = 0.0
         failures = False
         board = desk._parallel()
@@ -3494,8 +3496,17 @@ def create_app(config: Config | None = None) -> FastAPI:
                         for key, seen in missing.items()
                         if key in unavailable and unavailable[key] != "waiting"
                     }
+                    # One slow rename can defeat both reads of a scan, and the next scan starts over.
+                    # Buys wait at once. It is a fault when it lasts as long as a packet stays valid.
+                    moving = {
+                        key: moving.get(key, last_scan)
+                        for key, code in unavailable.items()
+                        if code == "replaced"
+                    }
                     for key, code in unavailable.items():
                         if code == "waiting" or code in missing.setdefault(key, set()):
+                            continue
+                        if key in moving and last_scan - moving[key] < portfolio_feed.MAX_AGE:
                             continue
                         missing[key].add(code)
                         engine._spawn(
