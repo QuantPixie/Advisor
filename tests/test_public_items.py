@@ -41,12 +41,14 @@ def test_every_occurrence_has_its_own_owner_including_cache_hits_and_both_direct
         source, "stories-2", [{"id": 2, "facts": [{"news_id": 2, "prior_news_id": 3, "prior_claim": claim}]}]
     )
     write(source, "zh-home", {"alerts": [{"advisory_id": 1, "body": headline}]})
-    write(source, "en-stock-NVDA", {"background": {"archived": [{"id": 12, "text": headline}]}})
+    stock = {"background": {"archived": [{"id": 12, "text": headline}]}}
+    stock["news_flow"] = {"risk": {"highest": {"id": 4, "headline": headline}}}
+    write(source, "en-stock-NVDA", stock)
     trans = Languages({identity(title, "zh"): "产量增长34%。", identity(claim): "Revenue rose 21% in Q2."})
     rejected = Rejected()
     result = catalogue(source, None, trans, rejected=rejected)
     assert result["missing"] >= 3
-    assert rejected.decision() == {"news": [1, 2, 3], "reports": [1], "notes": [12]}
+    assert rejected.decision() == {"news": [1, 2, 3], "reports": [1, 4], "notes": [12]}
     assert all(k == identity(text, lang) for k, (lang, text, _) in trans.pending.items())
     # A system string with no owner cannot be swept under one of the item holds.
     rejected.inspect("en-defaults", {"note": headline}, {(("note",), headline)})

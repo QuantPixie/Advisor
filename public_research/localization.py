@@ -21,7 +21,8 @@ from advisor import wording
 from .bundle import expected
 from .disclosure import check_document
 from .presentation import read, write
-from .privacy import checked
+from .privacy import ABRIDGED, PARTIAL, checked
+from .projection import UNTITLED
 from .translation import (
     DATE_EN,
     HAN,
@@ -51,6 +52,7 @@ PROSE = FIELDS - set(
     "label level mood name source origin person publisher trigger searches "
     "trend term_structure action next strategy_state".split()
 )
+PARTLY = {PARTIAL: "\n[Some steps withheld]", ABRIDGED: "\n[Some conditions withheld]"}
 SENTINELS = {"change": "首版计划", "change_from_previous": "首次分析"}
 SCENARIOS = {"乐观", "基准", "悲观"}
 GLOSSARY = {
@@ -88,6 +90,7 @@ GLOSSARY = {
     "联合早报": "Lianhe Zaobao",
     "彭博社": "Bloomberg",
     "技术分析": "Technical analysis",
+    **{chinese: english for english, chinese in UNTITLED.values()},
 }
 
 
@@ -152,7 +155,7 @@ def static(text: str, lang: str) -> str | None:
     if lang == "zh":
         if standalone_date(text):
             return prepare_zh(text).removesuffix(".") + ("。" if text.endswith(".") else "")
-        return contract_title(text)
+        return dict(UNTITLED.values()).get(text) or contract_title(text)
     if m := re.fullmatch(r"(\d+(?:\.\d+)?)再补", text):
         return f"Add to the position at {m[1]}"
     if re.fullmatch(r"市值约 \d+(?:\.\d+)? (?:万亿|亿|万)?美元", text):
@@ -259,6 +262,13 @@ class Languages:
         return (" " if lang == "en" else "").join(out)
 
     def local(self, value: str, lang: str, private: bool, field: str):
+        if note := next((note for note in PARTLY if value.endswith(note)), None):
+            # The note is in Chinese whatever the language of the text before it.
+            text = value.removesuffix(note)
+            translated = self.local(text, lang, private, field)
+            if (lang, text, private, field) in self.rejected:
+                self.rejected.add((lang, value, private, field))
+            return translated + (PARTLY[note] if lang == "en" else note)
         if not needs(value, lang, field):
             return value
         if field not in FIELDS:

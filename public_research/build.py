@@ -58,7 +58,7 @@ def review(source: Path, model: Path, cache: Path, output: Path, device: str = "
     if cache.resolve() in (output.parent.resolve(), source.parent.resolve()):
         raise ValueError("keep review cache and database directories separate")
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
-        reviewer = LocalReview(model, cache / "scores.sqlite3", device=device)
+        reviewer = LocalReview(model, cache / "qwen4.sqlite3", device=device)
         fresh = Path(work) / "advisor.sqlite3"
         store = Store(fresh)
         try:

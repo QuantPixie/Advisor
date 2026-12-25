@@ -6,7 +6,9 @@ import base64
 import gzip
 import json
 import sqlite3
+import threading
 import time
+from contextlib import contextmanager, nullcontext
 
 import httpx
 import pytest
@@ -15,13 +17,14 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from test_service import engine as engine
 
+from public_research import reviewer
 from public_research.bundle import expected, resolve, seal
 from public_research.delivery import URL, Publisher, TemporaryFailure, deliver_forever
 from public_research.presentation import read, strip_budget, write
 from public_research.preview import create
 from public_research.privacy import MASK, Redactor, checked, clean_link, collect, sensitive_values
 from public_research.reports import analysis, context, library, reports
-from public_research.reviewer import LocalReview
+from public_research.reviewer import RUNTIME, WEIGHTS, LocalReview
 
 
 def edit(value, *, score=0, numbers=frozenset()):
@@ -124,7 +127,7 @@ def test_facts_and_conditions_survive_without_quantities_or_new_recommendations(
     assert edit("净利润比上年增长12%") == "净利润比上年增长12%"
     assert (
         edit({"alternative": "不加仓，只拿着现有仓位"}, score=1)["alternative"]
-        == "不加仓，若持有，可继续持有"
+        == "不加仓，若持有，仅继续持有"
     )
     assert edit("私人片段", score=1) == MASK
     assert edit({"contract": "XYZ230120C00027000"})["contract"] == "XYZ230120C00027000"
@@ -236,32 +239,148 @@ def test_a_report_the_privacy_review_cannot_read_is_left_out(tmp_path):
         )
     with library(db) as limited:
         shown = reports(limited)
+        assert len(reports(limited, bilingual=True)) == 3
     assert [row["created_at"] for row in shown] == ["2034-03-01T15:00:00Z"]
     assert shown[0]["analysis"]["research"][0]["quote"] == "Shipments resumed in the third quarter."
 
 
+def local_model(folder):
+    """The files a reviewer looks for, with nothing in them."""
+    files = folder / "model"
+    files.mkdir()
+    for i in range(1, 4):
+        (files / f"{WEIGHTS}-{i:05d}-of-00003.gguf").write_bytes(b"test")
+    server, library, toolkit = (
+        folder / "run" / part / name
+        for part, name in zip(
+            (RUNTIME[0], *RUNTIME), ("llama-server", "libserver.so", "libcudart.so"), strict=True
+        )
+    )
+    for part in (server, library, toolkit):
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(b"test")
+    return files, server, library, toolkit
+
+
 def test_reviewer_only_classifies_new_fragments_and_keeps_no_plaintext(tmp_path, monkeypatch):
-    (tmp_path / "config.json").write_text("{}")
+    files, server, library, toolkit = local_model(tmp_path)
     file = tmp_path / "private.sqlite3"
     review = LocalReview(tmp_path, file, batch=2)
     seen = []
+    asked = threading.Lock()
 
-    def score(texts):
-        seen.extend(texts)
-        return [0.015] * len(texts)
+    def score(client, text, question):
+        # Passages scored side by side would change each other's verdicts.
+        assert asked.acquire(blocking=False)
+        time.sleep(0.002)
+        seen.append(text)
+        asked.release()
+        return 0.015
 
-    monkeypatch.setattr(review, "_bounded", score)
+    monkeypatch.setattr(LocalReview, "_server", lambda _: nullcontext(None))
+    monkeypatch.setattr(reviewer, "_classify", score)
     words = {"unique fictional example", "lorem ipsum"}
     assert review.scores(words) == review.scores(words)
     assert len(seen) == 2
     review.scores(words | {"new"})
     assert seen[-1] == "new" and len(seen) == 3
-    assert review.scores(words, executions=True) == review.scores(words, executions=True)
-    assert len(seen) == 5
     assert review.scores(words) == dict.fromkeys(words, 0.015)
-    assert len(seen) == 5
-    assert all(text.encode() not in file.read_bytes() for text in words)
     review.db.close()
+    monkeypatch.setattr(reviewer, "INSTRUCTION", "Changed question.")
+    second = LocalReview(tmp_path, file)
+    assert second.scores(words) == dict.fromkeys(words, 0.015)
+    second.db.close()
+    assert len(seen) == 5
+    # The program, a library beside it, the toolkit, the weights and the way it is run.
+    options = LocalReview._options
+    for changed in (server, library, toolkit, files / f"{WEIGHTS}-00003-of-00003.gguf", None):
+        before = len(seen)
+        if changed:
+            changed.write_bytes(changed.read_bytes() + b"changed")
+        else:
+            monkeypatch.setattr(LocalReview, "_options", lambda self: [*options(self), "-fa"])
+        again = LocalReview(tmp_path, file)
+        assert again.scores(words) == dict.fromkeys(words, 0.015)
+        again.db.close()
+        assert len(seen) == before + 2
+    assert all(text.encode() not in file.read_bytes() for text in words)
+    toolkit.unlink()
+    with pytest.raises(ValueError, match="missing local Qwen4"):
+        LocalReview(tmp_path, file)
+    LocalReview(tmp_path, file, device="cpu").db.close()
+    server.unlink()
+    with pytest.raises(ValueError, match="missing local Qwen4"):
+        LocalReview(tmp_path, file, device="cpu")
+
+
+def test_only_what_the_first_question_doubts_is_asked_again_and_both_must_doubt_it(tmp_path, monkeypatch):
+    local_model(tmp_path)
+    first = {"plain fact": 0.01, "just below": 0.19, "advice": 0.9, "account": 0.7, "at the limit": 0.2}
+    second = {"advice": 0.02, "account": 0.95, "at the limit": 0.2}
+    asked, started = [], []
+
+    def score(client, text, question):
+        asked.append((text, question))
+        return {reviewer.INSTRUCTION: first, reviewer.SECOND: second}[question][text]
+
+    @contextmanager
+    def server(_):
+        started.append(1)
+        yield
+
+    monkeypatch.setattr(LocalReview, "_server", server)
+    monkeypatch.setattr(reviewer, "_classify", score)
+    file = tmp_path / "private.sqlite3"
+    review = LocalReview(tmp_path, file)
+    verdict = {"plain fact": 0.01, "just below": 0.19, "advice": 0.02, "account": 0.7, "at the limit": 0.2}
+    assert review.scores(set(first)) == verdict
+    assert {text for text, question in asked if question == reviewer.SECOND} == set(second)
+    # One start serves both questions, and an answer on file is not asked for again.
+    assert len(asked) == review.reviewed == 8 and len(started) == 1
+    assert review.scores(set(first)) == verdict and len(asked) == 8 and len(started) == 1
+    review.db.close()
+    # Another second question leaves the answers to the first one alone.
+    monkeypatch.setattr(reviewer, "SECOND", "Changed question.")
+    second["account"] = 0.1
+    monkeypatch.setattr(
+        reviewer, "_classify", lambda client, text, question: asked.append(text) or second[text]
+    )
+    again = LocalReview(tmp_path, file)
+    assert again.scores(set(first)) == verdict | {"account": 0.1}
+    again.db.close()
+    assert sorted(asked[8:]) == sorted(second)
+
+
+def test_a_price_that_passes_is_asked_about_on_its_own(tmp_path, monkeypatch):
+    """What was paid and the strike of an option owned read like any other price of a plan."""
+    local_model(tmp_path)
+    first = {"no figure": 0.01, "sell at $117": 0.01, "even at $117": 0.01, "add 5%": 0.9, "we hold 700": 0.9}
+    second = {"add 5%": 0.02, "we hold 700": 0.7}
+    third = {"sell at $117": 0.001, "even at $117": reviewer.OWN_PRICE_FROM, "add 5%": 0.0}
+    answers = {reviewer.INSTRUCTION: first, reviewer.SECOND: second, reviewer.OWN_PRICE: third}
+    asked = []
+
+    def score(client, text, question):
+        asked.append((text, question))
+        return answers[question][text]
+
+    monkeypatch.setattr(LocalReview, "_server", lambda _: nullcontext(None))
+    monkeypatch.setattr(reviewer, "_classify", score)
+    file = tmp_path / "private.sqlite3"
+    review = LocalReview(tmp_path, file)
+    # The third answer can hide a sentence and never brings one back.
+    verdict = first | {"even at $117": reviewer.PRIVATE_FROM, "add 5%": 0.02, "we hold 700": 0.7}
+    assert review.scores(set(first)) == verdict
+    assert {text for text, question in asked if question == reviewer.OWN_PRICE} == set(third)
+    assert review.scores(set(first)) == verdict and len(asked) == review.reviewed == 10
+    review.db.close()
+    # Another wording of it leaves the answers to the other two alone.
+    monkeypatch.setattr(reviewer, "OWN_PRICE", "Changed question.")
+    answers["Changed question."] = third | {"sell at $117": 0.6}
+    again = LocalReview(tmp_path, file)
+    assert again.scores(set(first)) == verdict | {"sell at $117": 0.6}
+    again.db.close()
+    assert {question for _, question in asked[10:]} == {"Changed question."} and len(asked) == 13
 
 
 async def test_approved_dashboard_without_real_credentials_or_original_database(engine, tmp_path):
@@ -905,8 +1024,7 @@ def test_order_references_remain_plan_conditions_without_private_receipts():
     )
     assert "如有挂单" in value["summary"] and "计划中的价位" in value["summary"]
     assert "如有行权计划" in value["change"] and "深度实值" in value["change"]
-    assert "可等待成交" in value["why"] and "财报预期不变" in value["why"]
-    assert "50" not in value["why"]
+    assert value["why"] == "如已按计划挂单，只等成交。财报预期不变。"
     for text in ("趁期权还在", "单子维持原样", "Our working orders are still open."):
         with pytest.raises(ValueError):
             checked(text)
@@ -944,8 +1062,8 @@ def test_omitting_a_hedge_never_joins_a_scheduled_announcement_to_overnight_news
     from public_research.instructions import neutral_terms
 
     original = (
-        "7月8日前，两张行权价41的看跌期权托住200股。期间要看财报。"
-        "如果报告还没交，再买两张7月22日到期的看跌期权，盖住补交截止。"
+        "7月8日前，六张行权价41的看跌期权托住600股。期间要看财报。"
+        "如果报告还没交，再买六张7月22日到期的看跌期权，盖住补交截止。"
         "下午2点公布议息结果，那时还在交易时段。可能把止损打穿的，是收盘后或隔夜的消息。"
     )
     trimmed = (
@@ -954,7 +1072,7 @@ def test_omitting_a_hedge_never_joins_a_scheduled_announcement_to_overnight_news
     public = checked(neutral_terms(trimmed, original))
     assert "续买看跌期权" in public and "财报" in public and "补交截止" in public
     assert "下午2点公布议息结果，届时仍在交易。" in public and "低于止损位" in public
-    assert not any(term in public for term in ("7月", "41", "200股", "两张"))
+    assert not any(term in public for term in ("7月", "41", "600股", "六张"))
     assert neutral_terms(trimmed, "") == trimmed
 
 
@@ -1061,14 +1179,14 @@ def test_hidden_outcome_keeps_action_only_and_never_restores_private_notes_or_re
     assert public["quote"] == public["text"] == MASK
     assert all(item not in json.dumps(public, ensure_ascii=False) for item in ("13", "500", "71", "728"))
     assert edit({"then": "剩余持仓全部卖出。[d:account]"}, score=1)["then"] == MASK
-    assert edit({"then": "剩余持仓全部卖出。"}, score=1)["then"] == "若仍有持股，全部卖出。"
+    assert edit({"then": "剩余持仓全部卖出。"}, score=1)["then"] == "若还有持股，全部卖出。"
 
 
 def test_position_citation_can_only_select_fixed_language_for_a_hypothetical_action():
     clean = edit(
         {"then": "剩余持仓全部卖出。[d:position]", "quote": "剩余持仓全部卖出。[d:position]"}, score=1
     )
-    assert clean == {"then": "若仍有持股，全部卖出。", "quote": MASK}
+    assert clean == {"then": "若还有持股，全部卖出。", "quote": MASK}
     assert edit({"then": "剩余持仓全部卖出。[d:position][d:account]"}, score=1)["then"] == MASK
     assert checked("Roll Call") == "Roll Call"
     with pytest.raises(ValueError):
@@ -1113,8 +1231,12 @@ def test_citations_require_a_matching_approved_headline_or_a_complete_public_sta
         {"url": url, "quote": calendar + " We sold 3 shares."},
         {"url": url, "quote": public},
         {"url": url, "quote": public + " I own 35 shares."},
-        {"url": "https://www.sec.gov.example.com/test", "quote": public},
         {"url": url, "quote": "We sold 35 shares."},
+        # Whoever is quoted says "we", on any page. What the rules know of an account still goes.
+        {"url": "https://example.com/test", "quote": "You know, I think our margins peaked."},
+        {"url": "https://example.com/test", "quote": "We paid $211 for it."},
+        {"url": "https://example.com/test", "quote": "We put the cost at $211.25."},
+        {"url": "", "quote": "Our margins peaked."},
     ]
     record = {
         "context": {"news": [{"id": key, "title": MASK} for key in range(3)]},
@@ -1124,9 +1246,10 @@ def test_citations_require_a_matching_approved_headline_or_a_complete_public_sta
         "context": {"news": [{"title": "Q3 results"}, {"title": "Revised title"}, {"title": "A draft"}]},
         "analysis": {"research": raw_links},
     }
-    cited_material(record, original, {0: "Q3 results", 1: "An earlier title"})
+    cited_material(record, original, {0: "Q3 results", 1: "An earlier title"}, frozenset({"211.25"}))
     assert [n["title"] for n in record["context"]["news"]] == ["Q3 results", MASK, MASK]
-    assert [r["quote"] for r in record["analysis"]["research"]] == [calendar, MASK, public, MASK, MASK, MASK]
+    shown = [calendar, MASK, public, MASK, MASK, raw_links[5]["quote"], MASK, MASK, MASK]
+    assert [r["quote"] for r in record["analysis"]["research"]] == shown
 
 
 def test_exit_actions_survive_when_the_option_test_and_halt_are_sibling_events():
@@ -1173,4 +1296,4 @@ def test_hypothetical_advice_after_redaction_cannot_sound_like_an_execution():
     assert conditional_context("quote", fragment, source) == fragment
     reviewed = edit({"opinion": "保护周二失效，事件在周四。查不清就周二午前直接提交行权。"})
     assert "周二" not in reviewed["opinion"] and "周四" in reviewed["opinion"]
-    assert "若期权保护" in reviewed["opinion"] and "到期日中午前" in reviewed["opinion"]
+    assert "若期权保护" in reviewed["opinion"] and "在计划指定的时点前" in reviewed["opinion"]

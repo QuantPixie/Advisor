@@ -66,7 +66,7 @@ EVENT = (
 PAST = re.compile(
     rf"(?:早已|现已|已(?:经|于|被|按|自动|全部|部分|全额|完成|在)?|刚(?:才|刚)?|先前|昨日|昨天|昨晚|上周|上次|"
     rf"此前|之前|当时|当天就|今早|今晨|刚才|实际|盘后已|早盘已|最终|曾经|曾|上笔|那笔|本笔|又一次|刚刚)"
-    rf"(?:在|被|就|又|有|以|按|经|于|全|部|半|了|都|已|先|又|自动|提前|开始|完成|部分|全部|当天|上一笔|"
+    rf"(?:在|被|就|又|有|以|按|经|于|全|部|半|了|都|已|先|自动|提前|开始|完成|当天|上一笔|"
     rf"收盘|到期|下午|上午|美元|[0-9年月日点时分$./:,-]){{0,18}}(?:{EVENT})"
     rf"|(?:{EVENT})(?:完毕|后剩|以后只剩|完成|结束|成功|了|过|后的余款|的回款|所得|后到账|后已|的款项|回执|回报|已确认|已完成|已结算)"
     r"|(?:看跌|看涨|期权|认沽|认购|合同|合约|买单|卖单|订单|挂单)(?:现已|已经|已被|已|完成|刚刚|昨天|刚才)"
@@ -107,7 +107,7 @@ CONTRACT = re.compile(
     re.I,
 )
 USING = re.compile(
-    r"靠|托底|扛住|扛过|扛到|留到|留着|照旧|保留|原先|仍有|现在有|已持|延续|展期|续保|续上|续买|"
+    r"靠(?!近[^，,。；;]{0,40}(?:集中|密集))|托底|扛住|扛过|扛到|留到|留着|照旧|保留|原先|仍有|现在有|已持|延续|展期|续保|续上|续买|"
     r"续保护|不续|换保护|换成|换到|续到|有效期内|依旧|仍在|还在|不再匹配|仍匹配|仍覆盖|继续覆盖|"
     r"继续拿|继续带|带着|继续用|在手|正好覆盖|覆盖了|仍然有效|保住了|到期后再|到期前卖|提前卖掉|"
     r"平掉|一并卖|一并平|卖掉|卖还|反向平仓|平去|单独卖|一起卖|不要让|不要单独|不要提前|让它|"
@@ -160,8 +160,10 @@ GENERIC = frozenset(
         "若有看跌保护",
         "若有保护,可持有",
         "可行权交股",
-        "若减仓后看跌期权与持股不再匹配,在下一交易时段平掉多余部分",
     }
+)
+GENERIC_DUE = re.compile(
+    r"若(?:首次)?减仓后看跌期权与持股不再匹配,在下一个美东[0-9]{1,2}:[0-9]{2}平掉多余部分"
 )
 
 
@@ -188,8 +190,8 @@ DONE = (
     r"|拿下|落袋|用完|吃到|填满|买齐|触发完|做过|接到|接完)"
 )
 TRANCHE = re.compile(
-    rf"{STEP}(?:(?:均|全|全都|都|早|现|部分|刚|刚刚|已经|已|于|被|在|经|首次|之前|先前"
-    rf"|了|才|就|又|均已|[0-9年月日.$]){{1,16}}{DONE}|完成|做完|执行完|买完|用完|接完)"
+    rf"{STEP}(?:(?:均|全|都|早|现|部分|刚|已|于|被|在|经|首次|之前|先前"
+    rf"|了|才|就|又|[0-9年月日.$]){{1,16}}{DONE}|完成|做完|执行完|买完|用完|接完)"
     rf"|(?:已|已经|刚刚|之前|上次)?(?:完成|买入|买到|做完|用完|执行了)"
     rf"(?:第|前|了|[一二三四五六七八九十两0-9年月日.$、和与]){{1,18}}{STEP}"
     r"|(?:今天|昨天|刚才|现已|此前|已经|上一|按原计划|刚刚|收盘|这次|这一步).{0,10}(?:这一步|这步|步骤|执行)完成"
@@ -256,7 +258,7 @@ PRESUPPOSED = re.compile(
     r"|(?:看跌|看涨|保护性?)期权(?:仍在|还在|还有效|已经|尚未到期|仍有效)"
     r"|(?:两者|二者|两项|两边|两个头寸|正股和期权|正股与期权|组合|加在一起)"
     r"(?:的|现在|目前)?(?:合计|一共|总计|累计|总共)?(?:才|仅|只|已|实际|共)?(?:赚|亏|盈利|损失|盈亏|亏了|损益)"
-    r"(?:为|是|了|约|只有|大约|约为|近|:|[$¥+\- ]){0,8}[0-9]"
+    r"(?:为|是|了|约|只有|大约|近|:|[$¥+\- ]){0,8}[0-9]"
     r"|(?:按原|到期的?|当日|这次|现在|明天|今天|继续)行权交股|行权交股最(?:划算|合算)"
     r"|(?:盖住了?|盖过了?)(?:听证|[0-9]{1,2}月[0-9]{1,2}日的?(?:参院|参议院)?听证)"
     r"|(?:已经|仍然|还|也)?(?:按原计划|照旧)?(?:保留|留着)原来的保护"
@@ -326,7 +328,7 @@ FACTOR = re.compile(
 TOTAL_RESULT = re.compile(
     r"(?<!每股)(?<!每张)(?<!每份)(?:止损(?:时|后|将|预计)?(?:亏损?|损失|约亏)|(?:总计|合计|累计|实际|总共|共计|一共|整笔|净|总)(?:约|将|会)?"
     r"(?:浮?[亏赚]|损失|盈亏|损益|获利|回收|赚取)|预计亏损额|亏损总额|这笔(?:盈亏|亏损|损失))"
-    r"(?:损|金额|了|大约|约为?|共|将|达|为|近|[ $¥+≈:=\-]){0,9}\d[\d,.]*\s*(?:美[元金]|元)(?!/股)"
+    r"(?:损|金额|了|大约|约|共|将|达|为|近|[ $¥+≈:=\-]){0,9}\d[\d,.]*\s*(?:美[元金]|元)(?!/股)"
     r"|\b(?:net|total|overall|aggregate|combined|actual|stop[- ]loss) "
     r"(?:gain|loss|profit|payoff|losses|proceeds|P[&/]?L)(?: would be| of| is| was| about| approximately|"
     r" roughly| equals?|[≈:=]|\s){0,12}\$\s*[0-9][0-9,.]*(?![\d,.])"
@@ -358,7 +360,7 @@ def presupposed(text: str) -> bool:
 def exposed(text: str) -> bool:
     """Check a single fragment, regardless of any confidence score."""
     s = normalized(text)
-    return s not in GENERIC and bool(
+    return not (s in GENERIC or GENERIC_DUE.fullmatch(s)) and bool(
         private_math(s)
         or PAST.search(s)
         or completed(s)
@@ -387,12 +389,21 @@ SPECIFIC = re.compile(
     re.I,
 )
 DETAIL = re.compile(
-    r"^(?:剩下|剩余|一共|共计|合计|一笔|共|约|大约|大概|到手|净收|每股|收到|返还|交收|交割|成交|均价|共收|"
-    r"权利金|执行价|行权价|价格|价位|到期|期限|每张|为|按|在|于|是|金额|数量|约合|约为|仍是|到|还有|另有|"
+    r"^(?:剩下|剩余|一共|共计|合计|一笔|共|约|大约|大概|到手|净收|每股|(?<!共)收到|返还|交收|交割|成交|均价|共收|"
+    r"权利金|执行价|行权价|价格|价位|到期|期限|每张|为|按|在|于|是|金额|数量|约合|仍是|到|还有|另有|"
     r"at|on|for|at a price of|strike|expires?|USD|[$¥￥]|\s)*"
     r"\d[\d.,/%$年月日天周每股张手期点钟元美英时约:至分 -]*"
     r"(?:到期|交收|交付|结算|平仓|一股|每股|股|张|手|成交|到账|入账|剩余|到手|价位|天后|看跌|看涨|保护|合约)?$",
     re.I,
+)
+
+
+# The figures of the company, in a clause that holds nothing else.
+COMPANY_FIGURES = re.compile(
+    r"(?=.*(?:应收|现金流|收入|营收|毛利|指引))(?:若|如果|且|并且?|或|及|和|、|公司|英伟达|苹果|特斯拉"
+    r"|应收(?:账款)?(?:天数)?|(?:经营|自由)现金流|(?:第?[一二三四]季度?|单季|全年|下一?季度?)?(?:收入|营收|毛利率?|净利润|指引)"
+    r"|环比|同比|继续|明显|大幅|持续|恶化|改善|下降|下滑|上升|增长|不?(?:低于|高于)|超过|达到"
+    r"|[0-9]+(?:\.[0-9]+)?(?:亿美元|%|天))+"
 )
 
 
@@ -413,11 +424,13 @@ DERIVED = re.compile(
 )
 
 
+# "Roll Call" is a publication.
 ROLL = re.compile(
     r"卖旧买新|平旧开新|旧(?:看涨|期权|看跌|保护|合约)|新旧期权|现有(?:的)?看跌|已有(?:的)?看跌|"
     r"换保成本|保护续期|换保费用|补齐保护|旧腿|当前合约|这张(?:期权|看跌|看涨)|"
     r"(?:行权价|看跌|期权|到期前).{0,16}(?:兜底|护住|托底|已覆盖|正好匹配)|"
-    r"\b(?:roll(?:ing|ed)? (?:my |your |the |our )?(?:old |existing |current )?(?:hedge|put|call|contract)"
+    r"\b(?:(?!roll call\b)roll(?:ing|ed)? (?:my |your |the |our )?(?:old |existing |current )?"
+    r"(?:hedge|put|call|contract)"
     r"|old (?:option|contract|put|call)|existing (?:put|call|hedge|collar))\b",
     re.I,
 )
@@ -444,7 +457,7 @@ def associated(text: str, fragments: list[str], score: float) -> set[str]:
     risky = set()
     for frag in fragments:
         f = normalized(frag)
-        if not f or f in GENERIC:
+        if not f or f in GENERIC or GENERIC_DUE.fullmatch(f) or COMPANY_FIGURES.fullmatch(f):
             continue
         if (
             (inferred and (PREMISE.search(f) or DERIVED.search(f) or DETAIL.fullmatch(f)))
@@ -472,8 +485,7 @@ def associated(text: str, fragments: list[str], score: float) -> set[str]:
 def payoff_details(text: str, fragments: list[str]) -> set[str]:
     """A payoff expressed in a following sentence may reveal the original basis."""
     linked = set()
-    # On its own, in this exact spelling, this is a publication name.
-    if text != "Roll Call" and ROLL.search(text):
+    if ROLL.search(text):
         for fragment in fragments:
             if ROLL.search(fragment) or ROLL_DETAILS.search(fragment):
                 linked.add(fragment.strip())

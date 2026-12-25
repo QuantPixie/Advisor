@@ -170,9 +170,11 @@ For example, a new option order touches the desk, providers, plans, options and 
 24. **Isolate the paper operator.** Keep its dedicated paper account, state and transport separate.
     Reconcile original receipts, halt on discrepancies and publish only allowlisted fields.
 25. **Public research is opt-in and one-way.** Validate signatures and the complete catalog.
-    Serve only licensed, reviewed and redacted material in a separate read-only session. Leave
-    out a report in a language the review cannot read. Honor withdrawal and the fifteen-minute
-    expiry. Visitors cannot invoke models or brokers.
+    Serve only licensed, reviewed and redacted material in a separate read-only session.
+    Omit internal consultation prompts. Review Chinese and English research offline with Qwen4.
+    Hide an instruction with its hidden condition or reason. Missing decisions block publication.
+    Honor withdrawal and the fifteen-minute expiry.
+    Visitors cannot invoke models or brokers.
 
 ## Front end
 

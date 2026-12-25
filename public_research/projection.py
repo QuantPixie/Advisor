@@ -10,6 +10,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 SYMBOLS = ("NVDA", "AAPL", "TSLA")  # Fixed, independent of what the reader holds or does.
+COMPANIES = {"NVDA": ("NVIDIA", "英伟达"), "AAPL": ("Apple", "苹果"), "TSLA": ("Tesla", "特斯拉")}
+# What stands for the title of a report where its own had to go. No translator is asked for these.
+UNTITLED = {
+    s: (f"{english} research update", f"{chinese}研判更新") for s, (english, chinese) in COMPANIES.items()
+}
 BIASES = ("up", "down", "sideways", "volatile")
 PRICED = ("not_yet", "partly", "mostly", "unclear")
 EVENTS = (

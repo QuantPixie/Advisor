@@ -65,6 +65,8 @@ class Rejected:
                     return self.reports, ancestors[1].get("id")
                 if path[0] in ("advisory", "plan") or path[:2] == ("background", "brief"):
                     return self.reports, (root.get("advisory") or {}).get("id")
+                if path[:3] == ("news_flow", "risk", "highest"):
+                    return self.reports, row.get("id")
             return None, None
 
         def visit(node, path=(), ancestors=()):

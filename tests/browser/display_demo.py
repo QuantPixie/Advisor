@@ -61,7 +61,7 @@ async def generate(product, temp: Path, out: Path):
         )
         current = product.store.latest_advisory(symbol)
         data, context = current["analysis"], current["context"]
-        data["summary"] = "REDACT_ME，收入超出预期，目标价为 171.75。"
+        data["summary"] = "REDACT_ME。收入超出预期，目标价为 171.75。"
         data["action"]["holders"] = "继续持有587股，跌破 82.25 止损。"
         context["position"] = {"shares": 587, "cost_basis": 26.71}
         context["account"] = {"note": "REDACT_ME"}

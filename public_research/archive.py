@@ -14,10 +14,11 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .disclosure import collect_units
-from .privacy import MASK, SECRET, Redactor, checked, clean_link, collect, plain, sensitive_values
-from .projection import SYMBOLS
-from .reports import COLUMNS, library, public_id, reports
+from .english import quotable
+from .privacy import MASK, SECRET, checked, clean_link, plain, sensitive_values
+from .projection import COMPANIES, SYMBOLS, UNTITLED
+from .prose import Rules, screen
+from .reports import COLUMNS, HAN, library, public_id, reports
 from .thresholds import relative_exits
 
 
@@ -81,7 +82,8 @@ def news(db: sqlite3.Connection, store: Any, symbols: list[str]) -> dict[int, st
         ):
             by_article.setdefault(key, []).append(symbol)
     ids = {i: public_id("news", i) for i in by_article}
-    lines, links, versions, claims = [], [], [], []
+    lines, versions, claims = [], [], []
+    links: list[dict] = []
     selected = sorted(ids)
     for start in range(0, len(selected), 400):
         keys = selected[start : start + 400]
@@ -148,7 +150,8 @@ STATES = frozenset("succeeded retry failed cancelled interrupted timeout skipped
 def timings(db, store, records) -> None:
     """Only elapsed time and outcome for jobs that produced a selected public report."""
     keys = {row["id"]: n for n, row in enumerate(records, 1)}
-    jobs, attempts = [], []
+    jobs: list[dict] = []
+    attempts: list[dict] = []
     for symbol in SYMBOLS:
         for job in db.execute(
             "SELECT id,advisory_id,queued_at,state,news_at,alert_at FROM analysis_jobs "
@@ -180,7 +183,7 @@ def timings(db, store, records) -> None:
             ):
                 if attempt["state"] not in STATES:
                     continue
-                stages = []
+                stages: list[dict] = []
                 for item in json.loads(attempt["stages"]):
                     if item.get("name") not in STAGES or item.get("state") not in STATES:
                         continue
@@ -229,7 +232,10 @@ def _recheck(text: str) -> str:
         return MASK
 
 
-def cited_material(record: dict, original: dict, headlines: dict[int, str]) -> None:
+def cited_material(
+    record: dict, original: dict, headlines: dict[int, str], numbers: frozenset[str] = frozenset()
+) -> None:
+    """Put back what is public by its origin. The model still reads every quotation."""
     ctx = record.get("context") or {}
     news_items = (original.get("context") or {}).get("news") or []
     for item, source in zip(ctx.get("news") or [], news_items, strict=True):
@@ -248,9 +254,13 @@ def cited_material(record: dict, original: dict, headlines: dict[int, str]) -> N
         text = source.get("quote") or ""
         statement = text.removesuffix(".")
         if (
-            item["url"].startswith(("https://www.sec.gov/", "https://www.fool.com/"))
-            and ISSUER.fullmatch(statement)
-        ) or (item["url"].startswith("https://docs.alpaca.markets/") and BROKER_RULE.fullmatch(statement)):
+            (
+                item["url"].startswith(("https://www.sec.gov/", "https://www.fool.com/"))
+                and ISSUER.fullmatch(statement)
+            )
+            or (item["url"].startswith("https://docs.alpaca.markets/") and BROKER_RULE.fullmatch(statement))
+            or (not HAN.search(text) and quotable(text, numbers))
+        ):
             item["quote"] = _recheck(text)
 
     raw_sources = (original.get("context") or {}).get("sources") or {}
@@ -268,7 +278,7 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
         raise ValueError("only a new presentation store may be populated")
     with library(db_path) as db:
         db.execute("SELECT symbol FROM watchlist LIMIT 1")
-        records = reports(db)
+        records = reports(db, bilingual=True)
         timings(db, store, records)
         # Keep a local, per-symbol check for prose that states a cost or P&L
         # without naming the reader. This does not touch account or order tables.
@@ -286,7 +296,7 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
         ]
         notes = []
         for symbol in active:
-            store.add_watch(symbol, {"NVDA": "NVIDIA", "AAPL": "Apple", "TSLA": "Tesla"}[symbol], None)
+            store.add_watch(symbol, COMPANIES[symbol][0], None)
             rows = db.execute(
                 "SELECT symbol,date,kind,text,created_at,archived_at,advisory_id FROM background_notes "
                 "WHERE symbol=? AND advisory_id IS NOT NULL "
@@ -298,24 +308,21 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
         headlines = news(db, store, active) if include_news else {}
     # Close SQLite before running any model code. A cache miss is never a reason
     # to put the raw material in a public document.
-    candidates: set[str] = set()
-    collect([records, notes], candidates)
-    units: set[str] = set()
-    collect_units([records, notes], units)
-    scores = reviewer.scores(candidates)
-    decisions = reviewer.scores(units, executions=True)
-    if decisions.keys() != units or any(not 0 <= s <= 1 for s in decisions.values()):
-        raise ValueError("missing execution review")
-    reviewer_pass = Redactor(scores, decisions)
+    reviewer_pass = Rules()
 
     def edit(record):
         reviewer_pass.numbers = protected[record["symbol"]]
-        projected = reviewer_pass.project(record)
-        cited_material(projected, record, headlines)
+        projected = reviewer_pass.prepare(record)
+        cited_material(projected, record, headlines, reviewer_pass.numbers)
         relative_exits(projected, record)
+        if "analysis" in projected:
+            projected["analysis"] = reviewer_pass.note(projected["analysis"], record["analysis"])
         return projected
 
     edited = [edit(row) for row in records]
+    keys = {row["id"] for row in records}
+    reviewed_notes = [edit(note) for note in notes if note["advisory_id"] in keys]
+    count, hidden = screen([*edited, *reviewed_notes], reviewer, reviewer_pass.standard)
     # A new sequence ordered by publication time, never the original database id.
     ids = {row["id"]: i for i, row in enumerate(records, 1)}
     # The public sequence can change when source rows are retired. Only the
@@ -328,23 +335,13 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
         record["context"]["trigger_label"] = original_record["context"]["trigger_label"]
         data = record["analysis"]
         if not data["headline"].replace(MASK, "").strip(" ，,；;。！？：:、"):
-            # Use the report’s own first publishable statement, unchanged.
-            safe = next(
-                (
-                    x
-                    for x in (data["summary"], data["event"]["what"], data["short_term"]["reasoning"])
-                    if x and MASK not in x
-                ),
-                None,
-            )
-            if not safe:
-                raise ValueError("no safe headline")
-            clean = re.sub(r"\[(?:d:|n|r)[^\]]+\]", "", safe.split("。")[0]).strip()
-            data["headline"] = clean if len(clean) <= 65 else clean[:64] + "…"
+            # A sentence taken from elsewhere would stand without what limits it there.
+            english, chinese = UNTITLED[record["symbol"]]
+            data["headline"] = chinese if HAN.search(original_record["analysis"]["headline"]) else english
         for field in ("holders", "non_holders"):
             if (data.get("action") or {}).get(field, "").rstrip("。，,;； !！") == MASK:
                 original = original_record["analysis"]["action"][field]
-                if original.startswith("不适用"):
+                if re.fullmatch(r"不适用(?:（[^（）]*）)?。?", original):
                     data["action"][field] = "原研判未给出这一情形的单独建议。"
         record.update({k: data[k] for k in ("headline", "stance", "conviction", "importance")})
         record["id"] = ids[record["id"]]
@@ -356,14 +353,14 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
             store.set_background_brief(symbol, latest["analysis"].get("background_brief", ""))
     ready = [
         note | {"advisory_id": ids[note["advisory_id"]]}
-        for note in map(edit, notes)
+        for note in reviewed_notes
         if note["advisory_id"] in ids
     ]
     _copy(store, "background_notes", ready)
     return {
         "reports": len(records),
-        "unique_clauses": len(candidates),
-        "execution_checks": len(units),
+        "sentences": count,
+        "suppressed": hidden,
         "reviewed": reviewer.reviewed,
         "masked": reviewer_pass.masked,
         "anonymized": reviewer_pass.anonymized,

@@ -69,7 +69,8 @@ def plan(value: Any) -> Any:
         targets=LINE,
         price_checks=LINE,
         options="buy_calls expiry protection sell_calls sell_puts stock_replacement why",
-        replacement_review="basis conditional_only limitations preferred whole_tranche",
+        # What the choice was checked against is the account: its shares, options, orders and budget.
+        replacement_review="conditional_only preferred",
         checkpoints=lambda rows: view(
             rows,
             "id after at question what when if_yes if_no",
@@ -375,10 +376,9 @@ LATIN = re.compile(r"[A-Za-z]{2,}")
 def in_english(value: Any, field: str = "") -> bool:
     """Whether the analyst wrote any part of a report in English.
 
-    The privacy review tells the reader's own position from research by Chinese wording. In English it
-    let "keep the existing shares" through, which says that the reader holds the stock. Until it reads
-    English as well, a report with English prose in it is left out as a whole. That includes a report
-    in Chinese with an event carried over from an English one.
+    A caller without bilingual review must leave out even an event carried
+    over from an English report. The bilingual reviewer checks individual
+    strings independently of this heuristic, including short and mixed text.
     """
     if isinstance(value, dict):
         return any(in_english(child, key) for key, child in value.items())
@@ -389,7 +389,7 @@ def in_english(value: Any, field: str = "") -> bool:
     return len(LATIN.findall(value)) >= 3
 
 
-def reports(db: sqlite3.Connection) -> list[dict]:
+def reports(db: sqlite3.Connection, *, bilingual: bool = False) -> list[dict]:
     # The isolated change reader only needs library(), not the analyst.
     from advisor.analyst import TRIGGERS
 
@@ -404,7 +404,9 @@ def reports(db: sqlite3.Connection) -> list[dict]:
         ):
             data = analysis(json.loads(row["analysis"]))
             source = context(json.loads(row["context"]))
-            if source.get("data_mode") not in ("none", "live") or in_english(data):
+            if source.get("data_mode") not in ("none", "live"):
+                continue
+            if not bilingual and (in_english(data) or in_english(source.get("advice"))):
                 continue
             trigger = row["trigger"]
             source["trigger_label"] = TRIGGERS.get(trigger, "复评")

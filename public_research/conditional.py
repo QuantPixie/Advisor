@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .instructions import option_instructions
+from .instructions import AT, option_instructions
 
 
 def conditional_context(field: str, text: str, source: str) -> str:
@@ -30,17 +30,25 @@ def conditional_context(field: str, text: str, source: str) -> str:
         text = re.sub(
             r"保护周[一二三四五]失效，事件在(周[一二三四五])。查不清就周[一二三四五]午前直接提交行权。",
             r"若期权保护早于\1的事件到期，需留意保护空档。"
-            r"若无法核实相关安排，可在到期日中午前直接提交行权指令。",
+            rf"若无法核实相关安排，可{AT}前直接提交行权指令。",
             text,
         )
     return text
 
 
 def consequence(text: str) -> str | None:
-    if "不等自动行权" in text and "一并平仓" in text:
+    if (
+        "不等自动行权" in text
+        and re.search("等于[0-9.]+美元|[0-9.]+美元整", text)
+        and re.search("一并平仓|一起平掉", text)
+    ):
+        added = "若有新增持股，先确认该部分已经卖清。" if "新增股" in text else ""
+        orders = "如有剩余委托，撤销。" if "撤余单" in text else ""
+        if "确认两边成交" in text:
+            orders = "核对两边成交" + ("，如有此前的卖单，撤销。" if "旧卖单" in text else "。")
         return (
-            "等于行权价也按此处理。若同时持有股票和对应期权，"
-            "一并平仓，核对两边成交并撤销重复的卖单，主动处理，避免依赖自动行权。"
+            f"等于行权价也按此处理。{added}若同时持有股票和对应期权，一并平仓。{orders}"
+            "主动处理，避免依赖自动行权。"
         )
     if "自动行权" in text and "交出" in text and "看跌" in text and text.startswith("不"):
         result = option_instructions(text)
@@ -55,13 +63,15 @@ def consequence(text: str) -> str | None:
     if text.startswith("在当天") and "按市价卖出全部持股" in text and "止盈单" in text:
         return "若持有股票，当天按计划时间以市价卖清，并撤销相应止盈单。"
     if text.startswith("在电话会后首个交易日卖出全部") and "撤销" in text:
-        return "若持有股票，在电话会后首个交易日卖清，并撤销尚未成交的买单。"
+        sold = "在电话会后首个交易日，若持有股票，全部卖出" + ("，不等反弹" if "不等反弹" in text else "")
+        ended = "终止本轮补仓。" if "终止本轮补仓" in text else ""
+        return sold + "，若有未成交的买单，撤销。" + ended
     if text.startswith("剩余持仓全部卖出"):
-        return "若仍有持股，全部卖出。"
+        return "若还有持股，全部卖出" + ("，若有相应期权，一并平仓。" if "期权一并平仓" in text else "。")
     if text.startswith("按原计划继续") and "挂单都不动" in text:
         return "按原计划继续。如有相关挂单，可保持不变。"
     if "开盘" in text and "股全部卖出" in text and "看跌期权一并卖出" in text:
-        return "开盘时，若同时持有股票和相应看跌期权，一并卖出。"
+        return "在计划指定交易日开盘时，若同时持有股票和相应看跌期权，一并卖出。"
     if text.startswith("保留余股和现有保护") and "不用" in text and "续保" in text:
         return "如果持有股票和相应保护，可保留至判断时点。无需为补交窗口续保。"
     if text.startswith("不下移") and "止损" in text and "平掉" in text:
@@ -73,25 +83,33 @@ def consequence(text: str) -> str | None:
     if text.startswith("主动成对平掉") and "不等券商" in text:
         return "如有股票和相应期权，主动成对平仓，再核对账户余量，不等待券商强制处理其中一边。"
     if "折价交股" in text and "若已知季报不过关" in text:
-        return "不折价交股。若有持股，先减仓并处理对应看跌期权。若季报未过关，全部退出，否则立即为余股换保。"
+        least = "先至少卖出计划指定的数量" if "先卖至少" in text else "先减仓"
+        return (
+            f"不折价交股。若有持股，{least}，并同步处理对应看跌期权。"
+            "若已知季报未过关，直接全部退出，否则立即为余股换保。"
+        )
     if text.startswith("次日按市价补买") and "止盈照常" in text:
-        return "次日按计划以市价补买。如有相关买单，可保留，止盈安排不变。"
+        return "次日按计划以市价补买，止盈安排不变。如有相关买单，可保留。"
     if text.startswith("看跌期权会作废") and "按市价卖出全部" in text:
-        return "若看跌期权将失效，在截止前以市价卖清，避免无保护持股。如有计划中的买单，可维持原安排。"
+        orders = "，仍等季报结果" if "照计划等10-Q" in text else "，可维持原安排"
+        return "若看跌期权将失效，在计划时限前以市价卖清，避免无保护持股。如有计划中的买单" + orders + "。"
     return None
 
 
 def decision(text: str) -> str | None:
     if "各挂" in text and "加仓" in text and ("一半" in text or "50%" in text):
-        return "若加仓，按计划分两档挂限价买单，各占一半。"
-    if text.startswith("按公告折算交易价值") and "低于" in text and "撤掉" in text:
-        return "按公告折算交易价值。若达到计划门槛，如有两档买单可维持原安排。若低于门槛，撤销相应一档。"
+        if re.search("(?:如果|若|一旦)(?!打算|想|要)", text):
+            # What the orders depend on is not in the fixed wording.
+            return None
+        kept = "持有者可继续持有。" if re.search("继续持有|仓位不动", text) else ""
+        whose = "若加仓或新建仓" if "未持有" in text else "若加仓"
+        return kept + whose + "，按计划分两档挂限价买单，各占一半。"
     if text.startswith("已买入的仓位卖出一半") and "撤掉" in text:
-        return "若订单成交，卖出一半，并撤销相应未成交买单。"
+        return "若已按计划买入，卖出已买部分的一半。若指定价位的买单尚未成交，撤销该单。"
     if text.startswith("撤掉") and "只保留" in text and "等财报" in text:
         return "若有相应挂单，撤销计划指定的那一档，仅留另一档等待财报。"
     if text.startswith(("卖掉期间新加", "卖掉之后新加")) and "一半" in text:
-        return "若有加仓，先卖掉新增部分，再卖出加仓前数量的一半。"
+        return "若有加仓，先卖掉新增部分。若有持股，将总数降到原来的一半。"
     if text.startswith(("先确认", "先核实", "已有持仓就")) and ("维持" in text or "继续持有" in text):
         return "先核实持仓。若持有，可继续持有。若未成交，可维持相应挂单。"
     if "毛利率" in text and "止损" in text and "撤单" in text:
@@ -99,9 +117,10 @@ def decision(text: str) -> str | None:
     if "有持仓就按" in text and "毛利率继续低于" in text and "撤掉全部挂单" in text:
         return "有持股就按计划止损。若未持有且毛利率仍低于计划门槛，撤销全部挂单。"
     if text.startswith("按公布的溢价重新评估"):
-        return "根据公布的溢价复核。如有挂单，溢价理想时保留，偏低时全部撤销。"
+        return "按公布的溢价重新评估。如有挂单，溢价理想时全部保留，偏低时全部撤销。"
     if "收盘止损" in text and re.match("收盘前卖出|卖出|当天收盘前卖出|减持", text):
-        when = "当天收盘前，" if "收盘前卖" in text else ""
+        due = re.match("(?:当天)?收盘前(?=卖出)", text)
+        when = due[0] + "，" if due else ""
         fraction = re.search(r"(?<![0-9.])(?:[1-9][0-9]?|100)%(?![0-9])", text)
         share = "一半" if "一半" in text else ""
         # The ratio is a proposed fraction, never a position size. Only
@@ -110,7 +129,14 @@ def decision(text: str) -> str | None:
             share = {"50%": "一半", "30%": "三成", "25%": "四分之一", "20%": "两成", "10%": "一成"}.get(
                 fraction[0], share
             )
-        return when + "若有持股，" + ("卖出" + share if share else "按计划减仓") + "，余股仍按收盘止损执行。"
+        reduced = (
+            when
+            + "若有持股，"
+            + ("卖出" + share if share else "按计划减仓")
+            + "，余股仍按计划的收盘止损执行。"
+        )
+        orders = re.search("撤(?:销|掉)[^，。；]*(?:加仓单|买单)", text)
+        return reduced + ("若有未成交的买单，撤销。" if orders else "")
     return None
 
 
@@ -142,7 +168,7 @@ def watch(text: str) -> str | None:
             return "若持有相应期权，留意行权条件、交割截止与券商回执"
         if "平掉" in text:
             return "若持有相应看跌期权，留意平仓时点"
-        return "若持有相应期权，留意到期时股价与行权价的关系"
+        return "若持有相应期权，留意股价与行权价的关系及处理时点"
     return None
 
 
@@ -160,7 +186,7 @@ def recovered(field: str, value: str) -> str | None:
         return consequence(text)
     if field == "worst_case":
         if "盈利可信度" in text and "客户偿付能力" in text:
-            return "若盈利可信度和客户偿付能力同时受损，保护到期后股价可能进一步下跌，可能多年无法回本。"
+            return "若盈利可信度和客户偿付能力同时受损，股价可能进一步下跌，恢复可能需要多年。"
         if "财报重述与客户信用损失" in text:
             return (
                 "若财报重述与客户信用损失同时出现，股价可能继续下跌，长期难以恢复。短期期权无法覆盖此后风险。"
@@ -168,7 +194,7 @@ def recovered(field: str, value: str) -> str | None:
     if field == "caveats" and "撤销" in text and "内控重大缺陷" in text and "跳空" in text:
         return (
             "若听证或季报披露正式违规认定、出口许可撤销或内控重大缺陷，"
-            "股价可能跳空跌穿止损位。期权到期后的风险仍在。"
+            "股价可能跳空跌穿止损位。短期期权无法覆盖到期后的风险。"
         )
     if field == "claim" and "标准" in text and "对应" in text and "股" in text and "期权" in text:
         if "券商确认" in text:
@@ -183,15 +209,21 @@ def recovered(field: str, value: str) -> str | None:
         return watch(text)
     if field == "question":
         if "要求补足保证金" in text and "无法在期限内" in text:
-            return "若券商发出追加保证金通知，是否无法在规定期限内补足？"
+            by = "用可用现金" if "用可用现金" in text else ""
+            return f"若券商发出追加保证金通知，是否无法在规定期限内{by}补足？"
         if "看跌能否覆盖" in text and "办理交割" in text:
-            return "若有持股，看跌期权能否覆盖全部股票，且能否满足券商对维持组合及交割的要求？"
+            return "若有持股，看跌期权能否覆盖全部股票，且能否在券商允许的期限内维持组合并办理交割？"
         if "到期时股价是否低于" in text and "行权买进" in text:
             return "到期时股价是否低于行权价，并因看跌期权被指派而买入股票？"
     if field == "what" and "保证金" in text and "交割" in text:
         return "核对保证金要求和交割条件"
     if field == "when" and "维持保证金" in text and "通知" in text:
-        return "现在核对券商的保证金要求及期权保护的计入方式。如接到新通知，再次核对。"
+        *others, last = ["维持保证金的余量", *(said for cue, said in _MARGIN if cue in text)]
+        checks = f"{'、'.join(others)}以及{last}" if others else last
+        most = "按计划新增的最大金额" if "最多" in text else ""
+        again = f"，加仓下单前{most}再核对一次" if "下单前" in text else ""
+        while_held = "持股期间" if "持仓期间" in text else ""
+        return f"现在核对{checks}{again}。{while_held}如有新的保证金通知，再次核对。"
     if field == "label":
         if text == "撤单或担保负担加重":
             return "客户取消订单或担保负担加重"
@@ -222,24 +254,35 @@ def recovered(field: str, value: str) -> str | None:
     return None
 
 
+# What there is to look at beside the margin itself, by the word that asks for it.
+_MARGIN = (("计入", "期权保护的计入方式"), ("强平", "有无强制平仓通知"))
+
 # Prices, fractions and dates on prospective plan lines have their own
 # reviewed fields. Here only recover the rationale that accompanied them.
 RATIONALES = (
     (
+        "下[1一]个?交易日.*风险预算.*不因.*自动卖出",
+        "若正式收盘价不高于计划价位，仅在下一交易日的计划时点核对长期与交易部分、有效对冲、挂单、实际可卖的股数和风险预算，再由人工决定是否处理未受保护的股票。不另设价格止损，也不因跌破该价自动卖出。",
+    ),
+    (
         "下[1一]个?交易日.*不因.*自动卖出",
-        "若收盘价不高于计划价位，下一交易日由看板复核长期与交易部分、对冲、挂单及交易限制，再由人决定如何处理未受保护的股票。不另设价格止损，也不自动卖出。",
+        "若正式收盘价不高于计划价位，仅在下一交易日的计划时点核对长期与交易部分、有效对冲、挂单和实际可卖的股数，再由人工决定是否处理未受保护的股票。不另设价格止损，也不因跌破该价自动卖出。",
     ),
     (
         "均线.+回调更深.+现金担保看跌",
-        "该档低于均线，接近期权保护价位。回调加深时，可考虑以现金作担保，卖出看跌期权等待买入。",
+        "该档低于均线，接近期权保护价位。回调加深时，建议以现金作担保，卖出看跌期权等待买入。",
     ),
     (
         "收盘价不高于.+未受保护.+不执行这条止损",
-        "收盘价不高于计划水平时，卖出未受保护的股票。有效期内，行权价不低于止损价的看跌期权所覆盖的部分不执行该止损。",
+        "收盘价不高于计划水平时，卖出未受保护的股票。如用看跌期权对冲且行权价不低于止损价，有效期内受保护的部分不执行该止损。",
+    ),
+    (
+        "看涨期权持仓密集区.+一半.+另一半.+独立长期",
+        "突破看涨期权持仓密集区后，先卖出一半，另一半保留盈利改善带来的上涨空间。若另有独立的长期头寸，不提前确认这一步。",
     ),
     (
         "看涨期权持仓密集区.+一半.+独立长期",
-        "突破看涨期权持仓密集区后，卖出一半，另一半保留盈利改善带来的上涨空间。若另有独立的长期头寸，不提前确认这一步。",
+        "突破看涨期权持仓密集区后，先卖出一半。若另有独立的长期头寸，不提前确认这一步。",
     ),
     (
         "待买仓位全部.+看跌期权未平仓.+下沿",
@@ -264,12 +307,12 @@ RATIONALES = (
     ),
     ("看涨期权持仓集中位之前.+兑现", "在看涨期权持仓密集区前，达到目标时按计划分批止盈。"),
     (
-        "只平实际新增.+不能从原仓",
-        "只卖新增且尚未卖出的股票。若未新增或止损已执行，跳过此步，不用其他持股补足。",
+        "[0-9][:：][0-9]{2}前只平实际新增.+不能从原仓",
+        "在计划时限前只卖新增且尚未卖出的股票。若未新增或止损已执行，跳过此步，不用其他持股补足。",
     ),
     (
         "^只卖实际新增.+没有看跌期权保护",
-        "只处理新增部分。若新增股票未受看跌期权保护，成交后单独设置止损，不影响其他组合。",
+        "只卖出新增部分。若新增股票未受看跌期权保护，成交后随即单独设置止损，不影响其他组合。",
     ),
     ("靠近看涨期权持仓集中.+(?:卖出|反弹)", "接近看涨期权持仓密集区，反弹到阻力前按计划分批止盈。"),
     (

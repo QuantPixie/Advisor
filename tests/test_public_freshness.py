@@ -33,6 +33,13 @@ def test_only_standalone_market_caps_use_the_product_template_without_inference(
         assert static(text, "en") is None
 
 
+def test_the_neutral_title_of_a_report_needs_no_translator():
+    engine = Languages({})
+    assert engine.line("苹果研判更新", "en", True, "headline") == "Apple research update"
+    assert engine.line("NVIDIA research update", "zh", True, "headline") == "英伟达研判更新"
+    assert not engine.pending
+
+
 def test_reuse_binds_both_texts_language_privacy_scope_and_the_active_rules(tmp_path, monkeypatch):
     state, stage, view = [tmp_path / p for p in ("state", "stage", "out")]
     for folder in (state, stage, view):
