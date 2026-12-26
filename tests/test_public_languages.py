@@ -395,25 +395,20 @@ def test_short_retries_keep_references_and_reject_personal_inferences():
     bad = identity(third)
     pending = {good: ("en", first + second, True), bad: ("en", third, True)}
 
-    class Isolated:
-        def chat(self, messages, params, use_tqdm):
-            assert len(messages) == len(params) and not use_tqdm
-            results = []
-            for prompt in messages:
-                user = prompt[-1]["content"]
-                if first in user:
-                    answer = "The plant opened."
-                elif "出口上升" in user:
-                    answer = "Exports rose[n8]."
-                else:
-                    answer = "Your holdings rose."
-                output = SimpleNamespace(text=answer, finish_reason="stop")
-                results.append(SimpleNamespace(outputs=[output]))
-            return results
+    def generate(prompts, jobs, temperature):
+        assert len(prompts) == len(jobs)
+        for prompt, _ in prompts:
+            user = prompt[-1]["content"]
+            if first in user:
+                yield "The plant opened."
+            elif "出口上升" in user:
+                yield "Exports rose[n8]."
+            else:
+                yield "Your holdings rose."
 
     with closing(sqlite3.connect(":memory:")) as db:
         db.execute("create table target(id text primary key, value text not null, mode text)")
-        translator.retry_sentences(pending, Isolated(), lambda **kw: kw, db)
+        translator.retry_sentences(pending, generate, db)
         assert db.execute("select id,value from target").fetchall() == [
             (good, "The plant opened. Exports rose[n8].")
         ]

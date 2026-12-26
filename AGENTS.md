@@ -172,6 +172,7 @@ For example, a new option order touches the desk, providers, plans, options and 
 25. **Public research is opt-in and one-way.** Validate signatures and the complete catalog.
     Serve only licensed, reviewed and redacted material in a separate read-only session.
     Omit internal consultation prompts. Review Chinese and English research offline with Qwen4.
+    Translate only reviewed display text in a separate offline Qwen4 process.
     Hide an instruction with its hidden condition or reason. Missing decisions block publication.
     Honor withdrawal and the fifteen-minute expiry.
     Visitors cannot invoke models or brokers.

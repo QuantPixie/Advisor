@@ -67,14 +67,14 @@ uv run --offline --no-sync python -m public_research.build --licensed-display lo
   --source "$STAGE" --cache "$LANG_CACHE/target.sqlite3" --queue "$QUEUE/input.json" --directory "$VIEW"
 ```
 
-`localize` exits with code 2 if any phrase is missing or fails validation. In that case, run the translator with only the queue and weights mounted read-only and the translation cache writable. The optional GPU runtime uses vLLM 0.35.0 with local Qwen3-4B-Instruct-2507 weights. Keep these dependencies outside Advisor. Run `localize` again on the same source. Investigate remaining failures in private and re-render if the snapshot has expired. Never publish the working directory or raw cache.
+`localize` exits with code 2 if any phrase is missing or fails validation. In that case, run the translator with only the queue and weights mounted read-only and the translation cache writable. The translator uses the same local Qwen4-35B-A3B weights and llama.cpp runtime as the privacy reviewer. Stop the reviewer first. Give translation its own network namespace, private Unix socket and cache. Keep the original database, the review cache, the publishing directory and the signing key out of that namespace. The translator starts only when a phrase needs work. It runs up to four requests at a time. On NVIDIA GPUs, automatic fitting aims to leave at least 1.5 GiB free. The optional `--gpu-fraction` sets the share of total memory available for use, including memory other processes already use. The minimum reserve still applies. Run `localize` again on the same source. Investigate remaining failures in private and re-render if the snapshot has expired. Never publish the working directory or raw cache.
 
 ```sh
-uv run --offline --no-project --python "$TRANSLATOR_PYTHON" python -m public_research.translator \
-  --queue "$QUEUE/input.json" --model "$LOCAL_WEIGHTS" --cache "$LANG_CACHE/target.sqlite3"
+uv run --offline --no-sync python -m public_research.translator \
+  --queue "$QUEUE/input.json" --model "$MODEL" --cache "$LANG_CACHE/target.sqlite3"
 ```
 
-The model sees only already reviewed display text and runs on new phrases. Opening a page or changing languages makes no model request. Check the final output in both languages. Numeric magnitudes, source links, condition wording and private information need review even after the automatic checks. A complete release includes both languages and all original news buckets. An incomplete batch never replaces the current display.
+Qwen4 translates new or changed display text in both directions after review. Its cache keys include the source, language and translation policy. When upgrading, prepare a separate cache before switching the publisher. Reuse a previously approved translation only after checking the exact source, language, privacy scope and text of that edition and running the current checks again. Keep its earlier provenance. Missing or rejected text goes through Qwen4. Opening a page or changing languages makes no model request. Check the final output in both languages. Numeric magnitudes, source links, condition wording and private information need review even after the automatic checks. A complete release includes both languages and all original news buckets. An incomplete batch never replaces the current display.
 
 ### When new reports and articles arrive
 

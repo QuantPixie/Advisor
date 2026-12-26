@@ -64,8 +64,13 @@
     something else (`privacy._of_the_account`). A wording these lists do not know is hidden, never
     kept. Only the source marks in `privacy.CITED` are left out of what the model reads. Text in any
     other bracket is prose. A hidden title gets a neutral one, never another sentence of the report.
-    Never restore previously published prose that the current review removed. Stop the local model
-    before translation. Render in an empty Advisor using the reviewed archive and market files. Keep
+    Never restore previously published prose that the current review removed. Stop the reviewer before translation.
+    Translate reviewed phrases in both directions with a separate offline Qwen4 process. Share
+    only the pinned runtime and read-only weights. Keep the source database, review decisions,
+    signing key and publication directory out of the translation environment. Cache only complete
+    answers that pass the checks and verify them again in the renderer. Keep approved corrections
+    distinct from new model output when migrating between policies. Render in an empty Advisor
+    using the reviewed archive and market files. Keep
     the delivery process separate from databases, models and broker credentials. Verify the
     dedicated signature and complete catalog before switching. Withdraw on request and expire after
     fifteen minutes. No visitor can start a model, a new analysis or a broker call. See [public

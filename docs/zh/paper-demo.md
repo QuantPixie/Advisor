@@ -67,14 +67,14 @@ uv run --offline --no-sync python -m public_research.build --licensed-display lo
   --source "$STAGE" --cache "$LANG_CACHE/target.sqlite3" --queue "$QUEUE/input.json" --directory "$VIEW"
 ```
 
-遇到缺译或校验失败的片段时，`localize` 返回退出码 2。此时运行翻译进程，只读挂载队列和模型权重，只写译文缓存。可在独立环境使用 vLLM 0.35.0 和本地 Qwen3-4B-Instruct-2507 权重。翻译完成后，对同一批暂存文件再次运行 `localize`。仍有问题的片段请在本机复核。若数据已过期，请重新生成。不要发布工作目录或译文缓存。
+遇到缺译或校验失败的片段时，`localize` 返回退出码 2。此时运行翻译进程，只读挂载队列和模型权重，只写译文缓存。翻译和隐私审核使用同一套本地 Qwen4-35B-A3B 权重和 llama.cpp 运行库。先停止审核进程，再在独立的断网环境中启动翻译。翻译使用自己的 Unix 套接字和缓存，不挂载原始数据库、审核缓存、发布目录或签名密钥。只有片段需要翻译时才会加载模型，最多同时翻译四个片段。自动分配模型时，默认目标是至少留出 1.5 GiB 的 NVIDIA 显存。可用 `--gpu-fraction` 指定整张卡的显存占用比例目标，其中包括其他进程已占的显存，仍以最低预留量为准。翻译完成后，对同一批暂存文件再次运行 `localize`。仍有问题的片段请在本机复核。若数据已过期，请重新生成。不要发布工作目录或译文缓存。
 
 ```sh
-uv run --offline --no-project --python "$TRANSLATOR_PYTHON" python -m public_research.translator \
-  --queue "$QUEUE/input.json" --model "$LOCAL_WEIGHTS" --cache "$LANG_CACHE/target.sqlite3"
+uv run --offline --no-sync python -m public_research.translator \
+  --queue "$QUEUE/input.json" --model "$MODEL" --cache "$LANG_CACHE/target.sqlite3"
 ```
 
-本地模型只接收经过审核、需要翻译的新片段。访客浏览或切换语言不会触发模型调用。发布前应复核两版页面中的金额量级、引用、条件和隐私信息。两种语言和原文必须同时齐全，缺失或未通过检查的版本不会覆盖正在展示的版本。
+中译英和英译中都由本地 Qwen4 处理，输入仅限审核通过后新增或变更的展示文字。译文缓存按原文、目标语言和翻译规则区分。升级时，先在独立目录备好新缓存。沿用历史译文前，要和已发布版本逐项核对原文、语言、隐私检查范围和译文，再按新规则重验，并保留原来的来源标记。缺失或未通过的片段交给 Qwen4 重新翻译。访客浏览或切换语言不会触发模型调用。发布前应复核两版页面中的金额量级、引用、条件和隐私信息。两种语言和原文必须同时齐全，缺失或未通过检查的版本不会覆盖正在展示的版本。
 
 ### 新研判和新闻何时更新
 

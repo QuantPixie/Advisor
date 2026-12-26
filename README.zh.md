@@ -90,7 +90,7 @@ ADVISOR_DEMO=1 uv run advisor
 | [模型与 OpenCodex](docs/zh/models.md) | 模型路由、提示词、联网查证、用量与预算暂停开关 |
 | [研判材料](docs/zh/analysis-evidence.md) | 分析师看到了什么，如何核对 |
 | [助理](docs/zh/assistant.md) | 可以问什么、可以用哪些工具、怎样提出改动 |
-| [公开模拟盘](docs/zh/paper-demo.md) | 只读行情与 K 线、新闻、脱敏研判和独立模拟盘成交 |
+| [公开模拟盘](docs/zh/paper-demo.md) | 只读行情与 K 线、新闻、由本地 Qwen4 复核和翻译的脱敏研判、独立模拟盘成交 |
 | [官网](docs/zh/website.md) | 品牌资源、本地预览与 Cloudflare 部署 |
 | [事件狙击](docs/zh/event-sniper.md) | 监测组合、响应时间、共用预算与签署依据 |
 | [下单](docs/zh/orders.md) | 订单预览、事件狙击与券商支持范围 |

@@ -110,7 +110,7 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 | [Models and OpenCodex](docs/models.md) | Model routing, prompts, research, usage and optional daily budget pause |
 | [Analysis evidence](docs/analysis-evidence.md) | The data the analyst sees and how to check it |
 | [Assistant](docs/assistant.md) | Questions, tools and proposals |
-| [Public paper portfolio](docs/paper-demo.md) | Read-only charts, news, redacted reports and separate paper trades |
+| [Public paper portfolio](docs/paper-demo.md) | Read-only charts, news, reports reviewed and translated locally with Qwen4, and separate paper trades |
 | [Website](docs/website.md) | Brand assets, local preview and Cloudflare deployment |
 | [Event Sniper](docs/event-sniper.md) | Monitoring, expected delays, shared cost limits and signed evidence |
 | [Orders](docs/orders.md) | Order previews, Event Sniper and broker support |

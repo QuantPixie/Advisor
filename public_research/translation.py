@@ -13,7 +13,7 @@ HAN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0002fa1f
 MARK = re.compile(r"\[(?:[nr]\d+|d:[a-z_]+)\]")
 MASK = "〔个人信息已隐藏〕"
 HIDDEN = "[Private details withheld]"
-POLICY = "qp-en-1:qwen3-4b-instruct-2507"
+POLICY = "qp-en-2:qwen4-35b-a3b-q4-k-m"
 NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 # A unit can be shared by both ends of a range. Format each quantity separately.
 AMOUNT = re.compile(
@@ -130,6 +130,7 @@ WORD = re.compile(r"(?i)(?<![a-z])[a-z]{2,}(?:[-'][a-z]+)?")
 SCALE_WORD = r"(?:thousand|million|billion|trillion)"
 FIGURE = re.compile(rf"({NUMBER})(?:\s*({SCALE_WORD})(?![a-z]))?(\s*%)?", re.I)
 UNTRUSTED = re.compile(
+    r'^\s*(?:\[\s*)?\{\s*["\x27]|```|'
     r"</?[a-z][^<>\n]*>|\[(?:date|time|name|amount|number|price|url|insert [^]]+)\]|"
     r"<\||\|>|⟦|⟧|</?text>|\[X\d+\]|(?:^|\n)\s*(?:Translation\s*:|English translation|Here(?:'s| is) the |"
     r"中文翻译[:：]|以下是翻译|As an AI|I cannot (?:help|provide|translate))|\b(?:placeholder|ZXQP\d+)\b",
@@ -195,6 +196,14 @@ NAMES = {
     "美国司法部长": ("U.S. Attorney General", r"Attorney General|AG"),
     "美国司法部": ("U.S. Department of Justice", r"Justice|DOJ"),
     "黄仁勋": ("Jensen Huang", r"Jensen|Huang"),
+    **{
+        first + dot + "伍德": ("Cathie Wood", "Cathie Wood")
+        for first in ("凯西", "凯茜", "凱西", "凱茜")
+        for dot in ("", "·", "•")
+    },
+    "艾斯曼": ("Eisman", "Eisman"),
+    "杨立昆": ("Yann LeCun", "LeCun"),
+    "芯片安全法案": ("Chip Security Act", "Chip Security Act"),
     "卢特尼克": ("Lutnick", "Lutnick"),
     "贝森特": ("Bessent", "Bessent"),
     "布克": ("Booker", "Booker"),
@@ -245,6 +254,8 @@ CHINESE_NAMES = {
     "New York Times": ("纽约时报", "New York Times", "纽约时报|NYT"),
     "Nikkei Asia": ("日经亚洲", "Nikkei Asia", "日经"),
     "Jensen Huang": ("黄仁勋", "Jensen Huang", "黄仁勋|黃仁勳|Huang"),
+    "Cathie Wood": ("凯茜·伍德", "Cathie Wood", r"[凯凱][茜西][·•]?伍德|木头姐"),
+    "Kratos": ("Kratos", "Kratos", "克雷托斯|克瑞托斯|克拉托斯"),
     "Elon Musk": ("埃隆·马斯克", "Elon Musk", "马斯克|Musk"),
     "NVIDIA": ("英伟达", "Nvidia", "NVDA|辉达"),
     "Apple": ("苹果", "Apple", "AAPL"),
@@ -293,8 +304,12 @@ DATE_EN = re.compile(
     + "|".join([*MONTH_NAMES, *tuple(calendar.month_abbr)[1:], "Sept"])
     + r")\.?\s+([1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\b(?:,?\s+((?:19|20)\d\d))?"
 )
-# Restrict short scale suffixes to explicit currency amounts. "7M" in a
-# device name or a model identifier must never turn into seven million.
+# Short scales need a currency or an unambiguous count. Preserve product names.
+COUNT_SCALE = rf"(?:[KMB]|\s+(?i:{SCALE_WORD}))"
+SHORT_COUNT = re.compile(
+    rf"(?<![\w.$€£,])(?:({NUMBER})({COUNT_SCALE})?(\s*(?:[-–—]|(?i:to)\s+)\s*))?"
+    rf"({NUMBER})({COUNT_SCALE})(?=\s+(?i:cars|vehicles|deliveries|subscribers|users|units)\b)"
+)
 SHORT_UNIT = {
     "k": "thousand",
     "m": "million",
@@ -338,6 +353,35 @@ TICKER = re.compile(
 
 def _expand(m: re.Match) -> str:
     return f"{m[1]} {m[2]} {SHORT_UNIT[m[3].lower()]}"
+
+
+def _count(m: re.Match) -> str:
+    """Spell out the scale on both ends before converting the range to Chinese units."""
+    low, first, joiner, high, last = m.groups()
+
+    def scale(word: str) -> str:
+        word = word.strip().lower()
+        return SHORT_UNIT.get(word, word)
+
+    start = ""
+    if low:
+        # A change from 500 to 2M is not a shared-unit range. Never scale
+        # a model number, a separately formatted count or a bare starting value.
+        change = joiner.strip().lower() == "to"
+        label = re.search(
+            r"\b(?:model|iphone|series|version|gen|windows|playstation|no\.)\s+$", m.string[: m.start()], re.I
+        )
+        # A spaced dash can separate a product, ranking or date from a figure.
+        # Share an omitted unit only in a compact, ascending range.
+        share = (
+            joiner in ("-", "–", "—")
+            and not label
+            and "," not in low
+            and Decimal(low) <= Decimal(high.replace(",", ""))
+        )
+        start = f"{low} {scale(first or last)}" if first or share else low
+        start += joiner if change or not (first or share) else "–"
+    return f"{start}{high} {scale(last)}"
 
 
 def _day_zh(m: re.Match) -> str:
@@ -418,7 +462,8 @@ def prepare_zh(text: str) -> str:
     text = re.sub(
         r"(?i)\b(\d+) millionth (vehicle|car)\b", lambda m: f"{int(m[1]) * 1000000:,}th {m[2]}", text
     )
-    return CASH_EN.sub(_unit_zh, SHORT_CASH.sub(_expand, _calendar_zh(text)))
+    text = SHORT_COUNT.sub(_count, _calendar_zh(text))
+    return CASH_EN.sub(_unit_zh, SHORT_CASH.sub(_expand, text))
 
 
 # Quarters are often written with Chinese numerals or English ordinals.
@@ -760,6 +805,19 @@ OPPORTUNITY_COST = re.compile(
 
 
 def market_terms(source: str, target: str) -> str:
+    if (
+        "减仓" in source
+        and re.search(
+            r"\b(?:add(?:s|ed|ing)? to|increas(?:e[ds]?|ing)|rais(?:e[ds]?|ing)) "
+            r"(?:(?:the|a|its|this|your) )?(?:position|exposure|stake|holdings?)\b",
+            target,
+            re.I,
+        )
+        and not re.search(r"加仓|加减仓|增持|增加敞口|补仓|再补|买回", source)
+    ):
+        return "position direction"
+    if re.search(rf"[$€£]\s*{NUMBER}\s+{SCALE_WORD}\s+shares\b", target, re.I):
+        return "currency versus shares"
     for relation, equivalent in COMPARISONS.items():
         if relation in source and source.count(relation) > len(equivalent.findall(target)):
             return "inclusive condition"
@@ -809,6 +867,8 @@ def issue(source: str, target: str, lang: str) -> str:
         return "reserved display text"
     if UNTRUSTED.search(target) or any(ord(c) < 32 and c not in "\t\n\r" for c in target):
         return "instruction"
+    if any(mark in target and mark not in source for mark in "«»"):
+        return "instruction"
     if source.endswith(("?", "？")) and not re.search(r"[?？]", target):
         return "question"
     if BRACKET.findall(source) != BRACKET.findall(target):
@@ -818,6 +878,12 @@ def issue(source: str, target: str, lang: str) -> str:
     if lang == "en":
         if HAN.search(target):
             return "untranslated"
+        # Roman numerals and Apple's Find My product name do not introduce a narrator.
+        prose = re.sub(r"\b(?:(?i:phase|class|world war|part|type|series|chapter) I|Find My)\b", " ", target)
+        if re.search(r"\b(?:I(?=\s+[a-z]|['’])|[Ww]e|[Mm]y|[Oo]ur)\b", prose) and not re.search(
+            r"我|咱们|\b(?:I|we|my|our)\b", source, re.I
+        ):
+            return "personal inference"
         if PERSON.search(target) and not PERSON.search(source) and "读者" not in source:
             return "personal inference"
         if NEGATIVE.search(source) and not NO.search(target):
@@ -851,6 +917,8 @@ def issue(source: str, target: str, lang: str) -> str:
         if Counter(MONTH.findall(source)) - Counter(MONTH.findall(target)):
             return "date"
     elif lang == "zh":
+        if re.search(r"\d\s*(万亿|亿|万|美元|欧元)\s*\1", target):
+            return "repeated unit"
         if any(not WIRE_CHECK[m.lastindex - 1].search(target) for m in WIRE_NAMES.finditer(source)):
             return "attribution"
         if Counter(DAY_NUMBERS.findall(source)) - Counter(DAY_NUMBERS.findall(target)):
@@ -863,7 +931,18 @@ def issue(source: str, target: str, lang: str) -> str:
             return "date"
         if not _comparisons_match(source, target):
             return "comparison"
-        if len(WORD.findall(source)) >= 3 and (not HAN.search(target) or target == source):
+        words = WORD.findall(source)
+        if len(words) >= 2 and not HAN.search(target):
+            # Two intact names or codes can stand alone. A rephrased English
+            # headline cannot be the Chinese edition of a two-word statement.
+            if (
+                len(words) != 2
+                or target != source
+                or not all(w[0].isupper() for w in words)
+                or words[-1].lower() in {"rose", "fell", "dropped", "jumped", "declined", "surged", "grew"}
+            ):
+                return "untranslated"
+        if len(words) >= 3 and target == source:
             return "untranslated"
     else:
         return "language"
