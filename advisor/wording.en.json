@@ -3348,6 +3348,8 @@
   "券商拒绝了本批委托。": "The broker rejected this order. ",
   "本批委托已到期。": "This order expired. ",
   "盘口挂单量或新增成交量不足，未发出委托。": "Displayed size or new trading volume was insufficient. No order was sent.",
+  "未发出的买入批次（美东时间）{times}。": "No buy order was sent at {times} (New York time). ",
+  "未发出的退出批次（美东时间）{times}。": "No exit order was sent at {times} (New York time). ",
   "已错过本批的下单时间窗，本批未发出委托。": "This slice missed its window. No order was sent for it.",
   "已错过首次入场时间，本轮不再买入。": "The first entry window passed. No further buys will be attempted for this entry.",
   "其他策略已占用这只股票，本轮不再买入。": "Another strategy already has this symbol. No further buys will be attempted for this entry.",

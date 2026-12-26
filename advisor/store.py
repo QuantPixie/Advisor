@@ -1315,6 +1315,15 @@ class Store:
             "SELECT * FROM portfolio_positions WHERE state NOT IN ('miss','closed','manual') ORDER BY rowid"
         )
 
+    def portfolio_final_misses(self) -> list[dict]:
+        """Read only unreported exceptions. Terminal positions must never return to dispatch."""
+        return self.query(
+            "SELECT * FROM portfolio_positions WHERE state IN ('miss','closed','manual') "
+            "AND json_array_length(context,'$.missed') > "
+            "coalesce(json_extract(context,'$.reported_misses'),0) "
+            "ORDER BY rowid LIMIT 32"
+        )
+
     def portfolio_owner(self, symbol: str) -> dict | None:
         return self.one(
             "SELECT * FROM portfolio_positions WHERE symbol=? AND state NOT IN ('miss','closed','manual')",
@@ -1479,6 +1488,46 @@ class Store:
         except sqlite3.IntegrityError:
             return False
         return True
+
+    def portfolio_unsent(self, row: dict, state: str, context: dict, client: str, detail: str) -> None:
+        """Take back a claim whose request never left. Both records change together or neither does.
+
+        Only the caller that made the claim, and has not begun to send it, may say so.
+        """
+        with self._durable_watch():
+            settled = self.execute(
+                "UPDATE orders SET status='rejected',detail=?,updated_at=? WHERE client_order_id=? "
+                "AND status='pending' AND broker_order_id IS NULL AND EXISTS "
+                "(SELECT 1 FROM portfolio_children WHERE client_order_id=? AND position_id=?)",
+                (detail, iso(utcnow()), client, client, row["id"]),
+            ).rowcount
+            released = self.execute(
+                "UPDATE portfolio_positions SET state=?,context=?,version=version+1,updated_at=? "
+                "WHERE id=? AND version=? AND state=?",
+                (
+                    state,
+                    json.dumps(context, allow_nan=False),
+                    iso(utcnow()),
+                    row["id"],
+                    row["version"],
+                    row["state"],
+                ),
+            ).rowcount
+            if settled != 1 or released != 1:
+                raise ValueError("claim changed")
+
+    def portfolio_missed_alert(self, row: dict, notice: dict) -> int | None:
+        """Advance the notification cursor only with the alert and its delivery queue."""
+        count = len(row["context"]["missed"])
+        with self._durable_watch():
+            if not self.execute(
+                "UPDATE portfolio_positions SET context=json_set(context,'$.reported_misses',?),"
+                "version=version+1 WHERE id=? AND version=? AND json_array_length(context,'$.missed')=? "
+                "AND coalesce(json_extract(context,'$.reported_misses'),0)<?",
+                (count, row["id"], row["version"], count, count),
+            ).rowcount:
+                return None
+            return self.add_alert(dict(notice, portfolio_id=row["id"], created_at=iso(utcnow())))
 
     def intraday_create(self, key: str, spec: dict, info: dict) -> None:
         self.execute(

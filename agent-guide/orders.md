@@ -227,6 +227,18 @@
    to act. One fallback sale at most, only after reconciling confirmed remaining shares
    and working orders. Pausing buys preserves the original exit. Revocation suspends all
    writes and keeps unresolved ownership. Retain the original watch and its consent rules.
+   A slice's window closes by the system clock or by the monotonic deadline fixed when its attempt
+   began, whichever comes first. Check both at every step, inside the claim and once more after
+   it commits, with no await before the send. A claim that expired there was never sent. Record that
+   and release its slice in one transaction (`Store.portfolio_unsent`). A clock set back never
+   restores a spent slice. Later slices start their own clocks. The fallback keeps the first
+   deadline across retries, including time spent checking the original receipt. Persist its expiry.
+   For each buy or exit slice still needed when its window ended, record the miss once
+   (`portfolio_rules.miss` and `expire`, `missed` in the context) and send an urgent alert
+   even if the reason repeats.
+   Commit `reported_misses` with the alert and outbox. Recover missed notices on the next check,
+   including after a restart. For a terminal position recover only the alert, never the order.
+   Tested in `tests/test_parallel_portfolios.py`.
 
    A self-built combination (`Combination`) interleaves up to eight strategies by observation
    time, reserves the full proposed limit amount and counts filled cost basis separately.

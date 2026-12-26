@@ -204,9 +204,75 @@ def latest(c: dict) -> dict | None:
     return None
 
 
+def _sell_end(c: dict, r: Bounds, due: float) -> float:
+    # Only an unscheduled trigger has no lead time to check the
+    # account. Keep all subsequent deadlines on their original grid.
+    extra = PREPARE if due == c["exit_start"] and c.get("trigger") else 0.0
+    return min(due + r.sell_every, due + WINDOW + extra)
+
+
+def fallback_end(c: dict) -> float:
+    return min(c["exit_last"] + WINDOW + GRACE, c["close"] - 3)
+
+
+def while_pending(c: dict, at: float) -> None:
+    """Remember elapsed windows without guessing what the working order will fill."""
+    end = fallback_end(c)
+    if at >= end:
+        c["fallback_expired"] = True
+    k = latest(c)
+    if not k or k["kind"] == "fallback":
+        return
+    due = c.get("next_sell", c["exit_start"])
+    if k["side"] == "buy" and not c.get("done_buying"):
+        due = min(due, c["next_buy"])
+    if at >= due + WINDOW:
+        c["pending_through"] = max(c.get("pending_through", 0), min(at, end))
+
+
+def miss(c: dict, r: Bounds, slot: Slot, reason: str) -> None:
+    """Spend one unsent buy or sell slice and keep why. The cursor means it is recorded only once."""
+    if slot.kind == "buy":
+        c["next_buy"] = slot.at + r.buy_every
+    elif slot.kind == "sell":
+        c["next_sell"] = slot.at + r.sell_every
+    else:
+        return
+    c["missed"] = [*c.get("missed", []), dict(kind=slot.kind, at=slot.at, reason=reason)]
+
+
+def expire(c: dict, r: Bounds, at: float) -> None:
+    """Record every slice whose window closed with nothing sent while it was still wanted.
+
+    A working child decides first: its receipt may leave nothing more to buy or to sell.
+    """
+    if latest(c):
+        while_pending(c, at)
+        return
+    at = max(at, c.pop("pending_through", 0))
+    if at >= fallback_end(c):
+        c["fallback_expired"] = True
+    before = len(c.get("missed", []))
+    if c["bought"] and not c.get("trigger") and not c.get("done_buying"):
+        end = min(c["offer"]["decision"] + r.buy_count * r.buy_every, c["exit_start"])
+        while (
+            c["bought"] < c["goal"]
+            and (due := c["next_buy"]) < end
+            and at >= (closed := min(due + WINDOW, c["exit_start"]))
+        ):
+            miss(c, r, Slot("buy", due, closed), "window")
+    if c["left"] and not any(k["kind"] == "fallback" for k in c["children"]):
+        while (due := max(c.get("next_sell", c["exit_start"]), c["exit_start"])) <= c["exit_last"] and at >= (
+            closed := _sell_end(c, r, due)
+        ):
+            miss(c, r, Slot("sell", due, closed), "window")
+    if len(c.get("missed", [])) > before:
+        c["issue"] = "window"
+
+
 def next_slot(c: dict, r: Bounds, at: float, buying: bool) -> Slot | None:
     """Skip missed intervals. A restart or suspension never restores an unsent buy."""
-    if latest(c):
+    if latest(c) or c.get("fallback_expired"):
         return None
     first = c["offer"]["decision"]
     if buying and at < c["exit_start"] and not c.get("trigger") and not c.get("done_buying"):
@@ -227,18 +293,12 @@ def next_slot(c: dict, r: Bounds, at: float, buying: bool) -> Slot | None:
             c.get("next_sell", start), start + max(0, math.floor((at - start) / r.sell_every)) * r.sell_every
         )
 
-        def deadline(due: float) -> float:
-            # Only an unscheduled trigger has no lead time to check the
-            # account. Keep all subsequent deadlines on their original grid.
-            extra = PREPARE if due == start and c.get("trigger") else 0.0
-            return min(due + r.sell_every, due + WINDOW + extra)
-
-        if at >= deadline(when):
+        if at >= _sell_end(c, r, when):
             when += r.sell_every
         if when <= last:
-            return Slot("sell", when, deadline(when))
+            return Slot("sell", when, _sell_end(c, r, when))
         if not any(k["kind"] == "fallback" for k in c["children"]):
-            return Slot("fallback", last + WINDOW, min(last + WINDOW + GRACE, c["close"] - 3))
+            return Slot("fallback", last + WINDOW, fallback_end(c))
     return None
 
 

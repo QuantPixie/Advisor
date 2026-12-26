@@ -397,6 +397,495 @@ async def test_a_late_check_only_spends_the_attempted_slice(rig, monkeypatch, du
     assert row["context"]["children"][-1]["sent"] == START + following
 
 
+def follow_alerts(rig, ident):
+    """Tick the desk as the service does, keeping only what would be pushed as an exception."""
+    urgent = []
+
+    async def advance(offset):
+        rig.b.now = START + offset
+        before = rig.store.portfolio_position(ident)
+        if after := await rig.d.advance_portfolio(before):
+            alert = portfolio.alert(before, after)
+            if alert["level"] == "urgent":
+                urgent.append(alert["body"])
+        return rig.store.portfolio_position(ident)
+
+    return advance, urgent
+
+
+@pytest.mark.parametrize("attempted", [True, False])
+async def test_every_missed_buy_and_exit_slice_is_told_of_once(rig, monkeypatch, attempted):
+    _, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    advance, urgent = follow_alerts(rig, ident)
+    await advance(0.2)
+    assert not urgent
+
+    async def slow(symbol):
+        b.now += rules.WINDOW
+        return False
+
+    if attempted:
+        monkeypatch.setattr(b, "portfolio_option_conflict", slow)
+    slices = (6, 12, 18, 60, 64)
+    for count, due in enumerate(slices, 1):
+        await advance(due + (0 if attempted else rules.WINDOW))
+        assert len(urgent) == count, (due, urgent)
+        side = "买入" if due < 60 else "退出"
+        moment = datetime.fromtimestamp(START + due, MARKET_TZ)
+        assert f"未发出的{side}批次（美东时间）{moment:%H:%M:%S}。" in urgent[-1]
+        assert "已错过本批的下单时间窗" in urgent[-1]
+        # The same slice stays quiet from then on.
+        await advance(due + 1.2)
+        await advance(due + 1.4)
+        assert len(urgent) == count
+    assert len(b.attempts) == 1
+    missed = rig.store.portfolio_position(ident)["context"]["missed"]
+    assert [m["at"] - START for m in missed] == list(slices)
+    assert [m["kind"] for m in missed] == ["buy"] * 3 + ["sell"] * 2
+
+
+async def test_an_exit_sent_after_missed_slices_still_tells_of_them(rig):
+    _, _, ident = await begin(rig)
+    rig.b.settle()
+    advance, urgent = follow_alerts(rig, ident)
+    await advance(0.2)
+    row = await advance(64)
+    assert row["state"] == "exiting" and len(rig.b.attempts) == 2 and len(urgent) == 1
+    assert "买入批次（美东时间）09:33:26, 09:33:32, 09:33:38" in urgent[0]
+    assert "退出批次（美东时间）09:33:50" not in urgent[0]
+    assert "退出批次（美东时间）09:34:20" in urgent[0]
+
+
+async def test_a_saved_miss_survives_an_interruption_and_queues_only_once(rig, monkeypatch):
+    _, _, ident = await begin(rig)
+    rig.b.settle()
+    await tick(rig, ident, 0.2)
+    rig.engine.settings.update({"channels": {"email": {"enabled": True}}})
+
+    async def interrupted(*_):
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.b, "portfolio_option_conflict", interrupted)
+        with pytest.raises(asyncio.CancelledError):
+            await tick(rig, ident, 64)
+    store = rig.store
+    row = store.portfolio_position(ident)
+    assert portfolio.pending_misses(row)
+    assert not [a for a in store.alerts() if a["portfolio_id"] == ident]
+
+    def unavailable(*_):
+        raise OSError("outbox unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "add_alert", unavailable)
+        with pytest.raises(OSError):
+            portfolio.record_misses(store, row, row)
+    assert store.portfolio_position(ident) == row
+    notice = portfolio.record_misses(store, row, row)
+    assert notice["level"] == "urgent" and "09:34:20" in notice["body"]
+    assert "09:33:26, 09:33:32, 09:33:38" in notice["body"]
+    assert not portfolio.record_misses(store, row, row)  # a competing stale check
+    refreshed = store.portfolio_position(ident)
+    assert not portfolio.pending_misses(refreshed)
+    assert not portfolio.record_misses(store, refreshed, refreshed)
+    [job] = store.due_deliveries("9999", notice["alert_id"])
+    assert job["channel"] == "email"
+    assert len([a for a in store.alerts() if a["portfolio_id"] == ident]) == 1
+    later = await tick(rig, ident, 65.5)
+    follow = portfolio.record_misses(store, refreshed, later)
+    assert "09:34:24" in follow["body"] and "09:34:20" not in follow["body"]
+    assert len(rig.b.attempts) == 1
+
+
+async def test_an_unreported_miss_can_be_recovered_after_close_without_dispatch(rig):
+    _, _, ident = await begin(rig)
+    rig.b.settle()
+    await tick(rig, ident, 0.2)
+    await tick(rig, ident, 64)
+    assert not rig.store.portfolio_final_misses()
+    rig.b.settle()
+    closed = await tick(rig, ident, 64.2)
+    assert closed["state"] == "closed" and not rig.store.portfolio_open()
+    [row] = rig.store.portfolio_final_misses()
+    assert row == closed
+    notice = portfolio.record_misses(rig.store, row, row)
+    assert notice["level"] == "urgent" and "09:34:20" in notice["body"]
+    assert not rig.store.portfolio_final_misses() and not rig.store.portfolio_open()
+    assert rig.store.portfolio_position(ident)["state"] == "closed" and len(rig.b.sent) == 2
+
+
+async def test_slices_no_longer_wanted_are_not_missed(rig):
+    feed, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    advance, urgent = follow_alerts(rig, ident)
+    await advance(0.2)
+    feed.publish(START + 6)
+    await advance(6)
+    b.settle()
+    await advance(6.2)
+    row = await advance(19)
+    assert row["context"]["bought"] == row["context"]["goal"] == 4
+    assert not urgent and "missed" not in row["context"]
+
+
+async def test_a_pause_does_not_turn_the_remaining_buys_into_missed_slices(rig):
+    _, grant, ident = await begin(rig)
+    rig.b.settle()
+    advance, urgent = follow_alerts(rig, ident)
+    await advance(0.2)
+    assert rig.store.portfolio_suspend(grant["id"], revoke=False)
+    row = await advance(19)
+    assert row["context"]["done_buying"] and "missed" not in row["context"] and not urgent
+
+
+@pytest.mark.parametrize("offset", [0, 6, 60])
+@pytest.mark.parametrize("stage", ["account", "wake", "book", "review", "claim"])
+async def test_a_clock_set_back_never_sends_after_the_real_window(rig, monkeypatch, stage, offset):
+    b = rig.b
+    due = START + offset
+    if offset:
+        feed, _, ident = await begin(rig)
+        b.settle()
+        await tick(rig, ident, 0.25)
+        feed.publish(due - 0.5)
+        row = rig.store.portfolio_position(ident)
+        if offset == 60:
+            row = await tick(rig, ident, 30)
+        b.now = due - 0.5
+    else:
+        feed = Feed(rig.root)
+        await authorise(rig.d, feed)
+        row = candidate(rig, feed, due - 0.5)
+    real = [1000.0]
+    monkeypatch.setattr(trading, "monotonic", lambda: real[0])
+    previous = len(b.attempts)
+    hits = []
+
+    def back(to=None):
+        # Two real seconds go by, and the system clock is set back over them.
+        if not hits:
+            real[0] += 2
+            b.now = b.now if to is None else to
+        hits.append(1)
+
+    async def sleep(delay):
+        real[0] += delay
+        b.now += delay
+        if stage == "wake":
+            back()
+
+    monkeypatch.setattr(trading.asyncio, "sleep", sleep)
+    if stage == "account":
+        read = b.account
+
+        async def account():
+            back()
+            return await read()
+
+        monkeypatch.setattr(b, "account", account)
+    if stage == "book":
+        quotes = b.quotes
+
+        async def book(names):
+            result = await quotes(names)
+            if b.now >= due:
+                back()
+            return result
+
+        monkeypatch.setattr(b, "quotes", book)
+    if stage == "review":
+        b.check = back
+    if stage == "claim":
+        step = rig.store.portfolio_step
+
+        def claim(*args, check=None, **kwargs):
+            if check:
+                back()
+            return step(*args, check=check, **kwargs)
+
+        monkeypatch.setattr(rig.store, "portfolio_step", claim)
+    after = await rig.d.advance_portfolio(row)
+    assert hits and len(b.attempts) == previous
+    assert portfolio.alert(row, after)["level"] == "urgent"
+    if not offset:
+        assert after["state"] == "miss"
+        return
+    # That slice alone is spent. It cannot come back, and the next one goes on its own time.
+    assert after["state"] == "holding" and len(after["context"]["children"]) == 1
+    assert after["context"]["missed"][-1]["at"] == due
+    for again in (-0.4, 0.3):  # nor when the clock is set back to before it
+        await tick(rig, ident, offset + again)
+        assert len(b.attempts) == previous
+    following = offset + (6 if offset == 6 else 4)
+    # The two clocks advance together from here. Their offset remains different.
+    real[0] += following - offset - 0.3
+    feed.publish(START + following)
+    row = await tick(rig, ident, following)
+    assert len(b.attempts) == previous + 1
+    assert row["context"]["children"][-1]["sent"] == START + following
+
+
+@pytest.mark.parametrize("clock", ["real", "system"])
+@pytest.mark.parametrize("offset", [0, 6, 60, 69.1])
+async def test_a_claim_committed_too_late_is_never_sent_and_leaves_nothing_open(
+    rig, monkeypatch, offset, clock
+):
+    b = rig.b
+    feed = Feed(rig.root)
+    await authorise(rig.d, feed)
+    row = candidate(rig, feed)
+    ident = row["id"]
+    if offset:
+        await rig.d.advance_portfolio(row)
+        b.settle()
+        await tick(rig, ident, 0.25)
+        if offset > 60:
+            b.other_options = True
+            await tick(rig, ident, 68.5)  # the last exit is refused, which leaves the fallback
+            b.other_options = False
+        feed.publish(START + offset)
+        row = rig.store.portfolio_position(ident)
+    b.now = START + offset
+    real = [1000.0]
+    monkeypatch.setattr(trading, "monotonic", lambda: real[0])
+    previous = len(b.attempts)
+    children = len(row["context"]["children"])
+    step = rig.store.portfolio_step
+    claims = []
+
+    def slow(*args, record=None, **kwargs):
+        result = step(*args, record=record, **kwargs)
+        if record and result:
+            claims.append(record["client_order_id"])
+            if clock == "real":
+                real[0] += 21.5 if offset > 60 else 1.0  # the system clock was set back over all of it
+            else:
+                b.now += 21.5 if offset > 60 else 1.0
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.store, "portfolio_step", slow)
+        after = await rig.d.advance_portfolio(row)
+    assert len(claims) == 1 and len(b.attempts) == previous and not b.cancelled
+    order = rig.store.order(claims[0])
+    assert order["status"] == "rejected" and "本批未发出委托" in order["detail"]
+    assert not order["broker_order_id"] and not rig.store.unresolved_orders()
+    assert not rig.store.orphan_pending_orders()  # a restart finds nothing to ask the broker about
+    assert len(after["context"]["children"]) == children
+    assert portfolio.alert(row, after)["level"] == "urgent"
+    if not offset:
+        assert after["state"] == "miss" and not rig.store.portfolio_open()
+        return
+    if offset > 60:
+        assert after["state"] == "blocked" and after["context"]["issue"] == "residual"
+        assert (await tick(rig, ident, offset + 0.2))["state"] == "blocked"
+        assert len(b.attempts) == previous
+        return
+    assert after["state"] == "holding" and after["context"]["missed"][-1]["at"] == START + offset
+    await tick(rig, ident, offset + 0.3)
+    assert len(b.attempts) == previous
+    following = offset + (6 if offset == 6 else 4)
+    feed.publish(START + following)
+    await tick(rig, ident, following)
+    assert len(b.attempts) == previous + 1
+
+
+@pytest.mark.parametrize(("offset", "missed"), [(6, [6, 12, 18]), (60, [60, 64, 68])])
+async def test_a_slow_commit_cannot_restore_any_elapsed_window(rig, monkeypatch, offset, missed):
+    feed, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    await tick(rig, ident, 0.2)
+    real = [1000.0]
+    monkeypatch.setattr(trading, "monotonic", lambda: real[0])
+    step = rig.store.portfolio_step
+
+    def slow(*args, record=None, **kwargs):
+        result = step(*args, record=record, **kwargs)
+        if record and result:
+            real[0] += 30
+        return result
+
+    feed.publish(START + offset)
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.store, "portfolio_step", slow)
+        row = await tick(rig, ident, offset)
+    assert [s["at"] - START for s in row["context"]["missed"] if s["at"] >= START + offset] == missed
+    assert not rig.store.unresolved_orders()
+    rig.d._portfolio_clocks.clear()
+    for when in [*missed, *([72] if offset == 60 else [])]:
+        feed.publish(START + when)
+        await tick(rig, ident, when)
+        assert len(b.attempts) == 1
+
+
+async def test_a_claim_that_cannot_be_released_stays_blocked_and_unsent(rig, monkeypatch):
+    feed = Feed(rig.root)
+    await authorise(rig.d, feed)
+    row = candidate(rig, feed)
+    step = rig.store.portfolio_step
+
+    def slow(*args, record=None, **kwargs):
+        result = step(*args, record=record, **kwargs)
+        if record:
+            rig.b.now += 1
+        return result
+
+    def full(*_):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rig.store, "portfolio_step", slow)
+    monkeypatch.setattr(rig.store, "portfolio_unsent", full)
+    after = await rig.d.advance_portfolio(row)
+    assert after["state"] == "blocked" and after["context"]["issue"] == "unsettled"
+    assert len(rig.store.unresolved_orders()) == 1 and not rig.b.attempts
+    await tick(rig, row["id"], 6)
+    assert not rig.b.attempts
+
+
+async def test_a_clock_set_back_cannot_extend_the_fallback(rig, monkeypatch):
+    _, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    advance, urgent = follow_alerts(rig, ident)
+    await advance(0.2)
+    real = [1000.0]
+    monkeypatch.setattr(trading, "monotonic", lambda: real[0])
+    b.other_options = True
+    row = await advance(69.5)
+    assert row["state"] == "holding" and len(b.attempts) == 1
+    b.other_options = False
+    real[0] += rules.GRACE
+    for offset in (69.6, 69.8, 72):  # by the system clock the grace period has hardly begun
+        row = await advance(offset)
+        assert row["state"] == "blocked" and row["context"]["issue"] == "residual"
+    assert len(b.attempts) == 1 and len(urgent) == 2
+
+
+@pytest.mark.parametrize("during_check", [False, True])
+async def test_an_observed_fallback_expiry_survives_clock_rollback_and_restart(
+    rig, monkeypatch, during_check
+):
+    _, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    await tick(rig, ident, 0.2)
+    if during_check:
+
+        async def delayed(symbol):
+            b.now = START + 90
+            return False
+
+        with monkeypatch.context() as patch:
+            patch.setattr(b, "portfolio_option_conflict", delayed)
+            row = await tick(rig, ident, 72)
+    else:
+        row = await tick(rig, ident, 90)
+    assert row["state"] == "blocked" and row["context"].get("fallback_expired")
+    rig.d._portfolio_clocks.clear()
+    for offset in (72, 68, 72):
+        row = await tick(rig, ident, offset)
+        assert row["state"] == "blocked" and len(b.attempts) == 1
+
+
+@pytest.mark.parametrize("pending", [True, False])
+async def test_a_window_seen_closed_during_reconciliation_cannot_reopen(rig, pending):
+    _, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    advance, urgent = follow_alerts(rig, ident)
+    await advance(0.2)
+    await advance(60)
+    if pending:
+        await advance(65.2)
+    b.settle(0, "canceled")
+    await advance(63.9 if pending else 65.2)
+    rig.d._portfolio_clocks.clear()
+    await advance(64.2)
+    assert len(b.attempts) == 2
+    assert sum("09:34:24" in body for body in urgent) == 1
+    row = await advance(68)
+    assert len(b.attempts) == 3 and row["context"]["children"][-1]["sent"] == START + 68
+
+
+async def test_waiting_for_the_original_receipt_counts_against_the_fallback(rig, monkeypatch):
+    real = [1000.0]
+    monkeypatch.setattr(trading, "monotonic", lambda: real[0])
+    _, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    await tick(rig, ident, 0.2)
+    await tick(rig, ident, 68)
+    b.settle(1, "canceled")
+    read = rig.d._intraday_receipt
+
+    async def delayed(*args):
+        real[0] += rules.GRACE + 1
+        return await read(*args)
+
+    monkeypatch.setattr(rig.d, "_intraday_receipt", delayed)
+    await tick(rig, ident, 69.5)
+    row = await tick(rig, ident, 69.6)
+    assert row["context"]["left"] == 1 and len(b.attempts) == 2
+    assert row["state"] == "blocked" and row["context"]["fallback_expired"]
+
+
+@pytest.mark.parametrize("delay", [1.5, 25.0, 35.0])
+@pytest.mark.parametrize("protective", [True, False])
+async def test_a_clock_change_between_checks_does_not_disable_new_exits(rig, monkeypatch, delay, protective):
+    real = [1000.0]
+    monkeypatch.setattr(trading, "monotonic", lambda: real[0])
+    feed, _, ident = await begin(rig, protective=protective)
+    b = rig.b
+    b.settle()
+    await tick(rig, ident, 0.2)
+    feed.publish(START + 6)
+    real[0] = 1006
+    await tick(rig, ident, 6)
+    b.settle()
+    real[0] += 0.2
+    await tick(rig, ident, 6.2)
+    first = 22 if protective else 60
+    if protective:
+        b.tick = "stop"
+    for when in (first, first + 4):
+        # The system clock was corrected once. Both clocks now advance normally.
+        real[0] = 1000 + delay + when
+        row = await tick(rig, ident, when)
+        assert row["state"] == "exiting"
+        assert row["context"]["children"][-1]["kind"] == "sell"
+        assert b.sent[-1]["qty"] == "2"
+        b.settle()
+        real[0] += 0.2
+        row = await tick(rig, ident, when + 0.2)
+    assert row["state"] == "closed" and len(b.attempts) == 4
+
+
+@pytest.mark.parametrize("pending", [True, False])
+async def test_close_reports_every_skipped_exit_after_original_receipts(rig, pending):
+    _, _, ident = await begin(rig)
+    b = rig.b
+    b.settle()
+    advance, urgent = follow_alerts(rig, ident)
+    await advance(0.2)
+    if pending:
+        await advance(60)
+        b.settle(1, "canceled")
+    urgent.clear()
+    for offset in (23200, 23201, 23202):
+        row = await advance(offset)
+    assert row["state"] == "blocked" and row["context"]["issue"] == "suspended"
+    assert [a["at"] - START for a in row["context"].get("missed", []) if a["kind"] == "sell"] == (
+        [64, 68] if pending else [60, 64, 68]
+    )
+    assert sum("09:34:24, 09:34:28" in body for body in urgent) == 1
+    assert len(b.attempts) == (2 if pending else 1)
+
+
 async def test_guard_gap_survives_a_refused_exit_in_the_same_tick(rig, monkeypatch):
     _, _, ident = await begin(rig, protective=True)
     b = rig.b
@@ -686,7 +1175,9 @@ async def test_partial_entry_has_one_result_when_the_remaining_windows_pass(rig)
     after = await rig.d.advance_portfolio(before)
     assert after and after["state"] == "holding"
     result = portfolio.alert(before, after)
-    assert result["level"] == "notice" and "目标 4 股" in result["body"] and "成交 2 股" in result["body"]
+    # The result, and in the same alert the three slices nobody attended to.
+    assert result["level"] == "urgent" and "目标 4 股" in result["body"] and "成交 2 股" in result["body"]
+    assert "未发出的买入批次（美东时间）09:33:26, 09:33:32, 09:33:38" in result["body"]
     b.now += 1
     assert await rig.d.advance_portfolio(after) is None
     assert len(b.attempts) == 1
@@ -1909,8 +2400,9 @@ def test_separately_approved_clock_through_the_real_http_adapter_and_ledger(tmp_
             until(lambda: any("平仓" in m.body for m in pushes))
             alerts = c.get("/api/alerts").json()["items"]
             levels = [a["level"] for a in reversed(alerts) if "NVDA" in a["title"]]
-            assert levels == ["info", "info", "notice", "info", "notice"]
-            assert [m.level for m in pushes if "NVDA" in m.title] == ["notice", "notice"]
+            # The clock went straight past three buy slices, which the entry's result says too.
+            assert levels == ["info", "info", "urgent", "info", "notice"]
+            assert [m.level for m in pushes if "NVDA" in m.title] == ["urgent", "notice"]
             recorded = [a for a in e.store.alerts() if a["portfolio_id"] == result["id"]]
             assert len(recorded) == len(levels) and not any(a["symbol"] for a in recorded)
             assert recorded[0]["title"].startswith("已平仓｜")

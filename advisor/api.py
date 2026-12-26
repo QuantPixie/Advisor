@@ -3444,19 +3444,29 @@ def create_app(config: Config | None = None) -> FastAPI:
         missing: dict[str, set[str]] = {}
         moving: dict[str, float] = {}
         last_scan = 0.0
+        recover_at = 0.0
         failures = False
         board = desk._parallel()
 
         async def follow(row: dict) -> None:
             name = row["symbol"]
             try:
-                if result := await desk.advance_portfolio(row):
+                result = await desk.advance_portfolio(row)
+                if result or portfolio.pending_misses(row):
                     engine.hub.publish("intraday", {})
-                    engine._spawn(
-                        engine.raise_alert(**portfolio.alert(row, result), portfolio_id=result["id"])
-                    )
+                    # A check can be interrupted after saving the missed slices but before
+                    # reporting them. Recover even when the next check finds no other change.
+                    current = result or engine.store.portfolio_position(row["id"])
+                    if current and portfolio.pending_misses(current):
+                        if notice := portfolio.record_misses(engine.store, row, current):
+                            engine._spawn(engine._deliver_alert(**notice))
+                    elif result:
+                        engine._spawn(
+                            engine.raise_alert(**portfolio.alert(row, result), portfolio_id=result["id"])
+                        )
                     if (
-                        "version" not in row
+                        result
+                        and "version" not in row
                         and (old := result["context"].get("yields"))
                         and (watch := engine.store.intraday_live(old))
                     ):
@@ -3527,6 +3537,13 @@ def create_app(config: Config | None = None) -> FastAPI:
                     delay = min(delay, 0.17)
                 if len(again) > 512:
                     again = {k: v for k, v in again.items() if v > monotonic()}
+                if monotonic() >= recover_at:
+                    # A terminal position is no longer scheduled. A crash or a failed
+                    # outbox write must not silence a missed slice it still has on file.
+                    recover_at = monotonic() + 60
+                    for finished in engine.store.portfolio_final_misses():
+                        if notice := portfolio.record_misses(engine.store, finished, finished):
+                            engine._spawn(engine._deliver_alert(**notice))
                 failures = False
             except Exception as error:
                 if not failures:

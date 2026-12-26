@@ -14,7 +14,7 @@ from . import portfolio_feed as wire
 from . import portfolio_rules as rules
 from . import wording
 from .store import Store
-from .util import EXTENDED_OPEN, finite, market_day, parse_iso
+from .util import EXTENDED_OPEN, MARKET_TZ, finite, market_day, parse_iso
 
 
 @dataclass(frozen=True)
@@ -159,6 +159,21 @@ def _entry_final(c: dict) -> bool:
     return not pending or pending["side"] != "buy"
 
 
+def _unsent(slices: list[dict]) -> str:
+    """Name the slices one check found missed, so that each is told of once and none is lost."""
+    said = []
+    for kind in dict.fromkeys(s["kind"] for s in slices):
+        times = ", ".join(
+            f"{datetime.fromtimestamp(s['at'], MARKET_TZ):%H:%M:%S}" for s in slices if s["kind"] == kind
+        )
+        said.append(
+            wording.say("未发出的买入批次（美东时间）{times}。", times=times)
+            if kind == "buy"
+            else wording.say("未发出的退出批次（美东时间）{times}。", times=times)
+        )
+    return _sentences(*said)
+
+
 def alert(before: dict, row: dict) -> dict:
     """Record every change, but push only results and new exceptions."""
     old, c, state = before["context"], row["context"], row["state"]
@@ -168,7 +183,9 @@ def alert(before: dict, row: dict) -> dict:
     fallback = bool(child and child["kind"] == "fallback" and state == "exiting")
     status = child["status"] if child and child != previous else None
     issue = c.get("issue") if c.get("issue") != old.get("issue") else None
-    failed_check = issue and issue not in ("guard", "partial", "empty")
+    # The same reason again is still another slice. Each one is on file once.
+    missed = c.get("missed", [])[len(old.get("missed", [])) :]
+    failed_check = missed or (issue and issue not in ("guard", "partial", "empty"))
     unexpected_cancel = status == "canceled" and not child.get("cancel")
     problem = (
         state == "blocked"
@@ -256,10 +273,33 @@ def alert(before: dict, row: dict) -> dict:
             if state not in ("miss", "blocked")
             else "",
         )
+    elif missed:
+        reason = ""  # said with the slices below
     elif failed_check and not reason and state != "blocked":
         reason = wording.say("有检查或成交未按计划完成，请立即核查。")
+    if missed:
+        told = reasons | failures
+        codes = [code for code in dict.fromkeys(s["reason"] for s in missed) if code != issue or not reason]
+        reason = _sentences(reason, *(told.get(code, failures["checks"]) for code in codes), _unsent(missed))
     summary = "" if entered and state == "holding" and not c.get("guard_gap") else receipt_summary(row)
     return dict(level=level, title=title, body=_sentences(entry, message, reason, summary))
+
+
+def pending_misses(row: dict) -> bool:
+    c = row["context"]
+    return len(c.get("missed", ())) > c.get("reported_misses", 0)
+
+
+def record_misses(store: Store, before: dict, row: dict) -> dict | None:
+    """Include any misses saved before a previous check was interrupted."""
+    if not pending_misses(row):
+        return None
+    c = row["context"]
+    old = before["context"] | {"missed": c["missed"][: c.get("reported_misses", 0)]}
+    notice = alert(before | {"context": old}, row)
+    if ident := store.portfolio_missed_alert(row, notice):
+        return dict(notice, alert_id=ident, portfolio_id=row["id"], symbol="", advisory_id=None)
+    return None
 
 
 def display(row: dict) -> dict:
