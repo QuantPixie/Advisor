@@ -173,6 +173,8 @@ def test_probe_alerts_once_on_stall_and_exit_and_only_recovers_after_progress(tm
 
 
 def test_bad_heartbeat_and_failed_desktop_delivery_are_retried(tmp_path, monkeypatch):
+    monday = datetime(2026, 3, 2, 15, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(health, "time", SimpleNamespace(time=lambda: monday))
     (tmp_path / health.HEARTBEAT).write_text("invalid")
     notify = Mock(side_effect=[OSError(), None])
     monkeypatch.setattr(health.subprocess, "run", notify)
@@ -180,6 +182,21 @@ def test_bad_heartbeat_and_failed_desktop_delivery_are_retried(tmp_path, monkeyp
         health.check(tmp_path, desktop=True)
     assert health.check(tmp_path, desktop=True) == 1
     assert notify.call_count == 2
+
+
+def test_health_probe_still_fails_silently_and_checks_again_on_the_next_trading_day(
+    tmp_path, monkeypatch, capsys
+):
+    clock = SimpleNamespace(now=datetime(2026, 7, 3, 12, tzinfo=MARKET_TZ))
+    monkeypatch.setattr(health, "time", SimpleNamespace(time=lambda: clock.now.timestamp()))
+    notify = Mock()
+    monkeypatch.setattr(health.subprocess, "run", notify)
+    for _ in range(3):
+        assert health.check(tmp_path, desktop=True) == 1
+        assert not notify.called and not capsys.readouterr().out
+        clock.now += timedelta(days=1)
+    assert health.check(tmp_path, desktop=True) == health.check(tmp_path, desktop=True) == 1
+    notify.assert_called_once()
 
 
 @pytest.mark.parametrize("stopped", [health.LATE - 60, health.LATE + 60])

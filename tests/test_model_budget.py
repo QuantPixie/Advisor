@@ -127,6 +127,21 @@ async def test_daily_budget_is_optional_persistent_and_does_not_change_model_set
     await engine.stop()
 
 
+async def test_a_late_sunday_budget_crossing_does_not_send_a_monday_reminder(tmp_path, monkeypatch):
+    engine = create_app(config(tmp_path)).state.engine
+    now = datetime(2026, 3, 9, 3, 59, tzinfo=UTC)
+    monkeypatch.setattr("advisor.engine.utcnow", lambda: now)
+    engine.settings.update({"alerts": {"daily_model_budget_usd": 2}})
+    await engine._model_budget_cycle()
+    sunday = engine._budget_start
+    engine.store.add_model_call(CALL | {"at": iso(now + timedelta(seconds=59))})
+    now += timedelta(minutes=1)
+    await engine._model_budget_cycle()
+    assert spending.budget_usage(engine.store, sunday)["cost"] == 2
+    assert not engine.store.alerts()
+    await engine.stop()
+
+
 def test_read_started_during_an_attempt_can_report_after_it_closed(store):
     job = {"job_id": "sample", "queued_clock": time.monotonic()}
     store.queue_timing("sample", "EX", "manual", "simulated", "revision", iso(utcnow()), [])

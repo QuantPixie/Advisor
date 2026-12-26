@@ -255,6 +255,7 @@ function App() {
     connectLive();
     const onAlert = ({ detail }) => {
       refreshUnread();
+      if (detail.silent) return;
       // An alert about a stock opens that stock's action card where the reader is: what happened, and what to do about it.
       const act = detail.symbol ? () => openLongCard({ symbol: detail.symbol, alert: detail }) : null;
       if (act && detail.prompt && canInterrupt()) act();

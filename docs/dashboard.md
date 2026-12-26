@@ -500,8 +500,15 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   Advisory alerts lead with the relevant action, order status and any scheduled check for the event to arrange.
   An ellipsis marks a shortened event. Open the advisory for the full text.
   New parallel execution alerts open the corresponding record under **Intraday → Parallel strategies**.
-  Tracking, missed entries, exceptions and requests to take over still go out immediately. If a receipt is
-  unresolved, verify the original orders and holdings with your broker before acting.
+  Check the original orders and holdings with your broker if a receipt remains unresolved.
+- **Weekends and holidays.** From midnight to midnight in New York on weekends and scheduled full NYSE
+  holidays, only normal intraday entry and exit results can trigger automatic notifications.
+  Urgent warnings and plan reminders stay in the list with the unread count. They do not open a card,
+  show a pop-up or reach your phone, desktop or email. Scheduled digests skip these days.
+  Alerts held back this way and retries due on these days are never sent automatically later.
+  A fresh check on a trading day can report a continuing fault. Early closes use the regular rules.
+  You can still test a channel or choose **Send again** on an existing delivery problem.
+- **Delivery status.**
   The dashboard records each channel separately. A check mark means the channel accepted the request, without proving receipt or readership. Up to 20 delivery problems appear above the list, urgent first. Marking an alert read leaves its warnings in place.
   A stock's cooldown for ordinary notices applies only after at least one channel accepts a message. While delivery is in progress, another ordinary notice for the same stock waits for the result.
   If no connection was made, the service retries after successive waits of 30 seconds, 2 minutes and 8 minutes. After restart it resumes only queued work. It skips successful channels, held alerts and pre-upgrade history. The same mute, quiet hours, cooldown and urgent exceptions apply. Disabling or changing the channel stops automatic retries.

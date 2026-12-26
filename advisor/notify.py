@@ -19,7 +19,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import wording
+from . import alert_calendar, wording
+from .util import market_day
 
 LEVELS = {"urgent": "紧急", "plan": "计划", "notice": "一般提醒", "digest": "简报", "info": "动态"}
 PUSH_TIMEOUT = httpx.Timeout(15.0, connect=8.0)
@@ -32,6 +33,8 @@ class Message:
     url: str
     level: str = "notice"
     symbol: str = ""
+    # A channel can start after midnight even when it was claimed just before it.
+    still_allowed: Callable[[], bool] | None = None
 
     @property
     def text(self) -> str:
@@ -65,6 +68,10 @@ class Undelivered(DeliveryError):
 
 class Refused(DeliveryError):
     outcome = "refused"
+
+
+class Skipped(DeliveryError):
+    outcome = "skipped"
 
 
 def destination(config: dict[str, Any]) -> str:
@@ -173,6 +180,8 @@ async def _email(_: httpx.AsyncClient, config: dict[str, Any], message: Message)
                 server.starttls()
             if config["username"]:
                 server.login(config["username"], config["password"])
+            if message.still_allowed and not message.still_allowed():
+                raise Skipped
             if server.send_message(email):  # some recipients may already have received it
                 raise DeliveryError(wording.say("部分收件人未收到邮件"))
 
@@ -313,6 +322,8 @@ async def dispatch(
                 "refused" if classified else wording.say("未填写：{fields}", fields=wording.joined(missing))
             )
         try:
+            if message.still_allowed and not message.still_allowed():
+                return "skipped"
             await CHANNELS[key].send(client, config[key], message)
         except DeliveryError as error:
             return error.outcome if classified else wording.say("失败：{error}", error=error)
@@ -334,13 +345,21 @@ def in_quiet_hours(rules: dict[str, Any], moment: datetime) -> bool:
 
 
 def push_decision(
-    level: str, *, rules: dict[str, Any], muted: bool, moment: datetime, last_push: datetime | None
+    level: str,
+    *,
+    rules: dict[str, Any],
+    muted: bool,
+    moment: datetime,
+    last_push: datetime | None,
+    allow_day_off: bool = False,
 ) -> str | None:
     """Why an alert stays inside the dashboard, or None when it should be pushed out."""
     if level == "info":
         return wording.say("重要度未达到推送阈值")
     if muted:
         return wording.say("该股票已静音")
+    if not allow_day_off and alert_calendar.day_off(market_day(moment)):
+        return wording.say("美东周末或美股全天休市")
     if level in ("urgent", "digest"):
         return None  # urgent alerts and scheduled digests ignore quiet hours and cooldowns
     if level == "plan":

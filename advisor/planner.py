@@ -36,7 +36,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-from . import community, fact_history, position_reviews, price_asks, uses, wording
+from . import alert_calendar, community, fact_history, position_reviews, price_asks, uses, wording
 from .analytics import checkpoints as timing_rules
 from .analytics import cite, market_checks, overlays, position_checks, stops
 from .analytics import plan as plan_rules
@@ -5023,6 +5023,12 @@ class Planner:
                     key
                 ):
                     continue
+                # A weekend observation must not consume the last opportunity to alert on
+                # the expiry date. Recheck the actual holding and days left on that date.
+                if alert_calendar.day_off(today):
+                    key += ":local"
+                    if self._store.cache_get(key):
+                        continue
                 self._store.cache_put(key, row["expiry"])
                 held, put = row["contracts"] > 0, row["kind"] == "put"
                 if days == 0 and held:
@@ -5553,7 +5559,7 @@ class Planner:
 
     async def _agenda(self, now: datetime) -> None:
         """Shortly before each of the reader's sessions: one list of everything waiting for them."""
-        if self._rules["availability"] != "scheduled":
+        if self._rules["availability"] != "scheduled" or alert_calendar.day_off(market_day(now)):
             return
         lead = timedelta(minutes=max(int(self._rules["lead_minutes"]), 1))
         session = self._next_window(now - AGENDA_GRACE)

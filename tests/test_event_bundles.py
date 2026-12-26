@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -320,6 +320,9 @@ async def test_a_silent_source_is_told_once_it_lasts_and_unreadable_evidence_at_
         arm = await sign(c, engine, advice["id"], IR)
     b, told, clock = engine.bundles, [], utcnow()
     monkeypatch.setattr(event_watch, "utcnow", lambda: clock)
+    monkeypatch.setattr(
+        event_watch, "market_day", lambda now=None: date(2026, 3, 7) if now is clock else market_day(now)
+    )
     b.outage = AsyncMock(side_effect=lambda watch: told.append(watch["id"]))
     found = AsyncMock(side_effect=SourceError("example", "no answer"))
     monkeypatch.setattr(b.sources, "evidence", found)
@@ -330,9 +333,16 @@ async def test_a_silent_source_is_told_once_it_lasts_and_unreadable_evidence_at_
         assert told == [arm["id"]] * times, minutes
     # It answers again, with something that cannot be read through and is not read a second time.
     found.side_effect, found.return_value = None, [SimpleNamespace()]
+    day = date(2026, 3, 7)
+    monkeypatch.setattr("advisor.event_bundles.market_day", lambda now=None: day if now else market_day())
     for _ in range(2):
         await b._poll(b._group(arm), [arm])
     assert told == [arm["id"]] * 2 and not broker.sent
+    # A fresh failure on a trading day can reach the reader, once. No disclosure is replayed.
+    day = date(2026, 3, 9)
+    for _ in range(2):
+        await b._poll(b._group(arm), [arm])
+    assert told == [arm["id"]] * 3 and not broker.sent
 
 
 @pytest.mark.parametrize("failure", ["unknown", "awaiting_approval", "failed"])

@@ -22,6 +22,7 @@ from test_checkpoint_reviews import QUOTE, bundle, reading
 from test_position_reviews import drain, normal
 from test_service import Broker, asking, connect, planned, priced, resting
 
+import advisor.alert_calendar
 import advisor.planner
 from advisor.api import create_app
 from advisor.config import Config
@@ -77,6 +78,7 @@ def dashboard(path: Path, port: int) -> Any:
     for name in ENV_OVERRIDES.values():
         os.environ.pop(name, None)
     advisor.planner.is_market_open = lambda: True  # a line is judged whatever the hour this runs at
+    advisor.alert_calendar.day_off = lambda day: False  # the fixture simulates a trading day
     cfg = Config("127.0.0.1", port, path, PASSWORD, f"http://127.0.0.1:{port}", demo=True)
     app = create_app(cfg)
     e = app.state.engine
@@ -127,6 +129,13 @@ def dashboard(path: Path, port: int) -> Any:
         symbol = next(iter(HELD))
         await e.raise_alert(level="info", title="Example", body="Stock update", symbol=symbol)
         return {"symbol": symbol}
+
+    @app.post("/test-only/holiday-alert")
+    async def holiday_alert() -> dict[str, Any]:
+        with patch("advisor.alert_calendar.day_off", return_value=True):
+            return await e.raise_alert(
+                level="urgent", title="Holiday example", body="Check the feed", symbol="NVDA", prompt=True
+            )
 
     @app.get("/test-only/long-card")
     def marker() -> dict[str, bool]:

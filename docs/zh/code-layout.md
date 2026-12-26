@@ -32,6 +32,7 @@ advisor/
   preferences.py 你自己定的规则在设置页上的位置、叫法和取值范围：助理读设置、提议修改都经过它
   toolserver.py 看板提供给模型的工具端点（MCP）：网页阅读和助理的工具共用
   notify.py     提醒渠道与推送规则
+  alert_calendar.py  提醒使用的美东周末与美股全天休市日历
   engine.py     四个后台循环与看板视图
   intraday.py   日内回放、盯盘和独立记录。intraday_agents.py 执行有预算的交易员步骤
                 analytics/intraday*.py 计算信号、模拟成交、分段比较和券商回执归属

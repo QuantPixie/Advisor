@@ -15,6 +15,7 @@ function Deliveries({ deliveries, channels }) {
   return entries.map(([key, result]) => {
     if (key === "held") return html`<${Chip} outline title="这条提醒没有推送到手机或邮箱">未推送：${result}<//>`;
     const label = channels[key] || key;
+    if (result === "skipped") return html`<${Chip} outline>${t`${label} 休市日未推送`}<//>`;
     return result === "ok" ? html`<${Chip} icon="check">${label}<//>` : html`<${Chip} icon="alert" title=${result}>${label} ${result}<//>`;
   });
 }

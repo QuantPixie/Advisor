@@ -234,8 +234,8 @@
    restores a spent slice. Later slices start their own clocks. The fallback keeps the first
    deadline across retries, including time spent checking the original receipt. Persist its expiry.
    For each buy or exit slice still needed when its window ended, record the miss once
-   (`portfolio_rules.miss` and `expire`, `missed` in the context) and send an urgent alert
-   even if the reason repeats.
+   (`portfolio_rules.miss` and `expire`, `missed` in the context) and record an urgent alert
+   even if the reason repeats. Its delivery follows the calendar in invariant 5.
    Commit `reported_misses` with the alert and outbox. Recover missed notices on the next check,
    including after a restart. For a terminal position recover only the alert, never the order.
    Tested in `tests/test_parallel_portfolios.py`.
@@ -334,8 +334,8 @@
      (`Planner.follow`); and about every
      one a new plan put out of service, with the reason (`Engine._alert_for_advisory`: an alert of
      its own, level `urgent`). None of these waits for the news to be worth an alert, for quiet
-     hours or a cooldown, or is held back on a stock the reader has muted: an order they counted on
-     and no longer have is theirs to know at once, or confirming in advance buys them nothing.
+     hours or a cooldown, or is held back on a stock the reader has muted. Keep the local record
+     immediate. Automatic delivery on days off follows invariant 5, including on Sunday nights.
 
    For a broker with `review_order`, show its warnings in the preview, then check the exact order
    again before dispatch. New warnings require fresh confirmation. An order confirmed in advance cannot

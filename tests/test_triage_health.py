@@ -39,6 +39,30 @@ def broken(e):
     e.newsroom._llm.structured = AsyncMock(side_effect=LLMError("unavailable"))
 
 
+async def test_holiday_triage_outage_stays_local_until_another_failed_round(engine, clock, monkeypatch):
+    push = AsyncMock(return_value={"email": "ok"})
+    monkeypatch.setattr("advisor.engine.dispatch", push)
+    engine.settings.update({"channels": {"email": {"enabled": True}}})
+    clock.seconds = 5 * 86400  # Saturday
+    add(engine, "offline")
+    broken(engine)
+    for _ in range(4):
+        await engine._triage_cycle()
+        clock.seconds += 180
+    await asyncio.gather(*engine._tasks)
+    [local] = engine.store.alerts()
+    assert "held" in local["deliveries"] and not push.called
+    clock.seconds += 2 * 86400
+    engine._triage_round()  # The clock alone cannot authorize a catch-up message.
+    assert engine.store.alerts() == [local]
+    for _ in range(3):
+        await engine._triage_cycle()
+        clock.seconds += 180
+    await asyncio.gather(*engine._tasks)
+    push.assert_awaited_once()
+    assert len(engine.store.alerts()) == 2
+
+
 async def test_rounds_not_batches_and_one_notice_across_restarts(tmp_path, clock, monkeypatch):
     push = AsyncMock(return_value={"email": "ok"})
     monkeypatch.setattr("advisor.engine.dispatch", push)

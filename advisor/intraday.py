@@ -1162,6 +1162,7 @@ class Intraday:
             self.engine._spawn(
                 self.engine.raise_alert(
                     level="urgent",
+                    trade_result=state in ("open", "closed") and not row["context"].get("problem"),
                     title=wording.say("日内交易台 · {name}", name=row["symbol"]),
                     body=texts[state] + " " + row["context"].get("problem", ""),
                 )

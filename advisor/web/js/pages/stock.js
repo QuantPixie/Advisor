@@ -630,7 +630,7 @@ function ActionCard({ symbol, data, working, last, gain, job, onAnalyse, onWhy }
       </div>
       ${stop && html`<div class="small muted">${data.watch.muted ? t("这只股票已静音，普通止损提醒只记在看板。")
         : data.plan_quiet ? t("免打扰时段内，普通止损提醒只记在看板。") : t("普通止损提醒可在免打扰时段推送。")}
-        系统尝试执行预授权后，结果按紧急提醒推送，不受静音或免打扰限制。</div>`}
+        预授权执行结果记为紧急提醒，交易日可打破静音和免打扰，休市日只在看板显示。</div>`}
       ${briefing && html`<div class="action-brief"><${WorkLive} told=${reading} label=${t("正在提炼最新情况…")} /></div>`}
       ${brief && !briefing && html`<div class="action-brief stack tight">
         ${brief.points.map((point, index) => html`<div key=${index}>· ${point.text}</div>`)}

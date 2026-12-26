@@ -360,7 +360,7 @@ function Ledger({ row, refresh }) {
 function signalNotice(row, models) {
   if (row.roster_status === "roster_open") return t("新名单尚未就绪，本策略仍有未结仓位或委托，请立即到券商核对。");
   if (!models && row.contract?.groups.some((g) => g.uses_model)) return t("交易员的决策模型权限已关闭。");
-  if (row.roster_status === "waiting") return t("正在等待新名单，暂不买入。周一至周五美东 04:00 仍未就绪时会紧急提醒。周末等待名单不推送。");
+  if (row.roster_status === "waiting") return t("正在等待新名单，暂不买入。美股交易日到美东 04:00 仍未就绪时会紧急提醒。");
   if (row.roster_status === "roster") return t("新名单和信号尚未就绪，请检查数据准备进度。");
   return t("当前没有可用的签名信号流，无法新买入。");
 }

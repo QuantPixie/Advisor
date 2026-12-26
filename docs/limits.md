@@ -4,6 +4,7 @@ Languages: [English](limits.md) | [中文](zh/limits.md)　·　[Back to the REA
 
 ## Before relying on a result
 
+- Alerts use the New York calendar date and the [regular NYSE holiday schedule](https://www.nyse.com/markets/hours-calendars). Weekends include Sunday evening even if overnight trading is available. Early closes follow the usual delivery rules. The calendar does not predict emergency closures. It governs notifications only. Always check the dashboard and broker receipts for pending action, including on days off.
 - Market anomaly analyses wait in memory, including during a budget pause. Restarting clears those requests. An earlier move may no longer trigger analysis after an overnight restart.
 - News, filings, prices and models can be late, incomplete or wrong. Check the issuer, reporting period, table, units and later corrections in the original document. A headline mentioning a company does not establish who issued it.
 - AI picks cover only the candidate set shown. Limits refer to the planned size using available evidence. Gaps, slippage, partial fills, fees and assets outside the connected account affect outcomes. A model can miss evidence or misread a figure.
@@ -108,7 +109,9 @@ AccuracySec=1
 WantedBy=timers.target
 ```
 
-These examples are inactive by default. To test, use a separate empty directory and run the command twice. Expect one missing-heartbeat alert. Never run a second Advisor against the same data. The timer cannot report a host outage or its own failure. Use an off-host monitor for those.
+On New York weekends and scheduled full market holidays, the probe keeps checking and returning its usual exit code but skips journal notifications and desktop alerts. A fresh check on a trading day reports an ongoing outage.
+
+These examples are inactive by default. To test on a trading day, use a separate empty directory and run the command twice. Expect one missing-heartbeat alert. Never run a second Advisor against the same data. The timer cannot report a host outage or its own failure. Use an off-host monitor for those.
 
 ### Before changing permissions or systemd limits
 

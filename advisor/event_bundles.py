@@ -17,8 +17,8 @@ from time import monotonic
 
 from pydantic import BaseModel
 
+from . import alert_calendar, roles, wording
 from . import event_policy as policy
-from . import roles, wording
 from .event_meter import DecisionReader, Meter, StandardReader, Unavailable, model_binding
 from .event_policy import BUNDLE, EXHIBIT, IR, MACRO, PAIR, REPORT
 from .event_sources import GROUPS, REJECT, Document, candidates, media_documents, publication_allowed
@@ -235,7 +235,7 @@ class Bundles:
         self.outage = outage
         self._busy = set()
         self._next = {}
-        self._issues = set()
+        self._issues = {}
         self._outages = Outages()
         self._proof = {}
         self._started = utcnow()
@@ -604,14 +604,13 @@ class Bundles:
                         await self._stop(arm, reason)
                     return
                 await self._batch(arms, match, detected)
-            self._issues.discard(key)
+            self._issues.pop(key, None)
         except Exception as error:
             self._next[key] = monotonic() + 30
             self.store.log_error("event_source", type(error).__name__)
             if answered:
                 # What it published could not be read through and is not read again: said at once.
-                late = [] if key in self._issues else group
-                self._issues.add(key)
+                late = group if alert_calendar.report_once(self._issues, key, market_day(utcnow())) else []
             else:
                 late = self._outages.failed(key, group)
             for arm in late:
@@ -764,7 +763,7 @@ class Bundles:
                 groups[self._group(row)].append(row)
         self._recovered = True
         self._next = {k: v for k, v in self._next.items() if k in groups}
-        self._issues.intersection_update(groups)
+        self._issues = {k: v for k, v in self._issues.items() if k in groups}
         self._outages.keep(groups)
         for key, arms in groups.items():
             if key not in self._busy and monotonic() >= self._next.get(key, 0):

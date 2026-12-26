@@ -363,6 +363,7 @@ CREATE TABLE IF NOT EXISTS alert_outbox (
     channel     TEXT NOT NULL,
     destination TEXT NOT NULL,
     obey_mute   INTEGER NOT NULL,
+    trade_result INTEGER NOT NULL DEFAULT 0,
     status      TEXT NOT NULL DEFAULT 'queued',
     attempts    INTEGER NOT NULL DEFAULT 0,
     due_at      TEXT,
@@ -844,6 +845,7 @@ ADDED_COLUMNS = (
     ("alerts", "plan_step", "TEXT"),
     ("alerts", "portfolio_id", "TEXT"),
     ("alerts", "event_group", "TEXT"),
+    ("alert_outbox", "trade_result", "INTEGER NOT NULL DEFAULT 0"),
     ("news_versions", "asof_symbols", "TEXT"),
     ("advisories", "plan_multiplier", "INTEGER NOT NULL DEFAULT 1"),
     ("advisories", "plan_starting_shares", "REAL"),
@@ -1130,6 +1132,10 @@ class Store:
             "CREATE INDEX IF NOT EXISTS model_calls_by_job ON model_calls(job_id) WHERE job_id IS NOT NULL"
         )
         self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS alerts_by_portfolio ON alerts(portfolio_id, id DESC) "
+            "WHERE portfolio_id IS NOT NULL"
+        )
+        self._conn.execute(
             "CREATE INDEX IF NOT EXISTS advisories_by_split ON advisories (symbol, id) "
             "WHERE split_at IS NOT NULL"
         )
@@ -1332,6 +1338,9 @@ class Store:
 
     def portfolio_position(self, ident: str) -> dict | None:
         return self.one("SELECT * FROM portfolio_positions WHERE id=?", (ident,))
+
+    def last_portfolio_alert(self, ident: str) -> dict | None:
+        return self.one("SELECT * FROM alerts WHERE portfolio_id=? ORDER BY id DESC LIMIT 1", (ident,))
 
     def portfolio_today(self, day: str) -> list[dict]:
         return self.query("SELECT * FROM portfolio_positions WHERE day=? ORDER BY rowid", (day,))
@@ -4855,13 +4864,15 @@ class Store:
             alert_id = self._insert_alert(record)
             for channel, destination in targets.items():
                 self.execute(
-                    "INSERT INTO alert_outbox (alert_id, channel, destination, obey_mute, due_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO alert_outbox "
+                    "(alert_id, channel, destination, obey_mute, trade_result, due_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
                     (
                         alert_id,
                         channel,
                         destination,
                         record.get("obey_mute", record["level"] != "urgent"),
+                        record.get("trade_result", False),
                         record["created_at"],
                     ),
                 )

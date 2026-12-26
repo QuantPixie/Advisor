@@ -201,10 +201,10 @@ Once you change an order's price, follow the replacement yourself.
   the same time with the same question (and indicator), still awaited, an outcome of the same name,
   and the same thing called for at once. Anything else - the line moved, the share changed, the
   question was reworded - voids the order that instant, and when in doubt it is void.
-  You are told at once about every order sent this way, every one that should have been sent and was
-  not, and every one a new plan voided (with what changed): as an urgent alert, which does not wait
-  for the news to be important enough, for quiet hours or a cooldown, and goes out for a stock you
-  have muted as well. The stock's plan lists what a new version kept and what it voided.
+  The dashboard immediately records an urgent alert for every advance order sent, blocked or
+  voided by a new plan, with the reason. On trading days these alerts bypass mute, quiet hours,
+  importance thresholds and cooldowns. On New York weekends and full market holidays, including
+  Sunday evening, check the dashboard for these alerts. The stock's plan lists what a new version kept and what it voided.
   Only the main quote can trigger a line. While its eligible trade stream is connected the line is
   judged from the pushed trades, and counts as reached once the price has stayed beyond it for 3
   seconds (one trade alone never counts), so it is seconds behind an order resting at the broker;

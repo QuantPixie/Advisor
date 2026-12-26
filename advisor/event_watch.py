@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from . import decision_wire, wording
+from . import alert_calendar, decision_wire, wording
 from .analytics.credibility import noise_reason
 from .jev import JEV, MAX_REQUEST_BYTES, Choice, Jev, choice
 from .llm import LLM
@@ -1063,7 +1063,7 @@ class Outages:
     def __init__(self, due: Callable[[dict], str] = lambda arm: "") -> None:
         self._due = due  # when the event of a watch whose own terms do not say so should come out
         self._since: dict[tuple, datetime] = {}
-        self._told: set[tuple] = set()
+        self._told: dict[tuple, date] = {}
 
     def keep(self, groups) -> None:
         for group in [g for g in self._since if g not in groups]:
@@ -1071,7 +1071,7 @@ class Outages:
 
     def over(self, group: tuple) -> None:
         self._since.pop(group, None)
-        self._told = {row for row in self._told if row[0] != group}
+        self._told = {row: when for row, when in self._told.items() if row[0] != group}
 
     def failed(self, group: tuple, arms: list[dict]) -> list[dict]:
         """The watches whose reader has to hear of it now, each once in an outage."""
@@ -1081,8 +1081,9 @@ class Outages:
         for arm in arms:
             target = clock_at((arm.get("spec") or {}).get("target") or self._due(arm))
             near = bool(target) and abs(target - now) <= self.LASTING
-            if lasted >= (self.NEAR if near else self.LASTING) and (group, arm["id"]) not in self._told:
-                self._told.add((group, arm["id"]))
+            if lasted >= (self.NEAR if near else self.LASTING) and alert_calendar.report_once(
+                self._told, (group, arm["id"]), market_day(now)
+            ):
                 late.append(arm)
         return late
 

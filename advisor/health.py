@@ -8,10 +8,12 @@ import logging
 import os
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import wording
+from . import alert_calendar, wording
+from .util import market_day
 
 INTERVAL = 15
 STALE = 60
@@ -79,7 +81,11 @@ def check(directory: Path, *, desktop: bool = False) -> int:
         return 0  # never signal recovery before all three loops have made progress
     marker = directory / "advisor-probe.json"
     down = state != "ok"
-    if down == bool(_read(marker).get("down")):
+    # Leave the last announced state intact. A fresh check after the holiday can still
+    # report a continuing outage, without replaying one which has already cleared.
+    if down == bool(_read(marker).get("down")) or alert_calendar.day_off(
+        market_day(datetime.fromtimestamp(time.time(), UTC))
+    ):
         return int(down)
     messages = {
         "market": wording.say("行情轮询逾期，请核对行情源和最新报价。"),

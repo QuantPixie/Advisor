@@ -682,14 +682,15 @@ function Rules({ settings, onSaved }) {
       <${SaveBar} form=${analysis} onSave=${() => analysis.save({ web_research: undefined })} />
     <//>
     <${Card} title="提醒规则" icon="bell" sub="什么时候值得打扰你" fold="settings.alerts" summary=${alerted}>
+      <p class="small muted">按美东日期，周末和美股全天休市日只推送正常的日内建仓、平仓结果。其他提醒保留在看板，不弹窗、不补发。提前收市日照常提醒。</p>
       <div class="form-grid">
         <${Text} form=${alerts} name="min_importance" label="推送的最低重要度" type="number" hint="低于它只记录在看板里" />
-        <${Text} form=${alerts} name="urgent_importance" label="紧急提醒的重要度" type="number" hint="紧急提醒无视免打扰与冷却" />
+        <${Text} form=${alerts} name="urgent_importance" label="紧急提醒的重要度" type="number" hint="交易日的紧急提醒不受免打扰和冷却限制" />
         <${Text} form=${alerts} name="cooldown_minutes" label="同一股票的提醒冷却（分钟）" type="number" />
         <${Text} form=${alerts} name="daily_model_budget_usd" type="number" label="每日模型预算（美元）"
           hint="按美东自然日和 API 标价估算，达到预算每天提醒一次。可在模型页设置暂停。填 0 关闭预算。" />
         <${Text} form=${alerts} name="timezone" label="时区" placeholder="America/New_York" hint="免打扰与简报时间按此时区计算" />
-        <${Field} label="定时简报时间" hint="用逗号分隔，工作日发送，例如 08:30, 16:30">
+        <${Field} label="定时简报时间" hint="用逗号分隔，例如 08:30, 16:30。周末和美股休市日不发。">
           <input class="input" value=${times} onInput=${(event) => setTimes(event.target.value)} /><//>
         <div class="stack tight" style="justify-content:flex-end"><${Toggle} form=${alerts} name="quiet_enabled" label="免打扰时段" /></div>
         <${Text} form=${alerts} name="quiet_start" label="免打扰开始" type="time" />
@@ -727,7 +728,7 @@ function Plan({ settings, onSaved }) {
     <div class="stack loose">
       <div class="stack">
         <div><div style="font-weight: 650">我什么时候能手动操作</div>
-          <div class="small muted" style="margin-top: 2px">分析师会把手动步骤排在你方便的时间，或提供预授权、提前挂单的选择。到价提醒会在操作时间前汇总。止损触发后立即记入看板，普通止损提醒仍受个股静音和免打扰设置限制。系统尝试执行预授权后，无论是否提交，结果都按紧急提醒推送。</div></div>
+          <div class="small muted" style="margin-top: 2px">分析师会把手动步骤排在你方便的时间，或提供预授权、提前挂单的选择。到价提醒会在操作时间前汇总。止损触发后立即记入看板，普通止损提醒仍受个股静音和免打扰设置限制。系统尝试执行预授权后，无论是否提交，结果都记为紧急提醒，休市日只在看板显示。</div></div>
         <div class="form-grid">
           <${Choice} form=${form} name="availability" label="操作频率" options=${meta.plan.availability} />
           ${scheduled && html`<${Text} form=${form} name="act_time" label="通常在几点操作" type="time" hint=${t`按提醒规则里的时区（${settings.alerts.timezone}）`} />`}
@@ -1028,7 +1029,7 @@ function DesktopNotice() {
   return html`<div class="card stack" style="padding: 14px 16px">
     <div class="row wrap">
       <div class="grow" style="min-width: 10em"><div style="font-weight:600">看板内提醒与浏览器桌面通知</div>
-        <div class="small muted">看板内的提醒在页面打开时始终生效，未读数也会显示在浏览器标签上。开启桌面通知后，切到别的标签页或别的程序时也会弹出系统通知。</div></div>
+        <div class="small muted">浏览器标签显示未读数。开启桌面通知后，离开当前标签页也能收到提醒。美东周末和美股全天休市日，只有正常的日内建仓、平仓结果可以弹出通知。</div></div>
       ${state}
     </div>
     ${permission !== "granted" && !secure && html`<div class="note"><${Icon} name="alert" /><div class="stack tight" style="line-height: 1.7">

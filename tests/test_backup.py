@@ -210,8 +210,9 @@ async def test_the_service_says_once_that_a_drill_failed_or_that_none_has_passed
     assert "没有按时" in (await told())[0]["title"]
 
 
-async def test_a_drill_notice_waits_for_the_end_of_quiet_hours(service):
+async def test_a_drill_notice_waits_for_the_end_of_quiet_hours(service, monkeypatch):
     """A push they hold back is never sent, nor is one that has to be tried again once they began."""
+    monkeypatch.setattr("advisor.alert_calendar.day_off", lambda day: False)
 
     async def told(starts, ends):
         now = datetime.now(UTC)

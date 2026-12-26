@@ -21,6 +21,7 @@ from advisor import portfolio_feed as wire
 from advisor import portfolio_rules as rules
 from advisor.sources import SourceError
 from advisor.sources.alpaca import Alpaca
+from advisor.store import online_backup
 from advisor.util import MARKET_TZ
 
 OPEN = int(datetime(2026, 2, 12, 9, 30, tzinfo=MARKET_TZ).timestamp())
@@ -459,6 +460,8 @@ async def test_an_exit_sent_after_missed_slices_still_tells_of_them(rig):
 
 
 async def test_a_saved_miss_survives_an_interruption_and_queues_only_once(rig, monkeypatch):
+    monkeypatch.setattr("advisor.engine.utcnow", rig.b.at)
+    monkeypatch.setattr("advisor.store.utcnow", rig.b.at)
     _, _, ident = await begin(rig)
     rig.b.settle()
     await tick(rig, ident, 0.2)
@@ -498,6 +501,59 @@ async def test_a_saved_miss_survives_an_interruption_and_queues_only_once(rig, m
     follow = portfolio.record_misses(store, refreshed, later)
     assert "09:34:24" in follow["body"] and "09:34:20" not in follow["body"]
     assert len(rig.b.attempts) == 1
+
+
+@pytest.mark.parametrize("when", ["saturday", "friday", "partly_delivered", "ambiguous"])
+async def test_a_block_silenced_on_a_day_off_is_rechecked_once_after_restart(rig, monkeypatch, when):
+    _, _, ident = await begin(rig)
+    rig.b.settle()
+    row = await tick(rig, ident, 0.2)
+    assert rig.store.portfolio_step(row, "blocked", row["context"] | {"issue": "unsettled"})
+    current = rig.store.portfolio_position(ident)
+    now = datetime(2026, 2, 14, 10, tzinfo=MARKET_TZ)
+    monkeypatch.setattr("advisor.engine.utcnow", lambda: now)
+    channels = {"email": {"enabled": True}}
+    if when in ("partly_delivered", "ambiguous"):
+        channels["bark"] = {"enabled": True}
+    rig.engine.settings.update({"channels": channels})
+
+    async def dispatch(channels, message, **kwargs):
+        assert now.weekday() == 4
+        return {"email": "undelivered", "bark": "ok" if when == "partly_delivered" else "unknown"}
+
+    monkeypatch.setattr("advisor.engine.dispatch", dispatch)
+    if when != "saturday":
+        now = datetime(2026, 2, 13, 23, 59, 50, tzinfo=MARKET_TZ)
+    alert = await rig.engine.raise_alert(**portfolio.alert(row, current), portfolio_id=ident)
+    if when == "saturday":
+        assert alert["silent"] and "held" in alert["deliveries"]
+    else:
+        now += timedelta(seconds=30)
+        await rig.engine._notification_cycle()
+        assert rig.store.delivery(alert["id"], "email")["status"] == "skipped"
+    assert not portfolio.recheck_blocked(rig.store, current, now)
+    assert not rig.store.due_deliveries("9999")
+    other = rig.root / "restart"
+    other.mkdir()
+    online_backup(rig.root / "advisor.sqlite3", other / "advisor.sqlite3")
+    reopened = type(rig.engine)(config(other))
+    try:
+        store = reopened.store
+        now += timedelta(days=2)  # Washington's Birthday
+        assert not portfolio.recheck_blocked(store, current, now)
+        now += timedelta(days=1)
+        assert not portfolio.recheck_blocked(store, current | {"version": -1}, now)
+        notice = portfolio.recheck_blocked(store, current, now)
+        if when in ("partly_delivered", "ambiguous"):
+            assert not notice and not store.due_deliveries("9999")
+            return
+        assert notice and "需立即接管" in notice["title"]
+        assert not portfolio.recheck_blocked(store, current, now)
+        [job] = store.due_deliveries("9999")
+        assert job["alert_id"] == notice["alert_id"] and job["channel"] == "email"
+        assert store.portfolio_position(ident) == current and len(rig.b.attempts) == 1
+    finally:
+        await reopened.stop()
 
 
 async def test_an_unreported_miss_can_be_recovered_after_close_without_dispatch(rig):
@@ -1110,7 +1166,8 @@ async def test_original_receipts_bound_both_sides_and_one_fallback(rig):
     assert len(b.sent) == 4
 
 
-async def test_only_entry_exit_results_and_exceptions_leave_the_dashboard(rig, monkeypatch):
+@pytest.mark.parametrize("closed", [False, True])
+async def test_only_entry_exit_results_and_exceptions_leave_the_dashboard(rig, monkeypatch, closed):
     from advisor import engine as engine_module
 
     pushes = []
@@ -1120,6 +1177,8 @@ async def test_only_entry_exit_results_and_exceptions_leave_the_dashboard(rig, m
         return dict.fromkeys(channels, "ok")
 
     monkeypatch.setattr(engine_module, "dispatch", deliver)
+    # The receipt can be processed on a different day from the trades themselves.
+    monkeypatch.setattr(engine_module, "utcnow", lambda: rig.b.at() + timedelta(days=2 if closed else 0))
     rig.engine.settings.update({"alerts": {"quiet_enabled": False}, "channels": {"email": {"enabled": True}}})
     feed = Feed(rig.root)
     await authorise(rig.d, feed)
@@ -1143,27 +1202,32 @@ async def test_only_entry_exit_results_and_exceptions_leave_the_dashboard(rig, m
     assert not pushes
     b.volume = 0
     await advance(6)
-    assert [m.level for m in pushes] == ["urgent"] and "盘口" in pushes[0].body
+    if closed:
+        assert not pushes and "盘口" in rig.store.alerts()[0]["body"]
+    else:
+        assert [m.level for m in pushes] == ["urgent"] and "盘口" in pushes[0].body
     b.volume = 200
     await advance(12)
     b.settle()
     await advance(12.4)
     await advance(13)
-    assert [m.level for m in pushes] == ["urgent", "notice"]
+    expected = [] if closed else ["urgent"]
+    assert [m.level for m in pushes] == [*expected, "notice"]
     assert "建仓" in pushes[-1].body and "4 股" in pushes[-1].body
     await advance(60)
     b.settle()
     await advance(60.3)
     await advance(64)
-    assert len(pushes) == 2
+    assert len(pushes) == len(expected) + 1
     b.settle()
     await advance(64.3)
-    assert [m.level for m in pushes] == ["urgent", "notice", "notice"]
+    assert [m.level for m in pushes] == [*expected, "notice", "notice"]
     assert "平仓" in pushes[-1].body and "卖出 4 股" in pushes[-1].body
     alerts = list(reversed(rig.store.alerts()))
     assert len(alerts) == 10 and sum(a["level"] == "info" for a in alerts) == 7
     assert "委托 2 股，已成交 1 股" in alerts[1]["body"]
-    assert all(("held" in a["deliveries"]) == (a["level"] == "info") for a in alerts)
+    local = {"info", "urgent"} if closed else {"info"}
+    assert all(("held" in a["deliveries"]) == (a["level"] in local) for a in alerts)
 
 
 async def test_partial_entry_has_one_result_when_the_remaining_windows_pass(rig):
@@ -1851,6 +1915,48 @@ def test_scheduler_identifies_each_outage_once_and_keeps_the_grant(tmp_path, mon
         assert not e.store.portfolio_grants()[0]["paused_at"] and not b.attempts
 
 
+@pytest.mark.parametrize("still_bad", [True, False])
+def test_parallel_outage_on_a_holiday_can_only_push_a_fresh_weekday_failure(tmp_path, monkeypatch, still_bad):
+    from threading import Event
+
+    from advisor import api
+    from advisor import engine as engine_module
+
+    clock = [datetime(2026, 2, 16, 10, tzinfo=MARKET_TZ)]  # Washington's Birthday
+    monkeypatch.setattr(api, "utcnow", lambda: clock[0])
+    monkeypatch.setattr(engine_module, "utcnow", lambda: clock[0])
+    app = service_app(config(tmp_path, password="local-fixture"))
+    e, desk = app.state.engine, desk_of(app)
+    pushes, seen, ready = [], [], Event()
+
+    async def start():
+        e.settings.update({"channels": {"bark": {"enabled": True}}})
+
+    async def dispatch(channels, message, **kwargs):
+        pushes.append((clock[0], message))
+        return {"bark": "ok"}
+
+    def scan(now, models):
+        if len(seen) == 1:
+            clock[0] = datetime(2026, 2, 17, 4, tzinfo=MARKET_TZ)
+        if len(seen) >= 3:
+            ready.set()
+        seen.append(now)
+        return [], {"example": "age"} if now.day == 16 or still_bad else {}
+
+    monkeypatch.setattr(e, "start", start)
+    monkeypatch.setattr(engine_module, "dispatch", dispatch)
+    monkeypatch.setattr(desk.portfolios, "candidates", scan)
+    with TestClient(app):
+        assert ready.wait(8)
+        alerts = list(reversed(e.store.alerts()))
+        assert len(alerts) == 1 + still_bad
+        assert "信号已过期" in alerts[0]["body"] and "held" in alerts[0]["deliveries"]
+        assert len(pushes) == int(still_bad)
+        if still_bad:
+            assert pushes[0][0].day == 17 and alerts[1]["deliveries"] == {"bark": "ok"}
+
+
 def test_a_displaced_read_alerts_only_once_it_outlasts_a_packet(tmp_path, monkeypatch):
     """One slow rename can defeat both reads of a scan. Buys wait at once, the reader hears of it only
     when no stable version turned up for as long as a signal packet stays valid."""
@@ -1990,7 +2096,14 @@ async def test_waiting_for_the_new_roster_never_admits_an_offer_or_masks_an_erro
 
 @pytest.mark.parametrize(
     ("day", "hour", "minute", "status"),
-    [(13, 3, 59, "waiting"), (13, 4, 0, "roster"), (14, 10, 0, "waiting"), (15, 20, 0, "waiting")],
+    [
+        (13, 3, 59, "waiting"),
+        (13, 4, 0, "roster"),
+        (14, 10, 0, "waiting"),
+        (15, 20, 0, "waiting"),
+        (16, 4, 0, "waiting"),  # Washington's Birthday
+        (17, 4, 0, "roster"),
+    ],
 )
 async def test_new_roster_alert_deadline_is_local_and_survives_restart(rig, day, hour, minute, status):
     f = Feed(rig.root)
@@ -2341,6 +2454,8 @@ def test_separately_approved_clock_through_the_real_http_adapter_and_ledger(tmp_
 
     monkeypatch.setattr(trading, "utcnow", clock)
     monkeypatch.setattr(api, "utcnow", clock)
+    monkeypatch.setattr(engine_module, "utcnow", clock)
+    monkeypatch.setattr("advisor.store.utcnow", clock)
     monkeypatch.setattr(alpaca, "DATA_URL", "https://offline.invalid")
     monkeypatch.setattr(alpaca, "LIVE_URL", "https://offline.invalid")
     http = http_with(http_only)

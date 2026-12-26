@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -363,6 +363,25 @@ async def test_feed_failure_blocks_combined_rehearsal_and_warns_once_an_outage_l
         await asyncio.gather(*watcher._reading)
         assert warnings == [1] * told, minutes
     await watcher.close()
+
+
+def test_a_source_still_down_on_monday_reports_only_watches_first_affected_on_days_off(monkeypatch):
+    now = datetime(2026, 3, 6, 12, tzinfo=MARKET_TZ)
+    monkeypatch.setattr(event_watch, "utcnow", lambda: now)
+    groups, source = event_watch.Outages(), ("sec_event", "x")
+    friday, saturday = {"id": 1}, {"id": 2}
+    assert not groups.failed(source, [friday])
+    now += groups.LASTING
+    assert groups.failed(source, [friday]) == [friday]
+    now += timedelta(days=1)
+    assert groups.failed(source, [friday, saturday]) == [saturday]
+    now += timedelta(days=1)
+    assert not groups.failed(source, [friday, saturday])
+    now += timedelta(days=1)
+    assert groups.failed(source, [friday, saturday]) == [saturday]
+    assert not groups.failed(source, [friday, saturday])
+    groups.over(source)
+    assert not groups.failed(source, [saturday])
 
 
 def test_an_outage_around_the_minute_an_event_is_due_is_said_sooner(monkeypatch):

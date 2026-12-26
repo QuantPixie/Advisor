@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 
 from . import (
     __version__,
+    alert_calendar,
     allocation,
     audit,
     combined_accounts,
@@ -3441,11 +3442,11 @@ def create_app(config: Config | None = None) -> FastAPI:
         # Keep slow symbols off both the old watch's clock and one another's exit paths.
         running: set[str] = set()
         again: dict[str, float] = {}
-        missing: dict[str, set[str]] = {}
+        missing: dict[str, dict[str, date]] = {}
         moving: dict[str, float] = {}
         last_scan = 0.0
         recover_at = 0.0
-        failures = False
+        failures: dict[str, date] = {}
         board = desk._parallel()
 
         async def follow(row: dict) -> None:
@@ -3471,6 +3472,9 @@ def create_app(config: Config | None = None) -> FastAPI:
                         and (watch := engine.store.intraday_live(old))
                     ):
                         engine._spawn(engine.intraday.notice(watch))
+                elif row.get("state") == "blocked":
+                    if notice := portfolio.recheck_blocked(engine.store, row, utcnow()):
+                        engine._spawn(engine._deliver_alert(**notice))
             except Exception as error:
                 engine.store.log_error(
                     "intraday", wording.say("并行策略核对失败，请立即在券商核实。") + type(error).__name__
@@ -3516,11 +3520,12 @@ def create_app(config: Config | None = None) -> FastAPI:
                         if code == "replaced"
                     }
                     for key, code in unavailable.items():
-                        if code == "waiting" or code in missing.setdefault(key, set()):
+                        if code == "waiting":
                             continue
                         if key in moving and last_scan - moving[key] < portfolio_feed.MAX_AGE:
                             continue
-                        missing[key].add(code)
+                        if not alert_calendar.report_once(missing.setdefault(key, {}), code, market_day(now)):
+                            continue
                         engine._spawn(
                             engine.raise_alert(
                                 level="urgent",
@@ -3544,9 +3549,9 @@ def create_app(config: Config | None = None) -> FastAPI:
                     for finished in engine.store.portfolio_final_misses():
                         if notice := portfolio.record_misses(engine.store, finished, finished):
                             engine._spawn(engine._deliver_alert(**notice))
-                failures = False
+                failures.clear()
             except Exception as error:
-                if not failures:
+                if alert_calendar.report_once(failures, "read", market_day(utcnow())):
                     engine.store.log_error(
                         "intraday", wording.say("并行策略读取异常，请核实授权和订单。") + type(error).__name__
                     )
@@ -3557,7 +3562,6 @@ def create_app(config: Config | None = None) -> FastAPI:
                             body=wording.say("并行策略读取异常，请核实授权和订单。"),
                         )
                     )
-                failures = True
                 delay = 0.5
             await asyncio.sleep(delay)
 

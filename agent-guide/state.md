@@ -15,6 +15,12 @@
    destination, honour current mute and delivery rules, and recheck the destination before a
    send. Retry only a confirmed failure to connect. A timeout after sending or an interruption
    has an unknown outcome and requires manual review. Never use alert retries for broker writes.
+   On New York weekends and scheduled full NYSE holidays, record automatic alerts silently,
+   including urgent ones. Only a normal intraday entry or exit result identified by the desk
+   can bypass the calendar. Persist that distinction with the destination. Check the date at
+   enqueue and dispatch, expire retries due on a day off, and never flag an intentional skip as
+   a failed delivery. Keep the unread count and health probe exit status. A fresh check can
+   report a continuing problem on a trading day. Never replay a suppressed warning.
 6. **Every SQL statement lives in `advisor/store.py`.**
 7. **Settings store overrides only.** `Settings` persists the difference from defaults so that `.env`
    and code defaults keep applying to untouched keys. Do not persist whole sections.

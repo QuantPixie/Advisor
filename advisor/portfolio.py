@@ -9,12 +9,12 @@ from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 
+from . import alert_calendar, wording
 from . import intraday_portfolio as feeds
 from . import portfolio_feed as wire
 from . import portfolio_rules as rules
-from . import wording
 from .store import Store
-from .util import EXTENDED_OPEN, MARKET_TZ, finite, market_day, parse_iso
+from .util import EXTENDED_OPEN, MARKET_TZ, finite, iso, market_day, parse_iso
 
 
 @dataclass(frozen=True)
@@ -282,7 +282,10 @@ def alert(before: dict, row: dict) -> dict:
         codes = [code for code in dict.fromkeys(s["reason"] for s in missed) if code != issue or not reason]
         reason = _sentences(reason, *(told.get(code, failures["checks"]) for code in codes), _unsent(missed))
     summary = "" if entered and state == "holding" and not c.get("guard_gap") else receipt_summary(row)
-    return dict(level=level, title=title, body=_sentences(entry, message, reason, summary))
+    notice: dict = dict(level=level, title=title, body=_sentences(entry, message, reason, summary))
+    if not problem and (entered or state == "closed"):
+        notice["trade_result"] = True
+    return notice
 
 
 def pending_misses(row: dict) -> bool:
@@ -300,6 +303,31 @@ def record_misses(store: Store, before: dict, row: dict) -> dict | None:
     if ident := store.portfolio_missed_alert(row, notice):
         return dict(notice, alert_id=ident, portfolio_id=row["id"], symbol="", advisory_id=None)
     return None
+
+
+def recheck_blocked(store: Store, row: dict, now: datetime) -> dict | None:
+    """An ongoing block first recorded on a day off needs a fresh check, never a replay of the order."""
+    if row["state"] != "blocked" or alert_calendar.day_off(market_day(now)):
+        return None
+    ident = row["id"]
+    last = store.last_portfolio_alert(ident)
+    if not last or last["level"] != "urgent":
+        return None
+    deliveries = last["deliveries"]
+    # A Friday connection failure can leave every channel due on Saturday. Do not
+    # repeat a successful or ambiguous send on another channel.
+    if not (
+        ("held" in deliveries and alert_calendar.day_off(market_day(parse_iso(last["created_at"]))))
+        or set(deliveries.values()) == {"skipped"}
+    ):
+        return None
+    with store.transaction():
+        if store.portfolio_position(ident) != row or store.last_portfolio_alert(ident) != last:
+            return None
+        title, body = alert_text(row)
+        notice = dict(level="urgent", portfolio_id=ident, title=title, body=body)
+        alert_id = store.add_alert(dict(notice, created_at=iso(now)))
+        return dict(notice, alert_id=alert_id, symbol="", advisory_id=None)
 
 
 def display(row: dict) -> dict:
@@ -516,7 +544,7 @@ class Board:
             return "replay"
         if wait.day == str(local.date()) and local.timestamp() - wait.frozen > wire.MAX_AGE:
             return "binding"
-        return "waiting" if local.weekday() >= 5 or local.time() < EXTENDED_OPEN else "roster"
+        return "waiting" if alert_calendar.day_off(local.date()) or local.time() < EXTENDED_OPEN else "roster"
 
     def candidates(self, now: datetime, models: bool) -> tuple[list[Candidate], dict[str, str]]:
         grants = [g for g in self.store.portfolio_grants() if not g["paused_at"]]

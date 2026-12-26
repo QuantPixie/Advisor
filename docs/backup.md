@@ -62,6 +62,9 @@ during quiet hours, or just before them, is raised when they end. Without a resu
 notice, so run a drill by hand after enabling the timers. The service never reads a snapshot. The journal
 has the details.
 
+On New York weekends and full NYSE holidays the dashboard records backup problems silently.
+A fresh check on a trading day can report a problem that persists.
+
 When a backup or a drill fails, preserve suspect files and check the mount, permissions, free space for
 a full extra copy and database locks.
 

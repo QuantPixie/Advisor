@@ -54,7 +54,7 @@ export function query(params) {
 }
 
 const LIVE_EVENTS = ["event_monitor", "intraday", "news", "advisory", "alert", "alerts-read", "delivered", "quotes", "tick", "bars", "orders", "job", "progress", "settings", "background", "plan",
-  "discussion", "assistant", "activity", "comparison", "work", "chart_source", "rtpr"];
+  "discussion", "assistant", "activity", "comparison", "work", "chart_source", "rtpr", "silent-alert"];
 let stream = null;
 const BUILD_CHECK_MS = 10 * 60 * 1000;
 
@@ -94,8 +94,10 @@ export function connectLive() {
   });
   stream.addEventListener("hello", () => window.dispatchEvent(new Event("qp:connected")));
   for (const kind of LIVE_EVENTS) {
+    // Local records refresh the same views. Only updated tabs receive this event.
+    const topic = kind === "silent-alert" ? "alert" : kind;
     stream.addEventListener(kind, (event) => {
-      window.dispatchEvent(new CustomEvent(`qp:${kind}`, { detail: JSON.parse(event.data) }));
+      window.dispatchEvent(new CustomEvent(`qp:${topic}`, { detail: JSON.parse(event.data) }));
     });
   }
 }

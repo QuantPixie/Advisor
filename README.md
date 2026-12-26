@@ -122,6 +122,10 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 
 ## Limits and license
 
+On New York weekends and scheduled full US market holidays, check the dashboard for alerts,
+including urgent ones. Only normal intraday entry and exit results can trigger automatic
+notifications. Early closes follow the usual rules. See [alerts](docs/dashboard.md#news-and-alerts).
+
 The dashboard and its built-in messages are available in Chinese and English.
 The prompts are in English, and the models think and search the web in English. They
 write analyses, discussions and the assistant's answers in the language you choose.

@@ -113,6 +113,8 @@ For example, a new option order touches the desk, providers, plans, options and 
    database and side files as secrets. Back up committed state with SQLite's online backup API.
    Refuse a newer schema. Restore only into isolation. Never revive saved consent or replay
    queued sends from a snapshot. For notifications, retry only a confirmed failure to connect.
+   On New York weekends and scheduled full NYSE holidays, keep automatic alerts local and silent
+   except for normal intraday entry and exit results. This never changes trading checks.
 6. **Every SQL statement lives in `advisor/store.py`.** Keep atomic claims, checks and state
    changes together. Use Store methods everywhere else.
 7. **Settings store overrides only.** Persist the difference from defaults so untouched fields

@@ -282,7 +282,13 @@ async def test_rtpr_headline_takes_the_standard_news_path_to_an_advisory(engine:
     assert "sig=private" not in str(latest)
 
 
-async def test_material_news_becomes_an_advisory_and_an_alert(engine: Engine):
+@pytest.fixture
+def trading_day_alerts(monkeypatch):
+    """Exercise delivery rules for an ordinary trading day regardless of the test runner's date."""
+    monkeypatch.setattr("advisor.alert_calendar.day_off", lambda day: False)
+
+
+async def test_material_news_becomes_an_advisory_and_an_alert(engine: Engine, trading_day_alerts):
     with pytest.raises(ValueError):
         await engine.add_symbol("not a ticker!")
     with pytest.raises(ValueError):
@@ -3272,7 +3278,7 @@ async def test_the_plan_spells_out_each_tranche_and_follows_what_the_reader_does
 
 
 async def test_what_is_pushed_is_written_in_the_readers_language_and_quotes_what_the_model_wrote(
-    engine: Engine, monkeypatch, session_open
+    engine: Engine, monkeypatch, session_open, trading_day_alerts
 ):
     pushed: list[Message] = []
 
@@ -3453,7 +3459,7 @@ async def test_stop_alerts_follow_the_stock_page_settings_unless_an_order_was_at
             "plan": {"break_quiet_hours": breaks_quiet},
         }
     )
-    monkeypatch.setattr("advisor.engine.utcnow", lambda: utcnow().replace(hour=1))
+    monkeypatch.setattr("advisor.engine.utcnow", lambda: datetime(2026, 3, 3, 1, tzinfo=UTC))
     page = await engine.stock("NVDA")
     assert page["plan_quiet"] is not breaks_quiet and bool(page["watch"]["muted"]) is muted
     for level in ("plan", "urgent"):
@@ -3463,7 +3469,7 @@ async def test_stop_alerts_follow_the_stock_page_settings_unless_an_order_was_at
 
 
 async def test_a_reader_with_set_hours_gets_one_list_before_them_and_stops_at_once(
-    engine: Engine, monkeypatch, session_open
+    engine: Engine, monkeypatch, session_open, trading_day_alerts
 ):
     clock = {"now": utcnow()}
     monkeypatch.setattr("advisor.planner.utcnow", lambda: clock["now"])
@@ -3501,6 +3507,29 @@ async def test_a_reader_with_set_hours_gets_one_list_before_them_and_stops_at_on
     engine.store.execute("DELETE FROM plan_steps")
     await engine.planner.watch(["NVDA"])
     assert engine.store.plan_states(advisory_id(engine)) == {}
+
+
+async def test_a_holiday_cannot_consume_a_scheduled_list_of_unresolved_steps(engine, monkeypatch):
+    engine.settings.update(
+        {
+            "alerts": {"timezone": "America/New_York"},
+            "plan": {"availability": "scheduled", "act_time": "10:00", "lead_minutes": 15},
+        }
+    )
+    advisory, _, _ = await a_plan_for(engine)
+    engine.store.mark_step(advisory["id"], "NVDA", "b1", status="due")
+    now = datetime(2026, 12, 25, 9, 45, tzinfo=MARKET_TZ)
+    monkeypatch.setattr("advisor.engine.utcnow", lambda: now)
+    monkeypatch.setattr("advisor.planner.utcnow", lambda: now)
+    await engine.planner._agenda(now)
+    assert not engine.store.cache_get("plan:agenda")
+    assert not engine.store.plan_states(advisory["id"])["b1"]["told_at"]
+    now += timedelta(days=3)
+    await engine.planner._agenda(now)
+    await engine.planner._agenda(now)
+    [agenda] = plan_alerts(engine)
+    assert agenda["plan_step"] == "b1" and "held" not in agenda["deliveries"]
+    assert engine.store.plan_states(advisory["id"])["b1"]["told_at"] == iso(now)
 
 
 async def test_at_a_key_date_the_reader_is_reminded_and_the_question_is_answered(engine: Engine, monkeypatch):
@@ -5080,7 +5109,7 @@ async def test_a_standing_sale_says_what_a_resting_order_does_to_it(engine: Engi
 
 
 async def test_a_standing_order_stands_down_whenever_what_it_was_confirmed_for_no_longer_holds(
-    engine: Engine, session_open
+    engine: Engine, session_open, trading_day_alerts
 ):
     broker, desk, watch, advisory = await a_live_plan(engine)
     engine.settings.update({"trading": {"standing": True}})
@@ -5552,7 +5581,9 @@ async def test_a_plan_written_before_outcomes_had_names_is_still_watched_and_act
     assert [row["label"] for row in plan_events(old)[0]["outcomes"]] == ["是", "否"]
 
 
-async def test_action_card_alert_is_immediate_and_keeps_its_exact_step(engine: Engine, monkeypatch):
+async def test_action_card_alert_is_immediate_and_keeps_its_exact_step(
+    engine: Engine, monkeypatch, trading_day_alerts
+):
     clock = {"now": utcnow()}
     monkeypatch.setattr("advisor.planner.utcnow", lambda: clock["now"])
     due = (clock["now"] + timedelta(days=2)).astimezone(MARKET_TZ).replace(second=0, microsecond=0)

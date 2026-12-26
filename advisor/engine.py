@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from . import (
+    alert_calendar,
     backup,
     closing_stop,
     comparison,
@@ -327,6 +328,10 @@ class Hub:
         self._subscribers: set[asyncio.Queue[str]] = set()
 
     def publish(self, kind: str, data: dict[str, Any] | None = None) -> None:
+        # Tabs still running the previous dashboard interrupt on every 'alert'.
+        # Give local-only updates their own event so those tabs safely ignore them.
+        if kind == "alert" and data and data.get("silent"):
+            kind = "silent-alert"
         frame = f"event: {kind}\ndata: {json.dumps(data or {}, ensure_ascii=False)}\n\n"
         self._broadcast(frame)
 
@@ -1905,6 +1910,12 @@ class Engine:
                     news_ids=asked_since["news_ids"],
                     note=asked_since["note"],
                 )
+        # A fresh failed attempt on a trading day may report an incident first seen on a
+        # day off. Do not add another local alert at every retry over the weekend.
+        if not alert_calendar.day_off(market_day(utcnow())):
+            for record in (outage, job):
+                if record.pop("told_locally", False):
+                    record["told"] = False
         in_a_row = (
             outage["failures"] >= self.settings["tuning"]["outage_notice_failures"] and not outage["told"]
         )
@@ -1961,7 +1972,8 @@ class Engine:
             symbol="" if several else symbol,
         )
         for record in told:  # held back (quiet hours): said again at the next failure
-            record["told"] = "held" not in alert["deliveries"]
+            record["told_locally"] = bool(alert.get("silent"))
+            record["told"] = record["told_locally"] or "held" not in alert["deliveries"]
 
     @staticmethod
     def _hint(error: str) -> str:
@@ -2396,7 +2408,10 @@ class Engine:
                     state.update(progress=outcome.progress, failures=0)
                     if state.get("told") and not backlog["failed"]:
                         state["told"], resumed = False, True
+                        state.pop("told_locally", None)
                 elif failures and not outcome.incomplete and failures == len(outcome.failures):
+                    if not alert_calendar.day_off(market_day(now)) and state.pop("told_locally", False):
+                        state["told"] = False
                     state["failures"] = state.get("failures", 0) + 1
                 elif outcome.incomplete:
                     state["failures"] = 0
@@ -2406,6 +2421,8 @@ class Engine:
                     check = left
                 else:
                     state["told"] = True
+                    if alert_calendar.day_off(market_day(now)):
+                        state["told_locally"] = True
                     notice = {
                         "title": wording.say("标准新闻初筛连续失败"),
                         "body": wording.say(
@@ -2721,7 +2738,7 @@ class Engine:
     def _replay_alert(self, alert: dict[str, Any]) -> None:
         if alert.get("symbol"):
             self.position_reviews.prepare_context(alert["symbol"])
-        self.hub.publish("alert", alert)
+        self.hub.publish("alert", alert | {"silent": alert_calendar.day_off(market_day(utcnow()))})
 
     async def _night_round(self, symbols: list[str] | None = None) -> None:
         """In the night session, where the reader has orders confirmed in advance sent there too:
@@ -3156,18 +3173,33 @@ class Engine:
 
     # --- alerts -----------------------------------------------------------------------
 
-    def _push_hold(self, level: str, symbol: str, muted: bool, alert_id: int | None = None) -> str | None:
+    def _push_hold(
+        self,
+        level: str,
+        symbol: str,
+        muted: bool,
+        moment: datetime,
+        allow_day_off: bool,
+        alert_id: int | None = None,
+    ) -> str | None:
         last = self.store.last_pushed_alert(symbol) if level == "notice" and symbol and not muted else None
         return push_decision(
             level,
             rules=self.settings["alerts"] | {"plan_breaks_quiet": self.settings["plan"]["break_quiet_hours"]},
             muted=muted,
-            moment=utcnow(),
+            moment=moment,
+            allow_day_off=allow_day_off,
             last_push=parse_iso(last["created_at"]) if last and last["id"] != alert_id else None,
         )
 
     def _alert_targets(self, record: dict[str, Any]) -> tuple[str | None, dict[str, str]]:
-        held = self._push_hold(record["level"], record.get("symbol") or "", record.get("muted", False))
+        held = self._push_hold(
+            record["level"],
+            record.get("symbol") or "",
+            record.get("muted", False),
+            utcnow(),
+            record.get("trade_result", False),
+        )
         if held:
             return held, {}
         return None, {
@@ -3190,6 +3222,9 @@ class Engine:
             else:
                 status = "failed"
                 reason = wording.say("未连接，已停止重试")
+        elif status == "skipped":
+            # A scheduled day off completes the automatic attempt without a delivery fault.
+            reason = "skipped"
         elif status == "refused":
             reason = wording.say("渠道拒收或配置不完整")
         elif status == "ok":
@@ -3200,13 +3235,17 @@ class Engine:
         if not self.store.finish_delivery(alert_id, channel, attempts, status, reason, due):
             return
         event: dict[str, Any] = {"id": alert_id}
-        if status != "ok":
+        if status not in ("ok", "skipped"):
             label = wording.say(CHANNELS[channel].label) if channel in CHANNELS else channel
             problem = wording.say(
                 "通过 {channel} 发送提醒 #{id} 失败：{reason}", channel=label, id=alert_id, reason=reason
             )
             self.store.log_error("notifications", problem)
-            if (status != "retry" or attempts == 1) and self.store.alert(alert_id)["level"] == "urgent":
+            if (
+                (status != "retry" or attempts == 1)
+                and not alert_calendar.day_off(market_day(utcnow()))
+                and self.store.alert(alert_id)["level"] == "urgent"
+            ):
                 event["urgent_failure"] = problem
         self.hub.publish("delivered", event)
 
@@ -3228,9 +3267,18 @@ class Engine:
         if not self.store.claim_delivery(alert_id, key, job["attempts"], iso(utcnow()), manual=manual):
             return False
         job = job | {"attempts": job["attempts"] + 1}
+        allow_day_off = bool(job["trade_result"]) or manual
+        now = utcnow()
+        # A retry due on a day off must not escape after a restart on the next trading day.
+        if not allow_day_off and (
+            alert_calendar.day_off(market_day(now))
+            or alert_calendar.day_off(market_day(parse_iso(job["due_at"])))
+        ):
+            self._record_delivery(job, "skipped")
+            return True
         config = self.settings["channels"].get(key, {})
         muted = job["obey_mute"] and symbol and (self.store.watch(symbol) or {}).get("muted")
-        held = self._push_hold(level, symbol, bool(muted), alert_id)
+        held = self._push_hold(level, symbol, bool(muted), now, allow_day_off, alert_id)
         if not config.get("enabled") or key not in CHANNELS:
             held = wording.say("渠道已关闭")
         elif not manual and destination(config) != job["destination"]:
@@ -3246,7 +3294,12 @@ class Engine:
             if alert.get("advisory_id") and alert.get("plan_step"):
                 link += f"&plan={alert['advisory_id']}&step={quote(alert['plan_step'], safe='')}"
         message = Message(
-            f"[{wording.say(LEVELS[level])}] {alert['title']}", alert["body"], link, level, symbol
+            f"[{wording.say(LEVELS[level])}] {alert['title']}",
+            alert["body"],
+            link,
+            level,
+            symbol,
+            still_allowed=None if allow_day_off else lambda: not alert_calendar.day_off(market_day(utcnow())),
         )
         sending = (symbol, alert_id, key)
         if level == "notice" and symbol:
@@ -3297,6 +3350,7 @@ class Engine:
         standing_id: int | None = None,
         portfolio_id: str | None = None,
         event_group: str | None = None,
+        trade_result: bool = False,
     ) -> dict[str, Any]:
         """Record an alert, push it if the rules allow, and tell every open dashboard."""
         now = utcnow()
@@ -3305,6 +3359,7 @@ class Engine:
             "muted": muted,
             "obey_mute": obey_mute or level != "urgent",
             "portfolio_id": portfolio_id,
+            "trade_result": trade_result,
             "event_group": event_group,
             "level": level,
             "symbol": symbol or None,
@@ -3329,6 +3384,7 @@ class Engine:
             plan_step=plan_step,
             prompt=prompt,
             portfolio_id=portfolio_id,
+            trade_result=trade_result,
         )
 
     async def _deliver_alert(
@@ -3344,11 +3400,13 @@ class Engine:
         portfolio_id: str | None = None,
         plan_step: str | None = None,
         prompt: bool = False,
+        trade_result: bool = False,
     ) -> dict[str, Any]:
         """Push and publish an alert already committed to the local record."""
         saved = self.store.alert(alert_id)
         assert saved is not None
         deliveries = saved["deliveries"]
+        silent = not trade_result and alert_calendar.day_off(market_day(utcnow()))
         # An open dashboard should not have to wait for an email or webhook to arrive.
         # Only the planner can ask to interrupt. A link or a model's prose never does.
         alert = {
@@ -3359,7 +3417,8 @@ class Engine:
             "symbol": symbol,
             "advisory_id": advisory_id,
             "plan_step": plan_step,
-            "prompt": prompt and "held" not in deliveries,
+            "prompt": prompt and not silent and "held" not in deliveries,
+            "silent": silent,
             "portfolio_id": portfolio_id,
             "deliveries": deliveries,
         }
@@ -3578,8 +3637,13 @@ class Engine:
         limit = self.settings["alerts"]["daily_model_budget_usd"]
         start = utcnow().astimezone(MARKET_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
         if limit > 0:
-            if self._budget_start and self._budget_start < start:
+            if (
+                self._budget_start
+                and self._budget_start < start
+                and not alert_calendar.day_off(self._budget_start.date())
+            ):
                 # Include completions between the previous check and New York midnight.
+                # A day off does not owe a budget notification the following morning.
                 await self._check_budget(self._budget_start, limit)
             self._budget_start = start
             await self._check_budget(start, limit)
@@ -3658,6 +3722,10 @@ class Engine:
         """Tell the reader of this once, and again each week while it lasts."""
         if self.store.cache_get(f"backup:{topic}", BACKUP_REMINDER) == what:
             return
+        if alert_calendar.day_off(market_day(utcnow())):
+            topic = f"local:{topic}"
+            if self.store.cache_get(f"backup:{topic}", BACKUP_REMINDER) == what:
+                return
         notice = {"level": "notice", "title": title, "body": "\n".join(filter(None, said))}
         alert_id = self.store.backup_alert(topic, what, notice)
         await self._deliver_alert(alert_id=alert_id, symbol="", advisory_id=None, **notice)
@@ -3667,8 +3735,9 @@ class Engine:
 
     async def _digest_cycle(self) -> float:
         rules = self.settings["alerts"]
-        local = utcnow().astimezone(ZoneInfo(rules["timezone"]))
-        if local.weekday() < 5 and self.store.watchlist():
+        now = utcnow()
+        local = now.astimezone(ZoneInfo(rules["timezone"]))
+        if local.weekday() < 5 and not alert_calendar.day_off(market_day(now)) and self.store.watchlist():
             for slot in rules["digest_times"]:
                 key = f"{local:%Y-%m-%d} {slot}"
                 hour, minute = map(int, slot.split(":"))
