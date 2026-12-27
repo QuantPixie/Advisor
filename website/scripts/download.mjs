@@ -26,8 +26,8 @@ export function downloadPage(ctx) {
   const steps = (items) => `<ol class="steps">${items.map((item) => `<li>${item}</li>`).join("")}</ol>`;
   const need = [
     ["chat-circle-text", t("An AI model", "一个 AI 模型"), t(
-      "It writes the research. Sign in with a ChatGPT or Claude plan you already have, or enter an API key.",
-      "用来写研判。登录已有的 ChatGPT 或 Claude 订阅，或填一个 API 密钥。",
+      "It writes the research. Sign in with a ChatGPT or Claude plan you already have, or enter an API key. If Advisor runs on this computer, install OpenCodex and Codex CLI first. Both are under Optional local tools in the connection window.",
+      "用来写研判。登录已有的 ChatGPT 或 Claude 订阅，或填一个 API 密钥。在本机运行的，先装 OpenCodex 和 Codex CLI，两个都在连接窗口的“可选本机工具”里。",
     )],
     ["chart-line", t("A source of quotes", "一个行情来源"), t(
       `Several have free plans. They differ in coverage and delay. <a href="${home}sources/">Compare them</a>`,
@@ -74,9 +74,10 @@ export function downloadPage(ctx) {
       ${steps([
         t("Choose Quit Advisor from the QuantPixie Advisor menu or the tray icon. Nothing is watched while it is closed, and orders already at your broker stay in force.", "在 QuantPixie Advisor 菜单或托盘图标里点“退出 Advisor”。关着的时候不盯盘，已经挂在券商的订单仍然有效。"),
         t("Download the new installer and go through the steps above again, replacing the old version.", "下载新的安装包，照上面的步骤再装一遍，替换旧版。"),
-        t("Open Advisor and choose Continue, then Download, to get the runtime for this version.", "打开 Advisor，点“继续”，再点“下载”，装上这一版的运行组件。"),
+        t("Open Advisor. If you had installed OpenCodex or Codex CLI, install them again under Optional local tools.", "打开 Advisor。装过 OpenCodex 或 Codex CLI 的，先在“可选本机工具”里重装一遍。"),
+        t("Choose Continue, then Download, to get the runtime for this version.", "点“继续”，再点“下载”，装上这一版的运行组件。"),
       ])}
-      <p class="note">${t("Your watchlist, plans, settings and connections stay. You may have to sign in to the dashboard again. Do not open the same data with 1.0.0 afterwards.", "自选股、计划、设置和账户连接都会保留，看板可能要重新登录。更新之后，不要再用 1.0.0 打开这份数据。")} ${outside(icon, `${guide(t, "desktop")}#${t("update-to-a-new-version", "更新到新版本")}`, t("More about updating", "更新的详细说明"))}</p></section>
+      <p class="note">${t("Your watchlist, plans, settings and connections stay. If you set a password for the dashboard, you sign in once more. Do not open the same data with 1.0.0 afterwards.", "自选股、计划、设置和账户连接都会保留。设过访问密码的，要重新登录一次。更新之后，不要再用 1.0.0 打开这份数据。")} ${outside(icon, `${guide(t, "desktop")}#${t("update-to-a-new-version", "更新到新版本")}`, t("More about updating", "更新的详细说明"))}</p></section>
     <section id="needs"><h2>${t("What it needs after that", "装好之后，还要准备什么")}</h2>
       <div class="needs-list">${need.map(([symbol, name, text]) => `<article>${icon(symbol)}<h3>${name}</h3><p>${text}</p></article>`).join("")}</div>
       <p class="note">${t("These come from other companies, and whether they charge is up to them. QuantPixie itself is free.", "这些服务由第三方提供，是否收费以各家说明为准。QuantPixie 本身免费。")}</p></section>

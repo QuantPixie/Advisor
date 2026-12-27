@@ -19,6 +19,7 @@ import advisor.timing
 from advisor.api import create_app
 from advisor.config import Config
 from advisor.llm import LLMUnavailable
+from advisor.opencodex import Opencodex
 from advisor.settings import ENV_OVERRIDES
 from advisor.sources import Http, SourceError
 
@@ -26,7 +27,8 @@ MODELS = [{"id": "example-model"}]
 
 
 class SignedOut(FakeLLM):
-    """No model at first. ``proxy`` is what is found on the machine: nothing, signed out, or ready."""
+    """No model at first. ``proxy`` is what is found on the machine: nothing, signed out, ready, or ready
+    in a desktop app that has yet to install Codex CLI."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -47,9 +49,13 @@ class SignedOut(FakeLLM):
         found = {"mode": "shared", "installed": False, "ready": False, "port": None, "models": []}
         if self.proxy == "absent":
             return found | {"dashboard_url": None, "detail": ""}
-        models = MODELS if self.proxy == "ready" else []
+        models = MODELS if self.proxy in {"ready", "no-codex"} else []
         found |= {"installed": True, "ready": True, "port": 10100, "models": models}
-        return found | {"dashboard_url": "http://localhost:10100/", "detail": ""}
+        found |= {"dashboard_url": "http://localhost:10100/", "detail": ""}
+        if self.proxy == "no-codex":
+            desktop = Opencodex(Path(), {"mode": "shared", "port": 0}, desktop=True)
+            found |= {"harness": "codex", "codex_sdk": False, "detail": desktop.missing("Codex CLI")}
+        return found
 
     async def probe(self, task: str) -> Any:
         if self.proxy != "ready":

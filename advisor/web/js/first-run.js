@@ -82,6 +82,9 @@ function Step({ number, name, title, note, done, current, children }) {
   </li>`;
 }
 
+/** Codex drives the models unless the reader chose Claude Code. Without it none of them can answer. */
+const lacksCodex = (proxy) => proxy?.harness === "codex" && proxy.codex_sdk === false;
+
 function Stocks({ data, guide, add, reload }) {
   const [busy, setBusy] = useState("");
   const have = data.watchlist.map((row) => row.symbol);
@@ -90,7 +93,7 @@ function Stocks({ data, guide, add, reload }) {
     api.post("/watchlist", { symbol }).then(reload, failed).finally(() => setBusy(""));
   };
   const proxy = guide.setup.data?.proxy;
-  const spends = !guide.samples && (guide.done.model || (proxy?.ready && proxy.models.length > 0));
+  const spends = !guide.samples && (guide.done.model || (proxy?.ready && proxy.models.length > 0 && !lacksCodex(proxy)));
   return html`<${Step} number="1" name="stocks" title="选几只股票" done=${guide.done.stocks} current=${guide.current === "stocks"}
     note=${have.length ? t`已加入 ${have.join(t("、"))}` : guide.samples && data.data_mode === "simulated"
       ? t("演示已备好模拟行情和内置回答。点下方任一股票代码，就能看到示例计划。")
@@ -148,9 +151,9 @@ function Model({ guide, localDesktop }) {
   else if (proxy.ready && proxy.models.length) body = html`
     <div>${t`找到了可用的 OpenCodex，里面有 ${proxy.models.length} 个模型。`}</div>
     ${proxy.detail && html`<div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div>`}
-    <div class="small muted">会发一个很短的测试问题，确认能用后开始工作。之后的新闻整理和研判都用你自己的订阅额度。</div>
-    <div class="row wrap"><button type="button" class="btn primary" disabled=${Boolean(busy)} onClick=${use}>
-      ${busy === "use" && html`<span class="spinner"></span>`}测试并使用</button>${recheck}</div>`;
+    ${!lacksCodex(proxy) && html`<div class="small muted">会发一个很短的测试问题，确认能用后开始工作。之后的新闻整理和研判都用你自己的订阅额度。</div>`}
+    <div class="row wrap">${!lacksCodex(proxy) && html`<button type="button" class="btn primary" disabled=${Boolean(busy)} onClick=${use}>
+      ${busy === "use" && html`<span class="spinner"></span>`}测试并使用</button>`}${recheck}</div>`;
   else if (proxy.ready) body = html`
     <div>OpenCodex 已经打开，还没有登录模型账号。</div>
     <div class="small muted">在它的管理界面里登录你的订阅账号，登录后这里会自动更新。授权提示由你自己确认。</div>
@@ -160,9 +163,9 @@ function Model({ guide, localDesktop }) {
       <${Icon} name="external" />登录模型账号</a>${recheck}</div>`;
   else body = html`
     <div>还没有连上 OpenCodex。它负责登录和调用你的模型订阅。</div>
-    ${proxy.detail && html`<div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div>`}
+    ${proxy.detail && !(localDesktop && proxy.mode === "standalone" && !proxy.installed) && html`<div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div>`}
     ${!proxy.installed && (localDesktop
-      ? html`<div class="small muted">需要安装时，打开「更改连接…」，选「在本机运行」，展开「可选本机工具」，点「安装 OpenCodex…」。装好后退出并重新打开应用。</div>`
+      ? html`<div class="small muted">需要安装时，打开「更改连接…」，选「在本机运行」，展开「可选本机工具」，把 OpenCodex 和 Codex CLI 都装上。装好后退出并重新打开应用。</div>`
       : html`<div class="small muted">在运行看板的机器上执行下面的命令，装一份只给看板用的 OpenCodex。需要 Node 18 或更新版本。</div>
         <code class="guide-code">${INSTALL}</code>`)}
     <div class="small muted">${proxy.mode === "shared"

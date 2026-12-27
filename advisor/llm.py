@@ -1108,9 +1108,7 @@ class OpencodexBackend:
         codex = self.harness == "codex"
         binary = "" if codex else shutil.which("claude")
         if codex and not codexrun.available():
-            raise LLMUnavailable(
-                wording.say("缺少 Codex 的 Python SDK：在服务器上运行 uv sync 安装 openai-codex")
-            )
+            raise LLMUnavailable(self._instance.missing("Codex CLI"))
         if not codex and not binary:
             raise LLMUnavailable(
                 wording.say("未找到 claude 命令：经 opencodex 调用模型需要先安装 Claude Code 命令行")
@@ -2352,9 +2350,11 @@ def _shown(written: BaseModel) -> str:
 
 
 class LLM:
-    def __init__(self, config: dict[str, Any], data_dir: Path, *, samples: bool = False) -> None:
+    def __init__(
+        self, config: dict[str, Any], data_dir: Path, *, samples: bool = False, desktop: bool = False
+    ) -> None:
         self.samples = samples  # the demo's fixed answers instead of any model
-        self.opencodex = Opencodex(data_dir, config["opencodex"])
+        self.opencodex = Opencodex(data_dir, config["opencodex"], desktop=desktop)
         if samples:
             self.opencodex.closed = sample_answers.unavailable
         self._profile = data_dir / "claude-code"

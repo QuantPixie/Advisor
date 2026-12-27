@@ -22,10 +22,10 @@ macOS 可运行 `shasum -a 256 文件名`，Windows 可在 PowerShell 运行 `Ge
 
 ## 选择 Advisor 在哪里运行
 
-- **在本机运行**会在回环地址启动 Advisor。首次需要运行组件时，点击「继续」在应用内下载。应用会先校验压缩包再安装，以后可以复用。下载失败时，可以重试，也可以点击「选用运行组件压缩包」，选择同一次构建、对应平台的 `QuantPixie-Advisor-Runtime-*.tar.gz`。GitHub Actions 预览包和私有 Release 可在浏览器登录后下载，再回到应用中选用。桌面应用无需你的 GitHub 凭据，也无需另装 Python 或另行搭建服务器。
+- **在本机运行**会在回环地址启动 Advisor。首次需要运行组件时，点击「继续」在应用内下载。应用会先校验压缩包再安装，以后可以复用。下载失败时，可以重试，也可以点「选用压缩包…」，选择同一次构建、对应平台的 `QuantPixie-Advisor-Runtime-*.tar.gz`。GitHub Actions 预览包和私有 Release 可在浏览器登录后下载，再回到应用中选用。桌面应用无需你的 GitHub 凭据，也无需另装 Python 或另行搭建服务器。
 - **连接服务器**会直接打开指定的仪表盘，无需下载本机组件。填写 HTTPS 地址，例如 `https://advisor.example.com`。只有本机回环地址可以使用 HTTP。按网页上的流程登录，数据、服务连接、提醒和订单都由该服务器处理。
 
-两个模型工具都可选。在连接窗口选择「在本机运行」，展开「可选本机工具」，按需安装 OpenCodex 或 Codex CLI。前者用于 Advisor 的独立 OpenCodex 连接，后者用于 Codex SDK。两者分别下载，也可在各自的安装对话框中选用同一次构建的 `QuantPixie-Advisor-OpenCodex-*.tar.gz` 或 `QuantPixie-Advisor-Codex-*.tar.gz`。如果本机 Advisor 已在运行，请在方便时退出并重新打开。现有模型和账户设置保持原样，使用共享模式的用户可以继续连接已有的 OpenCodex。需要实时行情或研判时，在「设置」里连接相应服务。这些服务仍需要联网及各自的凭据。见[数据与券商连接](connecting.md)和[模型](models.md)。
+看板和新手教程不接模型也能用。要在本机整理新闻、写研判，还需要两个工具。**Codex CLI** 负责调用模型，默认设置下必须安装，改用 Claude Code 调用时才不需要。**OpenCodex** 负责登录模型账号，已经在用自己的 OpenCodex 就不必再装。在连接窗口选择「在本机运行」，展开「可选本机工具」，点对应的安装按钮。两者分别下载，也可在各自的安装对话框中点「选用压缩包…」，选择同一次构建的 `QuantPixie-Advisor-OpenCodex-*.tar.gz` 或 `QuantPixie-Advisor-Codex-*.tar.gz`。如果本机 Advisor 已在运行，装好后退出并重新打开。现有模型和账户设置保持原样，使用共享模式的用户可以继续连接已有的 OpenCodex。需要实时行情或研判时，在「设置」里连接相应服务。这些服务仍需要联网及各自的凭据。见[数据与券商连接](connecting.md)和[模型](models.md)。
 
 在 **QuantPixie Advisor → 更改连接…** 切换模式。本机和远程模式分别保存浏览器会话。升级后可能需要重新登录。本机服务沿用用户配置目录下的 `advisor-data` 文件夹。默认位置在 Windows 为 `%APPDATA%\QuantPixie Advisor`，在 macOS 为 `~/Library/Application Support/QuantPixie Advisor`，在 Linux 为 `$XDG_CONFIG_HOME/QuantPixie Advisor`，未设该变量时使用 `~/.config`。桌面版使用独立的数据目录，原有 Advisor 服务器的数据库照常由服务器管理。
 
@@ -35,9 +35,12 @@ macOS 可运行 `shasum -a 256 文件名`，Windows 可在 PowerShell 运行 `Ge
 
 1. 在 **QuantPixie Advisor** 菜单或托盘图标里点 **退出 Advisor**。关着的时候不检查价位和消息，预授权也不会触发。已经挂在券商的订单仍然有效。
 2. 下载新版安装包，照上表重新安装，替换旧版。用 Linux 压缩包的，换掉原来的 `quantpixie-advisor` 即可。
-3. 打开应用，按提示点 **继续**，再点 **下载**，装上这一版的运行组件。选了「连接服务器」的没有这一步，会直接打开看板。
+3. 打开应用。装过 OpenCodex 或 Codex CLI 的，先展开「可选本机工具」重装一遍，它们要和应用的版本一致。模型账号和设置都还在。
+4. 点 **继续**，再点 **下载**，装上这一版的运行组件。选了「连接服务器」的没有第 3、4 步，会直接打开看板。
 
-自选股、计划、设置和账户连接都存在 `advisor-data` 里，更新后照常使用。想留一份底，可在第 1 步之后复制整个文件夹。里面有凭据和交易授权，副本要像原件一样保管好。
+自选股、计划、设置和账户连接都存在 `advisor-data` 里，更新后照常使用。想留一份底，可在第 1 步之后复制整个文件夹。里面有凭据和交易授权，副本要像原件一样保管好。从 1.0.0 更新时，设过访问密码的要重新登录一次，密码不变。
+
+旧版的组件还留在同一处的 `advisor-runtime` 文件夹里，占几百 MB。新版能正常打开之后，可以把日期较早的几个文件夹删掉。删多了，应用会在下次需要时重新下载。
 
 更新之后，不要再用 1.0.0 打开同一份数据，原因见[备份与恢复](backup.md#隔离恢复)。
 

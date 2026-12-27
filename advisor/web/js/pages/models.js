@@ -85,9 +85,10 @@ function Proxy({ proxy, modes, harnesses, onChanged }) {
           <span class="small muted">一般不用填：复用本机时自动查找，独立实例默认用 10190</span>
         </div>
         ${mode === "standalone" && html`<div class="small muted" style="line-height:1.7">
-          ${!proxy.installed && html`<div>这台机器上没有 opencodex。在服务器上运行 ${html`<code>uv run advisor opencodex install</code>`} 安装一份只给看板用的（需要 Node 18+）。</div>`}
-          <div>独立实例的数据目录：${html`<code>${proxy.home}</code>`}。第一次用需要在它的管理界面里接入账号，或在服务器上运行
-            ${html`<code>uv run advisor opencodex login codex</code>`} 这类命令。</div></div>`}
+          ${!proxy.installed && !proxy.desktop && html`<div>这台机器上没有 opencodex。在服务器上运行 ${html`<code>uv run advisor opencodex install</code>`} 安装一份只给看板用的（需要 Node 18+）。</div>`}
+          ${proxy.desktop ? html`<div>独立实例的数据目录：${html`<code>${proxy.home}</code>`}。第一次用需要在它的管理界面里接入账号。</div>`
+            : html`<div>独立实例的数据目录：${html`<code>${proxy.home}</code>`}。第一次用需要在它的管理界面里接入账号，或在服务器上运行
+            ${html`<code>uv run advisor opencodex login codex</code>`} 这类命令。</div>`}</div>`}
       </div>
       <hr class="divider" style="margin:0" />
       <div class="stack">

@@ -382,7 +382,9 @@ class Engine:
         self.jev.closed = config.sample_answers
         self.sec = Sec(self.http, self.store, self.settings["sources"]["sec_user_agent"])
         self.sec.policy = lambda: self.settings["tuning"]
-        self.llm = LLM(self.settings["llm"], config.data_dir, samples=config.sample_answers)
+        self.llm = LLM(
+            self.settings["llm"], config.data_dir, samples=config.sample_answers, desktop=config.desktop
+        )
         self.llm.tuning = lambda: self.settings["tuning"]
         self.llm.resize_tuned_lanes()
         self.llm.jev = self.jev

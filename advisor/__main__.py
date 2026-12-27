@@ -149,7 +149,7 @@ def listen_and_serve(config: Config, *, desktop: bool = False) -> None:
             sockets = listening(config.hosts, 0)
         if desktop:
             port = sockets[0].getsockname()[1]
-            config = replace(config, port=port, public_url=f"http://127.0.0.1:{port}")
+            config = replace(config, port=port, public_url=f"http://127.0.0.1:{port}", desktop=True)
         try:
             serve(config, sockets, desktop=desktop)
         finally:

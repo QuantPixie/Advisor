@@ -101,7 +101,7 @@ Return to **Overview**. When there is a proposal to review, decide whether to **
 <details>
 <summary>Still waiting for the first plan?</summary>
 
-- **No model found.** If you already use OpenCodex, start it and select **Check again**. For a separate copy in the desktop app, open **Change connection… → Run on this computer → Optional local tools**, choose **Install OpenCodex…**, then quit and reopen the app. From source, run `uv run advisor opencodex install` in the project directory. After installing, select **Use the dashboard's own instance** or **Check again** if it’s already selected. See [Models and OpenCodex](models.md).
+- **No model found.** If you already use OpenCodex, start it and select **Check again**. The desktop app also needs **Codex CLI**. Install it from **Change connection… → On this computer → Optional local tools**, together with **OpenCodex** if you do not have it yet, then quit and reopen the app. From source, run `uv run advisor opencodex install` in the project directory for a separate copy of OpenCodex. After installing, select **Use the dashboard's own instance** or **Check again** if it’s already selected. See [Models and OpenCodex](models.md).
 - **Stock added, still waiting.** Let any news backfill, queued work or analysis finish. If an error appears, check **Logs → Errors only** and **Models → Connection**. Fix the issue, then choose **Start the first analysis** or **Retry**, whichever the guide shows. With the guide closed, use **Write the first analysis** on the stock page.
 
 </details>

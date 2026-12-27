@@ -53,7 +53,7 @@ Open a stock's news history to trace a claim back to its source and read later c
 
 ## Quick start
 
-The Rust desktop app uses your system WebView. Connect directly to a server or install the local Advisor runtime in the app. OpenCodex and Codex CLI are optional downloads. Download preview installers from
+The Rust desktop app uses your system WebView. Connect directly to a server or install the local Advisor runtime in the app. To call models from this computer, also install OpenCodex and Codex CLI from the connection window. Download preview installers from
 [GitHub Releases](https://github.com/QuantPixie/Advisor/releases):
 macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz). Check the release's SHA-256 file before opening a package. Check signing status in the release notes. Without credentials, Mac builds are ad hoc and unnotarized, and Windows builds are unsigned. See [desktop setup](docs/desktop.md).
 

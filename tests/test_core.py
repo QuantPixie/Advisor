@@ -20,8 +20,10 @@ import pytest
 from conftest import article
 from pydantic import BaseModel, Field, ValidationError
 
+from advisor import __main__ as entry
 from advisor import evidence, prompts, schemas, wording
 from advisor import llm as llm_module
+from advisor.config import Config
 from advisor.llm import (
     ATTEMPTS,
     LLM,
@@ -1583,6 +1585,55 @@ async def test_opencodex_is_found_or_started_but_never_mistaken_for_someone_else
     assert not status["ready"] and "模型清单" in status["detail"]  # problems are reported, never raised
     await proxy.close()
     assert signalled == [(77, signal.SIGTERM)]  # ours, left running by an earlier process; never the user's
+
+
+async def test_the_desktop_app_names_its_own_window_for_a_missing_tool(tmp_path, monkeypatch):
+    """Its reader has no terminal and no uv, so nothing missing may be answered with a command to run."""
+    answering: dict[int, dict[str, Any]] = {}
+
+    async def identity(self: Opencodex, port: int) -> dict[str, Any] | None:
+        return answering.get(port)
+
+    async def models(self: Opencodex) -> list[dict[str, Any]]:
+        return [{"id": "m"}]
+
+    monkeypatch.setattr(Opencodex, "_identity", identity)
+    monkeypatch.setattr(Opencodex, "models", models)
+    monkeypatch.setattr(Opencodex, "binary", None)
+    monkeypatch.setattr(llm_module.codexrun, "available", lambda: False)
+    monkeypatch.delenv("ADVISOR_DESKTOP_OPENCODEX", raising=False)
+    chosen = {"opencodex": {"mode": "standalone", "port": 0, "harness": "codex"}}
+    llm = llm_module.LLM(DEFAULTS["llm"] | chosen, tmp_path, desktop=True)
+    proxy = llm.opencodex
+    status = await proxy.status()
+    assert status["desktop"] and not status["installed"] and "点「安装 OpenCodex…」" in status["detail"]
+
+    answering[10190] = {"service": "opencodex", "status": "ready", "pid": 77}
+    (proxy.home / ".opencodex").mkdir(parents=True)
+    (proxy.home / ".opencodex" / "ocx.pid").write_text("77\n")
+    status = await proxy.status()
+    assert status["ready"] and not status["codex_sdk"] and "点「安装 Codex CLI…」" in status["detail"]
+    with pytest.raises(LLMUnavailable) as refused:
+        await OpencodexBackend(proxy, {}, tmp_path / "profile").complete(
+            "", "", {}, Job("analysis", "m", "high", False)
+        )
+    assert str(refused.value) == status["detail"]
+    for tool in ("OpenCodex", "Codex CLI"):
+        assert "uv " not in proxy.missing(tool)
+        assert "uv " in Opencodex(tmp_path, chosen["opencodex"]).missing(tool)  # a server has a terminal
+    proxy._adopted = None  # the pid is made up
+    await proxy.close()
+
+
+def test_the_desktop_entry_point_marks_its_configuration(tmp_path, monkeypatch):
+    started = []
+    bound = SimpleNamespace(getsockname=lambda: ("127.0.0.1", 43210), close=lambda: None)
+    monkeypatch.setattr(entry, "listening", lambda hosts, port: [bound])
+    monkeypatch.setattr(entry, "serve", lambda config, sockets, *, desktop: started.append((config, desktop)))
+    config = Config("127.0.0.1", 0, tmp_path, "", "", demo=False)
+    entry.listen_and_serve(config)
+    entry.listen_and_serve(config, desktop=True)
+    assert [(config.desktop, desktop) for config, desktop in started] == [(False, False), (True, True)]
 
 
 def test_an_older_database_gains_the_archive_column(tmp_path):

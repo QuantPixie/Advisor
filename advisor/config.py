@@ -40,6 +40,7 @@ class Config:
     # The demo answers from fixed samples and asks no model, unless ADVISOR_DEMO_MODELS=1 says it may.
     sample_answers: bool = False
     backup_dir: Path | None = None  # where the daily snapshots arrive, watched for the day they stop
+    desktop: bool = False  # run by the desktop app, which installs its own tools and has no terminal
 
     @property
     def hosts(self) -> tuple[str, ...]:

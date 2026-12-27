@@ -174,7 +174,8 @@ def catalogue(rows: list[dict[str, Any]], arranged: Any = None) -> list[dict[str
 
 
 class Opencodex:
-    def __init__(self, data_dir: Path, config: dict[str, Any]) -> None:
+    def __init__(self, data_dir: Path, config: dict[str, Any], *, desktop: bool = False) -> None:
+        self.desktop = desktop
         self._root = data_dir / "opencodex"
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0))
         self._lock = asyncio.Lock()
@@ -340,15 +341,25 @@ class Opencodex:
                 self._adopted = int(identity["pid"])
             return f"http://127.0.0.1:{port}"
 
+    def missing(self, tool: str) -> str:
+        """Say that ``tool`` is not installed, and how it is where this service runs."""
+        if self.desktop:  # its reader has the app's own window, and neither a terminal nor uv
+            return wording.say(
+                "还没有安装 {tool}。打开「更改连接…」，选「在本机运行」，展开「可选本机工具」，"
+                "点「安装 {tool}…」。装好后退出并重新打开应用。",
+                tool=tool,
+            )
+        if tool == "Codex CLI":
+            return wording.say("缺少 Codex 的 Python SDK：在服务器上运行 uv sync 安装 openai-codex")
+        return wording.say(
+            "这台机器上没有 opencodex：运行 uv run advisor opencodex install 安装一份独立的，"
+            "或先自行安装 opencodex"
+        )
+
     async def _start(self, port: int) -> None:
         command = self._command()
         if not command:
-            raise OpencodexError(
-                wording.say(
-                    "这台机器上没有 opencodex：运行 uv run advisor opencodex install 安装一份独立的，"
-                    "或先自行安装 opencodex"
-                )
-            )
+            raise OpencodexError(self.missing("OpenCodex"))
         self.home.mkdir(parents=True, exist_ok=True)
         log_path = self._root / "proxy.log"
         with log_path.open("ab") as log:
@@ -502,6 +513,7 @@ class Opencodex:
         info: dict[str, Any] = {
             "mode": self.mode,
             "installed": bool(self._command()),
+            "desktop": self.desktop,
             "private_runtime": bool(self._desktop_command())
             or (self.runtime / "node_modules" / ".bin" / "ocx").exists(),
             "harness": self.harness,
@@ -528,7 +540,7 @@ class Opencodex:
             ready=True, port=port, version=identity.get("version"), dashboard_url=f"http://localhost:{port}/"
         )
         if self.harness == "codex" and not info["codex_sdk"]:
-            info["detail"] = wording.say("缺少 Codex 的 Python SDK：在服务器上运行 uv sync 安装 openai-codex")
+            info["detail"] = self.missing("Codex CLI")
         elif self.harness == "claude" and not info["claude_cli"]:
             info["detail"] = wording.say(
                 "没有找到 claude 命令：模型经 Claude Code 调用，需要先安装 Claude Code 命令行"

@@ -2441,6 +2441,7 @@
   "这条消息已经开始回答，撤不回了": "This message is already being answered and can no longer be withdrawn",
   "服务重启时这条消息还在排队，没有回答，请再问一次。": "This message was still queued when the service restarted and was not answered. Please ask again.",
   "没有给出回答": "gave no answer",
+  "还没有安装 {tool}。打开「更改连接…」，选「在本机运行」，展开「可选本机工具」，点「安装 {tool}…」。装好后退出并重新打开应用。": "{tool} is not installed. Open “Change connection…”, choose “On this computer”, expand “Optional local tools” and select “Install {tool}…”. Then quit and reopen the app.",
   "缺少 Codex 的 Python SDK：在服务器上运行 uv sync 安装 openai-codex": "Codex's Python SDK is missing: run uv sync on the server to install openai-codex",
   "调用模型的方式只能是：{names}": "Models can only be called through: {names}",
   "Codex（Python SDK）": "Codex (Python SDK)",

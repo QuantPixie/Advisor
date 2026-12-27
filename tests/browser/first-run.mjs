@@ -313,7 +313,16 @@ try {
   await firstVisit(local);
   await local.getByText(/可选本机工具/).waitFor();
   assert.doesNotMatch(await local.locator(".guide").innerText(), /uv run/);
+  await local.getByText(/把 OpenCodex 和 Codex CLI 都装上/).waitFor();
   await local.getByRole("button", { name: "改用看板自带的实例" }).waitFor();
+  // OpenCodex alone cannot answer: the second tool is named, and a test bound to fail is not offered.
+  await post("/test-only/proxy", { state: "no-codex" });
+  await local.getByRole("button", { name: "重新检测" }).click();
+  await local.getByText(/点「安装 Codex CLI…」/).waitFor();
+  assert.equal(await local.getByRole("button", { name: "测试并使用" }).count(), 0);
+  assert.doesNotMatch(await local.locator(".guide").innerText(), /uv (run|sync)|这台机器上的模型已经可用/);
+  await highlighted(local, "model", ".guide-check");
+  await check(local, "guide-2-desktop-no-codex");
   await local.context().close();
   await post("/test-only/proxy", { state: "signed-out" });
   await press(desk, "重新检测");

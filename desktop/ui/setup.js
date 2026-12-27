@@ -31,7 +31,7 @@ if (chinese) {
     "archive": "从文件安装…",
     "cancel": "取消安装",
     "tools-summary": "可选本机工具",
-    "tools-help": "仅安装模型接入所需的工具。",
+    "tools-help": "要在本机调用模型，两个都要装。已经在用自己的 OpenCodex，只装 Codex CLI 就行。",
     "tool-opencodex": "安装 OpenCodex…",
     "tool-codex": "安装 Codex CLI…",
   };
