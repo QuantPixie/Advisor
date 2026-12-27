@@ -28,8 +28,8 @@ MODELS = [{"id": "example-model"}]
 
 class SignedOut(FakeLLM):
     """No model at first. ``proxy`` is what is found on the machine: nothing, signed out, ready, ready in a
-    desktop app that has yet to install Codex CLI, or the dashboard's own instance, which lists its models
-    although nobody has signed in."""
+    desktop app that has yet to install Codex CLI, a copy for the dashboard alone that is installed and not in
+    use, or that copy running, which lists its models although nobody has signed in."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -48,8 +48,13 @@ class SignedOut(FakeLLM):
 
     def found(self) -> dict[str, Any]:
         found = {"mode": "shared", "installed": False, "ready": False, "port": None, "models": []}
-        if self.proxy == "absent":
-            return found | {"dashboard_url": None, "detail": ""}
+        if self.proxy in {"absent", "unused"}:
+            detail = "Nothing answers. Run ocx start first."
+            return found | {
+                "dashboard_url": None,
+                "private_runtime": self.proxy == "unused",
+                "detail": detail,
+            }
         models = MODELS if self.proxy in {"ready", "no-codex", "no-account"} else []
         found |= {"installed": True, "ready": True, "port": 10100, "models": models}
         found |= {"dashboard_url": "http://localhost:10100/", "detail": ""}

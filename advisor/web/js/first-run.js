@@ -171,9 +171,14 @@ function Model({ guide, localDesktop }) {
     <div class="small muted">在它的管理界面里登录你的订阅账号，登录后这里会自动更新。授权提示由你自己确认。</div>
     ${tunnel}
     <div class="row wrap">${signIn(true)}${recheck}</div>`;
+  else if (proxy.mode === "shared" && proxy.private_runtime) body = html`
+    <div>看板专用的 OpenCodex 已经装好，还没有启用。</div>
+    <div class="small muted">点「改用看板自带的实例」启动它。平时就在用自己的 OpenCodex，启动它后点「重新检测」。</div>
+    <div class="row wrap"><button type="button" class="btn primary" disabled=${Boolean(busy)} onClick=${() => choose("standalone")}>
+      ${busy === "standalone" && html`<span class="spinner"></span>`}改用看板自带的实例</button>${recheck}</div>`;
   else body = html`
     <div>还没有连上 OpenCodex。它负责登录和调用你的模型订阅。</div>
-    ${proxy.detail && !(localDesktop && proxy.mode === "standalone" && !proxy.installed) && html`<div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div>`}
+    ${proxy.detail && !(localDesktop && !proxy.installed) && html`<div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div>`}
     ${!proxy.installed && (localDesktop
       ? html`<div class="small muted">需要安装时，打开「更改连接…」，选「在本机运行」，展开「可选本机工具」，把 OpenCodex 和 Codex CLI 都装上。装好后退出并重新打开应用。</div>`
       : html`<div class="small muted">在运行看板的机器上执行下面的命令，装一份只给看板用的 OpenCodex。需要 Node 18 或更新版本。</div>

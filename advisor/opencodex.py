@@ -233,7 +233,7 @@ class Opencodex:
     def _desktop_command(self) -> tuple[str, ...]:
         """The desktop's optional tool uses its own Bun and never requires a system Node."""
         root = os.environ.get("ADVISOR_DESKTOP_OPENCODEX")
-        if self.mode != "standalone" or not root:
+        if not root:
             return ()
         path = Path(root)
         bun = path / "bin" / ("bun.exe" if os.name == "nt" else "bun")
@@ -244,7 +244,7 @@ class Opencodex:
         private = self.runtime / "node_modules" / ".bin" / "ocx"
         if private.is_file() and os.name != "nt":
             return (str(private),)
-        if desktop := self._desktop_command():
+        if self.mode == "standalone" and (desktop := self._desktop_command()):
             return desktop
         return (binary,) if (binary := self.binary) else ()
 
@@ -521,6 +521,7 @@ class Opencodex:
             "mode": self.mode,
             "installed": bool(self._command()),
             "desktop": self.desktop,
+            # A copy for this dashboard alone is installed, in use (standalone) or not yet.
             "private_runtime": bool(self._desktop_command())
             or (self.runtime / "node_modules" / ".bin" / "ocx").exists(),
             "harness": self.harness,

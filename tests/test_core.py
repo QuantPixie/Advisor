@@ -50,7 +50,7 @@ from advisor.llm import (
 )
 from advisor.narration import Progress, Prose, listening, narrated, tell
 from advisor.notify import CHANNELS, Message, channel_defaults, describe_channels, dispatch
-from advisor.opencodex import Opencodex, OpencodexError, catalogue
+from advisor.opencodex import PACKAGE, Opencodex, OpencodexError, catalogue
 from advisor.pagereader import KEY_VARIABLE, READS_PER_RUN, PageReader
 from advisor.prompts import SYSTEM, advisor_note, language_note, revised
 from advisor.schemas import Analysis, Reading, TriageBatch, mended, parts, strict_schema
@@ -1655,6 +1655,27 @@ async def test_the_desktop_app_names_its_own_window_for_a_missing_tool(tmp_path,
         assert "uv " not in proxy.missing(tool)
         assert "uv " in Opencodex(tmp_path, chosen["opencodex"]).missing(tool)  # a server has a terminal
     proxy._adopted = None  # the pid is made up
+    await proxy.close()
+
+
+async def test_a_copy_installed_for_the_dashboard_is_reported_before_it_is_in_use(tmp_path, monkeypatch):
+    """The setup guide offers to switch to it. Until the reader does, their own opencodex is the one asked."""
+    tool = tmp_path / "tool"
+    for file in ("bin/bun", f"node_modules/{PACKAGE}/src/cli/index.ts"):
+        (tool / file).parent.mkdir(parents=True, exist_ok=True)
+        (tool / file).touch()
+    monkeypatch.setattr(Opencodex, "_identity", lambda self, port: asyncio.sleep(0))
+    monkeypatch.setattr(Opencodex, "binary", None)
+    monkeypatch.setenv("ADVISOR_DESKTOP_OPENCODEX", str(tool))
+    proxy = Opencodex(tmp_path, {"mode": "shared", "port": 0}, desktop=True)
+    status = await proxy.status()
+    assert status["private_runtime"] and not status["installed"] and not status["ready"]
+    assert proxy._command() == ()
+    proxy.configure({"mode": "standalone", "port": 0})
+    assert proxy._command()[0] == str(tool / "bin" / "bun")
+    monkeypatch.delenv("ADVISOR_DESKTOP_OPENCODEX")
+    proxy.configure({"mode": "shared", "port": 0})
+    assert not (await proxy.status())["private_runtime"]
     await proxy.close()
 
 

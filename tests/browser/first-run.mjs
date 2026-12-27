@@ -312,7 +312,7 @@ try {
   });
   await firstVisit(local);
   await local.getByText(/可选本机工具/).waitFor();
-  assert.doesNotMatch(await local.locator(".guide").innerText(), /uv run/);
+  assert.doesNotMatch(await local.locator(".guide").innerText(), /uv run|ocx start/, "nothing to type in a desktop app");
   await local.getByText(/把 OpenCodex 和 Codex CLI 都装上/).waitFor();
   await local.getByRole("button", { name: "改用看板自带的实例" }).waitFor();
   // OpenCodex alone cannot answer: the second tool is named, and a test bound to fail is not offered.
@@ -323,12 +323,20 @@ try {
   assert.doesNotMatch(await local.locator(".guide").innerText(), /uv (run|sync)/);
   await highlighted(local, "model", ".guide-check");
   await check(local, "guide-2-desktop-no-codex");
-  // The dashboard's own OpenCodex lists models before anybody has signed in, and what a test then says is no
-  // help. The account comes first, a failed test says so, and once its page has been opened the test is next.
-  await post("/test-only/proxy", { state: "no-account" });
-  await local.getByRole("button", { name: "重新检测" }).click();
-  const account = local.getByRole("link", { name: "登录模型账号" });
+  // Both are installed and the dashboard still looks for the reader's own: switching to its copy is next.
   const next = local.locator(".guide-step.current .btn.primary");
+  await post("/test-only/proxy", { state: "unused" });
+  await local.getByRole("button", { name: "重新检测" }).click();
+  await local.getByText("看板专用的 OpenCodex 已经装好，还没有启用。").waitFor();
+  assert.equal((await next.innerText()).trim(), "改用看板自带的实例");
+  assert.doesNotMatch(await local.locator(".guide").innerText(), /ocx start/);
+  await highlighted(local, "model", ".guide-step.current .primary");
+  await check(local, "guide-2-desktop-unused");
+  // That copy lists models before anybody has signed in, and what a test then says is no help. The account
+  // comes first, a failed test says so, and once its page has been opened the test is next.
+  await post("/test-only/proxy", { state: "no-account" });
+  await next.click();
+  const account = local.getByRole("link", { name: "登录模型账号" });
   assert.equal(await account.getAttribute("href"), "http://localhost:10100/");
   assert.equal((await next.innerText()).trim(), "登录模型账号");
   await highlighted(local, "model", ".guide-step.current .primary");
