@@ -102,7 +102,9 @@
     Code logins, settings and hooks play no part. Codex is given opencodex's model list edited by rule
     (`codexrun.catalog`: plain tools and Codex's search for every model) and never writes to it. Which
     harness runs is the reader's to choose (`opencodex.harness`). An instance of ours runs with a private `HOME` and may not touch
-    the user's opencodex, Codex or Claude Code configuration. Its dashboard refuses to be framed and
+    the user's opencodex, Codex or Claude Code configuration. Create its `.codex` folder before it starts
+    (`Opencodex.make_home`): without one opencodex answers and never counts itself ready. It lists models
+    before anybody has signed in, so a list is no evidence of an account. Its dashboard refuses to be framed and
     listens on loopback only: link to it, and never proxy it, strip its headers, or answer the consent
     prompts its command line shows (stars, telemetry, account risk). Follow the `AGENTS_INSTALL.md`
     shipped inside the opencodex package. Model names and efforts from Models → Task assignments end up on a command

@@ -218,6 +218,13 @@ class Opencodex:
         """Where ``advisor opencodex install`` puts a copy of opencodex that belongs to this service."""
         return self._root / "runtime"
 
+    def make_home(self) -> None:
+        """Create the private home, with the folder opencodex writes its model list for Codex to at startup.
+
+        Without that folder opencodex runs and answers, but never counts itself ready.
+        """
+        (self.home / ".codex").mkdir(parents=True, exist_ok=True)
+
     @property
     def binary(self) -> str | None:
         private = self.runtime / "node_modules" / ".bin" / "ocx"
@@ -360,7 +367,7 @@ class Opencodex:
         command = self._command()
         if not command:
             raise OpencodexError(self.missing("OpenCodex"))
-        self.home.mkdir(parents=True, exist_ok=True)
+        self.make_home()
         log_path = self._root / "proxy.log"
         with log_path.open("ab") as log:
             self._process = await asyncio.create_subprocess_exec(

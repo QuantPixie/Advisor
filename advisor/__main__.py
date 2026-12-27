@@ -44,7 +44,7 @@ def opencodex_command(arguments: list[str], config: Config) -> int:
     if not binary:
         print("这台机器上还没有 opencodex：先运行 uv run advisor opencodex install", file=sys.stderr)
         return 1
-    instance.home.mkdir(parents=True, exist_ok=True)
+    instance.make_home()
     os.execve(binary, [binary, *arguments], instance.environment())
 
 

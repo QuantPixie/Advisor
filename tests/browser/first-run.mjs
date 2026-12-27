@@ -320,9 +320,26 @@ try {
   await local.getByRole("button", { name: "重新检测" }).click();
   await local.getByText(/点「安装 Codex CLI…」/).waitFor();
   assert.equal(await local.getByRole("button", { name: "测试并使用" }).count(), 0);
-  assert.doesNotMatch(await local.locator(".guide").innerText(), /uv (run|sync)|这台机器上的模型已经可用/);
+  assert.doesNotMatch(await local.locator(".guide").innerText(), /uv (run|sync)/);
   await highlighted(local, "model", ".guide-check");
   await check(local, "guide-2-desktop-no-codex");
+  // The dashboard's own OpenCodex lists models before anybody has signed in, and what a test then says is no
+  // help. The account comes first, a failed test says so, and once its page has been opened the test is next.
+  await post("/test-only/proxy", { state: "no-account" });
+  await local.getByRole("button", { name: "重新检测" }).click();
+  const account = local.getByRole("link", { name: "登录模型账号" });
+  const next = local.locator(".guide-step.current .btn.primary");
+  assert.equal(await account.getAttribute("href"), "http://localhost:10100/");
+  assert.equal((await next.innerText()).trim(), "登录模型账号");
+  await highlighted(local, "model", ".guide-step.current .primary");
+  await check(local, "guide-2-desktop-no-account");
+  await local.getByRole("button", { name: "测试并使用" }).click();
+  assert.match(await local.locator('.guide [role="alert"]').innerText(), /not signed in\s+如果还没登录过模型账号，先登录再测试。/);
+  await check(local, "guide-2-desktop-test-failed");
+  await local.context().route("http://localhost:10100/**", (route) => route.fulfill({ body: "" }));
+  const [tab] = await Promise.all([local.waitForEvent("popup"), account.click()]);
+  await tab.close();
+  assert.equal((await next.innerText()).trim(), "测试并使用");
   await local.context().close();
   await post("/test-only/proxy", { state: "signed-out" });
   await press(desk, "重新检测");
@@ -395,7 +412,7 @@ try {
   await firstVisit(phone);
   await phone.locator(".guide").waitFor();
   assert.doesNotMatch(await phone.locator(".guide").innerText(), /[一-鿿]/);
-  await phone.getByText("A model is already available on this machine.").waitFor();
+  await phone.getByText("Adding a stock starts sorting its news and writing an analysis right away").waitFor();
   await check(phone, "guide-1-phone-dark-en");
   await walkthrough(phone, true);
   await phone.getByRole("button", { name: "Close guide" }).click();

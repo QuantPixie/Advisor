@@ -106,7 +106,7 @@ function Stocks({ data, guide, add, reload }) {
         ${busy === symbol ? html`<span class="spinner"></span>` : html`<${Icon} name=${added ? "check" : "plus"} size=${13} />`}${symbol}</button>`;
     })}</div>
     ${add}
-    ${spends && html`<div class="small muted">这台机器上的模型已经可用。加入股票后会马上整理新闻、写研判，用的是你自己的订阅额度。</div>`}`}
+    ${spends && html`<div class="small muted">加入股票后会马上整理新闻、写研判，用的是你自己的订阅额度。</div>`}`}
   <//>`;
 }
 
@@ -114,15 +114,17 @@ const INSTALL = "uv run advisor opencodex install";
 
 function Model({ guide, localDesktop }) {
   const [busy, setBusy] = useState("");
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState(null);
+  const [visited, setVisited] = useState(false);  // the page an account is signed in to on has been opened from here
   const { setup, done, samples, look } = guide;
   const proxy = setup.data?.proxy;
   const current = guide.current === "model";
   const waiting = Boolean(!done.model && proxy?.ready && !proxy.models.length);
+  const accountFirst = proxy?.mode === "standalone" && !visited;
   const run = async (name, work) => {
     setBusy(name);
-    setProblem("");
-    try { await work(); } catch (error) { setProblem(error.message); } finally { setBusy(""); }
+    setProblem(null);
+    try { await work(); } catch (error) { setProblem({ name, text: error.message }); } finally { setBusy(""); }
   };
   // The account is being signed in to in another tab: this page notices by itself.
   useEffect(() => {
@@ -142,25 +144,33 @@ function Model({ guide, localDesktop }) {
   const recheck = html`<button type="button" class="btn small guide-check" disabled=${Boolean(busy)} onClick=${() => run("look", look)}>
     <${Icon} name="refresh" size=${13} />重新检测</button>`;
   const remote = !LOCAL_HOSTS.includes(location.hostname);
+  const tunnel = proxy?.ready && remote && html`<div class="small muted">你在用另一台设备访问。先在这台设备上运行下面的命令，保持它开着，再打开管理界面。</div>
+    <code class="guide-code">${`ssh -L ${proxy.port}:127.0.0.1:${proxy.port} user@${location.hostname}`}</code>`;
+  const signIn = (primary) => html`<a class=${primary ? "btn primary" : "btn"} href=${proxy.dashboard_url} target="_blank" rel="noopener noreferrer"
+    onClick=${() => setVisited(true)}><${Icon} name="external" />登录模型账号</a>`;
   let body = null;
   if (done.model || !current || api.history) body = null;
   else if (setup.error) body = html`<div class="note"><${Icon} name="alert" /><div>${setup.error.message}</div></div><div>${recheck}</div>`;
   else if (!proxy) body = guide.looking || setup.loading
     ? html`<div class="row small muted" role="status"><span class="spinner"></span>正在检测这台机器上的 OpenCodex</div>`
     : html`<div>还没有检测结果。</div><div>${recheck}</div>`;
+  else if (proxy.ready && proxy.models.length && lacksCodex(proxy)) body = html`
+    <div>OpenCodex 已经打开。</div>
+    <div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div><div>${recheck}</div>`;
+  // OpenCodex lists models before anybody has signed in, and does not say whether somebody has. The dashboard's
+  // own instance starts with no account, so there the account comes first. A reader's own is likely to have one.
   else if (proxy.ready && proxy.models.length) body = html`
-    <div>${t`找到了可用的 OpenCodex，里面有 ${proxy.models.length} 个模型。`}</div>
+    <div>OpenCodex 已经打开。第一次用，先在它的管理界面里登录模型账号，再回来测试。登录过的，直接测试。</div>
     ${proxy.detail && html`<div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div>`}
-    ${!lacksCodex(proxy) && html`<div class="small muted">会发一个很短的测试问题，确认能用后开始工作。之后的新闻整理和研判都用你自己的订阅额度。</div>`}
-    <div class="row wrap">${!lacksCodex(proxy) && html`<button type="button" class="btn primary" disabled=${Boolean(busy)} onClick=${use}>
-      ${busy === "use" && html`<span class="spinner"></span>`}测试并使用</button>`}${recheck}</div>`;
+    ${tunnel}
+    <div class="small muted">测试时会发一个很短的问题，确认能用后开始工作。之后的新闻整理和研判都用你自己的订阅额度。</div>
+    <div class="row wrap">${signIn(accountFirst)}<button type="button" class=${accountFirst ? "btn" : "btn primary"} disabled=${Boolean(busy)} onClick=${use}>
+      ${busy === "use" && html`<span class="spinner"></span>`}测试并使用</button>${recheck}</div>`;
   else if (proxy.ready) body = html`
     <div>OpenCodex 已经打开，还没有登录模型账号。</div>
     <div class="small muted">在它的管理界面里登录你的订阅账号，登录后这里会自动更新。授权提示由你自己确认。</div>
-    ${remote && html`<div class="small muted">你在用另一台设备访问。先在这台设备上运行下面的命令，保持它开着，再打开管理界面。</div>
-      <code class="guide-code">${`ssh -L ${proxy.port}:127.0.0.1:${proxy.port} user@${location.hostname}`}</code>`}
-    <div class="row wrap"><a class="btn primary" href=${proxy.dashboard_url} target="_blank" rel="noopener noreferrer">
-      <${Icon} name="external" />登录模型账号</a>${recheck}</div>`;
+    ${tunnel}
+    <div class="row wrap">${signIn(true)}${recheck}</div>`;
   else body = html`
     <div>还没有连上 OpenCodex。它负责登录和调用你的模型订阅。</div>
     ${proxy.detail && !(localDesktop && proxy.mode === "standalone" && !proxy.installed) && html`<div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div>`}
@@ -178,7 +188,8 @@ function Model({ guide, localDesktop }) {
   return html`<${Step} number="2" name="model" title="连一个模型" done=${done.model} current=${current}
     note=${api.history ? t("教程已经备好计划，这一步不用做。") : samples ? t("演示用内置回答，不调用模型，也不花额度。") : done.model ? t("模型已经能用，花的是你自己的订阅额度。") : t("新闻整理和研判靠它完成，用你自己的订阅额度。")}>
     ${body}
-    ${problem && html`<div class="note serious" role="alert"><${Icon} name="alert" /><div>${problem}</div></div>`}
+    ${problem && html`<div class="note serious" role="alert"><${Icon} name="alert" /><div>${problem.text}
+      ${problem.name === "use" && html`<div>如果还没登录过模型账号，先登录再测试。</div>`}</div></div>`}
   <//>`;
 }
 

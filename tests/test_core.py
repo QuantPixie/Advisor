@@ -1587,6 +1587,39 @@ async def test_opencodex_is_found_or_started_but_never_mistaken_for_someone_else
     assert signalled == [(77, signal.SIGTERM)]  # ours, left running by an earlier process; never the user's
 
 
+async def test_our_own_opencodex_has_the_folder_it_needs_to_be_ready(tmp_path, monkeypatch):
+    """On a new machine opencodex answered but never counted itself ready: its Codex home was missing."""
+    answering: dict[int, dict[str, Any]] = {}
+    proxy = Opencodex(tmp_path, {"mode": "standalone", "port": 0})
+    codex_home = proxy.home / ".codex"
+
+    async def identity(self: Opencodex, port: int) -> dict[str, Any] | None:
+        return answering.get(port)
+
+    async def launch(*command: str, env: dict[str, str], **_: Any) -> Any:
+        state = "ready" if codex_home.is_dir() else "failed"  # as opencodex 2.100.27 has it
+        assert command[1:3] == ("start", "--port") and env["CODEX_HOME"] == str(codex_home)
+        answering[int(command[3])] = {"service": "opencodex", "status": state, "pid": 77}
+        return SimpleNamespace(pid=77, returncode=None if state == "ready" else 1)
+
+    monkeypatch.setattr(Opencodex, "binary", "ocx")
+    monkeypatch.setattr(Opencodex, "_identity", identity)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+    monkeypatch.delenv("ADVISOR_DESKTOP_OPENCODEX", raising=False)
+    assert await proxy.ensure() == "http://127.0.0.1:10190"
+    proxy._process = None  # the pid is made up
+    await proxy.close()
+
+
+def test_opencodex_commands_run_in_the_same_home(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(Opencodex, "binary", "ocx")
+    monkeypatch.setattr(os, "execve", lambda program, arguments, env: asked.append((arguments, env)))
+    entry.opencodex_command(["login", "codex"], Config("127.0.0.1", 0, tmp_path, "", "", demo=False))
+    ((arguments, env),) = asked
+    assert arguments == ["ocx", "login", "codex"] and Path(env["CODEX_HOME"]).is_dir()
+
+
 async def test_the_desktop_app_names_its_own_window_for_a_missing_tool(tmp_path, monkeypatch):
     """Its reader has no terminal and no uv, so nothing missing may be answered with a command to run."""
     answering: dict[int, dict[str, Any]] = {}
