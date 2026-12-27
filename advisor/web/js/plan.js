@@ -14,7 +14,7 @@ import { PlanShare } from "./plan-share.js";
 import { AfterEvent, overBudget } from "./risk.js";
 import { asksNow, atOnce, choiceOf, eventDay, eventStands, eventState, eventWhen, inOptions, inOrder, lineAt, lineIf, lineState, lineWhen, PlanGraph, reviewTime, playDoes, playOf, priceLines, stepDoes, UNWATCHED } from "./plangraph.js";
 import { Account, Confirm, Notes, Prepared, PreparedStanding, SIDE, StandingConfirm, StandingRow, TYPE, useAuthorise, useSubmit } from "./ticket.js";
-import { Chip, Icon, Modal, Term, toast, useLive } from "./ui.js";
+import { Chip, Icon, Modal, NumberInput, Term, toast, useLive } from "./ui.js";
 import { OptionOrder, prepareTogether, Slip, TogetherConfirm, topicAsks, topicBrief, topicOf, topics, unarranged, WaysWindow } from "./ways.js";
 
 const SENT = { submitted: t("已提交到券商"), refused: t("没有提交"), awaiting_approval: t("等待券商 App 审批"), unknown: t("结果未知"), not_sent: t("没有发出") };
@@ -379,11 +379,11 @@ function SendInline({ symbol, step, order, onSubmitted, onDraft, onDecline }) {
             <${Icon} name="refresh" size=${14} />重新核对</button>${tune}</div>`}
     ${tuning && html`<div class="advance-form">
       <label class="ticket-field"><span class="head">${draft.side === "buy" ? t("买入股数") : t("卖出股数")}</span>
-        <span class="ticket-input"><input type="number" min="1" step="1" inputmode="numeric" value=${draft.shares ?? ""} onInput=${set("shares")} /><span class="aside">股</span></span></label>
+        <span class="ticket-input"><${NumberInput} min="1" step="1" inputmode="numeric" value=${draft.shares} onInput=${set("shares")} /><span class="aside">股</span></span></label>
       ${draft.type.includes("limit") && html`<label class="ticket-field"><span class="head">限价</span>
-        <span class="ticket-input"><input type="number" min="0" step="0.01" inputmode="decimal" value=${draft.limit_price ?? ""} onInput=${set("limit_price")} /></span></label>`}
+        <span class="ticket-input"><${NumberInput} min="0" step="0.01" inputmode="decimal" value=${draft.limit_price} onInput=${set("limit_price")} /></span></label>`}
       ${draft.type.startsWith("stop") && html`<label class="ticket-field"><span class="head">触发价</span>
-        <span class="ticket-input"><input type="number" min="0" step="0.01" inputmode="decimal" value=${draft.stop_price ?? ""} onInput=${set("stop_price")} /></span></label>`}
+        <span class="ticket-input"><${NumberInput} min="0" step="0.01" inputmode="decimal" value=${draft.stop_price} onInput=${set("stop_price")} /></span></label>`}
       ${onDraft && html`<div class="ticket-field"><span class="head">其他项目</span>
         <button data-try type="button" class="ticket-link" onClick=${() => onDraft(draft)}>更多订单参数</button></div>`}
     </div>`}
@@ -461,16 +461,16 @@ export function Advance({ symbol, advisoryId, target, branch, template, standing
     ${!auto && trading?.enabled && html`<div class="small muted">想让它届时自动提交？在${html`<a href="#/settings?group=trading">设置</a>`}的“访问与下单”里开启“预授权”。</div>`}
     ${auto && tuning && html`<div class="advance-form">
       <label class="ticket-field"><span class="head">${selling ? (stop ? t("未受保护可卖股数的百分比") : t("卖出持仓的百分比")) : t("买入股数")}</span>
-        <span class="ticket-input"><input type="number" min="1" max=${selling ? 100 : null} step="1" inputmode="numeric"
-          value=${(selling ? draft.sell_pct : draft.shares) ?? ""} onInput=${number(selling ? "sell_pct" : "shares")} /><span class="aside">${selling ? "%" : t("股")}</span></span></label>
+        <span class="ticket-input"><${NumberInput} min="1" max=${selling ? 100 : null} step="1" inputmode="numeric"
+          value=${selling ? draft.sell_pct : draft.shares} onInput=${number(selling ? "sell_pct" : "shares")} /><span class="aside">${selling ? "%" : t("股")}</span></span></label>
       ${!selling && html`<${BuyRange} draft=${draft} original=${template.shares} reference=${reference} onChange=${number("shares")} />`}
       <div class="ticket-field"><span class="head">怎么成交</span>
         <div class="segmented">${[["limit", t("限价")], ["market", t("市价")]].map(([key, label]) => html`<button type="button" key=${key}
           class=${draft.type === key ? "on" : ""} onClick=${() => set({ type: key, limit_price: draft.limit_price ?? template.limit_price ?? null })}>${label}</button>`)}</div></div>
       ${draft.type === "limit" && html`<label class="ticket-field"><span class="head">限价</span>
-        <span class="ticket-input"><input type="number" min="0" step="0.01" inputmode="decimal" value=${draft.limit_price ?? ""} onInput=${number("limit_price")} /></span></label>`}
+        <span class="ticket-input"><${NumberInput} min="0" step="0.01" inputmode="decimal" value=${draft.limit_price} onInput=${number("limit_price")} /></span></label>`}
       ${!selling && html`<label class="ticket-field"><span class="head">随单挂出的止损（可不填）</span>
-        <span class="ticket-input"><input type="number" min="0" step="0.01" inputmode="decimal" value=${draft.stop_loss ?? ""} onInput=${number("stop_loss")} /></span></label>`}
+        <span class="ticket-input"><${NumberInput} min="0" step="0.01" inputmode="decimal" value=${draft.stop_loss} onInput=${number("stop_loss")} /></span></label>`}
       <div class="ticket-field"><span class="head">提交后的有效期</span>
         <div class="segmented">${[["gtc", t("撤销前有效", "choice")], ["day", t("当日有效", "choice")]].map(([key, label]) => html`<button type="button" key=${key}
           data-term=${key} class=${draft.time_in_force === key ? "on" : ""} onClick=${() => set({ time_in_force: key })}>${label}</button>`)}</div></div>
@@ -478,7 +478,7 @@ export function Advance({ symbol, advisoryId, target, branch, template, standing
         <div class="segmented">${[[true, t("也执行")], [false, t("不执行")]].map(([on, label]) => html`<button type="button" key=${label}
           class=${(draft.extended_pct != null) === on ? "on" : ""} onClick=${() => set({ extended_pct: on ? draft.extended_pct ?? early : null })}>${label}</button>`)}</div></div>`}
       ${early != null && draft.extended_pct != null && html`<label class="ticket-field"><span class="head">${selling ? t("盘前盘后的限价比当时价格低") : t("盘前盘后的限价比当时价格高")}</span>
-        <span class="ticket-input"><input type="number" min="0.05" max="2" step="0.05" inputmode="decimal" value=${draft.extended_pct || ""}
+        <span class="ticket-input"><${NumberInput} min="0.05" max="2" step="0.05" inputmode="decimal" value=${draft.extended_pct || ""} asTyped
           onInput=${(event) => set({ extended_pct: Number(event.target.value) || 0 })} /><span class="aside">%</span></span></label>`}
       ${early != null && html`<div class="small muted">${draft.extended_pct != null
         ? t("盘前盘后（美东时间 4:00–9:30、16:00–20:00）只有限价单能成交：到价时发出含盘前盘后的限价单，撤销前有效，没成交就一直挂在券商，直到成交或你撤掉。")
@@ -1401,7 +1401,7 @@ function PlanSizing({ symbol, written, plan, amount, onAmount, sizing, onMultipl
     ${plan.entries.length > 0 && html`<details class="plan-more"><summary>按金额试算</summary>
       <div class="stack tight">
         <label class="row wrap"><span>剩余买入预算</span>
-          <span class="ticket-input plan-manual-amount"><input type="number" min="0" step="any" inputmode="decimal"
+          <span class="ticket-input plan-manual-amount"><${NumberInput} min="0" step="any" inputmode="decimal" asTyped
             value=${amount ?? (budget.deploying != null ? Math.round(budget.deploying) : "")} placeholder="金额（美元）" disabled=${busy}
             onInput=${(event) => { const value = event.currentTarget.valueAsNumber; onAmount(Number.isFinite(value) ? Math.max(0, value) : null); }} />
             <span class="aside">美元</span></span></label>

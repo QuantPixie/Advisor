@@ -43,6 +43,12 @@ const card = (page) => page.getByRole("dialog", { name: /NVDA|AAPL/ }).first();
 const item = (page, key) => page.locator(`.long-item[data-item="${key}"]`);
 const confirmSend = (page) => page.locator(".long-card").getByRole("button", { name: /^(确认提交|Confirm and send)$/ });
 const confirmAhead = (page) => page.locator(".long-card").getByRole("button", { name: /^(确认预授权|Confirm in advance)$/ });
+// Key by key, as a reader types: setting the value in one go passes over a field that spoils what is typed.
+const type = async (field, text) => {
+  await field.press("ControlOrMeta+a");
+  await field.pressSequentially(text);
+  assert.equal(await field.inputValue(), text);
+};
 
 // Simulate the optional filing reader separately. The card must never start a model on arrival.
 async function disclosure(page, width) {
@@ -212,7 +218,9 @@ try {
 
   // A changed order cannot be confirmed until it has been checked again.
   await first.getByRole("button", { name: "微调数量和价格" }).click();
-  await first.locator("input[type=number]").first().fill("2");
+  await type(first.getByLabel("买入股数"), "2");
+  const asked = Math.floor(Number(await first.getByLabel("限价").inputValue())) - 1 + ".05";
+  await type(first.getByLabel("限价"), asked);
   await first.getByText("你改了这张单，需要重新核对后才能确认。").waitFor();
   assert.equal(await confirmSend(page).count(), 0);
   await first.getByRole("button", { name: "重新核对" }).click();
@@ -227,7 +235,7 @@ try {
   await card(page).locator(".long-done").getByText("已提交到券商，成交以券商回执为准。").waitFor();
   let sent = (await desk()).sent;
   assert.equal(sent.length, 1);
-  assert.deepEqual([sent[0].symbol, sent[0].side, sent[0].qty, sent[0].type], ["NVDA", "buy", "2", "limit"]);
+  assert.deepEqual([sent[0].symbol, sent[0].side, sent[0].qty, sent[0].type, sent[0].limit_price], ["NVDA", "buy", "2", "limit", asked]);
   await card(page).locator(".long-done").getByText(/^下一步 · /).waitFor();
   const second = card(page).locator(".long-item.open");
   assert.equal(await second.count(), 1, "one thing is open at a time");
@@ -472,6 +480,18 @@ try {
   const ticket = page.getByRole("dialog", { name: /手动拟单/ });
   await ticket.waitFor();
   assert.ok((await ticket.locator("input").evaluateAll((inputs) => inputs.map((input) => Number(input.value)))).includes(Number(limit)));
+  // A decimal is kept as it is typed. An amount too: it buys whole shares, and says what they come to once it is left.
+  for (const price of ["134.79", "0.05", "100.05"]) await type(ticket.getByLabel("价格", { exact: true }), price);
+  await ticket.getByRole("button", { name: "按金额填" }).click();
+  const amount = ticket.getByLabel("金额（美元）");
+  await type(amount, "100");
+  await ticket.getByText("0 股", { exact: true }).waitFor();
+  await type(amount, "1000");
+  await ticket.getByText("9 股", { exact: true }).waitFor();
+  await amount.blur();
+  assert.equal(await amount.inputValue(), "900.45");
+  await ticket.getByRole("checkbox", { name: "止损" }).check();
+  await type(ticket.getByLabel("止损价"), "90.05");
   await page.keyboard.press("Escape");
   await ticket.waitFor({ state: "detached" });
   await card(page).waitFor();

@@ -35,9 +35,12 @@ export async function checkTutorial({ page, base, home, lang, fit, snap, label }
       if (step === 4) await snap("tutorial-" + id);
       // Playwright refuses a control that the prompt or another part of the page covers.
       const kind = await target.evaluate((node) => node.tagName);
-      if (kind === "INPUT") await target.fill(waiting.shift());
-      else if (kind === "SELECT") await target.selectOption(waiting.shift());
+      if (kind === "SELECT") await target.selectOption(waiting.shift());
       else await target.click();
+      if (kind !== "INPUT") continue;
+      // Key by key, as a visitor types: setting the value in one go passes over a field that spoils what is typed.
+      await target.press("ControlOrMeta+a");
+      await target.pressSequentially(waiting.shift());
     }
     assert.deepEqual(waiting, [], label + " " + id);
     await fit();

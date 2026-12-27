@@ -9,7 +9,7 @@ import { api } from "./api.js";
 import { ago, dateTime, integer, pct, plain, price as money, usd } from "./format.js";
 import { html, t } from "./i18n.js";
 import { useState } from "./lib.js";
-import { brokerName, Chip, Icon, Modal, toast } from "./ui.js";
+import { brokerName, Chip, Icon, Modal, NumberInput, toast } from "./ui.js";
 
 const TYPES = [["market", t("市价")], ["limit", t("限价")], ["stop", t("止损")], ["stop_limit", t("止损限价")]];
 const TYPE_CODE = { market: "MARKET", limit: "LIMIT", stop: "STOP", stop_limit: "STOP LIMIT" };
@@ -83,11 +83,11 @@ export async function copy(text) {
   }
 }
 
-function Price({ label, control, value, onInput, aside, action, disabled }) {
+function Price({ label, control, value, asTyped, onInput, aside, action, disabled }) {
   return html`<div class="ticket-field">
     <div class="head"><span>${label}</span>${control}</div>
     <div class=${`ticket-input ${disabled ? "off" : ""}`}>
-      <input type="number" aria-label=${label} step="0.01" min="0" inputmode="decimal" value=${value ?? ""} disabled=${disabled} onInput=${onInput} />
+      <${NumberInput} key=${label} aria-label=${label} step="0.01" min="0" inputmode="decimal" value=${value} asTyped=${asTyped} disabled=${disabled} onInput=${onInput} />
       ${aside && html`<span class="aside">${aside}</span>`}${action}
     </div>
   </div>`;
@@ -308,7 +308,7 @@ function Reprice({ order, onAsk, onClose }) {
   const changed = fields.some(([key]) => prices[key] > 0 && prices[key] !== order[key]) && fields.every(([key]) => prices[key] > 0);
   return html`<form class="working-edit" onSubmit=${(event) => { event.preventDefault(); if (changed) onAsk(Object.fromEntries(fields.map(([key]) => [key, prices[key]]))); }}>
     ${fields.map(([key, label]) => html`<label key=${key}><span class="small muted">${label}</span>
-      <input class="input" type="number" step="0.01" min="0" inputmode="decimal" value=${prices[key] ?? ""}
+      <${NumberInput} class="input" step="0.01" min="0" inputmode="decimal" value=${prices[key]}
         onInput=${(event) => setPrices({ ...prices, [key]: event.target.value === "" ? null : Number(event.target.value) })} /></label>`)}
     <button type="submit" class="btn small primary" disabled=${!changed}>核对改价</button>
     <button type="button" class="btn small" onClick=${onClose}>取消</button>
@@ -468,8 +468,8 @@ export function OrderTicket({ symbol, order, onChange, draft, quote, account, po
     <${Price} label=${byAmount ? t("金额（美元）") : t("股数")}
       control=${html`<button type="button" class="ticket-link" onClick=${() => setByAmount(!byAmount)}>
         <${Icon} name="refresh" size=${12} />${byAmount ? t("按股数填") : t("按金额填")}</button>`}
-      value=${quantity} onInput=${setQuantity}
-        aside=${byAmount ? (order.shares ? t`${integer(order.shares)} 股` : "") : notional ? usd(notional) : ""} />
+      value=${quantity} asTyped=${byAmount} onInput=${setQuantity}
+        aside=${byAmount ? (order.shares != null ? t`${integer(order.shares)} 股` : "") : notional ? usd(notional) : ""} />
 
     <div class="ticket-note">
       <span>订单金额</span>

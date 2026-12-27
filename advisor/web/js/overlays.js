@@ -15,7 +15,7 @@ import { dateTime, day, integer, plain, price as money, usd } from "./format.js"
 import { html, t } from "./i18n.js";
 import { useState } from "./lib.js";
 import { Confirm, StandingConfirm, StandingRow, STATUS, copy } from "./ticket.js";
-import { Chip, Icon, toast } from "./ui.js";
+import { Chip, Icon, NumberInput, toast } from "./ui.js";
 
 const GROUPS = [
   ["position", t("给已有持仓加保护"), t("止损单挡不住跳空：下面几种做法到期前都把卖出价保在行权价上。")],
@@ -90,9 +90,9 @@ export function Send({ symbol, legs, most, price, trading, verb = t("核对并�
   const ahead = use && trading.standing;
   return html`<div class="working-edit">
     <label><span class="small muted">张数（最多 ${most}）</span>
-      <input class="input" type="number" min="1" max=${most} step="1" inputmode="numeric" value=${contracts ?? ""} onInput=${typed("contracts")} /></label>
+      <${NumberInput} class="input" min="1" max=${most} step="1" inputmode="numeric" value=${contracts} onInput=${typed("contracts")} /></label>
     <label><span class="small muted">${paired ? t("每股净付出（净收入填负数）") : t("限价（每股）")}</span>
-      <input class="input" type="number" step="0.01" inputmode="decimal" value=${limit ?? ""} onInput=${typed("limit")} /></label>
+      <${NumberInput} class="input" step="0.01" inputmode="decimal" value=${limit} onInput=${typed("limit")} /></label>
     <button type="button" class="btn small primary" disabled=${!ready || checking}
       onClick=${check("orders/confirmation", { ...(use || {}), ...ticket }, setPrepared, t("这笔期权委托没有通过核对"))}>
       ${checking ? t("正在核对账户…") : `${verb} · ${trading.broker} ${trading.paper ? t("模拟盘") : t("实盘")}`}</button>

@@ -392,6 +392,23 @@ export function Switch({ checked, onChange, label, disabled = false }) {
   </label>`;
 }
 
+/**
+ * A number field for a form that keeps a number. What is typed stays as typed for as long as it means
+ * the number the form has: written back at every key, "134." turns into "134" with the caret at its
+ * start and the next digit lands in front, so that 134.79 came out as 79134. Any other number the form
+ * comes to have (a slider, a line dragged on the chart, the latest quote) is shown at once.
+ * `asTyped`: the form makes another number of the text (whole shares out of an amount), so the text is
+ * left alone until the reader leaves the field.
+ */
+export function NumberInput({ value, asTyped = false, onInput, ...props }) {
+  const field = useRef(null);
+  const [typing, setTyping] = useState(false);
+  const text = field.current?.value;
+  const kept = asTyped ? typing : text && Number(text) === value;
+  return html`<input type="number" ref=${field} ...${props} value=${kept ? text : value ?? ""}
+    onInput=${(event) => { setTyping(true); onInput(event); }} onBlur=${() => setTyping(false)} />`;
+}
+
 export function Drawer({ title, onClose, wide = false, children }) {
   const dialog = useDialog(onClose);
   return html`<div class="scrim" onClick=${onClose}></div>

@@ -69,6 +69,11 @@ async function walkthrough(page, phone = false) {
     await check(page, `tour-${lang}-${step}`);
     return node;
   };
+  // Key by key, as a reader types: setting the value in one go passes over a field that spoils what is typed.
+  const type = async (field, text) => {
+    await field.press("ControlOrMeta+a");
+    await field.pressSequentially(text);
+  };
   const activate = async (step, count) => {
     const button = await target(step, count);
     if (phone) await button.tap();
@@ -169,7 +174,7 @@ async function walkthrough(page, phone = false) {
   await choose("edit");
   for (let i = 1; i <= 2; ++i) await activate(i, 8);
   const limit = await target(3, 8);
-  await limit.fill("134.79");
+  await type(limit, "134.79");
   for (let i = 4; i <= 5; ++i) await activate(i, 8);
   assert.match(await card.locator(".long-inline").innerText(), /134\.81/);
   assert.match(await card.locator(".long-inline").innerText(), /134\.79/);
@@ -183,9 +188,9 @@ async function walkthrough(page, phone = false) {
   await choose("batch");
   await activate(1, 9);
   const number = await target(2, 9);
-  await number.fill("1");
+  await type(number, "1");
   assert.equal(await number.getAttribute("data-guided"), "2");
-  await number.fill("4");
+  await type(number, "4");
   for (let i = 3; i <= 5; ++i) await activate(i, 9);
   const preview = page.locator(".modal");
   assert.match(await preview.innerText(), /134\.81/);
@@ -205,7 +210,7 @@ async function walkthrough(page, phone = false) {
 
   await choose("size");
   for (let i = 1; i <= 3; ++i) await activate(i);
-  await (await target(4)).fill("134.81");
+  await type(await target(4), "134.81");
   await activate(5);
   await activate(6);
   await target(7);
@@ -258,7 +263,7 @@ async function walkthrough(page, phone = false) {
   await (await target(6)).selectOption("extended");
   const maximum = await target(7);
   assert.equal(await maximum.inputValue(), "");
-  await maximum.fill("134.81");
+  await type(maximum, "134.81");
   await finished("event");
   await choose("approve");
   await target(1);

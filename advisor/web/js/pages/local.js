@@ -1,7 +1,7 @@
 // This workspace owns no broker, assistant, server-side run or foreground-watch state.
 import { html, language, t } from "../i18n.js";
 import { useEffect, useMemo, useRef, useState } from "../lib.js";
-import { Card, Chip, Icon, Segmented, ViewSwitch } from "../ui.js";
+import { Card, Chip, Icon, NumberInput, Segmented, ViewSwitch } from "../ui.js";
 import { initialLimits, MAX_FILE, parseReplay, replay } from "../local-replay.js";
 import { localExample } from "../local-demo.js";
 
@@ -38,7 +38,7 @@ export function Controls({ data, settings, update }) {
   const groups = useMemo(() => [...new Set(data.days.flatMap((d) => d.signals.map((s) => s.group)))].sort(), [data]);
   const set = (key, value) => update({ ...settings, [key]: value });
   const count = (key, label, min, max) => html`<label class="day-field">${label}
-    <input type="number" class="input" min=${min} max=${max} step="1" value=${settings[key]}
+    <${NumberInput} class="input" min=${min} max=${max} step="1" value=${settings[key]}
       onInput=${(e) => set(key, e.currentTarget.value === "" ? "" : e.currentTarget.valueAsNumber)} /></label>`;
   const toggle = (key, label) => html`<label class="day-check">
     <input type="checkbox" checked=${settings[key]} onChange=${(e) => set(key, e.currentTarget.checked)} />${label}</label>`;

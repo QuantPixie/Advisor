@@ -5,7 +5,7 @@ import { ago, dateTime, integer, plain } from "../format.js";
 import { html, t } from "../i18n.js";
 import { cardLink, itemKey } from "../long-actions.js";
 import { useEffect, useRef, useState } from "../lib.js";
-import { Card, Chip, Empty, Icon, Meter, Modal, ReadError, toast, useAsync, useLive } from "../ui.js";
+import { Card, Chip, Empty, Icon, Meter, Modal, NumberInput, ReadError, toast, useAsync, useLive } from "../ui.js";
 
 const POOLS = { screen: t("新闻快筛"), poll: t("定期检索"), burst: t("突发加查"), verify: t("签署取证") };
 const SETTINGS = "#/settings?group=events";
@@ -168,7 +168,7 @@ function EditRecipe({ initial, data, close, saved }) {
     } finally { running.current = false; setBusy(false); }
   };
   const number = (key, label, min, max, step = 1) => html`<label class="field">
-    <span class="label">${label}</span><input class="input" type="number" required min=${min} max=${max} step=${step}
+    <span class="label">${label}</span><${NumberInput} class="input" required min=${min} max=${max} step=${step}
       value=${recipe[key]} onInput=${(e) => set(key, e.currentTarget.value === "" ? "" : Number(e.currentTarget.value))} /></label>`;
   return html`<${Modal} wide title=${id ? t("调整监测") : t("新增临时关注")} onClose=${close}>
     <form class="stack" onSubmit=${save}>
