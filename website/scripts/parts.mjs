@@ -1,7 +1,8 @@
 // Small pieces shared by the pages.
 export const repo = "https://github.com/QuantPixie/Advisor";
 // Links to a rule or a file in the source name this tag, so a later edit cannot move the line.
-export const release = "desktop-v1.0.0";
+export const release = "desktop-v1.1.0";
+export const version = release.replace("desktop-v", "");
 export const published = () => process.env.DESKTOP_PREVIEW === release;
 
 export const escapeText = (text) =>

@@ -1,7 +1,7 @@
 // For readers who mean to rely on it. Every section states what was checked, links to the guide and
 // says plainly what has not been done.
 import { readFileSync } from "node:fs";
-import { escapeText, guide, outside, phrases, repo } from "./parts.mjs";
+import { escapeText, guide, outside, phrases, release, repo, version } from "./parts.mjs";
 
 const steps = [
   ["data", "Quotes, news", "行情和新闻"], ["account", "Account", "账户"], ["limit", "Limit order", "限价挂单"],
@@ -115,21 +115,26 @@ export function proPage(ctx) {
       "有两项功能仍是测试版，须单独授权。它们可能错过行情，也可能亏损。",
     ), "intraday", list([
       t("Orders triggered by an official filing. You sign the exact filing, conditions, price and deadline in advance.", "由官方公告触发的订单。事先签好认哪份公告、什么条件、什么价格、何时截止。"),
-      t("In the current installers, a 10-Q or 10-K can trigger such an order on the first reading. The body of an 8-K, an SEC litigation release and an RTPR press-release headline each need two matching readings. An exhibit to an 8-K cannot trigger one.", "目前的安装包里，季报和年报凭初判即可提交。8-K 正文、SEC 诉讼公告和 RTPR 新闻稿标题，须两次判读一致。8-K 的附件不能触发。"),
+      t("By default a 10-Q or 10-K can trigger such an order on the first reading. When you sign, you can choose to wait until two readings agree. The body of an 8-K, an SEC litigation release, a supported official release and an RTPR press-release headline each need two matching readings. Of the exhibits to an 8-K only 99.1 can trigger one, and you sign for it separately.", "季报和年报默认凭初判提交，签署时可以改选两次判读一致再提交。8-K 正文、SEC 诉讼公告、受支持的官方公告和 RTPR 新闻稿标题，都须两次判读一致。8-K 的附件里只认 99.1，须另行签署。"),
+      t("Two full reports from different publishers can trigger one too, behind a switch of its own. Both have to confirm the same fact within five minutes, and each is read twice.", "两家不同媒体的全文报道也能触发，这项有单独的开关。两家须在 5 分钟内证实同一件事，每篇都要判读两次。"),
       t("Intraday strategies. They are backtested first, and a strategy trades on its own only after a separate approval.", "日内策略。先回测，另行授权之后才能自动交易。"),
     ])],
-    ["next", t("What is on the development branch?", "开发分支里已有，安装包里还没有"), t(
-      "These are written and in testing on the dev branch. The current installers do not have them.",
-      "以下功能已写进 dev 分支，正在测试。目前的安装包暂不包含。",
+    ["new", t(`What did ${version} add?`, `${version} 加了什么`), t(
+      "Version 1.0.0 did not have these. The current installers do.",
+      "下面这些 1.0.0 没有，现在的安装包里都有。",
     ), "", `${list([
+      t("A tutorial in the dashboard. Highlights lead you through ten common tasks, with no model called and no real order sent", "看板里的新手教程，跟着高亮练十项常用操作，不调用模型，也不会真的下单"),
       t("An audit package for one stock and a range of dates, with file checksums", "按股票和日期导出审计包，附文件校验值"),
       t("Read-only tokens for your own programs", "供自己程序使用的只读令牌"),
       t("One view across several brokerage accounts, read only", "多个券商账户合并查看，只读"),
       t("A choice to wait for two matching readings of a 10-Q or 10-K before an order goes out", "季报和年报可选两次判读一致后再提交订单"),
       t("More releases that can trigger a signed order, among them an 8-K’s exhibit 99.1", "可以触发订单的公告更多，包括另行签署的 8-K 附件 99.1"),
       t("A score for the AI’s odds. It counts only odds filed before the news and appears after 50 events have an answer", "给 AI 的概率打分，只算消息公布之前存档的，满 50 个有结果的事件才显示"),
-      t("A pause on routine analysis when the day’s model budget is reached", "当天的模型预算用完后，暂停日常研判"),
-    ])}<p>${outside(icon, `${repo}/tree/dev`, t("The dev branch on GitHub", "在 GitHub 查看 dev 分支"))}</p>`],
+      t("An optional pause on routine analysis once the day’s model budget is reached", "可以设成当天的模型预算一用完，就暂停日常研判"),
+    ])}<p class="note">${t(
+      "It also fixes the number fields. In 1.0.0 a price typed with decimals could come out wrong, so that 134.79 became 79134. The order preview showed the price that would really be sent. If you are still on 1.0.0, check it before you confirm.",
+      "同时修正了数字输入框。在 1.0.0 里用键盘打带小数的价格，数字会错位，134.79 会变成 79134。下单预览里显示的是实际会提交的价格，还在用 1.0.0 的，确认前请对一遍。",
+    )}</p><p class="source">${outside(icon, `${repo}/releases/tag/${release}`, t("Release notes", "版本说明"))}</p>`],
   ];
   return `<div class="wrap probe"><header><p class="overline">${t("For professionals", "专业投资者")}</p>
       <h1>${phrases(t("What is tested, and what is not.", "测过什么，|还差什么。"))}</h1>

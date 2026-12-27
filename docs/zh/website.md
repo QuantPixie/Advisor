@@ -96,4 +96,4 @@ node scripts/visits.mjs 7
 
 自行部署且两个 Sites 设置都未配置时，Worker 使用 `STORE` 绑定的 SQLite Durable Object `DemoSnapshot`。Sites 配置不全或连接失败时，网关不会读取旧存储。回退版本时，选择仍连接当前数据源的版本。
 
-桌面版单独发布。确认公开版本和校验值都可以下载后，在构建和部署时设置 `DESKTOP_PREVIEW=desktop-v1.0.0`，页面才会显示各平台直接下载链接。未设置时提供源码 ZIP 和启动说明。首次创建 Durable Object 时需要迁移。之后回退站点版本请保留对象和绑定，并重新验证。Worker 版本与路由、DNS 分开管理。
+桌面版单独发布。确认公开版本和校验值都可以下载后，在构建和部署时设置 `DESKTOP_PREVIEW=desktop-v1.1.0`，页面才会显示各平台直接下载链接。未设置时提供源码 ZIP 和启动说明。首次创建 Durable Object 时需要迁移。之后回退站点版本请保留对象和绑定，并重新验证。Worker 版本与路由、DNS 分开管理。

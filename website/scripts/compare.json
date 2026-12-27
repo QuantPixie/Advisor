@@ -34,7 +34,7 @@
       "id": "check", "en": "Who checks the AI", "zh": "谁来检查 AI",
       "us": {
         "en": "Fixed rules in public code, which can veto a buy", "zh": "公开代码里的固定规则，|可以否决买入",
-        "sources": [{ "name": "The rule in the source", "url": "https://github.com/QuantPixie/Advisor/blob/desktop-v1.0.0/advisor/analyst.py#L209", "note": "At a combined manipulation risk of 70 or above, buy advice becomes Watch." }]
+        "sources": [{ "name": "The rule in the source", "url": "https://github.com/QuantPixie/Advisor/blob/desktop-v1.1.0/advisor/analyst.py#L223", "note": "At a combined manipulation risk of 70 or above, buy advice becomes Watch." }]
       },
       "chat": {
         "en": "You do", "zh": "由你自己判断",

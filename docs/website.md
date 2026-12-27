@@ -172,4 +172,4 @@ With both Sites settings absent, self-hosted installations use the `STORE` bindi
 Durable Object `DemoSnapshot`. A partially configured or unreachable Site never falls back to
 that store. When rolling back, select a version connected to the active data source.
 
-After verifying the public desktop release and all checksums, set `DESKTOP_PREVIEW=desktop-v1.0.0` for the build and deployment to enable direct downloads. Without it the site offers the source ZIP and setup guide. Publish the software separately. A deployment creating a Durable Object requires an initial migration. For a later rollback retain the object and its binding, then repeat the checks. DNS and routes are independent of Worker versions.
+After verifying the public desktop release and all checksums, set `DESKTOP_PREVIEW=desktop-v1.1.0` for the build and deployment to enable direct downloads. Without it the site offers the source ZIP and setup guide. Publish the software separately. A deployment creating a Durable Object requires an initial migration. For a later rollback retain the object and its binding, then repeat the checks. DNS and routes are independent of Worker versions.

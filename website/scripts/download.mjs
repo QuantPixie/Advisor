@@ -1,6 +1,6 @@
 // A reader who has never used a command line picks an installer on the first screen. The source
 // install follows for those who want it. Each direct link appears once.
-import { outside, published, release, repo } from "./parts.mjs";
+import { guide, outside, published, release, repo, version } from "./parts.mjs";
 
 const file = (suffix) => `${repo}/releases/download/${release}/QuantPixie-Advisor-${suffix}`;
 
@@ -70,6 +70,13 @@ export function downloadPage(ctx) {
           <pre><code>sudo apt install ./QuantPixie-Advisor-linux-amd64.deb</code></pre><pre><code>tar -xzf QuantPixie-Advisor-linux-x64.tar.gz
 ./quantpixie-advisor</code></pre></article>
       </div></section>
+    <section id="update"><h2>${t("Updating from 1.0.0", "从 1.0.0 更新")}</h2>
+      ${steps([
+        t("Choose Quit Advisor from the QuantPixie Advisor menu or the tray icon. Nothing is watched while it is closed, and orders already at your broker stay in force.", "在 QuantPixie Advisor 菜单或托盘图标里点“退出 Advisor”。关着的时候不盯盘，已经挂在券商的订单仍然有效。"),
+        t("Download the new installer and go through the steps above again, replacing the old version.", "下载新的安装包，照上面的步骤再装一遍，替换旧版。"),
+        t("Open Advisor and choose Continue, then Download, to get the runtime for this version.", "打开 Advisor，点“继续”，再点“下载”，装上这一版的运行组件。"),
+      ])}
+      <p class="note">${t("Your watchlist, plans, settings and connections stay. You may have to sign in to the dashboard again. Do not open the same data with 1.0.0 afterwards.", "自选股、计划、设置和账户连接都会保留，看板可能要重新登录。更新之后，不要再用 1.0.0 打开这份数据。")} ${outside(icon, `${guide(t, "desktop")}#${t("update-to-a-new-version", "更新到新版本")}`, t("More about updating", "更新的详细说明"))}</p></section>
     <section id="needs"><h2>${t("What it needs after that", "装好之后，还要准备什么")}</h2>
       <div class="needs-list">${need.map(([symbol, name, text]) => `<article>${icon(symbol)}<h3>${name}</h3><p>${text}</p></article>`).join("")}</div>
       <p class="note">${t("These come from other companies, and whether they charge is up to them. QuantPixie itself is free.", "这些服务由第三方提供，是否收费以各家说明为准。QuantPixie 本身免费。")}</p></section>
@@ -90,14 +97,18 @@ ADVISOR_DEMO=1 uv run advisor</code></pre>
 uv run advisor</code></pre>
       <p>${t("Then open", "然后在浏览器打开")} <code>http://127.0.0.1:8600</code>${t(". Use an empty data directory and leave API keys out for the demo.", "。演示请用空的数据目录，不要填 API 密钥。")}</p>
       <p class="note">${t(
-        "Prices in this demo are simulated. If a model is already connected through OpenCodex on this computer, the demo may call it, which uses your subscription or costs money. Leave out ADVISOR_DEMO=1 to run the real service.",
-        "演示里的行情是模拟的。如果这台电脑已通过 OpenCodex 接入模型，演示仍可能调用它，用掉订阅额度或产生费用。去掉 ADVISOR_DEMO=1，便是正式运行。",
+        "Prices in this demo are simulated and its research comes from built-in samples. It calls no model and places no order. Leave out ADVISOR_DEMO=1 to run the real service.",
+        "演示里的行情是模拟的，研判用的是内置示例，不调用模型，也不下单。去掉 ADVISOR_DEMO=1，便是正式运行。",
       )}</p>
       <p>${outside(icon, `${repo}/blob/main/README${t("", ".zh")}.md`, t("The full setup guide", "完整的安装说明"))}</p></section>
     <section id="version"><h2>${t("About this version", "关于这个版本")}</h2>
       <p>${t(
-        `The installers are version ${release}. The screenshots and the live demo on this site come from a newer development build, so some screens will look different. New functions arrive with the next release.`,
-        `目前的安装包是 ${release}。官网的截图和在线演示来自更新的开发版，界面会有些出入，新功能随下一次发布提供。`,
+        `The installers are version ${version}, and the live demo on this site shows the same dashboard. A new installation opens with the setup guide. Choose Tutorial there to practice with highlights, before you connect a model, quotes or a broker. If you already use Advisor, open Setup guide from the sidebar.`,
+        `现在的安装包是 ${version}，在线演示用的是同一版看板。第一次打开就能看到使用引导，点“新手教程”跟着高亮练习，不用先接模型、行情和券商。已经在用的，从侧边栏的“使用引导”进去。`,
+      )}</p>
+      <p>${t(
+        "Version 1.0.0 had a fault in its number fields. A price typed with decimals could come out wrong, so that 134.79 became 79134. The order preview showed the price that would really be sent. This is fixed in 1.1.0, so please update.",
+        "1.0.0 的数字输入框有个问题。用键盘打带小数的价格，数字会错位，134.79 会变成 79134。下单预览里显示的是实际会提交的价格。1.1.0 已经修好，建议尽快更新。",
       )}</p>
       <p>${outside(icon, `${repo}/releases/tag/${release}`, t("Release notes", "版本说明"))}</p></section>
   </div>`;

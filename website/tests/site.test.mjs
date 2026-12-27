@@ -5,6 +5,7 @@ import sharp from "sharp";
 import { relative, join } from "node:path";
 import { figures, guidance, limits, manipulation, buttons, company } from "../scripts/example.mjs";
 import { comparison } from "../scripts/home.mjs";
+import { release } from "../scripts/parts.mjs";
 import { steps } from "../scripts/shots.mjs";
 import { DemoSnapshot } from "../feed.mjs";
 import { count, pages, report } from "../visits.mjs";
@@ -289,8 +290,8 @@ test("desktop downloads match the release names and disclose signing status", ()
     assert.match(page, /Advisor\/archive\/refs\/heads\/main.zip/);
     assert.match(page, /not notarized|未经 Apple 公证/);
     assert.match(page, /no publisher signature|没有发行者签名/);
-    const published = process.env.DESKTOP_PREVIEW === "desktop-v1.0.0";
-    assert.equal(page.match(/\/releases\/download\/desktop-v1.0.0\/QuantPixie-Advisor-/g)?.length ?? 0, published ? 5 : 0);
+    const published = process.env.DESKTOP_PREVIEW === release;
+    assert.equal(page.split(`/releases/download/${release}/QuantPixie-Advisor-`).length - 1, published ? 5 : 0);
     assert.equal(page.includes("/SHA256SUMS.txt"), published);
   }
 });

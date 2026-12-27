@@ -1,6 +1,6 @@
 [project]
 name = "quantpixie-advisor"
-version = "1.0.0"
+version = "1.1.0"
 description = "Know your move before the news. AI drafts a plan for each US stock you follow, public rules check it, and no order goes out without your approval."
 readme = "README.md"
 requires-python = ">=3.12"

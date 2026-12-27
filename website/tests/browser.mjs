@@ -1,5 +1,6 @@
 import { checkTutorial } from "./tutorial.mjs";
 import { checkViewer, checkRefresh } from "./visitor.mjs";
+import { release, repo } from "../scripts/parts.mjs";
 import { chromium, webkit, firefox } from "playwright";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -140,7 +141,7 @@ async function checkDownload({ page, at, home, width, fit, snap, label }) {
   assert.equal(await at("[data-os]").count(), 3);
   const links = await at("[data-os] .files a").evaluateAll((all) => all.map((link) => link.href));
   assert.ok([0, 5].includes(links.length) && new Set(links).size === links.length, label + " installers");
-  for (const link of links) assert.match(link, /^https:\/\/github\.com\/QuantPixie\/Advisor\/releases\/download\/desktop-v1\.0\.0\//);
+  for (const link of links) assert.ok(link.startsWith(`${repo}/releases/download/${release}/`), link);
   // This browser reports a computer whatever the width of its window.
   assert.ok(await at(".phone").isHidden());
   assert.equal(await at("[data-mine]").count(), 1);

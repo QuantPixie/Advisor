@@ -31,6 +31,16 @@ macOS 可运行 `shasum -a 256 文件名`，Windows 可在 PowerShell 运行 `Ge
 
 关闭窗口后，本机 Advisor 继续运行。可从 Dock、任务栏或托盘图标重新打开。选择「退出 Advisor」会停止本机服务。退出后，定时提醒及预授权订单检查会停止，已提交的订单仍在券商处。电脑休眠或关机也会中断本机服务。需要在关机后继续监控时，可把 Advisor 部署到持续运行的机器，再选择「连接服务器」。
 
+## 更新到新版本
+
+1. 在 **QuantPixie Advisor** 菜单或托盘图标里点 **退出 Advisor**。关着的时候不检查价位和消息，预授权也不会触发。已经挂在券商的订单仍然有效。
+2. 下载新版安装包，照上表重新安装，替换旧版。用 Linux 压缩包的，换掉原来的 `quantpixie-advisor` 即可。
+3. 打开应用，按提示点 **继续**，再点 **下载**，装上这一版的运行组件。选了「连接服务器」的没有这一步，会直接打开看板。
+
+自选股、计划、设置和账户连接都存在 `advisor-data` 里，更新后照常使用。想留一份底，可在第 1 步之后复制整个文件夹。里面有凭据和交易授权，副本要像原件一样保管好。
+
+更新之后，不要再用 1.0.0 打开同一份数据，原因见[备份与恢复](backup.md#隔离恢复)。
+
 ## 在对应系统上构建
 
 在目标架构的主机上安装 Node.js 24、uv 和稳定版 Rust，按 [Tauri 2 的系统要求](https://v2.tauri.app/start/prerequisites/) 准备原生开发工具。macOS 需要 Xcode 命令行工具，Windows 需要 Microsoft C++ 生成工具和 WebView2。工作流使用 macOS 15、Windows Server 2025 和 Ubuntu 22.04。Ubuntu 构建主机可运行 `sudo apt install build-essential libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`。
@@ -55,7 +65,7 @@ npm run smoke
 
 向 `main` 或 `dev` 推送代码时只运行 CI，不生成安装包。需要试装时，在 **Actions → Desktop packages → Run workflow** 选择分支和平台。只选需要的平台可以节省空间，保留默认的 `all` 会构建全部四个平台。预览包保留 7 天。
 
-推送 `desktop-v1.0.0` 这类标签时会构建全部四个平台。四组安装包都通过检查且标签与桌面版版本号一致后，工作流会创建一份 Release 草稿。
+推送 `desktop-v1.1.0` 这类标签时会构建全部四个平台。四组安装包都通过检查且标签与桌面版版本号一致后，工作流会创建一份 Release 草稿。
 
 ## 为安装包签名
 

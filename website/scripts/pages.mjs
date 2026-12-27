@@ -66,8 +66,8 @@ function sources({ lang, t }) {
     </nav>
     ${coverageTable("data", tabs[0][1], data, tips, t)}
     <p class="note">${t(
-      "For example, you can get historical bars from Tiingo, stream trades from Finnhub and take company press releases from RTPR Wire. Installed releases may have fewer options. Check your plan and data rights.",
-      "举例来说，历史 K 线用 Tiingo，当前分时用 Finnhub 的成交更新，公司新闻稿由 RTPR Wire 接收。安装包里的选项可能少一些。实际能用到什么范围，看你的套餐和授权。",
+      "For example, you can get historical bars from Tiingo, stream trades from Finnhub and take company press releases from RTPR Wire. Check your plan and data rights.",
+      "举例来说，历史 K 线用 Tiingo，当前分时用 Finnhub 的成交更新，公司新闻稿由 RTPR Wire 接收。实际能用到什么范围，看你的套餐和授权。",
     )}</p>
     <ul class="coverage-notes">${[3, 0, 4, 5, 1, 2].map((i) => `<li>${escapeText(notes[i])}</li>`).join("")}</ul>
     <p class="note"><a href="https://rtpr.io/terms" target="_blank" rel="noopener noreferrer">${t("RTPR terms of use", "RTPR 使用条款")}</a></p>

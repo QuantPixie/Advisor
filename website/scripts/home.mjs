@@ -48,7 +48,7 @@ function rules({ t, icon }) {
         "Some news reads as if it were planted to move the price. When it does, the rules turn a buy into Watch. The line is drawn in public code, and no prompt can move it.",
         "有些消息，像是专为拉抬股价而放。遇到这种，规则会把买入建议压下来，降为观望。界线写在公开的代码里，改提示词也动不了它。",
       )}</p>
-      ${outside(icon, `${repo}/blob/${release}/advisor/analyst.py#L209`, t("Read this rule in the source", "在源码里看这条规则"))}</div>
+      ${outside(icon, `${repo}/blob/${release}/advisor/analyst.py#L223`, t("Read this rule in the source", "在源码里看这条规则"))}</div>
     <figure class="gauge"><figcaption>${t("Manipulation risk", "消息操纵风险")}<span>${t("Simulated example", "模拟示例")}</span></figcaption>
       <dl>${bar(t("AI’s score", "AI 评分"), model)}${bar(t("Rule score", "规则评分"), rule)}${bar(t("Average", "两者平均"), blended, true)}</dl>
       <p class="line">${t(`At ${block} or above, a buy becomes Watch`, `综合分达到 ${block}，买入改为观望`)}</p>

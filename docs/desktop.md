@@ -31,6 +31,16 @@ Switch with **QuantPixie Advisor → Change connection…**. Local and remote mo
 
 Closing the dashboard keeps local Advisor running. Reopen it from its dock, taskbar or tray icon. **Quit Advisor** stops the local service. On exit, scheduled alerts and checks for orders you confirmed in advance stop. Orders already at the broker remain there. Sleep and shutdown also interrupt the local service. If you need monitoring while your computer is off, host Advisor on a machine that stays on and choose **Connect to a server**.
 
+## Update to a new version
+
+1. Choose **Quit Advisor** from the **QuantPixie Advisor** menu or the tray icon. While it is closed, prices and news are not checked and orders confirmed in advance cannot trigger. Orders already at your broker stay in force.
+2. Download the new installer and install it as in the table above, replacing the old version. With the Linux archive, replace the old `quantpixie-advisor` file.
+3. Open the app. When it asks, choose **Continue** and then **Download** to install the runtime for this version. If you connect to a server, there is no such step and the dashboard opens directly.
+
+Your watchlist, plans, settings and connections are in `advisor-data` and carry over. To keep a copy, duplicate that whole folder after step 1. It holds credentials and trading approvals, so look after the copy as you would the original.
+
+Do not open the same data with 1.0.0 after updating. See [Backup and recovery](backup.md#recover-into-isolation) for the reason.
+
 ## Build on a supported system
 
 Use Node.js 24, uv and stable Rust on a host matching the target architecture. Install the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform, including Xcode Command Line Tools on macOS or Microsoft C++ Build Tools and WebView2 on Windows. The workflow builds on macOS 15, Windows Server 2025 and Ubuntu 22.04. On Ubuntu, install the build libraries with `sudo apt install build-essential libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`.
@@ -55,7 +65,7 @@ Use `npm start` to open the desktop app from source. The build verifies the CPyt
 
 Pushes to `main` and `dev` run CI without building installers. For a preview, open **Actions → Desktop packages → Run workflow** and choose the branch and platform. Choose one platform to save storage, or keep `all` for all four. Preview artifacts expire after seven days.
 
-Pushing a tag such as `desktop-v1.0.0` builds all four platforms. Once all packages pass their checks and the tag matches the desktop version, the workflow creates a draft release.
+Pushing a tag such as `desktop-v1.1.0` builds all four platforms. Once all packages pass their checks and the tag matches the desktop version, the workflow creates a draft release.
 
 ## Signing a release
 
