@@ -146,7 +146,8 @@ export const lessons = {
     name: t("从提醒里处理建议"),
     steps: [
       step('a[href="#/alerts"]', t("打开「全部提醒」"), t("计划有变动、价格到位，看板都会提醒你。点开看看这一条。")),
-      step('a.feed-item[href*="NVDA"]', t("点「去处理」"),
+      // The overview has a line about the same suggestion. This one is on the alerts page.
+      step('a.feed-item[href*="alert="]', t("点「去处理」"),
         t("光看不算处理，这条建议还在等你决定。")),
       step(keep, t("这次点「维持原计划」"),
         t("不认同就维持原计划，这笔买入不会加进去。"),

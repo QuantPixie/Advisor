@@ -215,8 +215,20 @@ async function walkthrough(page, phone = false) {
   assert.equal(await page.locator('[data-factor="1"]').getAttribute("aria-pressed"), "true");
 
   for (const [id, count] of [["decide", 7], ["alerts", 3], ["assistant", 2], ["research", 4]]) {
+    // A busy browser announces the new address late. The overview is still there meanwhile, and its
+    // own line about NVDA is not the next step: a card opened from it closes when the page changes.
+    if (id === "alerts") await page.addInitScript(() => {
+      if (new URLSearchParams(location.search).get("lesson") !== "alerts") return;
+      window.addEventListener("hashchange", (event) => {
+        event.stopImmediatePropagation();
+        setTimeout(() => window.dispatchEvent(new HashChangeEvent("hashchange")), 400);
+      }, { once: true });
+    });
     await choose(id);
-    for (let i = 1; i <= count; ++i) await activate(i, count);
+    for (let i = 1; i <= count; ++i) {
+      if (id === "alerts" && i === 2) assert.match(await (await target(i, count)).getAttribute("href"), /[?&]alert=1\b/);
+      await activate(i, count);
+    }
     await finished(id);
     assert.equal(await page.locator(".long-arranged").count(), 0);
     if (id === "alerts") assert.equal(await page.locator("[data-authorise]").count(), 0);
