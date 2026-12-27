@@ -5,10 +5,10 @@
 // opencodex's own dashboard, and nothing here switches orders on.
 
 import { api } from "./api.js";
-import { html, t } from "./i18n.js";
+import { html, language, t } from "./i18n.js";
 import { useEffect, useRef, useState } from "./lib.js";
 import { Field } from "./settings-form.js";
-import { AskPassword, Card, Drawer, Empty, Icon, Meta, onDemand, toast, useAsync, useLive } from "./ui.js";
+import { AskPassword, Drawer, Empty, Icon, Meta, onDemand, toast, useAsync, useLive } from "./ui.js";
 import { visitor } from "./visitor.js";
 
 export const STARTERS = ["NVDA", "AAPL", "MSFT", "TSLA", "AMZN", "GOOGL"];
@@ -28,16 +28,16 @@ const failed = (error) => toast({ title: error.message, icon: "alert", tone: "se
  * `?guide=1` (the sidebar's link) opens it again.
  */
 export function useGuide(data, asked) {
-  const [own, setOwn] = useState(() => read(GUIDE));
-  const [skipped, setSkipped] = useState(() => read(SKIPPED) === "yes");
-  const mark = (value) => { keep(GUIDE, value); setOwn(value); };
-  const allowed = !visitor && !api.readOnly;
+  const [own, setOwn] = useState(() => api.history ? "open" : read(GUIDE));
+  const [skipped, setSkipped] = useState(() => !api.history && read(SKIPPED) === "yes");
+  const mark = (value) => { if (!api.history) keep(GUIDE, value); setOwn(value); };
+  const allowed = !visitor && !api.readOnly && (!api.history || api.history.lesson === "approve");
   const answered = Boolean(data?.last_model_task?.ok || data?.advisories.some((row) => !row.sample));
   const untouched = Boolean(data) && !data.advisories.length && !(data.watchlist.length && answered);
   const open = allowed && Boolean(data) && (Boolean(asked) || own === "open" || (!own && untouched));
   useEffect(() => { if (open && own !== "open") mark("open"); }, [open]);  // on opening only, or closing would undo itself
   const samples = Boolean(data?.sample_answers);
-  const setup = useAsync(() => open && !samples ? api.get("/setup") : Promise.resolve(null), [open, samples]);
+  const setup = useAsync(() => open && !samples && !api.history ? api.get("/setup") : Promise.resolve(null), [open, samples]);
   const [looking, setLooking] = useState(false);
   // Reading the setup looks for nothing. Looking is asked for: here once as the guide opens without a
   // model, then by "重新检测" and while an account is being signed in to.
@@ -57,7 +57,7 @@ export function useGuide(data, asked) {
   };
   return {
     open, done, samples, setup, looking, look,
-    known: samples || Boolean(setup.data || setup.error),  // until the model's state is read, no step has moved
+    known: api.history || samples || Boolean(setup.data || setup.error),  // until the model's state is read, no step has moved
     current: ["stocks", "model", "data"].find((key) => !done[key]) || "plan",
     picking: open && !(done.stocks && done.model),
     skip: () => { keep(SKIPPED, "yes"); setSkipped(true); },
@@ -92,10 +92,13 @@ function Stocks({ data, guide, add, reload }) {
   const proxy = guide.setup.data?.proxy;
   const spends = !guide.samples && (guide.done.model || (proxy?.ready && proxy.models.length > 0));
   return html`<${Step} number="1" name="stocks" title="选几只股票" done=${guide.done.stocks} current=${guide.current === "stocks"}
-    note=${have.length ? t`已加入 ${have.join(t("、"))}` : t("先选一两只你最关心的，以后随时可以增减。")}>
+    note=${have.length ? t`已加入 ${have.join(t("、"))}` : guide.samples && data.data_mode === "simulated"
+      ? t("演示已备好模拟行情和内置回答。点下方任一股票代码，就能看到示例计划。")
+      : t("点下方的股票代码，或输入代码或公司名，从搜索结果中选一只。")}>
+    ${!guide.samples && !api.history && !have.length && !spends && html`<div class="small muted">加入后会回补新闻并安排首次研判。模型可用时，研判会使用你的订阅额度。</div>`}
     ${guide.picking && html`<div class="row wrap guide-picks">${STARTERS.map((symbol) => {
       const added = have.includes(symbol);
-      return html`<button type="button" key=${symbol} class="btn small" disabled=${added || Boolean(busy)}
+      return html`<button type="button" key=${symbol} data-pick=${symbol} class="btn small" disabled=${added || Boolean(busy)}
         aria-label=${added ? t`${symbol} 已加入` : t`加入 ${symbol}`} onClick=${() => pick(symbol)}>
         ${busy === symbol ? html`<span class="spinner"></span>` : html`<${Icon} name=${added ? "check" : "plus"} size=${13} />`}${symbol}</button>`;
     })}</div>
@@ -106,7 +109,7 @@ function Stocks({ data, guide, add, reload }) {
 
 const INSTALL = "uv run advisor opencodex install";
 
-function Model({ guide }) {
+function Model({ guide, localDesktop }) {
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
   const { setup, done, samples, look } = guide;
@@ -133,11 +136,12 @@ function Model({ guide }) {
     await api.put("/settings", { llm: { opencodex: { mode, port: 0 } } });
     await look();
   });
-  const recheck = html`<button type="button" class="btn small" disabled=${Boolean(busy)} onClick=${() => run("look", look)}>
+  const recheck = html`<button type="button" class="btn small guide-check" disabled=${Boolean(busy)} onClick=${() => run("look", look)}>
     <${Icon} name="refresh" size=${13} />重新检测</button>`;
   const remote = !LOCAL_HOSTS.includes(location.hostname);
   let body = null;
   if (done.model || !current) body = null;
+  else if (api.history) body = !api.history.decision && html`<div class="small muted">这次使用已准备好的练习计划。到「待处理」里审批建议。</div>`;
   else if (setup.error) body = html`<div class="note"><${Icon} name="alert" /><div>${setup.error.message}</div></div><div>${recheck}</div>`;
   else if (!proxy) body = guide.looking || setup.loading
     ? html`<div class="row small muted" role="status"><span class="spinner"></span>正在检测这台机器上的 OpenCodex</div>`
@@ -158,15 +162,19 @@ function Model({ guide }) {
   else body = html`
     <div>还没有连上 OpenCodex。它负责登录和调用你的模型订阅。</div>
     ${proxy.detail && html`<div class="note"><${Icon} name="alert" /><div>${proxy.detail}</div></div>`}
-    ${!proxy.installed && html`<div class="small muted">在运行看板的机器上执行下面的命令，装一份只给看板用的 OpenCodex。需要 Node 18 或更新版本。</div>
-      <code class="guide-code">${INSTALL}</code>`}
-    <div class="small muted">${proxy.mode === "shared" ? t("平时就在用 OpenCodex 的话，先启动它，再重新检测。") : t("现在用的是看板自带的独立实例。")}</div>
+    ${!proxy.installed && (localDesktop
+      ? html`<div class="small muted">需要安装时，打开「更改连接…」，选「在本机运行」，展开「可选本机工具」，点「安装 OpenCodex…」。装好后退出并重新打开应用。</div>`
+      : html`<div class="small muted">在运行看板的机器上执行下面的命令，装一份只给看板用的 OpenCodex。需要 Node 18 或更新版本。</div>
+        <code class="guide-code">${INSTALL}</code>`)}
+    <div class="small muted">${proxy.mode === "shared"
+      ? t("装好看板专用的 OpenCodex 后，点「改用看板自带的实例」。如果平时就在用本机的 OpenCodex，启动它后点「重新检测」。")
+      : t("现在用的是看板自带的独立实例。装好后点「重新检测」。")}</div>
     <div class="row wrap">${recheck}
       ${proxy.mode === "shared"
         ? html`<button type="button" class="btn small" disabled=${Boolean(busy)} onClick=${() => choose("standalone")}>改用看板自带的实例</button>`
         : html`<button type="button" class="btn small" disabled=${Boolean(busy)} onClick=${() => choose("shared")}>改用本机已有的 OpenCodex</button>`}</div>`;
   return html`<${Step} number="2" name="model" title="连一个模型" done=${done.model} current=${current}
-    note=${samples ? t("演示用内置回答，不调用模型，也不花额度。") : done.model ? t("模型已经能用，花的是你自己的订阅额度。") : t("新闻整理和研判靠它完成，用你自己的订阅额度。")}>
+    note=${api.history ? t("本次练习不调用模型，不消耗额度。") : samples ? t("演示用内置回答，不调用模型，也不花额度。") : done.model ? t("模型已经能用，花的是你自己的订阅额度。") : t("新闻整理和研判靠它完成，用你自己的订阅额度。")}>
     ${body}
     ${problem && html`<div class="note serious" role="alert"><${Icon} name="alert" /><div>${problem}</div></div>`}
   <//>`;
@@ -243,7 +251,7 @@ function Data({ data, guide, session, onSessionChanged, reload }) {
     : guide.done.data ? t("已跳过。没有行情时，研判里没有价格和走势。")
     : t("只接行情也可以。不连接券商，你会收到研判和提醒，不能下单。");
   return html`<${Step} number="3" name="data" title="行情和券商，可以先跳过" done=${guide.done.data} current=${guide.current === "data"} note=${note}>
-    ${reached && !simulated && !(market && broker) && html`<div class="row wrap">
+    ${reached && !simulated && !(market && broker) && html`<div class="row wrap guide-connect">
       ${!market && html`<button type="button" class=${guide.done.data ? "btn small" : "btn primary"} onClick=${() => setOpened("market")}><${Icon} name="chart" />连接行情</button>`}
       ${!broker && html`<button type="button" class=${guide.done.data ? "btn small" : "btn"} onClick=${() => setOpened("broker")}><${Icon} name="wallet" />连接券商</button>`}
       ${!guide.done.data && html`<button type="button" class="btn ghost" onClick=${guide.skip}>先跳过</button>`}
@@ -278,7 +286,8 @@ function FirstPlan({ data, guide, moved, reload }) {
   }, [Boolean(written), Boolean(working)]);
   return html`<div class="guide-plan">
     <h3 id="guide-plan" tabindex="-1">${written ? t`${written.symbol} 的第一份计划写好了` : t("准备好了，正在等第一份计划")}</h3>
-    ${written ? html`<div class="row wrap"><a class="btn primary" href=${`#/stock/${written.symbol}?see=plan`} onClick=${guide.finish}>查看计划<${Icon} name="chevron" size=${13} /></a></div>`
+    ${written ? html`<div class="row wrap"><a class="btn primary" href=${`#/stock/${written.symbol}?see=plan`} onClick=${guide.finish}>查看计划<${Icon} name="chevron" size=${13} /></a>
+        <span class="small muted">先看「操作计划」现价下方的三行，了解现在要不要动、在等什么、跌到止损会怎样。</span></div>`
       : data.analysis_outage ? html`<div class="note serious"><${Icon} name="alert" /><div>${data.analysis_outage.hint || data.analysis_outage.error}</div></div>
         <div><button type="button" class="btn" disabled=${busy} onClick=${start}>重试</button></div>`
       : working || busy ? html`<div class="row small muted"><span class="spinner"></span>${working ? t`正在分析 ${working.symbol}，通常需要一两分钟。` : t("正在安排研判")}</div>`
@@ -297,6 +306,7 @@ export function Guide({ data, guide, add, session, onSessionChanged, reload }) {
     const first = !before.current;
     before.current = guide.current;
     if (first) { began.current = guide.current; return; }
+    if (api.history) return;
     const heading = box.current?.querySelector(`#guide-${guide.current}`);
     if (!heading) return;
     say(t`下一步：${heading.textContent}`);
@@ -306,41 +316,21 @@ export function Guide({ data, guide, add, session, onSessionChanged, reload }) {
     heading.scrollIntoView({ block: "nearest" });
   }, [guide.current, guide.known]);
   const count = Object.values(guide.done).filter(Boolean).length;
-  return html`<section class="card guide" ref=${box} aria-labelledby="guide-title">
+  return html`<section class="card guide" data-current=${api.history ? null : guide.current} ref=${box} aria-labelledby="guide-title">
     <div class="row between guide-head">
       <div><h2 id="guide-title">三步看到第一份计划</h2><div class="small muted">${t`已完成 ${count}/3`}</div></div>
       <button type="button" class="btn ghost small" onClick=${guide.close}><${Icon} name="x" size=${14} />关闭引导</button>
     </div>
+    ${!api.history && html`<div class="row wrap guide-tour">
+      <a class="btn small" href=${`/static/guide.html?lang=${language}`}><${Icon} name="target" size=${15} />跟着高亮操作</a>
+      <span class="small muted">用英伟达的真实历史行情练习审批计划、确认自动拟好的订单和管理预授权。练习不会下单。</span>
+    </div>`}
     <ol class="guide-steps">
       <${Stocks} data=${data} guide=${guide} add=${add} reload=${reload} />
-      <${Model} guide=${guide} />
+      <${Model} guide=${guide} localDesktop=${session?.local_desktop} />
       <${Data} data=${data} guide=${guide} session=${session} onSessionChanged=${onSessionChanged} reload=${reload} />
     </ol>
     ${guide.current === "plan" && html`<${FirstPlan} data=${data} guide=${guide} moved=${Boolean(began.current) && began.current !== "plan"} reload=${reload} />`}
     <div class="sr-only" aria-live="polite">${said}</div>
   </section>`;
-}
-
-/** What a finished plan looks like, before there is one: a company that does not exist, the website's example. */
-export function ExamplePlan() {
-  const rows = [
-    ["down", t("指引下调"), "25%", t("卖出 8 股"), t("限价 $118.40")],
-    ["flat", t("指引持平"), "45%", t("不用动"), t("继续持有 24 股")],
-    ["up", t("指引上调"), "30%", t("加买 6 股"), t("限价 $130.00，买完共 30 股")],
-  ];
-  return html`<${Card} title="计划写好后是这样" icon="target" class="example-plan" sub="虚构示例。XMPL 是编造的公司，数字只作演示。"
-    actions=${html`<span class="demo-tag">虚构示例</span>`}>
-    <div class="stack">
-      <div class="minis">
-        <div class="mini"><span>股票</span><b>XMPL</b></div>
-        <div class="mini"><span>现持</span><b class="num">24 股</b></div>
-        <div class="mini"><span>止损</span><b class="num">$112.00</b></div>
-      </div>
-      <div><b>等季度财报</b><div class="small muted">财报出来前，先想好三种结果各怎么做。</div></div>
-      <ul class="example-outcomes">${rows.map(([way, name, chance, act, detail]) => html`<li key=${way} class=${way}>
-        <span class="example-name"><${Icon} name="arrow" size=${14} rotate=${{ down: 45, flat: 0, up: -45 }[way]} />${name}<span class="small muted num">可能性 ${chance}</span></span>
-        <span><b>${act}</b><span class="small muted">${detail}</span></span></li>`)}</ul>
-      <div class="small muted">账户 $20,000。加买后，股价从 $130 跌到 $112，约亏 $540，占账户 2.7%。</div>
-    </div>
-  <//>`;
 }

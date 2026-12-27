@@ -1,6 +1,6 @@
 # QuantPixie™ Advisor
 
-[English](README.md) · [官网](https://quantpixie.com/zh/) · [示例计划](https://quantpixie.com/zh/plan/) · [在线演示](https://quantpixie.com/zh/demo/) · [下载](https://quantpixie.com/zh/download/) · [快速开始](#快速开始) · [使用指南](#使用指南) · [在 GitHub 上点星](https://github.com/QuantPixie/Advisor)
+[English](README.md) · [官网](https://quantpixie.com/zh/) · [示例计划](https://quantpixie.com/zh/plan/) · [在线演示](https://quantpixie.com/zh/demo/) · [下载](https://quantpixie.com/zh/download/) · [快速开始](#快速开始) · [新手指引](docs/zh/first-plan.md) · [使用指南](#使用指南) · [在 GitHub 上点星](https://github.com/QuantPixie/Advisor)
 
 **消息未至，成竹在胸。** AI 起草，规则把关，由你定夺。
 
@@ -60,7 +60,13 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-打开 [http://127.0.0.1:8600](http://127.0.0.1:8600)。第一次打开时，概览会带你选股票、连模型、接行情和券商。
+打开 [http://127.0.0.1:8600](http://127.0.0.1:8600)，在「概览」点 **跟着高亮操作**。没看到入口时，点导航里的「使用引导」。
+跟着高亮添加英伟达（NVDA），在「待处理」里审批建议。批准更新后，看板自动拟单。核对后点 **确认预授权**，再从 **已安排** 查看结果。
+提示框里的 **常用操作** 可切换到微调、批量批准、调仓、撤销和处理提醒等练习。
+练习使用 2025 年 5 月 28 日至 6 月 4 日的真实日线。计划只在本页生效，不调用模型，也不提交订单。[查看图文指引](docs/zh/first-plan.md)。
+
+从源码演示切到正式使用，先按 Ctrl+C 停止演示，另开终端，在项目目录运行 `uv run advisor`。如果在 `.env` 中设过 `ADVISOR_DEMO=1`，先改为 `0`。
+按引导添加自选股、连接模型。行情和券商可以先跳过。
 想自己配置，就到「设置 → 行情与新闻」接入数据源，按用途选择并保存，逐项测试。券商账户单独设置。
 在「模型 → 任务与提示词」中，可以分别设置主模型、[备用模型](docs/zh/models.md#备用模型)及各自的推理强度。
 自动选型优先直连 OpenAI 和 Anthropic 订阅。默认情况下，调用失败的步骤可能把同一份材料发给另一家。
@@ -78,6 +84,7 @@ ADVISOR_DEMO=1 uv run advisor
 
 | 指南 | 内容 |
 | --- | --- |
+| [新手指引](docs/zh/first-plan.md) | 在看板上批准计划，核对自动拟好的订单，管理预授权，练习十项常用操作 |
 | [桌面版](docs/zh/desktop.md) | 安装包、本机模式和服务器连接 |
 | [持续运行](docs/zh/always-on.md) | 用旧电脑、NAS 或云主机盯盘，手机查看计划 |
 | [从消息到计划](docs/zh/workflow.md) | 从采集、查证到规则复核和操作计划 |

@@ -58,7 +58,7 @@ export function NewsRow({ item, onOpen, showSymbols = true }) {
           ${showSymbols && item.symbols.map((symbol) => html`<span class="symbol" style="color: var(--ink-2)">${symbol}</span>`)}
           ${item.source === "rtpr" && html`<${Chip} outline>RTPR<//>`}
           <span title=${meta.tiers[item.tier]} class="row" style="gap:4px"><${Icon} name=${TIER_ICON[item.tier]} size=${12} />${byline(item) || meta.tiers[item.tier]}</span>
-          <span class="sep"></span><span title=${dateTime(item.published_at)}>${ago(item.published_at)}</span>
+          <span class="sep"></span><span title=${dateTime(item.published_at)}>${api.history ? api.history.published : ago(item.published_at)}</span>
           ${item.event_type && html`<span class="sep"></span><span>${meta.event_types[item.event_type] || item.event_type}</span>`}
           ${item.coverage > 0 && html`<span class="sep"></span><span>另有 ${item.coverage} 篇同题报道</span>`}
           ${(item.flags || []).map((flag) => html`<${Chip} icon="alert">${flag}<//>`)}
@@ -147,7 +147,7 @@ export function NewsDrawer({ id, onClose }) {
         <div class="meta">
           ${item.symbols.map((symbol) => html`<a class="symbol" href=${`#/stock/${symbol}`}>${symbol}</a>`)}
           <${Chip} icon=${TIER_ICON[item.tier]}>${meta.tiers[item.tier]}<//>
-          <span>${byline(item)}</span><span class="sep"></span><span>${dateTime(item.published_at)}</span>
+          <span>${byline(item)}</span><span class="sep"></span><span>${api.history ? api.history.published : dateTime(item.published_at)}</span>
         </div>
         <h2 style="font-size:18px; line-height:1.45">${headline(item)}</h2>
         ${item.source === "rtpr" && meta.rtpr && html`<${WireLink} key=${item.id} item=${item} />`}

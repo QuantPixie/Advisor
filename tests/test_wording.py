@@ -83,6 +83,10 @@ CONVERTED = {
     "longcard.js",
     "long-actions.js",
     "first-run.js",
+    "guide-api.js",
+    "guide-orders.js",
+    "guide-lessons.js",
+    "walkthrough.js",
     "format.js",
     "markdown.js",
     "model-usage.js",
@@ -130,6 +134,7 @@ AS_WRITTEN = {
     "model-usage.js": {"{0} 万", "{0} 亿"},
     # The choice of language is named in both at once, so that a reader of either finds it.
     "ui.js": {"语言 · Language"},
+    "guide-api.js": {"中文"},
     # What the change note of a first analysis and of a first plan said while the prompts were in Chinese.
     # Advisories on file still say it: compared with, never shown.
     "pages/stock.js": {"首次分析"},

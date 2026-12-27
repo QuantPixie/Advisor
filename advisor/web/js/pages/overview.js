@@ -5,7 +5,7 @@ import { Combined } from "../combined-accounts.js";
 import { api } from "../api.js";
 import { Suggestions } from "../allocation.js";
 import { AssistantEntry } from "../assistant.js";
-import { ExamplePlan, Guide, STARTERS, useGuide } from "../first-run.js";
+import { Guide, STARTERS, useGuide } from "../first-run.js";
 import { ago, dateTime, integer, pct, plain, price } from "../format.js";
 import { html, t } from "../i18n.js";
 import { useEffect, useRef, useState } from "../lib.js";
@@ -114,7 +114,7 @@ function WatchTable({ rows, fresh, full, queue }) {
     ${!full && html`<colgroup><col class="col-stock" /><col class="col-price" /><col class="col-day" />
       <col class="col-spark" /><col class="col-verdict" /><col class="col-note" /></colgroup>`}
     <thead><tr>
-      <th>股票</th><th class="right">现价</th><th class="right">今日</th><th>近 60 日</th>
+      <th>股票</th><th class="right">${api.history ? t("收盘") : t("现价")}</th><th class="right">${api.history ? t("当日") : t("今日")}</th><th>${api.history ? t("近 6 日") : t("近 60 日")}</th>
       <th>建议</th>${full && html`<th>把握</th><th>操纵风险</th><th>可持有性</th><th class="hide-narrow">波动</th>`}<th>最新结论</th>
     </tr></thead>
     <tbody>${rows.map((row) => {
@@ -128,7 +128,7 @@ function WatchTable({ rows, fresh, full, queue }) {
           <div class="ticker-name clip">${row.name}</div></td>
         <td class="right num">
           <div class="price-main"><${Moving} value=${last}>${price(last)}<//></div>
-          <div class="price-pnl nowrap">${visitor ? html`<${visitor.PaperPosition} row=${row} />` : gain == null ? t("未持仓") : html`${t("持仓", "one stock")} <${Delta} value=${gain} digits=${1} />`}</div></td>
+          <div class="price-pnl nowrap">${visitor ? html`<${visitor.PaperPosition} row=${row} />` : api.history ? "—" : gain == null ? t("未持仓") : html`${t("持仓", "one stock")} <${Delta} value=${gain} digits=${1} />`}</div></td>
         <td class="right day-chg"><${Delta} value=${tick?.change_pct ?? row.change_pct} /></td>
         <td><${Sparkline} values=${row.sparkline} /></td>
         <td>${row.job ? html`<span class="row small muted" style="gap:6px"><span class="spinner"></span>${place[row.symbol] ? brief(place[row.symbol]) : JOB_LABEL[row.job]}</span>`
@@ -246,7 +246,7 @@ function Attention({ plan, urgent, unattended, stepIds, arrangements, plans, tra
     sub=${!count && !ways && lines ? unset : null}
     actions=${count > 0 ? html`<span class="plan-status due">${count} 件</span>` : lines > 0 && html`<span class="plan-status loose">${lines} 条只提醒</span>`}>
     ${count + lines + cover + ways + ahead.length + beyond.length + progress.length > 0 && html`<div class="feed">
-      ${due.map((item) => html`<a class="feed-item" key=${`${item.symbol}-${item.step}`} href=${`#/stock/${item.symbol}?see=plan`} onClick=${toCard(item)}>
+      ${due.map((item) => html`<a class="feed-item" data-decision=${item.advice != null ? item.symbol : null} key=${`${item.symbol}-${item.step}`} href=${`#/stock/${item.symbol}?see=plan`} onClick=${toCard(item)}>
         <div class="row between wrap" style="gap: 8px 12px">
           <div class="attention-decision"><b>${item.symbol}</b> · ${item.label}
             ${(item.advice || item.reading) && html`<div class="small">${item.advice || item.reading}</div>`}
@@ -261,7 +261,7 @@ function Attention({ plan, urgent, unattended, stepIds, arrangements, plans, tra
           <span class="btn small">查看<${Icon} name="chevron" size=${13} /></span>
         </div></a>`)}
       ${count > 0 && (loose.length > 0 || (!ahead.length && beyond.length > 0)) && html`<h2 class="attention-ahead">可提前安排</h2>`}
-      ${loose.map((row) => html`<a class="feed-item" key=${`loose-${row.symbol}`} href=${`#/stock/${row.symbol}?see=plan`} onClick=${cardLink({ symbol: row.symbol, planId: plans[row.symbol], focus: row.focus })}
+      ${loose.map((row) => html`<a class="feed-item" data-arrange=${row.symbol} key=${`loose-${row.symbol}`} href=${`#/stock/${row.symbol}?see=plan`} onClick=${cardLink({ symbol: row.symbol, planId: plans[row.symbol], focus: row.focus })}
         title=${[...row.decide, ...row.arrange, ...row.rest, ...row.confirm, ...row.protect].join("\n")}>
         <div class="row between wrap" style="gap: 6px 12px">
           <span><b>${row.symbol}</b> · ${[row.decide.length && t`${row.decide.length} 步待选正股或期权`, row.arrange.length && t`${row.arrange.length} 笔期权订单待安排`,
@@ -621,7 +621,8 @@ export function OverviewPage({ params = {}, session, onSessionChanged }) {
       <div class="title-group">
         <h1 class="page-title">今日概览</h1>
         <div class="market-status">
-          <span class=${`status-dot${data.market_open ? "" : " closed"}`}></span>${data.market_open ? t("美股交易中") : t("美股休市")}
+          ${api.history ? html`<span class="demo-tag">历史回放</span><span>${api.history.label}</span>`
+            : html`<span class=${`status-dot${data.market_open ? "" : " closed"}`}></span>${data.market_open ? t("美股交易中") : t("美股休市")}`}
           ${benchmark && html`<span>标普 500 ETF</span><span class="market-price"><${Moving} value=${benchmark.price}>${price(benchmark.price)}<//></span>
             <${Delta} value=${benchmark.change_pct} />${benchmark.trend && html`<span>${benchmark.trend}</span>`}`}
           ${data.data_mode === "simulated" && html`<span class="demo-tag">演示数据</span>`}
@@ -638,7 +639,7 @@ export function OverviewPage({ params = {}, session, onSessionChanged }) {
     <div class="banners">
     ${visitor && html`<${visitor.Notice} data=${feed} />`}
     ${(demo || data.data_mode === "simulated") && html`<${DemoNotice} portfolio=${data.portfolio} samples=${data.sample_answers} demo=${demo} simulated=${data.data_mode === "simulated"} />`}
-    ${data.data_mode === "none" && !guide.open && html`<div class="banner"><${Icon} name="alert" />
+    ${data.data_mode === "none" && !guide.open && !api.history && html`<div class="banner"><${Icon} name="alert" />
       <div class="grow"><b>尚未接入行情：</b>新闻与财报照常工作，但没有价格、走势图和期权分析。</div>
       <a class="btn small" href="#/settings">接入行情数据</a></div>`}
     ${data.market_error && html`<div class="banner"><${Icon} name="alert" />
@@ -661,10 +662,10 @@ export function OverviewPage({ params = {}, session, onSessionChanged }) {
         <div class="small muted">已连续失败 ${data.analysis_outage.failures} 次，第一次在${ago(data.analysis_outage.since)}：${data.analysis_outage.error}</div>
         <div class="small muted">恢复后会补齐队列中的研判。点“重新研判”可立即重试。</div></div>
       <a class="btn small" href="#/models?group=channel">查看模型通道</a></div>`}
-    ${!data.advisories.length && !guide.open && html`<${ModelStatus} data=${data} />`}
+    ${!data.advisories.length && !guide.open && !api.history && html`<${ModelStatus} data=${data} />`}
     </div>
 
-    ${visitor ? html`<${visitor.Plans} data=${data} />` : !data.advisories.length && html`<${ExamplePlan} />`}
+    ${visitor && html`<${visitor.Plans} data=${data} />`}
 
     <div class=${`daily-board ${view}`}>
       <${Attention} plan=${data.plan || []} urgent=${data.urgent || []} unattended=${data.unattended || []} stepIds=${data.unattended_steps} arrangements=${data.arrangements || []}

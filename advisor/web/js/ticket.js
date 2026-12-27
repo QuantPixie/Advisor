@@ -123,6 +123,11 @@ export function useSubmit({ symbol, prepared, order, change, option, onSubmitted
     setSending(true);
     setError("");
     try {
+      if (api.history) {
+        api.history.orders.acknowledge(prepared.confirmation);
+        setSending(false);
+        return;
+      }
       const door = option ? "options/orders" : change ? "orders/change" : "orders";
       const placed = await api.post(`/stocks/${symbol}/${door}`, { confirmation: prepared.confirmation, confirmed: true });
       const status = t`状态：${STATUS[placed?.status] || placed?.status || t("已提交")}`;
@@ -146,13 +151,14 @@ export function useSubmit({ symbol, prepared, order, change, option, onSubmitted
 
 /** What a prepared order is, as the reader reads it before confirming: the account, the order, what to know of it. */
 export function Prepared({ prepared, change, error }) {
-  return html`<div class="row wrap"><${Chip} icon=${prepared.paper ? "info" : "alert"}>${brokerName()} ${prepared.paper ? t("模拟盘") : t("实盘")}<//>
+  return html`<div class="row wrap">${api.history ? html`<${Chip} icon="info">本页练习，未连接券商。<//>`
+      : html`<${Chip} icon=${prepared.paper ? "info" : "alert"}>${brokerName()} ${prepared.paper ? t("模拟盘") : t("实盘")}<//>`}
       ${prepared.account && html`<span class="muted small">账户尾号 ${prepared.account}</span>`}
       ${prepared.cash != null && html`<span class="muted small">${prepared.cash < 0 ? t`成交后最多付出 ${usd(-prepared.cash)}` : t`成交后至少收到 ${usd(prepared.cash)}`}</span>`}
       ${prepared.notional ? html`<span class="muted small">订单金额约 ${money(prepared.notional)}</span>` : ""}
       ${prepared.weight_after_pct != null && html`<span class="muted small">买入后这只股票约占净值 ${plain(prepared.weight_after_pct, 1)}%</span>`}</div>
     <div class="advice confirm-summary">${prepared.summary}</div>
-    ${!prepared.paper && html`<div class="note"><${Icon} name="alert" /><div>这是实盘账户，订单一旦成交用的是真钱。</div></div>`}
+    ${!api.history && !prepared.paper && html`<div class="note"><${Icon} name="alert" /><div>这是实盘账户，订单一旦成交用的是真钱。</div></div>`}
     ${change && html`<div class="small muted">新订单将替换原挂单并重新排队。已成交部分不变。</div>`}
     <${Notes} lines=${prepared.cautions} />
     ${error && html`<div class="note"><${Icon} name="alert" /><div>${error}</div></div>`}`;
@@ -180,7 +186,8 @@ export function Confirm({ symbol, prepared, order, change, option, onClose, onSu
 
 /** Which account an order will go to, and what it comes to: the top of every confirmation dialog. */
 export function Account({ prepared }) {
-  return html`<div class="row wrap"><${Chip} icon=${prepared.paper ? "info" : "alert"}>${brokerName()} ${prepared.paper ? t("模拟盘") : t("实盘")}<//>
+  return html`<div class="row wrap">${api.history ? html`<${Chip} icon="info">本页练习，未连接券商。<//>`
+      : html`<${Chip} icon=${prepared.paper ? "info" : "alert"}>${brokerName()} ${prepared.paper ? t("模拟盘") : t("实盘")}<//>`}
     ${prepared.account && html`<span class="muted small">账户尾号 ${prepared.account}</span>`}
     ${prepared.notional ? html`<span class="muted small">合计约 ${money(prepared.notional)}</span>` : ""}
     ${prepared.weight_after_pct != null && html`<span class="muted small">全部成交后这只股票约占净值 ${plain(prepared.weight_after_pct, 1)}%</span>`}</div>`;
@@ -199,6 +206,7 @@ const STANDING = { armed: t("生效中"), firing: t("正在提交"), fired: t("�
 function standingStatus(row) {
   if (row.exit_reason === "position_closed") return t("清仓后已失效。重新建仓后须重新确认。");
   const status = STANDING[row.status] || row.status;
+  if (api.history && row.status === "armed") return t`练习预授权 · 生效中 · 回放有效至 ${dateTime(row.expires_at)}`;
   if (row.status === "armed") return t`预授权 · ${status} · 有效至 ${dateTime(row.expires_at)}`;
   return row.detail ? t`预授权 · ${status}：${row.detail}` : t`预授权 · ${status}`;
 }
@@ -213,7 +221,7 @@ export function StandingRow({ symbol, row, onChanged }) {
   return html`<div class="working">
     <div class="grow"><div><b>${row.summary}</b></div>
       <div class="small muted">${standingStatus(row)}</div></div>
-    ${row.status === "armed" && html`<button type="button" class="btn small" onClick=${revoke}>撤销</button>`}
+    ${row.status === "armed" && html`<button type="button" class="btn small" data-revoke=${row.step_id} onClick=${revoke}>撤销</button>`}
   </div>`;
 }
 
@@ -226,7 +234,7 @@ export function useAuthorise({ symbol, prepared, onDone }) {
     setError("");
     try {
       await api.post(`/stocks/${symbol}/standing`, { confirmation: prepared.confirmation, confirmed: true });
-      toast({ title: t("预授权已生效"), body: t("条件满足时系统会提交这笔订单，并通知你；在确认它的地方可以随时撤销。"), icon: "check", tone: "good" });
+      if (!api.history) toast({ title: t("预授权已生效"), body: t("条件满足时系统会提交这笔订单，并通知你；在确认它的地方可以随时撤销。"), icon: "check", tone: "good" });
       onDone();
     } catch (failure) {
       setError(failure.message || t("没有连上看板服务，请再试一次。"));
@@ -244,7 +252,7 @@ export function PreparedStanding({ prepared, error }) {
       <div><span class="muted">提交什么：</span><b>${prepared.summary}</b>${prepared.estimate ? html`<span class="muted">（${prepared.estimate}）</span>` : ""}</div>
       <div><span class="muted">有效期到：</span>${dateTime(prepared.valid_until)}</div>
     </div>
-    ${!prepared.paper && html`<div class="note"><${Icon} name="alert" /><div>这是实盘账户，订单一旦成交用的是真钱。</div></div>`}
+    ${!api.history && !prepared.paper && html`<div class="note"><${Icon} name="alert" /><div>这是实盘账户，订单一旦成交用的是真钱。</div></div>`}
     <${Notes} lines=${prepared.cautions} />
     ${error && html`<div class="note"><${Icon} name="alert" /><div>${error}</div></div>`}`;
 }
@@ -413,7 +421,8 @@ export function OrderTicket({ symbol, order, onChange, draft, quote, account, po
     // A switch that is on with no price behind it would send the order without that exit.
     order.useTakeProfit && !(order.takeProfit > 0) && t("止盈已打开，但还没有填止盈价。"),
     order.useStopLoss && !(order.stopLoss > 0) && t("止损已打开，但还没有填止损价。"),
-    !buying && order.shares > Math.max(position?.shares || 0, 0) && t`卖出数量超过了持有的 ${integer(Math.max(position?.shares || 0, 0))} 股。`,
+    !buying && order.shares > Math.max(position?.shares || 0, 0) && (api.history ? t("练习未接入持仓，无法核对卖出股数。")
+      : t`卖出数量超过了持有的 ${integer(Math.max(position?.shares || 0, 0))} 股。`),
   ].filter(Boolean);
   const cautions = [
     buying && weightAfter != null && capPct != null && weightAfter > capPct + 0.05
@@ -440,8 +449,8 @@ export function OrderTicket({ symbol, order, onChange, draft, quote, account, po
 
   return html`<div class="ticket">
     <div class="ticket-sides">
-      <button type="button" class=${buying ? "" : "on"} onClick=${() => buying && set({ side: "sell", useTakeProfit: false, useStopLoss: false })}>卖出<span class="px">${money(quote?.bid ?? quote?.price)}</span></button>
-      <button type="button" class=${buying ? "on" : ""} onClick=${() => set({ side: "buy" })}>买入<span class="px">${money(quote?.ask ?? quote?.price)}</span></button>
+      <button type="button" class=${buying ? "" : "on"} onClick=${() => buying && set({ side: "sell", useTakeProfit: false, useStopLoss: false })}>卖出<span class="px">${api.history ? t`收盘 ${money(quote?.price)}` : money(quote?.bid ?? quote?.price)}</span></button>
+      <button type="button" class=${buying ? "on" : ""} onClick=${() => set({ side: "buy" })}>买入<span class="px">${api.history ? t`收盘 ${money(quote?.price)}` : money(quote?.ask ?? quote?.price)}</span></button>
       ${quote?.bid && quote?.ask && html`<span class="spread" title="买卖价差">${(quote.ask - quote.bid).toFixed(2)}</span>`}
     </div>
 
@@ -454,8 +463,8 @@ export function OrderTicket({ symbol, order, onChange, draft, quote, account, po
       value=${order.stop} onInput=${number("stop")} />`}
     ${order.type !== "stop" && html`<${Price} label=${order.type === "market" ? t("参考成交价") : t("价格")}
       value=${order.type === "market" ? entry : order.limit} onInput=${number("limit")} disabled=${order.type === "market"}
-        action=${order.type !== "market" && html`<button type="button" title="取当前报价"
-          onClick=${() => set({ limit: (buying ? quote?.ask : quote?.bid) || quote?.price })}>${buying ? t("卖一") : t("买一")}</button>`} />`}
+        action=${order.type !== "market" && html`<button type="button" title=${api.history ? api.history.label : t("取当前报价")}
+          onClick=${() => set({ limit: (buying ? quote?.ask : quote?.bid) || quote?.price })}>${api.history ? t("收盘") : buying ? t("卖一") : t("买一")}</button>`} />`}
 
     <${Price} label=${byAmount ? t("金额（美元）") : t("股数")}
       control=${html`<button type="button" class="ticket-link" onClick=${() => setByAmount(!byAmount)}>

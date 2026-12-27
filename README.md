@@ -1,6 +1,6 @@
 # QuantPixie™ Advisor
 
-[中文](README.zh.md) · [Website](https://quantpixie.com/) · [Example plan](https://quantpixie.com/plan/) · [Live demo](https://quantpixie.com/demo/) · [Download](https://quantpixie.com/download/) · [Quick start](#quick-start) · [Guides](#guides) · [Star on GitHub](https://github.com/QuantPixie/Advisor)
+[中文](README.zh.md) · [Website](https://quantpixie.com/) · [Example plan](https://quantpixie.com/plan/) · [Live demo](https://quantpixie.com/demo/) · [Download](https://quantpixie.com/download/) · [Quick start](#quick-start) · [First steps](docs/first-plan.md) · [Guides](#guides) · [Star on GitHub](https://github.com/QuantPixie/Advisor)
 
 **Know your move before the news.** AI drafts. Rules check. You decide.
 
@@ -73,8 +73,18 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-Open [http://127.0.0.1:8600](http://127.0.0.1:8600). On a first visit the overview guides you through
-picking stocks, connecting a model, and connecting market data and a broker.
+Open [http://127.0.0.1:8600](http://127.0.0.1:8600) and select **Start the walkthrough** on Overview.
+If you don’t see it, choose **Setup guide** in the navigation. Follow the highlights to add NVIDIA (NVDA),
+review a proposal under **Needs attention** and apply it to the practice plan. Check the automatic draft,
+select **Confirm in advance** and open **1 arranged**. Select **Exercises** on the tip to try adjustments,
+batch approval, sizing, cancellation and alerts.
+The walkthrough uses NVDA’s daily prices from May 28 to June 4, 2025. The watchlist and plan stay on that page.
+It calls no models and places no orders. [Follow the illustrated guide](docs/first-plan.md).
+
+To leave the source demo, press Ctrl+C, open a fresh terminal and run `uv run advisor` in the project directory.
+If you set `ADVISOR_DEMO=1` in `.env`, change it to `0` first.
+The guide walks you through adding a stock and connecting a model.
+You can skip market data and the broker for now.
 To set these up yourself, open **Settings → Markets & news** to connect providers, save your choices and
 test each task. Connect your broker separately. Under **Models → Tasks & prompts**, set the primary
 and [fallback](docs/models.md#fallback-models) and their reasoning efforts independently. Automatic
@@ -98,6 +108,7 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 
 | Guide | What it covers |
 | --- | --- |
+| [First steps](docs/first-plan.md) | Ten dashboard exercises covering plan approval, automatic drafts, advance confirmation and more |
 | [Desktop](docs/desktop.md) | Installers, local mode and server connections |
 | [Always on](docs/always-on.md) | Run on a spare computer, NAS or cloud host and check plans on your phone |
 | [From news to a plan](docs/workflow.md) | How evidence becomes a plan and where rules intervene |

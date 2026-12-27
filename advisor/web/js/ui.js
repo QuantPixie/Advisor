@@ -220,8 +220,16 @@ export function Sparkline({ values, width = 136, height = 34 }) {
 
 // ---------- how much a page shows before anything is opened ----------
 
-const kept = (key) => { try { return localStorage.getItem(`qp.${key}`) || ""; } catch { return ""; } };
-const keep = (key, value) => { try { localStorage.setItem(`qp.${key}`, value); } catch { /* private mode */ } };
+// Keep view and fold preferences in the current exercise, away from the reader's dashboard.
+const practiceView = api.history ? new Map() : null;
+const kept = (key) => {
+  if (practiceView) return practiceView.get(key) || "";
+  try { return localStorage.getItem(`qp.${key}`) || ""; } catch { return ""; }
+};
+const keep = (key, value) => {
+  if (practiceView) return practiceView.set(key, value);
+  try { localStorage.setItem(`qp.${key}`, value); } catch { /* private mode */ }
+};
 const VIEWS = [["simple", t("精简"), t("只留结论和要你做的事；细节各收成一行，点开再看")], ["full", t("完整"), t("所有细节都展开")]];
 let chosen = 0;  // counts the choices made, so that choosing the same view again folds everything again
 
@@ -237,7 +245,8 @@ export function useView() {
     return () => window.removeEventListener("qp:view", heard);
   }, []);
   const choose = (view) => {
-    try {
+    if (practiceView) practiceView.clear();
+    else try {
       Object.keys(localStorage).filter((key) => key.startsWith("qp.fold.")).forEach((key) => localStorage.removeItem(key));
     } catch { /* private mode */ }
     keep("view", view);

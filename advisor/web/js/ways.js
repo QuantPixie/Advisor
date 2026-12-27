@@ -415,12 +415,12 @@ export function TogetherConfirm({ symbol, prepared, onClose, onDone }) {
     ${prepared.refused.length > 0 && html`<div class="stack tight">
       <div class="label small">没有纳入 · ${prepared.refused.length} 张</div>
       ${prepared.refused.map((row) => html`<div class="note" key=${row.step}><${Icon} name="alert" /><div><b>${row.label}</b>${t`：${row.why}`}</div></div>`)}</div>`}
-    ${!outcome && !prepared.paper && html`<div class="note"><${Icon} name="alert" /><div>这是实盘账户，订单一旦成交用的是真钱。</div></div>`}
+    ${!outcome && !api.history && !prepared.paper && html`<div class="note"><${Icon} name="alert" /><div>这是实盘账户，订单一旦成交用的是真钱。</div></div>`}
     ${error && html`<div class="note"><${Icon} name="alert" /><div>${error}</div></div>`}
     ${!outcome && !error && html`<div class="small muted">确认的是上面列出的每一张单，没有列出的不会提交。每一条之后都可以在它自己的那一步单独撤销。${Math.round(prepared.expires_in / 60)} 分钟内确认有效。</div>`}
     <div class="row" style="justify-content:flex-end">
-      <button type="button" class="btn" disabled=${busy} onClick=${close}>${outcome ? t("关闭") : t("取消")}</button>
-      ${!outcome && html`<button type="button" class="btn primary" disabled=${busy} onClick=${confirm}>
+      <button type="button" class="btn" data-cancel-batch=${!outcome && error ? "true" : null} data-batch-done=${outcome ? "true" : null} disabled=${busy} onClick=${close}>${outcome ? t("关闭") : t("取消")}</button>
+      ${!outcome && html`<button type="button" data-authorise-batch class="btn primary" disabled=${busy} onClick=${confirm}>
         ${busy && html`<span class="spinner"></span>`}${t`确认预授权 ${prepared.orders.length} 张`}</button>`}
     </div>
   <//>`;

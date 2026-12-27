@@ -1,4 +1,5 @@
 // The dashboard can offer a card before loading its trading and plan editors.
+import { api } from "./api.js";
 import { html } from "./i18n.js";
 import { useLayoutEffect, useState } from "./lib.js";
 import { onDemand } from "./ui.js";
@@ -48,6 +49,7 @@ export const putOff = (id, at) => `${itemKey("exit", id)}@${at}`;
 const KEPT = "qp.long.kept";
 let visit = null;
 const keptOnFile = () => {
+  if (api.history) return visit || {};
   if (visit) return visit;
   try { return JSON.parse(localStorage.getItem(KEPT)) || {}; } catch { return {}; }
 };
@@ -65,7 +67,8 @@ export function keep(symbol, advisoryId, key, on = true) {
   const keys = kept(symbol, advisoryId);
   if (on) keys.add(key); else keys.delete(key);
   const next = { ...keptOnFile(), [symbol]: { plan: advisoryId, keys: [...keys] } };
-  try { localStorage.setItem(KEPT, JSON.stringify(next)); visit = null; } catch { visit = next; }
+  if (api.history) visit = next;
+  else try { localStorage.setItem(KEPT, JSON.stringify(next)); visit = null; } catch { visit = next; }
   window.dispatchEvent(new CustomEvent("qp:kept", { detail: { symbol } }));
 }
 

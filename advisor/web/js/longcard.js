@@ -464,7 +464,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
   };
   const finished = (result) => {
     if (!result?.status) return changed();
-    const receipt = { skipped: t("已否决这一步"), done: t("已记为自行处理"), armed: t("已预授权"),
+    const receipt = { skipped: t("已否决这一步"), done: t("已记为自行处理"), armed: api.history ? t("已记录练习预授权，尚未发单。") : t("已预授权"),
       awaiting_approval: t("等待券商 App 审批，请勿重复下单。") };
     if (result.step && active?.step?.id === result.step) {
       completed(receipt[result.status], { marked: { ...result, label: active.label, id } });
@@ -507,7 +507,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
       ${item.group !== "now" && html`<div class="row wrap long-later">
         ${!(trading?.standing && item.step.advance && (item.step.how === "watch" || item.step.how === "rest") && (!item.step.way || item.step.way === "stock"))
           && html`<button data-try type="button" class="ticket-link" onClick=${() => leave(item)}>暂不授权，到价只提醒</button>`}
-        ${item.step.order && !item.step.in_options && (!item.step.way || item.step.way === "stock") && html`<button data-try type="button" class="ticket-link" onClick=${() => setDraft(item.step)}>
+        ${item.step.order && !item.step.in_options && (!item.step.way || item.step.way === "stock") && html`<button data-try type="button" class="ticket-link" data-manual-draft=${item.step.id} onClick=${() => setDraft(item.step)}>
           <${Icon} name="doc" size=${12} />现在手动拟单</button>`}
       </div>`}`);
   const entry = (item) => html`<${Item} key=${item.key} item=${item} open=${item === active}
@@ -529,7 +529,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
           ${recorded && html`<div class="small">${locked || recorded.standing?.some((row) => standingOpen(row) && row.status !== "armed")
             ? t("订单状态待核实，请先查看回执。") : restingFor(plan, working).byStep.get(recorded.id)?.length
               ? t("这一步仍有券商挂单。") : t("当前未见对应挂单，成交以券商回执为准。")}</div>
-            <button type="button" class="btn small" disabled=${restoring} onClick=${restore}>恢复为等待</button>`}`}
+            <button type="button" data-restore class="btn small" disabled=${restoring} onClick=${restore}>恢复为等待</button>`}`}
         ${latest.changes?.map((line) => html`<div class="small" key=${line}>${line}</div>`)}
         ${waiting ? html`<span class="spinner"></span>` : !locked && html`<div class="small">${active ? (!latest.outcome && t`下一步 · ${active.label}`)
           : latest.outcome && !followUp ? t("这次核对没有需要你继续确认的订单。") : items.length ? t("其余的在下面。") : t("需要你处理的都处理完了。")}</div>`}
@@ -550,10 +550,10 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
             : html`<div class="small muted">这条提醒对应的步骤目前没有待确认的操作。</div>`)}
           ${!plan && html`<div class="muted">${data.advisory ? t("这份研判没有下单步骤。") : t("还没有研判，也就没有操作计划。")}</div>`}
           ${plan && !items.length && !pending.length && !reading && !position && !plan.settling && html`<div class="long-calm"><${Icon} name="check" size=${16} />
-            <div><b>现在没有要处理的</b><div class="small muted">${aside.length ? t("其余项目将按你的设置跟踪。")
+            <div><b>现在没有要处理的</b><div class="small muted">${api.history ? t("练习中的设置只在本页保留。") : aside.length ? t("其余项目将按你的设置跟踪。")
               : t("系统会跟踪计划。只有已确认的订单才会提交。")}</div></div></div>`}
           ${active && entry(active)}
-          ${batch.length > 1 && html`<div class="row wrap"><button data-try type="button" class="btn small" disabled=${preparing} onClick=${checkTogether}>
+          ${batch.length > 1 && html`<div class="row wrap"><button data-try type="button" class="btn small" data-check-batch disabled=${preparing} onClick=${checkTogether}>
             ${preparing ? html`<span class="spinner"></span>` : html`<${Icon} name="layers" size=${13} />`}${t`核对这 ${batch.length} 张单，一次预授权`}</button></div>`}
           ${items.length > (active ? 1 : 0) && html`<div class="long-group">
             <div class="long-group-head">${active ? t("其他待办") : t("当前计划的待办")}</div>
@@ -570,7 +570,8 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
               ${ready.map((row) => html`<div class="stack tight" key=${row.step?.id || row.rows[0].id}>
                 <div class="row between wrap small">${row.event ? `${row.event.what} · ${row.rows[0].condition}` : html`<span>${lineWhen(row.step, plan.price)} · ${stepDoes(row.step)}</span>
                   <span class="plan-status">${lineState(row.step, row.orders, false, choiceOf(plan, row.step))[1]}</span>`}</div>
-                ${row.rows.map((filed) => html`<${StandingRow} key=${filed.id} symbol=${symbol} row=${filed} onChanged=${changed} />`)}
+                ${row.rows.map((filed) => html`<${StandingRow} key=${filed.id} symbol=${symbol} row=${filed}
+                  onChanged=${api.history ? () => completed(t("已撤销这条练习预授权。")) : changed} />`)}
               </div>`)}
             </div>
           </details>`}
@@ -584,7 +585,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
         html`<${PositionCheck} key=${line.id} symbol=${symbol} line=${line} plan=${plan} trading=${trading} onChanged=${finished} compact />`)}
     </details>
     <footer class="long-foot">
-      <span class="small muted grow">每笔订单须当场确认或预授权。关掉卡片不会改动任何已确认的内容。</span>
+      <span class="small muted grow">${api.history ? t("本页练习，未连接券商。") : t("每笔订单须当场确认或预授权。关掉卡片不会改动任何已确认的内容。")}</span>
       <button type="button" class="btn" onClick=${onClose}>${items.length ? t("稍后处理") : t("完成")}</button>
     </footer>
     ${changing && !locked && html`<${Confirm} symbol=${symbol} prepared=${changing} change onClose=${() => setChanging(null)}
@@ -673,7 +674,7 @@ export function LongCard({ symbol, alert: brought, alertId, focus, planId, linke
       <div class="grow"><b class="long-symbol">${symbol}</b><span class="muted clip">${data?.name}</span>${sample && html` <${SampleTag} />`}</div>
       ${reading && html`<span class="long-price">${reading.price != null && html`<b class="num">${money(reading.price)}</b>`}
         ${reading.change_pct != null && html`<${Delta} value=${reading.change_pct} />`}</span>`}
-      ${plan && html`<button type="button" class="btn small ghost" onClick=${() => { onClose(); seePlan(symbol); }}>完整计划<${Icon} name="chevron" size=${13} /></button>`}
+      ${plan && html`<button type="button" data-full-plan class="btn small ghost" onClick=${() => { onClose(); seePlan(symbol); }}>完整计划<${Icon} name="chevron" size=${13} /></button>`}
       <button type="button" class="btn ghost icon" onClick=${onClose} aria-label="关闭"><${Icon} name="x" /></button>
     </header>
     ${!problem && html`<${SyncNotice} />`}

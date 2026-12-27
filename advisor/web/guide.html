@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>QuantPixie Advisor · NVDA</title>
+  <link rel="icon" href="/static/mark.svg">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/intraday.css">
+  <link rel="stylesheet" href="/static/longcard.css">
+  <link rel="stylesheet" href="/static/guide.css">
+  <!-- Only this document loads the history reader in place of the session and network clients. -->
+  <script type="importmap">
+    {"imports":{"/static/js/api.js":"/static/js/guide-api.js","/static/js/session.js":"/static/js/guide-session.js"}}
+  </script>
+  <script>
+    const root = document.documentElement;
+    root.dataset.systemTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    try {
+      for (const key of ["theme", "palette"]) {
+        const value = localStorage.getItem("qp." + key);
+        if (value) root.dataset[key] = value;
+      }
+    } catch { /* use system preferences */ }
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="walkthrough"></div>
+  <script type="module">
+    // Fail closed on an old browser: never import the dashboard with its normal clients here.
+    if (HTMLScriptElement.supports?.("importmap") && import.meta.resolve?.("/static/js/api.js") === new URL("/static/js/guide-api.js", location.href).href
+      && import.meta.resolve("/static/js/session.js") === new URL("/static/js/guide-session.js", location.href).href) {
+      await import("/static/js/walkthrough.js");
+    } else {
+      document.getElementById("walkthrough").textContent = new URLSearchParams(location.search).get("lang") === "en"
+        ? "Open this guide in a current browser." : "请用新版浏览器打开新手指引。";
+    }
+  </script>
+</body>
+</html>

@@ -1019,6 +1019,19 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
 .tv-rows :is(th, td) { padding: 4px 6px; }
 .tv-rows th { position: sticky; top: 0; background: var(--surface); }
 .tv-rows [aria-current] { font-weight: 700; background: var(--surface-2); }
+@media (max-width: 600px) {
+  .tv-rows table { font-size: 12px; }
+  .tv-rows :is(th, td) { padding-inline: 3px; }
+  .tv-rows th:first-child { white-space: normal; }
+}
+@media (max-width: 389px) {
+  .tv-rows { margin-inline: -10px; }
+  .tv-rows table { font-size: 11px; }
+  .tv-rows :is(th, td) { padding-inline: 2px; }
+}
+@media (max-width: 332px) {
+  .tv-rows :is(th, td) { padding-inline: 1px; }
+}
 .tv-host { position: absolute; inset: 0; }
 .tv-sources { display: flex; flex-wrap: wrap; gap: 3px 16px; line-height: 1.55; overflow-wrap: anywhere; }
 .tv-sources > span:first-child { color: var(--ink); font-weight: 550; }
@@ -3060,6 +3073,8 @@ body {
 .guide h3 { font-size: 15px; scroll-margin-top: 72px; }
 .guide-head { align-items: flex-start; flex-wrap: nowrap; }
 .guide-head .btn { flex: none; }
+.guide-tour { margin-top: 12px; gap: 6px 10px; }
+.guide-tour > .muted { flex: 1 1 230px; }
 .guide-steps { list-style: none; margin: 12px 0 0; padding: 0; }
 .guide-step { display: flex; gap: 12px; padding: 14px 0; border-top: 1px solid var(--border); }
 .guide-mark {
@@ -3073,14 +3088,23 @@ body {
 .guide-body .add-symbol { flex: none; width: 100%; max-width: 340px; }
 .guide-code { display: block; padding: 9px 11px; border-radius: var(--r-box); background: var(--bg-metric); overflow-wrap: anywhere; user-select: all; }
 .guide-plan { border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
-.example-outcomes { list-style: none; margin: 0; padding: 0; }
-.example-outcomes li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--border); }
-.example-outcomes li > span { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
-.example-outcomes .down svg { color: var(--down); }
-.example-outcomes .up svg { color: var(--up); }
 @media (max-width: 600px) {
   .guide-step { gap: 10px; }
   .guide .btn { min-height: 40px; }
   .guide-body .add-symbol { max-width: none; }
-  .example-outcomes li { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Live setup follows the same checks as the step headings. A reader can choose a different
+   ticker or provider and can still close the guide or attend to an alert at any time. */
+.guide[data-current="stocks"] .guide-picks [data-pick="NVDA"]:enabled,
+.guide[data-current="model"] .current .btn.primary:not(:disabled),
+.guide[data-current="model"] .current:not(:has(.btn.primary)) .guide-check:enabled,
+.guide[data-current="data"] .guide-connect,
+.guide[data-current="plan"] .guide-plan .btn:not(:disabled) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 8px var(--accent-blue-soft);
+  border-radius: var(--r-box);
+}
+.guide-connect { width: fit-content; margin-block: 5px; }
+.guide[data-current="stocks"] .guide-picks { margin-block: 5px; }

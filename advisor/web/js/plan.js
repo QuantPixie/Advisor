@@ -327,7 +327,7 @@ function usePreview(ask, ticket, on) {
 }
 
 /** Why a check shown in place cannot be confirmed as it stands, in the reader's words; nothing while it can. */
-const previewSays = (preview) => (preview.busy ? html`<div class="small muted row" role="status"><span class="spinner"></span>正在按当前账户核对…</div>`
+const previewSays = (preview) => (preview.busy ? html`<div class="small muted row" role="status"><span class="spinner"></span>${api.history ? t("正在核对练习单…") : t("正在按当前账户核对…")}</div>`
   : preview.refusal ? html`<div class="note" role="alert"><${Icon} name="alert" /><div><b>没有通过核对：</b>${preview.refusal}</div></div>`
   : preview.stale ? html`<div class="note" role="status"><${Icon} name="info" /><div>你改了这张单，需要重新核对后才能确认。</div></div>`
   : preview.expired ? html`<div class="note" role="status"><${Icon} name="clock" /><div>这次核对已经过了有效时间，需要重新核对后才能确认。</div></div>`
@@ -340,11 +340,11 @@ function SendChecked({ symbol, prepared, order, after, onSubmitted, onRecheck, c
     <div class="row wrap long-confirm">
       ${settled
         ? html`<button type="button" class="btn primary" onClick=${onRecheck}><${Icon} name="refresh" size=${14} />重新核对</button>`
-        : html`<button type="button" class="btn primary" disabled=${sending} onClick=${submit}>
+        : html`<button type="button" data-confirm-now class="btn primary" disabled=${sending} onClick=${submit}>
           ${sending ? html`<span class="spinner"></span>` : html`<${Icon} name="check" size=${14} />`}${t("确认提交")}</button>`}
       ${!sending && children}
     </div>
-    ${!error && html`<div class="small muted long-after"><span>已按当前账户核对，${Math.round(prepared.expires_in / 60)} 分钟内确认有效。</span><span>${after}</span></div>`}`;
+    ${!error && html`<div class="small muted long-after">${api.history ? t("仅核对练习单的填写内容，未核验账户。点击确认也不会发单。") : html`<span>已按当前账户核对，${Math.round(prepared.expires_in / 60)} 分钟内确认有效。</span><span>${after}</span>`}</div>`}`;
 }
 
 /**
@@ -363,7 +363,8 @@ function SendInline({ symbol, step, order, onSubmitted, onDraft, onDecline }) {
   const set = (key) => (event) => setDraft({ ...draft, [key]: event.target.value === "" ? null : Number(event.target.value) });
   const moved = JSON.stringify(ticketOf(order)) !== base;
   const adopt = () => { setDraft(ticketOf(order)); setBase(JSON.stringify(ticketOf(order))); };
-  const after = restsAsSale(step) ? t("确认后订单挂到券商，这条线继续等待。") : t("确认后提交到券商，成交以券商回执为准。");
+  const after = api.history ? t("本页练习，未连接券商。")
+    : restsAsSale(step) ? t("确认后订单挂到券商，这条线继续等待。") : t("确认后提交到券商，成交以券商回执为准。");
   const tune = html`<button type="button" class="ticket-link" onClick=${() => setTuning(!tuning)}>${tuning ? t("收起调整") : t("微调数量和价格")}</button>
     <button type="button" class="ticket-link" onClick=${onDecline}>否决这一步</button>`;
   return html`<div class="stack tight long-inline">
@@ -374,7 +375,7 @@ function SendInline({ symbol, step, order, onSubmitted, onDraft, onDecline }) {
       : html`<${Slip} rows=${orderRows({ ...order, ...draft })} />
         ${previewSays(preview)}
         <div class="row wrap long-confirm">
-          <button type="button" class="btn primary" disabled=${preview.busy || !(draft.shares >= 1)} onClick=${preview.check}>
+          <button type="button" data-recheck class="btn primary" disabled=${preview.busy || !(draft.shares >= 1)} onClick=${preview.check}>
             <${Icon} name="refresh" size=${14} />重新核对</button>${tune}</div>`}
     ${tuning && html`<div class="advance-form">
       <label class="ticket-field"><span class="head">${draft.side === "buy" ? t("买入股数") : t("卖出股数")}</span>
@@ -396,7 +397,7 @@ function AuthoriseChecked({ symbol, prepared, onDone, children }) {
   const { busy, error, confirm } = useAuthorise({ symbol, prepared, onDone });
   return html`<${PreparedStanding} prepared=${prepared} error=${error} />
     <div class="row wrap long-confirm">
-      <button type="button" class="btn primary" disabled=${busy} onClick=${confirm}>
+      <button type="button" data-authorise class="btn primary" disabled=${busy} onClick=${confirm}>
         ${busy ? html`<span class="spinner"></span>` : html`<${Icon} name="clock" size=${14} />`}确认预授权</button>
       ${!busy && children}
     </div>`;
@@ -436,8 +437,8 @@ export function Advance({ symbol, advisoryId, target, branch, template, standing
   const filed = mine.map((row) => html`<${StandingRow} key=${row.id} symbol=${symbol} row=${row} onChanged=${onChanged} />`);
   if (!draft || occupied) return filed;
   const selling = draft.side === "sell", auto = Boolean(trading?.standing);
-  const controls = html`<button type="button" class="ticket-link" onClick=${() => edit({ key, draft, tuning: !tuning })}>${tuning ? t("收起") : t("调整这张单")}</button>
-    ${onLater && html`<button type="button" class="ticket-link" onClick=${onLater}>暂不授权，到价只提醒</button>`}`;
+  const controls = html`<button type="button" data-adjust class="ticket-link" onClick=${() => edit({ key, draft, tuning: !tuning })}>${tuning ? t("收起") : t("调整这张单")}</button>
+    ${onLater && html`<button type="button" data-remind class="ticket-link" onClick=${onLater}>暂不授权，到价只提醒</button>`}`;
   return html`${filed}<div class="advance">
     ${inline && draft.stop_loss != null && html`<div class="small">${draft.extended_pct
       ? t("常规时段随单挂止损，盘前盘后提交时不附止损。") : t`本单另附止损委托 · ${money(draft.stop_loss)}。`}</div>`}
@@ -472,7 +473,7 @@ export function Advance({ symbol, advisoryId, target, branch, template, standing
         <span class="ticket-input"><input type="number" min="0" step="0.01" inputmode="decimal" value=${draft.stop_loss ?? ""} onInput=${number("stop_loss")} /></span></label>`}
       <div class="ticket-field"><span class="head">提交后的有效期</span>
         <div class="segmented">${[["gtc", t("撤销前有效", "choice")], ["day", t("当日有效", "choice")]].map(([key, label]) => html`<button type="button" key=${key}
-          class=${draft.time_in_force === key ? "on" : ""} onClick=${() => set({ time_in_force: key })}>${label}</button>`)}</div></div>
+          data-term=${key} class=${draft.time_in_force === key ? "on" : ""} onClick=${() => set({ time_in_force: key })}>${label}</button>`)}</div></div>
       ${early != null && html`<div class="ticket-field"><span class="head">盘前盘后到价</span>
         <div class="segmented">${[[true, t("也执行")], [false, t("不执行")]].map(([on, label]) => html`<button type="button" key=${label}
           class=${(draft.extended_pct != null) === on ? "on" : ""} onClick=${() => set({ extended_pct: on ? draft.extended_pct ?? early : null })}>${label}</button>`)}</div></div>`}
@@ -498,9 +499,10 @@ export function Advance({ symbol, advisoryId, target, branch, template, standing
             ${controls}<//>`
         : html`${previewSays(preview)}
           <div class="row wrap long-confirm">
-            <button type="button" class="btn primary" disabled=${preview.busy} onClick=${preview.check}><${Icon} name="refresh" size=${14} />重新核对</button>
+            <button type="button" class="btn primary" data-recheck disabled=${preview.busy} onClick=${preview.check}><${Icon} name="refresh" size=${14} />重新核对</button>
             ${controls}</div>`}
-      <div class="small muted">确认后条件满足时，系统按当时的账户再核对一次并提交。触发前可以撤销。</div>
+      <div class="small muted">${api.history ? t("本页只记录你的选择，不监控或提交订单。正式预授权在触发前可以撤销。")
+        : t("确认后条件满足时，系统按当时的账户再核对一次并提交。触发前可以撤销。")}</div>
     </div>`}
   </div>
   ${prepared?.key === key && prepared.draft === JSON.stringify(ticketOf(draft)) && html`<${StandingConfirm} symbol=${symbol} prepared=${prepared.result} onClose=${() => setPrepared(null)}
@@ -562,7 +564,7 @@ export function Act({ symbol, step, plan, orders = [], lineEditor, trading, inli
       ${settled
         ? html`<button data-try type="button" class="btn small" onClick=${() => mark("waiting")}>恢复为等待</button>`
         : html`<button data-try type="button" class="btn small" onClick=${() => mark("done")}><${Icon} name="check" size=${13} />我已经自己处理了</button>
-            <button data-try type="button" class="btn small" onClick=${decline}>${inline ? t("否决这一步") : t("跳过这一步")}</button>`}
+            <button data-try data-decline type="button" class="btn small" onClick=${decline}>${inline ? t("否决这一步") : t("跳过这一步")}</button>`}
     </div>`;
   // The way of this step, said in a line, with the door to the window that compares the two.
   const way = topic && !settled && html`<div class="row between wrap way-line">
@@ -666,7 +668,7 @@ export function Act({ symbol, step, plan, orders = [], lineEditor, trading, inli
     </div>`}
     ${sendable && now && !trading?.enabled && html`<div class="small muted">${inline ? trading?.reason || t("下单未开启，仅供试算") : trading?.reason
       ? t`看板现在不提交订单：${trading.reason}拟单区里可以复制这张单，拿到券商去下。` : t("看板现在不提交订单。拟单区里可以复制这张单，拿到券商去下。")}</div>`}
-    ${sendable && !due && step.how === "rest" && trading?.enabled && html`<div class="small muted">${RESTS}</div>`}
+    ${!api.history && sendable && !due && step.how === "rest" && trading?.enabled && html`<div class="small muted">${RESTS}</div>`}
     ${watched && !inline && !advanced && html`<details class="ticket-basis"><summary>为什么不现在就挂到券商</summary>
       <div class="stack tight" style="margin-top: 8px">
         <div>${WATCHED}</div>
@@ -691,7 +693,7 @@ export function Act({ symbol, step, plan, orders = [], lineEditor, trading, inli
     ${(step.why || order?.basis.length > 0) && html`<details class="ticket-basis"><summary>为什么是这一步、这个数</summary>
       <ul>${step.why && html`<li><${Cited} text=${step.why} /></li>`}${(order?.basis || []).map((line) => html`<li key=${line}>${line}</li>`)}</ul></details>`}
     ${direct ? html`<div><button data-try type="button" class="ticket-link" onClick=${() => mark("done")}>我已经自己处理了</button></div>`
-      : inline && watched && trading?.standing && step.advance ? html`<details class="ticket-basis"><summary>已自行处理或不再执行这一步</summary>${dealt}</details>` : dealt}
+      : inline && watched && trading?.standing && step.advance ? html`<details class="ticket-basis"><summary data-decide>已自行处理或不再执行这一步</summary>${dealt}</details>` : dealt}
     ${prepared && html`<${Confirm} symbol=${symbol} prepared=${prepared} order=${order} onClose=${() => setPrepared(null)} onSubmitted=${submitted} />`}
   </div>`;
 }
@@ -906,9 +908,9 @@ export function EventDecision({ event, plan, symbol, onAnswered }) {
     ${proposed.adds?.map((text) => html`<div class="small" key=${text}>${t`新增 · ${text}`}</div>`)}
     ${proposed.drops?.map((text) => html`<div class="small" key=${text}>${t`移除 · ${text}`}</div>`)}
     <div class="review-action">
-    <button data-try type="button" class="btn primary" disabled=${!!busy} onClick=${() => decide(false)}>
+    <button data-try type="button" class="btn primary" data-review="adopt" disabled=${!!busy} onClick=${() => decide(false)}>
       ${busy === "adopt" && html`<span class="spinner"></span>`}按建议更新计划</button>
-    <button data-try type="button" class="btn" disabled=${!!busy} onClick=${() => decide(true)}>
+    <button data-try type="button" class="btn" data-review="keep" disabled=${!!busy} onClick=${() => decide(true)}>
       ${busy === "keep" && html`<span class="spinner"></span>`}维持原计划</button>
     <span class="small muted">只更新计划，订单另行确认。</span>
     ${error && html`<div class="note" role="alert">${error}</div>`}
@@ -1347,9 +1349,9 @@ function PlanSizing({ symbol, written, plan, amount, onAmount, sizing, onMultipl
     <div class="row wrap plan-multiplier">
       <b>执行方式</b>
       <div class="row plan-multiplier-presets" role="group" aria-label="执行方式">
-        <button type="button" class=${`btn small${byLots ? "" : " primary"}`} aria-pressed=${!byLots} disabled=${busy}
+        <button type="button" data-size-by="stock" class=${`btn small${byLots ? "" : " primary"}`} aria-pressed=${!byLots} disabled=${busy}
           onClick=${() => byLots && apply(1)}>${target ? t("正股，按股数") : t("正股，按倍数")}</button>
-        <button type="button" class=${`btn small${byLots ? " primary" : ""}`} aria-pressed=${byLots} disabled=${busy || !first}
+        <button type="button" data-size-by="lots" class=${`btn small${byLots ? " primary" : ""}`} aria-pressed=${byLots} disabled=${busy || !first}
           title=${first ? "" : t("现价或账户净值暂缺，算不出整手")} onClick=${() => !byLots && apply(1, first)}>期权，按手</button>
       </div>
     </div>
@@ -1362,7 +1364,7 @@ function PlanSizing({ symbol, written, plan, amount, onAmount, sizing, onMultipl
             aria-pressed=${active} disabled=${busy} onClick=${() => apply(1, count)}>${t`${count} 手`}</button>`;
         }) : PLAN_MULTIPLIERS.map((factor) => {
           const active = amount == null && !target && factor === multiplier;
-          return html`<button type="button" key=${factor} class=${`btn small${active ? " primary" : ""}`}
+          return html`<button type="button" key=${factor} data-factor=${factor} class=${`btn small${active ? " primary" : ""}`}
             aria-pressed=${active} disabled=${busy} onClick=${() => apply(factor)}>${factor} 倍</button>`;
         })}
       </div>
@@ -1540,7 +1542,7 @@ function atTheStop(plan) {
 function PlanBrief({ symbol, plan, loose, onSee }) {
   const asked = toDecide(symbol, plan);
   return html`<dl class="plan-brief">
-    <div class="plan-brief-price"><dt>现价</dt><dd class="num">${plan.price == null ? t("暂无报价") : money(plan.price)}</dd></div>
+    <div class="plan-brief-price"><dt>${api.history ? t("收盘") : t("现价")}</dt><dd class="num">${plan.price == null ? t("暂无报价") : money(plan.price)}</dd></div>
     <div><dt>要不要动</dt><dd>${asked.length ? html`<b>${t`有 ${asked.length} 件事等你处理。`}</b>
       <span class="plan-brief-asks">${asked.map((item) => html`<button type="button" class="ticket-link" key=${item.key} onClick=${() => onSee(item)}>
         ${item.state} · ${item.label}<${Icon} name="chevron" size=${12} /></button>`)}</span>`
@@ -1633,8 +1635,8 @@ export function PlanCard({ symbol, analysis, plan: written, trading, working, un
         ? html`<details class="ticket-basis"><summary>计划说明与研判相同，展开查看原文</summary><${Cited} text=${plan.summary} /></details>`
         : html`<div style="font-size: 15px; line-height: 1.65"><${LiveInstructions} plan=${plan} text=${plan.summary} /></div>`}
       <div class="row wrap small muted" style="gap: 4px 12px">
-        <span>第 ${plan.versions.length} 版 · ${ago(plan.written_at)}更新</span>
-        <${PlanShare} key=${written.advisory_id} symbol=${symbol} plan=${written} />
+        ${api.history ? api.history.label : html`<span>第 ${plan.versions.length} 版 · ${ago(plan.written_at)}更新</span>
+          <${PlanShare} key=${written.advisory_id} symbol=${symbol} plan=${written} />`}
         ${plan.change && plan.change !== analysis?.change_from_previous && plan.change !== "首版计划" && html`<span><b>这一版改了：</b><${Cited} text=${plan.change} /></span>`}
       </div>
       ${(plan.moved?.length > 0 || kept.length > 0) && html`<div class="row wrap" style="gap: 6px">${(plan.moved || []).map((line) => html`<${Chip} key=${line} icon="refresh" wraps>${line}<//>`)}
@@ -1646,7 +1648,7 @@ export function PlanCard({ symbol, analysis, plan: written, trading, working, un
       && ["reading", "waiting_evidence", "retry"].includes(e.review?.status)))).map((event) =>
       html`<div key=${event.id} class="stack tight"><b>${event.what}</b><${ReviewInfo} event=${event} /></div>`)}
     ${checks(followed)}
-    <${AfterEvent} key=${symbol} symbol=${symbol} />
+    ${!api.history && html`<${AfterEvent} key=${symbol} symbol=${symbol} />`}
 
     ${plan.versions.length > 1 && html`<details class="plan-more"><summary>这份计划是怎么一步步改过来的（共 ${plan.versions.length} 版）</summary>
       <ul class="plan-outcome">${plan.versions.map((version) => html`<li key=${version.advisory_id}><b>${dateTime(version.written_at)} · ${version.trigger || ""}</b>${t`：${version.summary}`}

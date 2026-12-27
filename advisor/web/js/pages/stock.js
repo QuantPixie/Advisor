@@ -562,7 +562,7 @@ function PastAdvisory({ id, current = false, onClose }) {
 // Keep the clicked step as well as the lines one order can cover (a target and its stop).
 const TAB_KEY = "qp.stock.tab";
 const TABS = [["plan", t("计划")], ["why", t("依据")], ["news", t("新闻与历史")], ["company", t("公司资料")]];
-const keptTab = () => { try { return localStorage.getItem(TAB_KEY) || "plan"; } catch { return "plan"; } };
+const keptTab = () => { if (api.history) return "plan"; try { return localStorage.getItem(TAB_KEY) || "plan"; } catch { return "plan"; } };
 const distance = (at, last) => (at && last ? (at / last - 1) * 100 : null);
 
 /**
@@ -676,7 +676,7 @@ export function StockPage({ symbol }) {
   const [editing, setEditing] = useState(false);
   const [requestedJob, setRequestedJob] = useState(null);
   const [tab, setTab] = useState(() => (/[?&]see=plan\b/.test(location.hash) ? "plan" : keptTab()));
-  const chooseTab = (key) => { setTab(key); try { localStorage.setItem(TAB_KEY, key); } catch { /* private mode */ } };
+  const chooseTab = (key) => { setTab(key); if (api.history) return; try { localStorage.setItem(TAB_KEY, key); } catch { /* private mode */ } };
   const [flash, setFlash] = useState(0);  // the ticket lights up when a step's order lands in it
   // Keep the immediate button feedback until the next stock snapshot has the job state.
   useEffect(() => setRequestedJob((state) => state === "requesting" ? state : null), [at]);
@@ -701,7 +701,7 @@ export function StockPage({ symbol }) {
   }, 0);
   // Looking at a stock's page is reading what the alerts about it said: the advisory, the plan, the price.
   const markRead = () => {
-    if (!data || document.hidden || api.readOnly || /[?&]act=1\b/.test(location.hash)) return;
+    if (!data || document.hidden || api.readOnly || api.history || /[?&]act=1\b/.test(location.hash)) return;
     api.post("/alerts/read", { symbol }).then(() => window.dispatchEvent(new Event("qp:alerts-read")), () => {});
   };
   useEffect(() => {
@@ -1024,7 +1024,7 @@ export function StockPage({ symbol }) {
               </span>
             </span></span>`}
         </div>
-        <div class="small muted quote-time">${t`报价 ${syncTime(reading?.as_of)} · 上次同步 ${syncTime(at)}`}</div>
+        <div class="small muted quote-time">${api.history ? api.history.label : t`报价 ${syncTime(reading?.as_of)} · 上次同步 ${syncTime(at)}`}</div>
       </div>
       <div class="row wrap stock-actions">
         ${data.plan && html`<button class="btn" data-open-plan onClick=${() => openLongCard({ symbol })}><${Icon} name="target" />操作卡片</button>`}
@@ -1080,8 +1080,8 @@ export function StockPage({ symbol }) {
             onChanged=${() => { orders.reload(); reload(); }} />`}
 
         ${tab === "why" && html`<div class="stack loose">
-          <${DecisionReplay} key=${symbol} symbol=${symbol} />
-          <${IfWrong} advisory=${advisory} holdability=${data.holdability} market=${market} />
+          ${!api.history && html`<${DecisionReplay} key=${symbol} symbol=${symbol} />`}
+          ${data.holdability && html`<${IfWrong} advisory=${advisory} holdability=${data.holdability} market=${market} />`}
           <${Outlook} advisory=${advisory} options=${data.options} market=${market} />
           <${NewsFlow} flow=${data.news_flow} symbol=${symbol} />
           <${LongTerm} advisory=${advisory} />
@@ -1093,7 +1093,7 @@ export function StockPage({ symbol }) {
           <${Card} flush title="相关新闻" icon="news"
             sub=${pickedDay ? html`只看 ${pickedDay} · <a onClick=${() => setPickedDay(null)} style="cursor:pointer">清除筛选</a>` : t("近 30 天，点走势图上的某一天可以只看那天")}
             actions=${html`<a class="btn small ghost" href=${`#/news?symbol=${symbol}`}>全部历史<${Icon} name="chevron" size=${13} /></a>`}>
-            ${shownNews.length ? html`<div class="feed" style="max-height: 640px; overflow:auto">
+            ${shownNews.length ? html`<div class="feed" data-news-day=${pickedDay} style="max-height: 640px; overflow:auto">
               ${shownNews.map((item) => html`<${NewsRow} key=${item.id} item=${item} showSymbols=${false} onOpen=${(row) => setOpenNews(row.id)} />`)}</div>`
               : html`<${Empty} icon="news" title=${pickedDay ? t("这一天没有记录到新闻") : t("近期没有新闻")} />`}
           <//>

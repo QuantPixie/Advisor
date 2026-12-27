@@ -143,6 +143,7 @@ function arrange(wanted, height, slot) {
 }
 
 function loadPrefs() {
+  if (api.history) return { ...DEFAULTS, range: null, studies: ["volume"] };
   try {
     const kept = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("qp.chart") || "{}") };
     // An interval or a range this version no longer offers is not one to open on.
@@ -294,7 +295,7 @@ function Legend({ api: handle, symbol, intervalLabel, studies }) {
   </div>`;
 }
 
-const dayOf = (time) => typeof time === "number" ? ISO_DAY.format(new Date(time * 1000)) : String(time);
+const dayOf = (time) => typeof time === "number" ? ISO_DAY.format(new Date(time * 1000)) : timeLabel(time);
 
 /** Freeze the rows while reading so new trades cannot move a keyboard or screen reader selection. */
 function BarHistory({ bars, onPickDay }) {
@@ -323,7 +324,7 @@ function BarHistory({ bars, onPickDay }) {
       <div class="row wrap">
         <button class="btn small" type="button" disabled=${!index} onClick=${() => select(index - 1)}>上一根</button>
         <button class="btn small" type="button" disabled=${index === rows.length - 1} onClick=${() => select(index + 1)}>下一根</button>
-        ${onPickDay && html`<button class="btn small" type="button" onClick=${() => onPickDay(dayOf(selected[0]))}>查看当日新闻</button>`}
+        ${onPickDay && html`<button class="btn small" type="button" data-pick-day=${dayOf(selected[0])} onClick=${() => onPickDay(dayOf(selected[0]))}>查看当日新闻</button>`}
       </div>
       <div class="tv-rows" ref=${table} tabindex="0" role="region" aria-label="行情数据表"><table>
         <thead><tr>${labels.map((label) => html`<th scope="col">${label}</th>`)}</tr></thead>
@@ -437,7 +438,7 @@ export function PriceChart({ symbol, lines = [], fills = [], band, priceActions,
 
   const update = (patch) => setPrefs((current) => {
     const next = { ...current, ...patch };
-    try { localStorage.setItem("qp.chart", JSON.stringify(next)); } catch { /* private mode */ }
+    if (!api.history) try { localStorage.setItem("qp.chart", JSON.stringify(next)); } catch { /* private mode */ }
     return next;
   });
   const toggleStudy = (key) => update({ studies: prefs.studies.includes(key) ? prefs.studies.filter((name) => name !== key) : [...prefs.studies, key] });
