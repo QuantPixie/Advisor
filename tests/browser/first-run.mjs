@@ -161,6 +161,9 @@ async function walkthrough(page, phone = false) {
   };
   const finished = async (id) => {
     await page.locator(`[data-complete="${id}"]`).waitFor();
+    // Whatever the closing card offers next is large enough to press, on a phone with a finger.
+    const sizes = await page.locator(".tour-ended :is(a, button)").evaluateAll(all => all.map(node => node.getBoundingClientRect().height));
+    assert.ok(sizes.length > 2 && Math.min(...sizes) >= (phone ? 40 : 32), `the controls that end ${id}: ${sizes}`);
     assert.deepEqual(await kept(), saved);
   };
   await choose("edit");

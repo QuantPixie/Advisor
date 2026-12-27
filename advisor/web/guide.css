@@ -103,7 +103,8 @@ body.guiding { overflow: hidden; overscroll-behavior: none; }
 .tour-summary b svg { color: var(--accent); }
 .tour-summary p { margin: 6px 0 0; }
 .tour-actions { flex-wrap: wrap; font-size: 13px; gap: 4px 16px; margin-top: 10px; }
-.tour-actions .btn { white-space: normal; height: auto; }
+.tour-actions .btn { white-space: normal; height: auto; min-height: 34px; padding-block: 6px; font-size: inherit; line-height: 1.4; }
+.tour-actions :is(a, .ticket-link) { display: inline-flex; align-items: center; min-height: 32px; padding: 0; font-size: inherit; }
 /* Opening a line puts its details beside the graph even on a wide screen. Use the phone
    arrangement for the line itself when its new column is too narrow for four fields. */
 #plan .pg-lines { container-type: inline-size; }
@@ -115,6 +116,7 @@ body.guiding { overflow: hidden; overscroll-behavior: none; }
 @media (max-width: 600px), (max-height: 540px) {
   .tour-menu { padding: 15px; }
   .tour-ended { padding: 12px 14px; }
-  .tour-actions { gap: 2px 12px; }
-  .tour-actions .btn.primary { width: 100%; }
+  .tour-actions { gap: 2px 16px; }
+  .tour-actions .btn.primary { width: 100%; min-height: 42px; }
+  .tour-actions :is(a, .ticket-link, .tour-options) { min-height: 40px; }
 }
