@@ -437,7 +437,10 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
   const waiting = said?.before === data;
   // What was confirmed in advance is said for as long as it holds in the plan as last read. The service
   // tells the page of a change before it answers the request for it, so a late answer proves nothing.
-  const latest = said?.armed && !waiting && !holds(plan, monitors, said.armed) ? null : said;
+  // Once it no longer holds it is forgotten, and the same step confirmed again has a receipt of its own.
+  const lapsed = Boolean(said?.armed) && !waiting && !holds(plan, monitors, said.armed);
+  const latest = lapsed ? null : said;
+  useEffect(() => { if (lapsed) setLatest((now) => (now === said ? null : now)); }, [lapsed]);
   // A decision to sell that is changed elsewhere takes what was said of it here, and its ticket, with it.
   // A ticket is of one answer: it goes as well when that is given anew, or its sale is put off.
   const decided = draft?.answer || (!waiting && latest?.outcome?.sells && latest.outcome.ref);

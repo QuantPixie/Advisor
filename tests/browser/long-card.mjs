@@ -274,16 +274,20 @@ try {
     await card(page).locator(".long-arranged:not([open]) > summary").click();
     await card(page).locator(".long-arranged > .stack > .stack").filter({ hasText: line }).getByRole("button", { name: "撤销" }).click();
   };
+  // Once a receipt is given the plan is read again and the next step opens by itself. Nothing is clicked before that.
+  const movedOn = () => card(page).locator(".long-item.open").waitFor();
   const decline = async (line) => {
     await expand(line);
     await line.locator("[data-decide]").click();
     await line.locator("[data-decline]").click();
     await told.getByText("已否决这一步").waitFor();
+    await movedOn();
   };
   const restore = async (line) => {
     await told.locator("[data-restore]").click();
+    await told.getByText("已恢复等待").waitFor();
     await line.waitFor();
-    await card(page).locator(".long-item.open").waitFor();
+    await movedOn();
   };
   // The service acts on a request and tells the page of it before the answer. Keep that answer back until it is let go.
   const holdBack = async (address) => {
@@ -302,6 +306,7 @@ try {
   for (const line of [stop, target]) {
     await authorise(line);
     await line.waitFor({ state: "detached" });
+    await movedOn();
     await told.getByText("已预授权").waitFor();
   }
   await cancel(/跌破/);
@@ -330,10 +335,12 @@ try {
   plan();
   await told.waitFor({ state: "detached" });
   assert.deepEqual(await armed(), []);
-  // An answer to confirming that comes after another decision leaves that decision's receipt.
+  // Confirmed again, it has no receipt until that is answered: the one that went does not come back. An answer
+  // that comes after another decision leaves that decision's receipt.
   answer = await holdBack(confirming);
   await authorise(target);
   await target.waitFor({ state: "detached" });
+  assert.equal(await told.count(), 0, "a receipt that has gone does not come back");
   await decline(other);
   again = reread();
   answer();
@@ -346,8 +353,8 @@ try {
   await cancel(/涨到/);
   await target.waitFor();
   await authorise(target);
-  await target.waitFor({ state: "detached" });
   await told.getByText("已预授权").waitFor();
+  await movedOn();
   again = reread();
   answer();
   await again;
