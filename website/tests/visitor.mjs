@@ -159,7 +159,9 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.equal(await at("link[rel=canonical]").getAttribute("href"), "https://quantpixie.com" + home + "demo/");
   assert.equal(await at("html").getAttribute("lang"), home === "/" ? "en" : "zh-CN");
   assert.equal(await at(".sidebar .repo-link").getAttribute("href"),"https://github.com/QuantPixie/Advisor");
-  assert.equal(await at(".sidebar .nav-link").count(), 10);
+  assert.equal(await at(".sidebar .nav-link").count(), 11);
+  for (const link of [".sidebar .nav-link", ".public-tutorial"])
+    assert.equal(await at(link + "[href$='/demo/guide/']").getAttribute("href"), home + "demo/guide/");
   assert.equal(await at(".sidebar .public-home").getAttribute("href"), home);
   assert.equal(await at(".sidebar .brand").getAttribute("href"), "#/");
   const indicator = at(width <= 760 ? ".mobile-bar .demo-tag" : ".sidebar .brand-sub");
@@ -248,8 +250,8 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
     if (selector) await at(selector).first().click();
     await dialog.waitFor();
     assert.ok(await dialog.locator(".public-explainer").isVisible());
-    assert.equal(await dialog.locator("a").count(), 1);
-    assert.equal(await dialog.locator("a").getAttribute("href"),home + "download/");
+    assert.deepEqual(await dialog.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
+      [home + "demo/guide/", home + "download/"]);
     assert.equal(await dialog.locator("input,textarea,form").count(), 0);
     await page.keyboard.press("Escape");
     await dialog.waitFor({state:"hidden"});
@@ -418,7 +420,7 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   reads(requests);
   page.off("request", record);
   // A handler higher up the page must never cancel this link.
-  await dialog.locator("a").click();
+  await dialog.locator("[data-download]").click();
   await page.waitForURL(base + home + "download/");
   await at('a[href$="/archive/refs/heads/main.zip"]').waitFor();
   await fit();
@@ -613,14 +615,15 @@ export async function checkRefresh(browser, base, widths) {
     assert.equal(await at(".watchlist-row").count(),0);
     assert.equal(await at(".portfolio-card .mini").count(),0);
     assert.equal(await at(".public-waiting .brand").getAttribute("href"), "/zh/");
-    assert.equal(await at(".public-waiting .btn:not(.primary)").getAttribute("href"), "/zh/plan/");
-    assert.equal(await at(".public-waiting .public-source").getAttribute("href"), "/zh/download/");
+    assert.deepEqual(await at(".public-waiting section a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
+      ["/zh/demo/guide/", "/zh/plan/", "/zh/download/"]);
   }
   reads(requests);
   if (local) {
-    await at(".public-waiting .btn:not(.primary)").click();
-    await page.waitForURL(base + "/zh/plan/");
-    await at(".case .pick").first().waitFor();
+    // The tutorial does not need the feeds, so it opens while they are down.
+    await at(".public-waiting a.btn").click();
+    await page.waitForURL(base + "/zh/demo/guide/");
+    await at('[data-guided="1"]').waitFor();
   }
   await page.close();
   if (local) await checkStockRecovery(browser,base);

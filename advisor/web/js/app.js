@@ -102,7 +102,8 @@ function Sidebar({ find, current, unread, newErrors, dataMode, samples, open, on
       </nav>
       <div class="nav-divider" aria-hidden="true"></div>
       <nav class="nav-group" aria-label="系统管理">${SYSTEM_NAV.map(navLink)}
-        ${!visitor && !api.readOnly && html`<a class="nav-link" href="#/?guide=1" onClick=${onClose}><${Icon} name="info" size=${14} width=${1.75} />使用引导</a>`}</nav>
+        ${visitor ? html`<a class="nav-link" href=${visitor.tutorial}><${Icon} name="target" size=${14} width=${1.75} />新手教程</a>`
+          : !api.readOnly && html`<a class="nav-link" href="#/?guide=1" onClick=${onClose}><${Icon} name="info" size=${14} width=${1.75} />使用引导</a>`}</nav>
       <a href=${PROJECT} class="nav-link repo-link" target="_blank" rel="noopener noreferrer">
         <${Icon} name="star" size=${15} />${STAR}<${Icon} name="external" size=${12} />
       </a>

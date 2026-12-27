@@ -140,8 +140,7 @@ function Model({ guide, localDesktop }) {
     <${Icon} name="refresh" size=${13} />重新检测</button>`;
   const remote = !LOCAL_HOSTS.includes(location.hostname);
   let body = null;
-  if (done.model || !current) body = null;
-  else if (api.history) body = !api.history.decision && html`<div class="small muted">这次使用已准备好的练习计划。到「待处理」里审批建议。</div>`;
+  if (done.model || !current || api.history) body = null;
   else if (setup.error) body = html`<div class="note"><${Icon} name="alert" /><div>${setup.error.message}</div></div><div>${recheck}</div>`;
   else if (!proxy) body = guide.looking || setup.loading
     ? html`<div class="row small muted" role="status"><span class="spinner"></span>正在检测这台机器上的 OpenCodex</div>`
@@ -174,7 +173,7 @@ function Model({ guide, localDesktop }) {
         ? html`<button type="button" class="btn small" disabled=${Boolean(busy)} onClick=${() => choose("standalone")}>改用看板自带的实例</button>`
         : html`<button type="button" class="btn small" disabled=${Boolean(busy)} onClick=${() => choose("shared")}>改用本机已有的 OpenCodex</button>`}</div>`;
   return html`<${Step} number="2" name="model" title="连一个模型" done=${done.model} current=${current}
-    note=${api.history ? t("本次练习不调用模型，不消耗额度。") : samples ? t("演示用内置回答，不调用模型，也不花额度。") : done.model ? t("模型已经能用，花的是你自己的订阅额度。") : t("新闻整理和研判靠它完成，用你自己的订阅额度。")}>
+    note=${api.history ? t("教程已经备好计划，这一步不用做。") : samples ? t("演示用内置回答，不调用模型，也不花额度。") : done.model ? t("模型已经能用，花的是你自己的订阅额度。") : t("新闻整理和研判靠它完成，用你自己的订阅额度。")}>
     ${body}
     ${problem && html`<div class="note serious" role="alert"><${Icon} name="alert" /><div>${problem}</div></div>`}
   <//>`;
@@ -322,8 +321,8 @@ export function Guide({ data, guide, add, session, onSessionChanged, reload }) {
       <button type="button" class="btn ghost small" onClick=${guide.close}><${Icon} name="x" size=${14} />关闭引导</button>
     </div>
     ${!api.history && html`<div class="row wrap guide-tour">
-      <a class="btn small" href=${`/static/guide.html?lang=${language}`}><${Icon} name="target" size=${15} />跟着高亮操作</a>
-      <span class="small muted">用英伟达的真实历史行情练习审批计划、确认自动拟好的订单和管理预授权。练习不会下单。</span>
+      <a class="btn small" href=${`/static/guide.html?lang=${language}`}><${Icon} name="target" size=${15} />新手教程</a>
+      <span class="small muted">先不配置也行。用英伟达的真实历史行情走一遍，从审批计划到确认订单都能试，不会真的下单。</span>
     </div>`}
     <ol class="guide-steps">
       <${Stocks} data=${data} guide=${guide} add=${add} reload=${reload} />

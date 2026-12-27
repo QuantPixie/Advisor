@@ -4,7 +4,7 @@ import { useState } from "./lib.js";
 import { dateTime, integer } from "./format.js";
 import { Card, Delta, Empty, Icon, Segmented, Sparkline, useAsync } from "./ui.js";
 import { localized } from "./documents.js";
-import { actions, date, iso, names, reasons, share, status, tr } from "./market.js";
+import { actions, date, iso, names, reasons, share, status, tr, tutorial } from "./market.js";
 import { atOnce, eventDay, eventState, inOrder, lineWhen, outcomeCalls, priceLines, stepDoes } from "./plangraph.js";
 
 export const held = tr("Paper holdings", "模拟持仓");
@@ -131,5 +131,11 @@ export function Records({data: {paper, state}}) {
 }
 
 export function Notice({data}) {
-  return data.publicNotice ? html`<div class="banner info"><${Icon} name="info" />${data.publicNotice}</div>` : null;
+  return html`${data.publicNotice && html`<div class="banner info"><${Icon} name="info" />${data.publicNotice}</div>`}
+    <a class="banner info public-tutorial" href=${tutorial}><${Icon} name="target" />
+      <span class="grow"><b>${tr("Tutorial", "新手教程")}</b> ${tr(
+        "Approve a plan and confirm an order yourself, with NVIDIA’s historical prices. Nothing to install.",
+        "用英伟达的历史行情，亲手批准计划、确认订单，不用安装。"
+      )}</span>
+      <span class="public-plan-open">${tr("Start", "开始练习")}<${Icon} name="chevron" size=${13} /></span></a>`;
 }

@@ -47,6 +47,13 @@
   .review-title strong { flex-shrink: 1; }
   [data-review-pending] dl > div { width: 100%; justify-content: space-between; }
 }
+/* The way into the tutorial, one row above the plans. */
+.banner.public-tutorial { justify-content: flex-start; padding-block: 9px; color: var(--ink-2); font-size: 13px; line-height: 1.5; text-decoration: none; }
+.banner.public-tutorial:hover { background: var(--surface-2); }
+.banner.public-tutorial:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.banner.public-tutorial svg { color: var(--accent); }
+.banner.public-tutorial b { margin-right: 6px; color: var(--ink-strong); }
+.banner.public-tutorial .public-plan-open { font-weight: 600; }
 /* What the plans say to do, ahead of the watchlist. Each row leads to its plan. */
 .public-plans { margin-bottom: 16px; }
 .public-plan-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
@@ -64,7 +71,8 @@
 .public-odds { font-weight: 650; }
 @media (max-width: 760px) { .public-plan { padding-inline: 14px; } }
 .public-explainer { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.65; }
-.modal .public-download { height: 42px; border-radius: 22px; }
+.public-choices { display: flex; flex-wrap: wrap; gap: 10px; }
+.public-choices .btn { flex: 1 1 180px; height: 42px; border-radius: 22px; }
 .empty.public-waiting {
   min-height: 100vh;
   min-height: 100svh;
@@ -102,7 +110,8 @@
 .public-waiting h1:lang(zh) { line-height: 1.25; }
 .public-waiting p { color: var(--ink-2); font-size: 16px; line-height: 1.65; margin: 0 0 28px; }
 .public-waiting .btn { min-height: 44px; padding: 0 18px; border-radius: 24px; }
-.public-source { display: inline-flex; align-items: center; gap: 4px; margin-top: 24px; min-height: 32px; }
+.public-source { gap: 4px 20px; margin-top: 24px; }
+.public-source a { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; }
 @media (max-width: 760px) {
   .empty.public-waiting { padding-block: 32px max(240px, 54vw); gap: 40px; }
   .public-waiting section { max-width: 480px; }

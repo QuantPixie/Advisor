@@ -21,8 +21,9 @@ const STARTERS = [
 ];
 const KIND = { prompt: "doc", setting: "settings", watch: "plus", unwatch: "minus", analyse: "spark" };
 const DECIDED = { applied: t("已应用"), dismissed: t("没有采用") };
-const remembered = (key) => { try { return localStorage.getItem(`qp.${key}`) || ""; } catch { return ""; } };
-const remember = (key, value) => { try { localStorage.setItem(`qp.${key}`, value); } catch { /* private mode */ } };
+// An exercise keeps nothing: the dashboard it belongs to reads the same storage.
+const remembered = (key) => { try { return !api.history && localStorage.getItem(`qp.${key}`) || ""; } catch { return ""; } };
+const remember = (key, value) => { if (!api.history) try { localStorage.setItem(`qp.${key}`, value); } catch { /* private mode */ } };
 // Enter is a new line, so that the Enter that ends a word in an input method never sends anything.
 // ⌘ (Ctrl off a Mac) + Enter sends to the queue; with Shift as well it steers the answer in the making.
 const MAC = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent);

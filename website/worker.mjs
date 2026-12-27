@@ -63,7 +63,7 @@ export default {
     count(request, asset.status, env, ctx);
     // A 304 updates the cached CSP too. Keep the chart policy identical
     // on first load and when revalidating a previously visited demo.
-    if ([200, 304].includes(asset.status) && /^\/(?:zh\/)?demo\/$/.test(url.pathname)) {
+    if ([200, 304].includes(asset.status) && /^\/(?:zh\/)?demo\/(?:guide\/)?$/.test(url.pathname)) {
       // Advisor uses inline styles for live charts and meters, but no inline script.
       const page = new Response(asset.body, asset);
       page.headers.set("Content-Security-Policy",

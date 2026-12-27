@@ -7,6 +7,7 @@ The public site runs on [quantpixie.com](https://quantpixie.com/) in English and
 from a headline to an order, and the example plan shows that plan in full. A page for professionals
 lists what has been tested, and the download page walks through the first start. None of them reads
 from a running Advisor. The [read-only paper portfolio](paper-demo.md) uses the Advisor dashboard to show selected research alongside the agent’s independent account.
+The [online tutorial](https://quantpixie.com/demo/guide/) is the dashboard’s own [tutorial](first-plan.md), so visitors can practise without installing anything.
 
 ## Edit the site
 
@@ -58,6 +59,12 @@ outside `dist/` to record previews.
   the shared pages, fonts and styles and substitutes the session, transport and public panels
   from `readonly/`. The public build has no path to the private API. Local browser tests inject
   fictional snapshots. On a public URL, tests read the deployed snapshots.
+- `scripts/demo.mjs` builds the online tutorial as well. The dashboard puts the exercise data in place
+  of `api.js` with an import map, and the site’s content security policy refuses inline scripts.
+  `buildTutorial` therefore copies the tutorial’s modules once more to `dist/static/guide/` with the
+  exchange already made. The build stops if `advisor/web/guide.html` changes its structure.
+  `tests/tutorial.mjs` enters from the demo, goes through all ten exercises and checks that no request
+  reaches an API.
 - `scripts/sources.en.json` and `scripts/sources.zh.json` preserve the former site's provider
   comparison. Update both and the verification date when the underlying checks change.
 - `assets/shots/` holds the screenshots of the five steps on the homepage. They come from the real
@@ -108,7 +115,7 @@ npm run deploy
 SITE_URL=https://quantpixie.com npm run test:browser
 ```
 
-Verify both homepages, mobile navigation, redirects, static files, 404s and the paper portfolio. Check navigation, stock details, languages, both views and the download link. Restricted actions should only offer the download.
+Verify both homepages, mobile navigation, redirects, static files, 404s, the paper portfolio and the tutorial. Check navigation, stock details, languages, both views and the download link. Try a few restricted actions. Their dialog should offer the tutorial and the download, and nothing else.
 
 Addresses of earlier versions of the site redirect in both languages. `/open-source` leads to the
 download page. `/pricing` and `/cloud` lead to the answers about cost and about a computer that is

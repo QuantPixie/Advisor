@@ -2,7 +2,7 @@
 
 [English](../website.md) · [返回项目首页](../../README.zh.md)
 
-[英文首页](https://quantpixie.com/)和[中文首页](https://quantpixie.com/zh/)使用同一套模板。首页用一家虚构公司讲完从消息到订单的全过程，示例计划页把这份计划完整展开，专业页列出测过和没测过的内容，下载页说明第一次怎样打开。这些页面都不读取正在运行的 Advisor。[公开模拟盘](paper-demo.md)沿用 Advisor 看板，展示精选研判和 Agent 管理的独立账户。
+[英文首页](https://quantpixie.com/)和[中文首页](https://quantpixie.com/zh/)使用同一套模板。首页用一家虚构公司讲完从消息到订单的全过程，示例计划页把这份计划完整展开，专业页列出测过和没测过的内容，下载页说明第一次怎样打开。这些页面都不读取正在运行的 Advisor。[公开模拟盘](paper-demo.md)沿用 Advisor 看板，展示精选研判和 Agent 管理的独立账户。[在线新手教程](https://quantpixie.com/zh/demo/guide/)和看板里的[新手教程](first-plan.md)是同一份，访客不用安装就能练。
 
 ## 修改与预览
 
@@ -37,6 +37,7 @@ npm run test:browser
 - `scripts/compare.json` 是按产品类型做的对比，每一格都附官方出处。`checked` 所记日期满 120 天后，构建不再输出这张表，已经上线的页面也会自动隐藏。改日期之前，请逐条重新打开出处核对。
 - 专业页的券商实测表读取 `docs/broker-trials.json`，由 `tests/support/broker_table.py` 根据实测记录生成。
 - `scripts/demo.mjs` 从相邻的 `advisor/web/` 构建只读演示。页面、字体和样式与正式产品共用。演示专用的会话、数据读取和展示组件位于 `readonly/`，不连接正式 API。本地浏览器测试注入虚构快照，线上检查读取已发布的快照。
+- 在线新手教程也由 `scripts/demo.mjs` 构建。看板用 import map 把 `api.js` 换成练习数据，官网的内容安全策略不允许内联脚本，所以 `buildTutorial` 把教程用到的模块另存一份到 `dist/static/guide/`，构建时就换好。`advisor/web/guide.html` 的结构变了，构建会报错停下。`tests/tutorial.mjs` 从演示页进入教程，把十项练习都走一遍，并确认没有请求发往接口。
 - `scripts/sources.en.json` 和 `scripts/sources.zh.json` 保存原站的服务商对照资料。核验结果变化时，同步更新两份资料与核验日期。
 - `assets/shots/` 是首页五步流程的截图，来自真实看板，配的是虚构公司、替身券商和假模型。截图里的页面有改动时，按[下文的办法](#重做截图)重新生成。发布目录中不得放入账户数据、凭据、Advisor 数据库或私有项目文件。
 - [品牌资源页](https://quantpixie.com/zh/brand/)提供 SVG 标志和分享图。`assets/mark.svg` 中的 Q、星芒与已转曲的 `assets/wordmark.svg` 同为黑色或白色。看板、桌面连接页和应用图标需同步更新标志。主要操作和链接用蓝色。字体、颜色和动效定义在 `assets/style.css`。
@@ -64,7 +65,7 @@ npm run deploy
 SITE_URL=https://quantpixie.com npm run test:browser
 ```
 
-检查中英文首页、移动导航、跳转、静态文件、404 页面和模拟盘。核实导航、个股详情、切换语言和视图，确认受限操作仅弹出下载入口，并实际点击验证。
+检查中英文首页、移动导航、跳转、静态文件、404 页面、模拟盘和新手教程。核实导航、个股详情、切换语言和视图。点几个受限操作，弹窗里应该只有新手教程和下载两个入口。
 
 旧版官网的地址在两种语言下都会跳转。`/open-source` 转到下载页，`/pricing` 和 `/cloud` 转到首页关于收费和关机的问答，`/community` 转到首页。
 

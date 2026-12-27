@@ -1,5 +1,6 @@
-// Run only in guide.html. The app, links, forms and dialogs own their actions. The spotlight
-// observes the result instead of advancing a slideshow or dispatching clicks for the reader.
+// Run only in guide.html and on the website's copy of it. The app, links, forms and dialogs own
+// their actions. The spotlight observes the result instead of advancing a slideshow or dispatching
+// clicks for the reader.
 import { api } from "./api.js";
 import { html, t } from "./i18n.js";
 import { render } from "./lib.js";
@@ -9,7 +10,8 @@ import "./app.js";
 
 const shell = document.getElementById("app");
 const layer = document.getElementById("walkthrough");
-const installed = location.pathname === "/static/guide.html";
+// The page says where leaving leads: the dashboard, or the website's demo with its download page.
+const { home, download } = layer.dataset;
 const lesson = api.history.lesson;
 const ids = Object.keys(lessons);
 const nextId = ids[ids.indexOf(lesson) + 1];
@@ -41,7 +43,7 @@ function Directory() {
       <div class="tour-top"><h2 id="tour-index">常用操作</h2>
         <button type="button" class="btn ghost icon" onClick=${() => showMenu(false)} aria-label="关闭目录">
           <${Icon} name="x" size=${16} /></button></div>
-      <p>每项练习独立开始。只用英伟达历史行情，不连接账户、券商或模型。</p>
+      <p>想练哪个点哪个，每次都从头开始。行情是英伟达的真实历史数据，不连账户、券商和模型。</p>
       ${ids.map((key, i) => html`<button type="button" data-lesson=${key} aria-current=${key === lesson ? "step" : null}
           onClick=${() => choose(key)}>
         <span class="tour-no">${String(i + 1).padStart(2, "0")}</span><b>${lessons[key].name}</b>
@@ -54,15 +56,16 @@ function Directory() {
 function Summary() {
   return html`<section class="tour-ended" role="status" data-complete=${lastResult ? lesson : null}>
     <div class="tour-summary">
-      <b><${Icon} name=${lastResult ? "check" : "info"} size=${16} />${lastResult ? lessons[lesson].name : t("已退出指引。操作只在本页生效。")}</b>
+      <b><${Icon} name=${lastResult ? "check" : "info"} size=${16} />${lastResult ? lessons[lesson].name : t("教程已退出，刚才的操作不会保留。")}</b>
       ${lastResult && html`<p>${lastResult}</p>`}
     </div>
     <div class="tour-actions">
       ${lastResult && nextId && html`<button type="button" class="btn primary small" data-next=${nextId}
         onClick=${() => choose(nextId)}>${t`下一项 · ${lessons[nextId].name}`}<${Icon} name="chevron" size=${14} /></button>`}
       <${Menu} />
-      <button type="button" class="ticket-link" data-restart onClick=${() => choose(lesson)}>重新开始</button>
-      ${installed && html`<a href="/">返回看板</a>`}
+      <button type="button" class="ticket-link" data-restart onClick=${() => choose(lesson)}>再练一遍</button>
+      ${home && html`<a href=${home}>${download ? t("返回演示") : t("返回看板")}</a>`}
+      ${download && html`<a href=${download}>免费下载</a>`}
     </div>
   </section>`;
 }
@@ -82,7 +85,7 @@ function showSummary() {
   layer.querySelector("button").focus({ preventScroll: true });
 }
 function exit(message = "") {
-  if (!message && installed) { location.assign("/"); return; }
+  if (!message && home) { location.assign(home); return; }
   running = false;
   release();
   changes.disconnect();
@@ -101,7 +104,7 @@ function Marker({ step, number }) {
         <div class="tour-progress" aria-hidden="true">
           ${steps.map((_, i) => html`<i class=${i < number ? "reached" : ""}></i>`)}
         </div>
-        <button type="button" class="btn ghost icon" aria-label="退出指引" title="退出指引" onClick=${() => exit()}>
+        <button type="button" class="btn ghost icon" aria-label="退出教程" title="退出教程" onClick=${() => exit()}>
           <${Icon} name="x" size=${15} />
         </button>
       </div>
@@ -275,7 +278,7 @@ function interact(event) {
   if (!running) {
     if (event.target.closest(browse) && !event.target.closest('a[href^="#/settings"]')) return;
     stop(event);
-    if (event.type === "click") toast({ title: t("请从「常用操作」选择练习。本页只开放历史行情和练习结果。") });
+    if (event.type === "click") toast({ title: t("练习已经结束。想接着练，点「常用操作」选一个。") });
     return;
   }
   const step = steps[index];

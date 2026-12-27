@@ -106,6 +106,14 @@ function arranged(plan, working) {
   return [...lines, ...outcomes];
 }
 
+/** Whether a confirmation in advance still holds, by the newest record of it: not once it was taken back, void, expired or failed. */
+function holds(plan, monitors, { target, branch }) {
+  const records = branch === "watch" ? monitors.filter((row) => row.event_id === target)
+    : (planSteps(plan).find((step) => step.id === target)?.standing || []).filter((row) => row.branch === branch);
+  const newest = records.sort((left, right) => right.id - left.id)[0];
+  return Boolean(newest) && !["revoked", "void", "expired", "failed"].includes(newest.status);
+}
+
 /** Select only an action belonging to this reminder, including the step a resolved event activated.
  * Never attach yesterday's short id to today's trade, or another open ticket to a completed step. */
 function targetFor(plan, items, id) {
@@ -409,7 +417,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
     if (related) return targetFor(plan, items, related);
     return specific && !alert?.prompt ? null : items[0]?.key ?? null;
   });
-  const [latest, setLatest] = useState(() => {
+  const [said, setLatest] = useState(() => {
     if (!answer || stale) return null;
     const event = plan?.graph?.events.find((row) => row.id === answer.event);
     const outcome = event?.outcomes.find((row) => (row.happened || event.asks) && row.key === answer.key);
@@ -424,7 +432,12 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
   const top = useRef(null);
   const seen = useRef(data);
   seen.current = data;
-  const waiting = latest?.before === data;
+  const receipt = useRef(said);
+  receipt.current = said;
+  const waiting = said?.before === data;
+  // What was confirmed in advance is said for as long as it holds in the plan as last read. The service
+  // tells the page of a change before it answers the request for it, so a late answer proves nothing.
+  const latest = said?.armed && !waiting && !holds(plan, monitors, said.armed) ? null : said;
   // A decision to sell that is changed elsewhere takes what was said of it here, and its ticket, with it.
   // A ticket is of one answer: it goes as well when that is given anew, or its sale is put off.
   const decided = draft?.answer || (!waiting && latest?.outcome?.sells && latest.outcome.ref);
@@ -464,11 +477,14 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
   };
   const finished = (result) => {
     if (!result?.status) return changed();
-    const receipt = { skipped: t("已否决这一步"), done: t("已记为自行处理"), armed: api.history ? t("已记录练习预授权，尚未发单。") : t("已预授权"),
+    // Something decided while a confirmation was still unanswered keeps its receipt. The confirmation is listed below.
+    if (result.status === "armed" && receipt.current && receipt.current !== said) return changed();
+    const words = { skipped: t("已否决这一步"), done: t("已记为自行处理"), armed: t("已预授权"),
       awaiting_approval: t("等待券商 App 审批，请勿重复下单。") };
     if (result.step && active?.step?.id === result.step) {
-      completed(receipt[result.status], { marked: { ...result, label: active.label, id } });
-    } else completed(receipt[result.status] || t("已提交到券商，成交以券商回执为准。"));
+      completed(words[result.status], { marked: { ...result, label: active.label, id } });
+    } else completed(words[result.status] || t("已提交到券商，成交以券商回执为准。"),
+      { armed: result.status === "armed" && { target: result.target, branch: result.branch } });
   };
   const marked = latest?.marked;
   const recorded = marked && !waiting && marked.id === id && planSteps(plan).find((step) => step.id === marked.step && step.status === marked.status);
@@ -550,7 +566,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
             : html`<div class="small muted">这条提醒对应的步骤目前没有待确认的操作。</div>`)}
           ${!plan && html`<div class="muted">${data.advisory ? t("这份研判没有下单步骤。") : t("还没有研判，也就没有操作计划。")}</div>`}
           ${plan && !items.length && !pending.length && !reading && !position && !plan.settling && html`<div class="long-calm"><${Icon} name="check" size=${16} />
-            <div><b>现在没有要处理的</b><div class="small muted">${api.history ? t("练习中的设置只在本页保留。") : aside.length ? t("其余项目将按你的设置跟踪。")
+            <div><b>现在没有要处理的</b><div class="small muted">${aside.length ? t("其余项目将按你的设置跟踪。")
               : t("系统会跟踪计划。只有已确认的订单才会提交。")}</div></div></div>`}
           ${active && entry(active)}
           ${batch.length > 1 && html`<div class="row wrap"><button data-try type="button" class="btn small" data-check-batch disabled=${preparing} onClick=${checkTogether}>
@@ -570,8 +586,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
               ${ready.map((row) => html`<div class="stack tight" key=${row.step?.id || row.rows[0].id}>
                 <div class="row between wrap small">${row.event ? `${row.event.what} · ${row.rows[0].condition}` : html`<span>${lineWhen(row.step, plan.price)} · ${stepDoes(row.step)}</span>
                   <span class="plan-status">${lineState(row.step, row.orders, false, choiceOf(plan, row.step))[1]}</span>`}</div>
-                ${row.rows.map((filed) => html`<${StandingRow} key=${filed.id} symbol=${symbol} row=${filed}
-                  onChanged=${api.history ? () => completed(t("已撤销这条练习预授权。")) : changed} />`)}
+                ${row.rows.map((filed) => html`<${StandingRow} key=${filed.id} symbol=${symbol} row=${filed} onChanged=${changed} />`)}
               </div>`)}
             </div>
           </details>`}
@@ -585,7 +600,7 @@ function Decisions({ symbol, data, orders, watches, alert, specific, focus, stal
         html`<${PositionCheck} key=${line.id} symbol=${symbol} line=${line} plan=${plan} trading=${trading} onChanged=${finished} compact />`)}
     </details>
     <footer class="long-foot">
-      <span class="small muted grow">${api.history ? t("本页练习，未连接券商。") : t("每笔订单须当场确认或预授权。关掉卡片不会改动任何已确认的内容。")}</span>
+      <span class="small muted grow">每笔订单须当场确认或预授权。关掉卡片不会改动任何已确认的内容。</span>
       <button type="button" class="btn" onClick=${onClose}>${items.length ? t("稍后处理") : t("完成")}</button>
     </footer>
     ${changing && !locked && html`<${Confirm} symbol=${symbol} prepared=${changing} change onClose=${() => setChanging(null)}

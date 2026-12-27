@@ -622,7 +622,7 @@ export function Announcement({ noCik, symbol, event, plan, onChanged, onClose })
     <${DraftForm} symbol=${symbol} event=${event} plan=${plan} blocked="" noCik=${noCik} embedded editing=${editing} onEdit=${edit}
       onClose=${onClose} onPreview=${show} />
     ${preview && html`<${ConfirmWatch} symbol=${symbol} prepared=${preview}
-      onClose=${() => { show(null); edit(true); }} done=${() => { show(null); onChanged({ status: "armed" }); }} />`}
+      onClose=${() => { show(null); edit(true); }} done=${() => { show(null); onChanged({ status: "armed", target: event.id, branch: "watch" }); }} />`}
   </div>`;
 }
 

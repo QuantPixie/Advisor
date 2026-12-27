@@ -18,7 +18,7 @@ const visits = await read(`https://quantpixie.com/_visits?days=${days}`, { Autho
 const totals = {};
 for (const pages of Object.values(visits))
   for (const [page, n] of Object.entries(pages)) {
-    const name = page.replace(/^\/zh/, "").replaceAll("/", "") || "home";
+    const name = page.replace(/^\/zh(?=\/)/, "").replace(/^\/|\/$/g, "") || "home";
     (totals[name] ??= { en: 0, zh: 0 })[page.startsWith("/zh/") ? "zh" : "en"] += n;
   }
 console.table(totals);

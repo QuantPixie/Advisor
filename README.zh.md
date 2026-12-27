@@ -1,6 +1,6 @@
 # QuantPixie™ Advisor
 
-[English](README.md) · [官网](https://quantpixie.com/zh/) · [示例计划](https://quantpixie.com/zh/plan/) · [在线演示](https://quantpixie.com/zh/demo/) · [下载](https://quantpixie.com/zh/download/) · [快速开始](#快速开始) · [新手指引](docs/zh/first-plan.md) · [使用指南](#使用指南) · [在 GitHub 上点星](https://github.com/QuantPixie/Advisor)
+[English](README.md) · [官网](https://quantpixie.com/zh/) · [示例计划](https://quantpixie.com/zh/plan/) · [在线演示](https://quantpixie.com/zh/demo/) · [下载](https://quantpixie.com/zh/download/) · [快速开始](#快速开始) · [新手教程](docs/zh/first-plan.md) · [使用指南](#使用指南) · [在 GitHub 上点星](https://github.com/QuantPixie/Advisor)
 
 **消息未至，成竹在胸。** AI 起草，规则把关，由你定夺。
 
@@ -50,7 +50,7 @@ QuantPixie™ Advisor 替你留意自选的美股。财报、公告尚未公布�
 
 **先试试演示。** 设置 `ADVISOR_DEMO=1` 启动，不用填凭证，也不调用模型，不花额度。研判和回答是内置示例，
 价位按模拟行情算出，页面上都标着「示例」。断网也能用。演示模式不下单，数据单独存在数据目录下的 `demo` 文件夹，
-不会动到你正式的记录、设置和密钥。想用自己的模型试模拟行情，再加上 `ADVISOR_DEMO_MODELS=1`，这时会消耗额度。只想看看界面，可以打开[只读研究台](https://quantpixie.com/zh/demo/)。
+不会动到你正式的记录、设置和密钥。想用自己的模型试模拟行情，再加上 `ADVISOR_DEMO_MODELS=1`，这时会消耗额度。不想安装，可以在浏览器里打开[在线新手教程](https://quantpixie.com/zh/demo/guide/)练习操作，或者翻看[只读研究台](https://quantpixie.com/zh/demo/)。
 
 从源码运行时，请安装 Python 3.12 或更新版本及 [uv](https://docs.astral.sh/uv/)。macOS 和 Linux 在仓库目录中运行下列命令。
 Windows 在 PowerShell 里先执行 `$env:ADVISOR_DEMO = "1"`，再运行 `uv run advisor`。
@@ -60,10 +60,9 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-打开 [http://127.0.0.1:8600](http://127.0.0.1:8600)，在「概览」点 **跟着高亮操作**。没看到入口时，点导航里的「使用引导」。
-跟着高亮添加英伟达（NVDA），在「待处理」里审批建议。批准更新后，看板自动拟单。核对后点 **确认预授权**，再从 **已安排** 查看结果。
-提示框里的 **常用操作** 可切换到微调、批量批准、调仓、撤销和处理提醒等练习。
-练习使用 2025 年 5 月 28 日至 6 月 4 日的真实日线。计划只在本页生效，不调用模型，也不提交订单。[查看图文指引](docs/zh/first-plan.md)。
+打开 [http://127.0.0.1:8600](http://127.0.0.1:8600)，在「概览」点 **新手教程**，跟着高亮走一遍。没看到入口时，点导航里的「使用引导」。
+第一项是批准计划、确认订单。提示框里的 **常用操作** 还有九项，像改单、撤销、两张单一起批、调仓和处理提醒。
+行情是英伟达 2025 年 5 月 28 日至 6 月 4 日的真实日线。教程不调用模型，也不会真的下单。[图文说明在这里](docs/zh/first-plan.md)。
 
 从源码演示切到正式使用，先按 Ctrl+C 停止演示，另开终端，在项目目录运行 `uv run advisor`。如果在 `.env` 中设过 `ADVISOR_DEMO=1`，先改为 `0`。
 按引导添加自选股、连接模型。行情和券商可以先跳过。
@@ -84,7 +83,7 @@ ADVISOR_DEMO=1 uv run advisor
 
 | 指南 | 内容 |
 | --- | --- |
-| [新手指引](docs/zh/first-plan.md) | 在看板上批准计划，核对自动拟好的订单，管理预授权，练习十项常用操作 |
+| [新手教程](docs/zh/first-plan.md) | 跟着高亮练十项常用操作，从批准计划、确认订单到改单、撤销和问助理 |
 | [桌面版](docs/zh/desktop.md) | 安装包、本机模式和服务器连接 |
 | [持续运行](docs/zh/always-on.md) | 用旧电脑、NAS 或云主机盯盘，手机查看计划 |
 | [从消息到计划](docs/zh/workflow.md) | 从采集、查证到规则复核和操作计划 |

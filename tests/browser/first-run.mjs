@@ -27,23 +27,24 @@ const highlighted = async (page, step, action) => {
   await active.waitFor();
   assert.equal(await active.evaluate(node => getComputedStyle(node).outlineStyle), "solid");
 };
-// Let the existing guide finish its one automatic OpenCodex check before entering the historical walkthrough.
+// Let the existing guide finish its one automatic OpenCodex check before entering the tutorial.
 const firstVisit = page => Promise.all([
   page.waitForResponse(reply => reply.url() === base + "/api/setup/look" && reply.ok()),
   page.goto(base + "/"),
 ]);
-// The historical walkthrough is the actual dashboard UI opened from its own link. Its API
+// The tutorial is the actual dashboard UI opened from its own link. Its API
 // imports must never reach the server or share a preference with this dashboard.
 async function walkthrough(page, phone = false) {
   const context = page.context();
   const lang = phone ? "en" : "zh";
-  const entry = page.getByRole("link", { name: phone ? "Start the walkthrough" : "跟着高亮操作" });
+  const entry = page.getByRole("link", { name: phone ? "Tutorial" : "新手教程", exact: true });
   assert.equal(await entry.getAttribute("href"), "/static/guide.html?lang=" + lang);
-  const saved = await page.evaluate(() => {
+  const kept = () => page.evaluate(() => [{ ...localStorage }, { ...sessionStorage }]);
+  await page.evaluate(() => {
     localStorage.setItem("qp.stock.tab", "company");
     localStorage.setItem("qp.chart", JSON.stringify({ interval: "1m", range: "1D" }));
-    return { ...localStorage };
   });
+  const saved = await kept();
   const unexpected = [];
   const reject = (route) => { unexpected.push(route.request().url()); return route.abort(); };
   await context.route(base + "/api/**", reject);
@@ -117,8 +118,8 @@ async function walkthrough(page, phone = false) {
   await done.waitFor();
   assert.equal(await done.getAttribute("data-complete"), "approve");
   assert.match(await page.locator('#plan .pg-line[aria-pressed="true"]').innerText(), /134\.81/);
-  assert.match(await page.locator("#plan .working").first().innerText(), /预授权|authorisation/);
-  assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), saved);
+  assert.match(await page.locator("#plan .working").first().innerText(), /练习预授权 · 生效中|Practice confirmation · In force/);
+  assert.deepEqual(await kept(), saved);
 
   // The price table is optional. Approval does not write historical data or manufacture a fill.
   await page.locator(".tv-history summary").click();
@@ -128,7 +129,7 @@ async function walkthrough(page, phone = false) {
   assert.deepEqual(cells.map(row => row[4]), ["134.81", "139.19", "135.13", "137.38", "141.22", "141.92"]);
   assert.equal(cells[2][3], "132.92");
   assert.equal(cells[5][5], "167,120,800");
-  assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), saved);
+  assert.deepEqual(await kept(), saved);
 
   // Starting over has no implicit approval. Keeping the original plan yields no buy or ticket.
   if (phone) await done.locator("[data-restart]").tap();
@@ -144,9 +145,9 @@ async function walkthrough(page, phone = false) {
     await page.keyboard.press("Enter");
   }
   await done.waitFor();
-  assert.match(await done.innerText(), /维持原计划|kept the current plan/);
+  assert.match(await done.innerText(), /保持原样|stays as it was/);
   assert.equal(await page.locator("[data-manual-draft], .ticket, [data-guided]").count(), 0);
-  assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), saved);
+  assert.deepEqual(await kept(), saved);
   await done.locator("[data-restart]").click();
   await target(1);
   assert.equal(await page.locator(".watchlist-row").count(), 0);
@@ -160,7 +161,7 @@ async function walkthrough(page, phone = false) {
   };
   const finished = async (id) => {
     await page.locator(`[data-complete="${id}"]`).waitFor();
-    assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), saved);
+    assert.deepEqual(await kept(), saved);
   };
   await choose("edit");
   for (let i = 1; i <= 2; ++i) await activate(i, 8);
@@ -173,7 +174,9 @@ async function walkthrough(page, phone = false) {
   for (let i = 6; i <= 8; ++i) await activate(i, 8);
   await finished("edit");
   assert.equal(await card.locator("[data-revoke]").count(), 0);
-  assert.match(await card.locator(".long-done").innerText(), /已撤销|cancelled/);
+  // The receipt goes with the confirmation, and the step waits to be decided again.
+  assert.equal(await card.locator(".long-done, .long-arranged").count(), 0);
+  assert.match(await card.locator(".long-item").innerText(), /134\.81/);
   await choose("batch");
   await activate(1, 9);
   const number = await target(2, 9);
@@ -217,6 +220,12 @@ async function walkthrough(page, phone = false) {
     if (id === "assistant") {
       assert.equal(await page.locator(".talk.reader").count(), 1);
       assert.equal(await page.locator(".talk:not(.reader)").count(), 0);
+      // The panel's width can still be changed. The dashboard's own preference stays as it was.
+      if (!phone) {
+        await page.locator(".dock .hide-narrow").click();
+        await page.locator(".dock.wide").waitFor();
+        await finished(id);
+      }
     }
   }
 

@@ -1,3 +1,4 @@
+import { checkTutorial } from "./tutorial.mjs";
 import { checkViewer, checkRefresh } from "./visitor.mjs";
 import { chromium, webkit, firefox } from "playwright";
 import assert from "node:assert/strict";
@@ -252,6 +253,7 @@ async function check(width, height, lang, light) {
   await page.waitForURL(base + home + "demo/");
   const local = ["localhost","127.0.0.1"].includes(new URL(base).hostname);
   await checkViewer({page, home, width, fit, snap, base, label, audit, local});
+  await checkTutorial({ page, base, home, lang, fit, snap, label });
   for (const path of ["pro/", "brand/", "privacy/", "terms/", "sources/", "plan/", "download/", "not-found/"]) {
     const response = await page.goto(base + home + path);
     // Firefox exposes the 304 used to revalidate an already visited page.

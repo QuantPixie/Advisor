@@ -117,13 +117,15 @@ test("the public directory includes only approved site and dashboard assets", ()
     if (!file.isFile()) continue;
     const asset = relative("dist/static", join(file.parentPath, file.name)).replaceAll("\\", "/");
     if (!asset.startsWith("..")) {
-      if (asset === "boot.js") {
-        assert.ok(readFileSync("../advisor/web/index.html", "utf8").includes(read("/static/" + asset)));
+      if (["boot.js", "guide/boot.js"].includes(asset)) {
+        const page = asset === "boot.js" ? "index.html" : "guide.html";
+        assert.ok(readFileSync("../advisor/web/" + page, "utf8").includes(read("/static/" + asset)), asset);
         continue;
       }
-      assert.match(asset, /^(?:i18n\/en\.json|(?:styles|intraday|longcard)\.css|(?:mark|relief)\.svg|vendor\/(?:fonts\/Inter-latin(?:-ext)?\.woff2|preact-htm\.module\.js|lightweight-charts\.js)|js\/(?:[a-z0-9-]+|pages\/(?:overview|stock|news|activity|alerts|intraday(?:-commands|-draft|-history|-marks)?|local|parallel|portfolio|models|team|settings|calibration))\.js)$/);
-      const src = /^js\/(?:api|session|visitor|market|public-overview|documents)\.js$/.test(asset)
-        ? "readonly/" + asset.slice(3) : "../advisor/web/" + asset;
+      assert.match(asset, /^(?:i18n\/en\.json|(?:styles|intraday|longcard|guide)\.css|(?:mark|relief)\.svg|vendor\/(?:fonts\/Inter-latin(?:-ext)?\.woff2|preact-htm\.module\.js|lightweight-charts\.js)|(?:js|guide)\/(?:[a-z0-9-]+|pages\/(?:overview|events|stock|news|activity|alerts|intraday(?:-commands|-draft|-history|-marks)?|local|parallel|portfolio|models|team|settings|calibration))\.js)$/);
+      const src = /^js\/(?:api|session|visitor|market|public-overview|documents)\.js$/.test(asset) ? "readonly/" + asset.slice(3)
+        : /^guide\/(?:guide-)?session\.js$/.test(asset) ? "readonly/session.js"
+        : "../advisor/web/" + asset.replace(/^guide\/(?=api\.js$)/, "js/guide-").replace(/^guide\//, "js/");
       assert.deepEqual(readFileSync("dist/static/" + asset), readFileSync(src), asset);
       continue;
     }
@@ -369,4 +371,22 @@ test("the demo runs Advisor's shell, pages and styles with an isolated transport
   assert.deepEqual([...api.matchAll(/"\/api\/([a-z]+)\/?"/g)].map(m=>m[1]), ["demo", "view"]);
   assert.match(read("/static/js/pages/stock.js"), /<\$\{PriceChart\}/);
   assert.ok(!js.includes("public-stock.js"));
+});
+
+test("the tutorial is the product's own, with exercise data in place of the API", async () => {
+  for (const home of ["/", "/zh/"]) {
+    const path = home + "demo/guide/", html = read(path + "index.html");
+    assert.ok(html.includes(`<div id="walkthrough" data-home="${home}demo/" data-download="${home}download/">`));
+    assert.match(html, /<script type="module" src="\/static\/guide\/walkthrough\.js">/);
+    assert.ok(html.indexOf("/assets/theme.js") > 0 && html.indexOf("/assets/theme.js") < html.indexOf("/static/guide/boot.js"));
+    assert.doesNotMatch(html, /importmap|theme-color|<script(?![^>]* src=)/);
+    const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(([, file]) => file);
+    assert.deepEqual(styles, ["styles", "intraday", "longcard", "guide"].map((name) => `/static/${name}.css`));
+    for (const file of styles) assert.ok(read(file).length > 1000, file);
+    assert.match((await fetchSite(path)).headers.get("Content-Security-Policy"), /style-src 'self' 'unsafe-inline'; script-src 'self';/);
+  }
+  const files = readdirSync("dist/static/guide", { recursive: true }).filter((file) => file.endsWith(".js"));
+  const modules = files.map((file) => read("/static/guide/" + file));
+  assert.doesNotMatch(modules.join("\n"), /new (?:EventSource|WebSocket|XMLHttpRequest)|sendBeacon\(|\/api\/session/);
+  assert.deepEqual(files.filter((_, i) => /\bfetch\(/.test(modules[i])), ["i18n.js"]);
 });

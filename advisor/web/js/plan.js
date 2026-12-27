@@ -327,7 +327,7 @@ function usePreview(ask, ticket, on) {
 }
 
 /** Why a check shown in place cannot be confirmed as it stands, in the reader's words; nothing while it can. */
-const previewSays = (preview) => (preview.busy ? html`<div class="small muted row" role="status"><span class="spinner"></span>${api.history ? t("正在核对练习单…") : t("正在按当前账户核对…")}</div>`
+const previewSays = (preview) => (preview.busy ? html`<div class="small muted row" role="status"><span class="spinner"></span>${api.history ? t("正在核对…") : t("正在按当前账户核对…")}</div>`
   : preview.refusal ? html`<div class="note" role="alert"><${Icon} name="alert" /><div><b>没有通过核对：</b>${preview.refusal}</div></div>`
   : preview.stale ? html`<div class="note" role="status"><${Icon} name="info" /><div>你改了这张单，需要重新核对后才能确认。</div></div>`
   : preview.expired ? html`<div class="note" role="status"><${Icon} name="clock" /><div>这次核对已经过了有效时间，需要重新核对后才能确认。</div></div>`
@@ -344,7 +344,8 @@ function SendChecked({ symbol, prepared, order, after, onSubmitted, onRecheck, c
           ${sending ? html`<span class="spinner"></span>` : html`<${Icon} name="check" size=${14} />`}${t("确认提交")}</button>`}
       ${!sending && children}
     </div>
-    ${!error && html`<div class="small muted long-after">${api.history ? t("仅核对练习单的填写内容，未核验账户。点击确认也不会发单。") : html`<span>已按当前账户核对，${Math.round(prepared.expires_in / 60)} 分钟内确认有效。</span><span>${after}</span>`}</div>`}`;
+    ${!error && html`<div class="small muted long-after">${api.history ? t`${Math.round(prepared.expires_in / 60)} 分钟内确认有效。`
+      : html`<span>已按当前账户核对，${Math.round(prepared.expires_in / 60)} 分钟内确认有效。</span><span>${after}</span>`}</div>`}`;
 }
 
 /**
@@ -363,8 +364,7 @@ function SendInline({ symbol, step, order, onSubmitted, onDraft, onDecline }) {
   const set = (key) => (event) => setDraft({ ...draft, [key]: event.target.value === "" ? null : Number(event.target.value) });
   const moved = JSON.stringify(ticketOf(order)) !== base;
   const adopt = () => { setDraft(ticketOf(order)); setBase(JSON.stringify(ticketOf(order))); };
-  const after = api.history ? t("本页练习，未连接券商。")
-    : restsAsSale(step) ? t("确认后订单挂到券商，这条线继续等待。") : t("确认后提交到券商，成交以券商回执为准。");
+  const after = restsAsSale(step) ? t("确认后订单挂到券商，这条线继续等待。") : t("确认后提交到券商，成交以券商回执为准。");
   const tune = html`<button type="button" class="ticket-link" onClick=${() => setTuning(!tuning)}>${tuning ? t("收起调整") : t("微调数量和价格")}</button>
     <button type="button" class="ticket-link" onClick=${onDecline}>否决这一步</button>`;
   return html`<div class="stack tight long-inline">
@@ -495,14 +495,13 @@ export function Advance({ symbol, advisoryId, target, branch, template, standing
     <div class="small muted">下一步会让你核对并确认；确认之前什么都不会保存。</div>`}
     ${auto && inline && html`<div class="stack tight long-inline">
       ${preview.fresh
-        ? html`<${AuthoriseChecked} key=${preview.fresh.confirmation} symbol=${symbol} prepared=${preview.fresh} onDone=${() => onChanged({ status: "armed" })}>
+        ? html`<${AuthoriseChecked} key=${preview.fresh.confirmation} symbol=${symbol} prepared=${preview.fresh} onDone=${() => onChanged({ status: "armed", target, branch })}>
             ${controls}<//>`
         : html`${previewSays(preview)}
           <div class="row wrap long-confirm">
             <button type="button" class="btn primary" data-recheck disabled=${preview.busy} onClick=${preview.check}><${Icon} name="refresh" size=${14} />重新核对</button>
             ${controls}</div>`}
-      <div class="small muted">${api.history ? t("本页只记录你的选择，不监控或提交订单。正式预授权在触发前可以撤销。")
-        : t("确认后条件满足时，系统按当时的账户再核对一次并提交。触发前可以撤销。")}</div>
+      <div class="small muted">确认后条件满足时，系统按当时的账户再核对一次并提交。触发前可以撤销。</div>
     </div>`}
   </div>
   ${prepared?.key === key && prepared.draft === JSON.stringify(ticketOf(draft)) && html`<${StandingConfirm} symbol=${symbol} prepared=${prepared.result} onClose=${() => setPrepared(null)}

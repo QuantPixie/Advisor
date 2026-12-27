@@ -3,6 +3,7 @@ import { language } from "./i18n.js";
 
 export const tr = (en, zh) => language === "zh" ? zh : en;
 export const home = tr("/", "/zh/");
+export const tutorial = home + "demo/guide/";
 export const names = { NVDA: tr("NVIDIA", "英伟达"), AAPL: tr("Apple", "苹果"), TSLA: tr("Tesla", "特斯拉") };
 export const iso = time => new Date(time * 1000).toISOString();
 export const date = time => iso(time).slice(0, 10);

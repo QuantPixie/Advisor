@@ -58,8 +58,8 @@ export function practiceOrders({ planId, prices, asOf, direct, active, sizing })
   function entry(line) {
     const shares = allocations[line.n - 1], limit_price = line.price;
     const draft = { type: "limit", side: "buy", limit_price, shares };
-    const why = line.n === 1 ? t("第一档取英伟达 2025 年 5 月 28 日的收盘价。股数仅供练习。")
-      : t("第二档取 2025 年 5 月 30 日的最低价。股数仅供练习。");
+    const why = line.n === 1 ? t`${money(limit_price)} 美元是 2025 年 5 月 28 日财报当天的收盘价。`
+      : t`${money(limit_price)} 美元是 2025 年 5 月 30 日的最低价。`;
     return {
       ...line, why, shares, value: shares * limit_price, standing: line.standing.map(row => ({ ...row })),
       early: null, advance: shares ? { ...draft, time_in_force: "gtc" } : null,

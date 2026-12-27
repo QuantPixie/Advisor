@@ -64,19 +64,19 @@ const planId = "guide-nvda-fy26-q1";
 const evidence = [planId, guidance.day, ceiling, release.published_at, revenue, price].join("/");
 const checkpoint = "c1";
 const finding = revenue > ceiling ? "above" : null;
-const what = t("练习计划 · 英伟达 2026 财年第一季度营收");
+const what = t("英伟达 2026 财年第一季度营收");
 const conclusion = t("营收高于指引上限");
-const instruction = t`以财报日收盘价 ${price} 美元拟一张 1 股的限价买单。`;
+const instruction = t`回落到财报日收盘价 ${price} 美元时，限价买入 1 股。`;
 const review = ["approve", "alerts"].includes(lesson);
 const direct = lesson === "direct";
 const hasPlan = !["assistant", "research"].includes(lesson);
 const stockRow = () => ({ ...stock, ...quote, sparkline: closes });
 const watchlist = lesson === "approve" ? [] : [stockRow()];
-const unsupported = async () => { throw new ApiError(404, t("本页只开放练习所需的操作，没有连接账户、模型或券商。")); };
+const unsupported = async () => { throw new ApiError(404, t("教程里用不到这个功能。")); };
 let decision = null;
 // Display the same controls as an already configured dashboard. No settings are read or
 // saved, no broker or account exists in this document, and no API can submit an order.
-const trading = { enabled: hasPlan, standing: hasPlan && !direct, reason: t("本页练习，未连接券商。") };
+const trading = { enabled: hasPlan, standing: hasPlan && !direct, reason: t("练习，不会真的下单") };
 const orders = practiceOrders({
   planId, asOf: quote.as_of, direct, sizing: lesson === "size",
   prices: lesson === "batch" ? [limit, Math.min(...bars.map(day => day[3]))] : [limit],
@@ -97,14 +97,14 @@ function practicePlan() {
       advance: { type: "market", side: "buy", shares: 1, time_in_force: "gtc" } };
     const outcomes = [
       { key: "a", label: t("营收未超过指引上限"), then: t("不下单"), acts: [] },
-      { key: "b", label: conclusion, then: t("练习买入 1 股。按公告触发时需另定最高买价。"), acts: [buy] },
+      { key: "b", label: conclusion, then: t("限价买入 1 股，最高买价由你来定。"), acts: [buy] },
     ].map(o => ({ ...o, ref: checkpoint + "." + o.key, open: true, drops: [], lines: [] }));
     const pending = { id: checkpoint, what, question, status: "waiting", source: filing, evidence_review: true,
       awaited: true, after: [], outcomes };
     return { ...base, summary: what, graph: { events: [pending] },
       checkpoints: [{ id: checkpoint, kind: "checkpoint", status: pending.status, standing: [], label: what }] };
   }
-  if (!review) return { ...base, summary: t("英伟达 · 历史价位练习"), checkpoints: [], graph: { events: [] } };
+  if (!review) return { ...base, summary: t("等英伟达回落再买"), checkpoints: [], graph: { events: [] } };
   const accepted = decision === "adopt";
   const pending = !decision && finding;
   const proposed = {
@@ -156,7 +156,7 @@ async function get(path) {
     case "/activity": return {};
     case "/alerts": return { unread: lesson === "alerts" && !alert.read_at ? 1 : 0, items: lesson === "alerts" ? [{ ...alert }] : [] };
     case "/assistant": return { messages: question ? [question] : [], threads: [], pins: [],
-      unready: t("练习问题仅在本页显示，不发送给模型，不读取持仓。") };
+      unready: t("练习里没有接模型，问题不会发出去。") };
     case "/portfolio/stress": return { stress: null };
     case "/read-accounts": return { accounts: [] };
     case "/scorecard": return { groups: [], benchmark: "SPY" };
@@ -173,7 +173,7 @@ async function get(path) {
           : t("Yahoo Finance · 2025 年 5 月 28 日至 6 月 4 日 · 美东收盘") } };
     case "/stocks/NVDA/orders": return { working: [], fills: [], history: [], unsettled: [] };
     case "/stocks/NVDA/event-watch": return { watches: [], blocked_reason: beforeRelease
-      ? t("仅供核对历史条件，不启动监测、演练或签署。") : "" };
+      ? t("教程只练到填好草稿，不会真的盯公告或下单。") : "" };
     case "/stocks/NVDA/event-watch/draft":
       if (!beforeRelease || params.get("advisory_id") !== planId || params.get("event_id") !== checkpoint) return unsupported();
       // As in watch_draft.draft, an immediate buy with no projected range has no default limit.
@@ -205,7 +205,7 @@ async function post(path, body) {
     if (!review || decision || !finding || body?.advisory_id !== planId || body.review_fingerprint !== evidence
         || body.outcome !== finding || typeof body.keep_plan !== "boolean") return unsupported();
     decision = body.keep_plan ? "keep" : "adopt";
-    return { changes: body.keep_plan ? [] : [t`已加入计划：限价 ${price} 美元买入 1 股 NVDA，尚未提交订单。`] };
+    return { changes: body.keep_plan ? [] : [t`计划已更新，加了一档 ${price} 美元的买入，1 股。订单还没确认。`] };
   }
   return orders.post(path.slice("/stocks/NVDA".length), body);
 }

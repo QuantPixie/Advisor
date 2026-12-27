@@ -129,6 +129,13 @@ export function pageList(ctx) {
         "翻看真实股票的存档研判，以及 Agent 在 Alpaca 模拟账户里的持仓、成交与收益。",
       ),
     },
+    "demo/guide": {
+      title: t("Try the Tutorial in Your Browser", "在线新手教程"),
+      description: t(
+        "Follow the highlights on the real dashboard and go through ten common tasks, with NVIDIA’s historical prices from around its May 2025 earnings. Nothing to install, and no real order is sent.",
+        "跟着高亮提示，在真实的看板界面上练习十项常用操作。行情是英伟达 2025 年 5 月财报前后的真实数据，不用安装，也不会真的下单。",
+      ),
+    },
     sources: {
       title: t("Data Sources and Brokers", "数据源与券商"),
       description: t(

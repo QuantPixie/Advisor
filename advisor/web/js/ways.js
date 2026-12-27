@@ -398,7 +398,7 @@ export function TogetherConfirm({ symbol, prepared, onClose, onDone }) {
   const close = busy ? () => {} : outcome ? onDone : onClose;
   return html`<${Modal} title=${outcome ? t`${saved} 条预授权已生效` : t`确认预授权这 ${prepared.orders.length} 张单`} onClose=${close} wide>
     <${Account} prepared=${prepared} />
-    ${(prepared.buying > 0 || prepared.promised > 0) && html`<div class="small" style="color: var(--ink-2)">
+    ${(prepared.buying > 0 || prepared.promised > 0) && html`<div class="small sentences" style="color: var(--ink-2)">
       ${prepared.buying > 0 && html`<span>${t`买单全部成交约 ${usd(prepared.buying)}。`}</span>`}
       ${prepared.promised > 0 && html`<span>${t`卖出的看跌到期被行权，另要按行权价买入约 ${usd(prepared.promised)}。`}</span>`}
       ${prepared.equity_pct != null && html`<span>${t`合计相当于账户净值的 ${plain(prepared.equity_pct, 1)}%。`}</span>`}

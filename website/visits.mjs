@@ -1,6 +1,6 @@
 // How often each page is opened in a day. One total per page and nothing else is kept. There is no
 // cookie, no address and no way to tell which pages one visitor read. The privacy page says the same.
-const names = ["", "plan/", "pro/", "download/", "demo/", "sources/", "brand/", "privacy/", "terms/"];
+const names = ["", "plan/", "pro/", "download/", "demo/", "demo/guide/", "sources/", "brand/", "privacy/", "terms/"];
 export const pages = names.flatMap((name) => ["/" + name, "/zh/" + name]);
 const robot = /bot|crawl|spider|slurp|preview|monitor|headless|lighthouse|curl|wget|python|axios|okhttp|go-http|java\//i;
 const store = (env) => env.STORE.get(env.STORE.idFromName("visits-v1"));

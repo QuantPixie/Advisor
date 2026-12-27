@@ -1,6 +1,6 @@
 # QuantPixie™ Advisor
 
-[中文](README.zh.md) · [Website](https://quantpixie.com/) · [Example plan](https://quantpixie.com/plan/) · [Live demo](https://quantpixie.com/demo/) · [Download](https://quantpixie.com/download/) · [Quick start](#quick-start) · [First steps](docs/first-plan.md) · [Guides](#guides) · [Star on GitHub](https://github.com/QuantPixie/Advisor)
+[中文](README.zh.md) · [Website](https://quantpixie.com/) · [Example plan](https://quantpixie.com/plan/) · [Live demo](https://quantpixie.com/demo/) · [Download](https://quantpixie.com/download/) · [Quick start](#quick-start) · [Tutorial](docs/first-plan.md) · [Guides](#guides) · [Star on GitHub](https://github.com/QuantPixie/Advisor)
 
 **Know your move before the news.** AI drafts. Rules check. You decide.
 
@@ -61,7 +61,8 @@ macOS DMG (Apple silicon or Intel), Windows x64, and Linux x86-64 (DEB or tar.gz
 quota. Analyses and answers are built-in samples worked out from simulated prices, and the pages mark
 them as samples. It also works offline. The demo places no orders. It keeps its data in a `demo` folder
 inside the data directory and leaves your real records, settings and keys alone. To try your own models
-on the simulated prices, add `ADVISOR_DEMO_MODELS=1`, which does use quota. To only look around, open the
+on the simulated prices, add `ADVISOR_DEMO_MODELS=1`, which does use quota. To try it without installing, go through the
+[online tutorial](https://quantpixie.com/demo/guide/) in your browser, or look around the
 [read-only dashboard](https://quantpixie.com/demo/).
 
 To run from source with Python 3.12+ and [uv](https://docs.astral.sh/uv/), run these commands from
@@ -73,13 +74,12 @@ uv sync --locked
 ADVISOR_DEMO=1 uv run advisor
 ```
 
-Open [http://127.0.0.1:8600](http://127.0.0.1:8600) and select **Start the walkthrough** on Overview.
-If you don’t see it, choose **Setup guide** in the navigation. Follow the highlights to add NVIDIA (NVDA),
-review a proposal under **Needs attention** and apply it to the practice plan. Check the automatic draft,
-select **Confirm in advance** and open **1 arranged**. Select **Exercises** on the tip to try adjustments,
-batch approval, sizing, cancellation and alerts.
-The walkthrough uses NVDA’s daily prices from May 28 to June 4, 2025. The watchlist and plan stay on that page.
-It calls no models and places no orders. [Follow the illustrated guide](docs/first-plan.md).
+Open [http://127.0.0.1:8600](http://127.0.0.1:8600) and select **Tutorial** on Overview, then follow the highlights.
+If you don’t see it, choose **Setup guide** in the navigation. The first exercise approves a plan and
+confirms its order. **Exercises** on the tip lists nine more, such as changing or cancelling an order,
+approving two at once, sizing and alerts.
+The tutorial uses NVIDIA’s historical daily prices from May 28 to June 4, 2025. It calls no model and
+sends no real order. [See it step by step with pictures](docs/first-plan.md).
 
 To leave the source demo, press Ctrl+C, open a fresh terminal and run `uv run advisor` in the project directory.
 If you set `ADVISOR_DEMO=1` in `.env`, change it to `0` first.
@@ -108,7 +108,7 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 
 | Guide | What it covers |
 | --- | --- |
-| [First steps](docs/first-plan.md) | Ten dashboard exercises covering plan approval, automatic drafts, advance confirmation and more |
+| [Tutorial](docs/first-plan.md) | Ten exercises with highlights, from approving a plan and confirming its order to changing, cancelling and asking the assistant |
 | [Desktop](docs/desktop.md) | Installers, local mode and server connections |
 | [Always on](docs/always-on.md) | Run on a spare computer, NAS or cloud host and check plans on your phone |
 | [From news to a plan](docs/workflow.md) | How evidence becomes a plan and where rules intervene |

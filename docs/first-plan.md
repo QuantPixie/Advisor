@@ -1,63 +1,61 @@
-# First steps · Approve a plan and check the automatic draft
+# Tutorial
 
 [中文](zh/first-plan.md) · [Back to the README](../README.md) · [Dashboard guide](dashboard.md)
 
-On **Overview**, choose **Start the walkthrough**. If it is missing, open **Setup guide** in the navigation. On a phone, use the top-left menu. If you're already in the exercise, select the highlighted **+ NVDA**.
+The tutorial runs on the dashboard itself. It highlights the next control and moves on once you have used it. There are ten short exercises, and the first one is enough to get you going.
 
-The highlight follows the actual controls. It moves after your action takes effect. Select **Exercises** to jump to a task or × to leave. Esc also closes the guide. Changing exercises or starting over resets the page.
+- **Not installed yet?** Open the [online tutorial](https://quantpixie.com/demo/guide/) and practise in your browser. The exercises are the same.
+- **Already running the dashboard?** Select **Tutorial** under **Overview → Setup guide**. If the guide is closed, reopen it with **Setup guide** in the navigation. On a phone, open the top-left menu first.
 
-The prices and financial results come from NVIDIA's public history. The orders, quantities and choices are practice inputs. They do not represent a past recommendation, holding or fill. **The exercise reads no account, calls no model and sends no orders to a broker.**
+To switch exercises, select **Exercises** on the tip. Select × or press Esc to leave. Each exercise starts from the beginning, and nothing you do in it is kept.
 
-## From a pending decision to advance confirmation
+The tutorial uses NVIDIA's historical prices from late May to early June 2025, and the results NVIDIA published that May. The buy plan was written for practice, so please don't take it as advice. No account, model or broker is connected, and no real order is sent.
 
-1. Select **+ NVDA**. NVIDIA joins this page's watchlist and a practice decision appears.
-2. Find NVDA under **Needs attention** and select **Review proposal**. Read the earnings result and the proposed change on the action card.
-3. Select **Apply recommendation**. The plan gains a buy line and the card drafts an order automatically. No order has been authorised yet. Choosing **Keep current plan** resolves this proposal and ends the exercise.
+## Approve a plan, confirm the order
+
+1. Select **+ NVDA** to add NVIDIA to the watchlist. A proposal appears under **Needs attention**.
+2. Select **Review proposal** to open the action card. The dashboard suggests adding a buy and says why.
+3. Select **Apply recommendation**. The plan gains a buy line, and its order is drafted and waiting for you to confirm. If you choose **Keep current plan**, the exercise ends here.
 
 ![Start with the highlighted NVDA on Overview](images/first-plan-start-en.png)
 
-![Open the NVDA proposal under Needs attention](images/first-plan-inbox-en.png)
+![Open the proposal under Needs attention](images/first-plan-inbox-en.png)
 
-![Review the proposed change and decide whether to apply it](images/first-plan-review-en.png)
+![Read the reason, then decide whether to update the plan](images/first-plan-review-en.png)
 
-4. Check the trigger and the order. Select **Confirm in advance**. The exercise shows the controls available when trading and advance confirmation are enabled. The order is already on the card.
-5. Expand **1 arranged**. Check the order and the authorisation expiry. An active authorisation waits for its trigger. Your own dashboard repeats its checks when the condition is met. Look for the broker's receipt to confirm a fill.
-6. Select **Full plan** at the top of the card to open NVDA.
-7. Select the **$134.81 buy line** on the chart. Check the quantity and look for **Confirmed in advance**.
+4. Check when it buys and how much, then select **Confirm in advance**. The trigger is $134.81, the close on earnings day. If the price drops that far, a limit order for one share goes out.
+5. Open **1 arranged** to see the order and when your confirmation expires. “In force” means it is still waiting for the price, and until then you can cancel it.
+6. Select **Full plan** at the top of the card to open NVIDIA's page.
+7. Select the **$134.81** buy line on the chart. It shows the trigger, the number of shares and **Confirmed in advance**.
 
-| Where to look | What to check |
+![The order is drafted. Check the trigger, limit and size before you confirm](images/first-plan-auto-en.png)
+
+![Open the buy line in the full plan](images/first-plan-arranged-en.png)
+
+On your own dashboard, your account is checked again when the price is reached, and the order goes out only if nothing is wrong. The broker's receipt tells you whether it has filled.
+
+## The other nine
+
+| Exercise | What to do |
 | --- | --- |
-| Stock page | NVDA closed at $141.92 on 4 June 2025. |
-| Trigger | A drop to $134.81 during regular hours. The practice level uses the 28 May close. |
-| Automatic draft | Buy one NVDA share at a limit of $134.81. Once submitted, the order is good till cancelled. |
-| Arranged orders | Check the deadline for the authorisation separately from the duration of the submitted order. |
+| Change an order, then cancel it | Select **Adjust this order**, set the limit to $134.79, choose **Day** and select **Check again**. The trigger is still $134.81. Confirm the order, then cancel it under **1 arranged**. |
+| Buy more, approve two orders at once | On the stock page, set **Target holding** to four shares and select **Apply shares**. That is two shares at each of two prices. Open the **Action card**, check and confirm both orders together, then cancel only the one at $132.92. |
+| Size by multiple, amount or lot | Select **2×**, then open **Try an amount** to see how many shares a sum would buy. Go back to the 2× plan, switch to **Options, by lot** to see what 100 shares come to, then return to **Shares, by multiple**. Lots only change the size. They buy no options. |
+| Decide later, or skip a step | Select **Just remind me at this price**, then bring the step back with **Arrange it after all**. Open **Already handled or want to skip this step?**, select **Decline this step**, then **Back to waiting**. The step returns without any earlier confirmation. |
+| Handle a proposal from an alert | Open **Alerts**, select **Deal with it** and choose **Keep current plan** this time. Reading an alert doesn't settle the proposal. |
+| Send an order straight to the broker | With orders switched on and advance confirmation off, the card shows **Confirm and send**. It places the order at the broker right away and ties up buying power. The exercise ends at that click and sends nothing. On your own dashboard, look under **Working orders and submissions** to see whether it has filled. |
+| Ask the assistant | Select a question on Overview, edit it and select **Ask**. No model is connected in the tutorial, so there is no answer. On your own dashboard, a change the assistant proposes takes effect only when you select **Apply**. |
+| Check the reasons, run a new analysis | Look at **Reasons** on the stock page, go back to **Plan** and select **Analyse again now**. A real analysis uses your model quota. The tutorial doesn't run one. |
+| Order on a filing with Event Sniper | This one goes back to before the report. Open **Event Sniper**, pick NVIDIA's earnings, choose **Submit once both agree** and select **Edit draft**. Choose **Regular, premarket and after-hours sessions** and type $134.81 as the highest price. On your own dashboard you would then read the criteria and select **Confirm Event Sniper** to put it in force. |
 
-![Review the trigger, limit and size of the automatic draft](images/first-plan-auto-en.png)
+![Check both orders together, each with its own trigger and size](images/first-plan-batch-en.png)
 
-![Check the active authorisation in the full plan](images/first-plan-arranged-en.png)
-
-## More tasks under Exercises
-
-| Task | What to do |
-| --- | --- |
-| Adjust, approve and cancel | Select **Adjust this order**. Change the limit to $134.79, choose **Day** and **Check again**. The trigger stays at $134.81. Confirm in advance, then cancel the authorisation under **1 arranged** before it triggers. |
-| Approve two orders together | Set the target to four shares and check the split of two each. Choose **Apply shares**, then **Action card**. Review and confirm both orders. Under **2 arranged**, cancel only the $132.92 order and check the other one is still authorised. |
-| Size by multiple, amount and lot | The practice base is $134.81, the cost of one share. Select **2×**, open **Try an amount**, then restore the 2× plan. Switch to **Options, by lot** to check the cost of 100 shares. Return to **Shares, by multiple**. Your own dashboard uses your account and plan to size the position. Switching to lots does not buy an option. |
-| Defer or decline a step | Choose **Just remind me at this price**. Find the step under **1 no longer asked about, as you chose**, then select **Arrange it after all**. Expand **Already handled or want to skip this step?** Select **Decline this step**, then **Back to waiting**. Restoring the step does not restore authorisation. |
-| Review a change from an alert | Open **Alerts** and select **Deal with it**. Reading the alert only marks it as read. Choose **Keep current plan** to resolve the proposal. |
-| Send a resting order now | Review the automatic draft where the card offers **Confirm and send**. On your dashboard, confirming attempts to send it immediately. Check **Working orders and submissions** for acceptance, fills or an outstanding decision. Practice stops at confirmation and creates no receipt. |
-| Ask the assistant | Pick a starter on Overview. Try asking for costs and returns by holding, or the cost of NVDA protective puts at different expiries. Choose **Ask**. This page shows only your question. On your dashboard you must select **Apply** for proposed changes to take effect. |
-| Request an analysis | On the stock page, check **Reasons**, return to **Plan**, then select **Analyse again now**. An analysis on your dashboard uses model quota. This exercise stops at the control. No option quotes are supplied without a historical chain. |
-| Review an Event Sniper draft | Open **Event Sniper** in the pre-release plan. Choose the earnings event and check the 10-Q period. Try **Submit once both agree**. Choose **Edit draft**, select **Regular, premarket and after-hours sessions**, then fill in the maximum buy price. On your dashboard you must still check the criteria and confirm separately. |
-
-![Review both triggers and quantities before confirming a batch](images/first-plan-batch-en.png)
-
-**An expired preview needs a new check.** Select **Check again** for one order. If a batch preview has expired, cancel it and review both orders together again. Revoking an authorisation only stops future triggers. Follow the [orders guide](orders.md) to verify and cancel an order already sent to a broker.
+**Has the check expired?** A check is good for a few minutes. For a single order, select **Check again**. For two together, select **Cancel**, go back to the card and check them again. Cancelling here only works before an order is triggered. For one already at the broker, follow the [orders guide](orders.md).
 
 <details>
-<summary>Where do the earnings figures and prices come from?</summary>
+<summary>Where do the revenue figures and prices come from?</summary>
 
-NVIDIA’s [previous release](https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-fourth-quarter-and-fiscal-2025) guided to $43 billion in Q1 FY26 revenue, plus or minus 2%. The upper bound was $43.860 billion. [Actual revenue](https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-first-quarter-fiscal-2026) was $44.062 billion, above that bound. The comparison is a practice example only.
+NVIDIA’s [previous release](https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-fourth-quarter-and-fiscal-2025) guided to $43 billion in Q1 FY26 revenue, plus or minus 2%. The upper bound was $43.860 billion. [Actual revenue](https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-first-quarter-fiscal-2026) was $44.062 billion, above that bound.
 
 The [SEC filing record](https://www.sec.gov/Archives/edgar/data/1045810/000104581025000116/0001045810-25-000116-index.htm) gives 27 April 2025 as the end of the quarter and 16:32:57 US Eastern on 28 May as the acceptance time. The Event Sniper exercise starts at 16:00 that day, before the release. Only the other exercises show the following five trading sessions.
 
@@ -78,13 +76,13 @@ Open, high, low, close and volume follow [Yahoo Finance’s NVDA history](https:
 
 ## Return to your own dashboard
 
-In the installed dashboard, select **Back to dashboard** and follow the current highlight. From a standalone preview, you can start over or use the [quick start](../README.md#quick-start) to open your own dashboard. The practice watchlist, decisions, orders and authorisations stay on the exercise page.
+In the dashboard, select **Back to dashboard** and carry on with the setup guide. Online, select **Download free** and set up your own with the [quick start](../README.md#quick-start). The watchlist, plan and orders from the tutorial don't come with you.
 
 **Use your own data.** If you started the source demo, press Ctrl+C to stop it. Open a fresh terminal. If you set `ADVISOR_DEMO=1` in `.env`, change it to `0`. Run `uv run advisor` in the project directory and check that the demo label is gone. If you’re already on your regular dashboard, continue below. Testing a model and running an analysis use your quota. With a model already connected, adding a stock can start the analysis right away.
 
 1. **Pick one stock.** Select a ticker, or search under **Ticker or name** and choose a match. Look for “Added” and the ticker.
 2. **Connect a model.** If you just installed OpenCodex for Advisor, select **Use the dashboard's own instance**. If you see **Sign in to a model account**, follow the link, sign in through OpenCodex and return to the dashboard. Choose **Test and use** when you’re ready to spend quota. Move on when it says **Completed**.
-3. **Decide whether to connect prices.** For quotes and charts, select **Connect market data**, choose your provider and save. See [connections](connecting.md). With no provider, choose **Skip for now**. You can read the news and analysis without prices or charts. You can leave the broker disconnected.
+3. **Decide whether to connect prices.** For quotes and charts, select **Connect market data**, choose your provider and save. See [connections](connecting.md). With no provider, choose **Skip for now**. You can read the news and analysis without prices or charts. The broker can wait.
 
 **When View plan appears, select it.** If the stock is already on your watchlist, select its ticker under **Overview → Watchlist**, then choose **Plan**. The analysis explains the news and price action. The operating plan sets out what to do in each scenario.
 
@@ -98,7 +96,7 @@ Under **Plan → Operating plan**, read the three lines below the price.
 
 Select a branch to preview its conditions. Look to the right on a computer or below the selected branch on a phone. If you’re just looking, avoid **This is the outcome**. It records your choice and voids unused advance approvals for that event.
 
-Return to **Overview**. When there is a proposal to review, decide whether to **Apply recommendation** or **Keep current plan**. If there is a preview, verify the price, quantity, account and duration. The checks and your settings determine whether the order can be sent or confirmed in advance. You never need to approve a personal plan or order to finish this walkthrough. Existing advance approvals keep their original terms.
+Return to **Overview**. When there is a proposal to review, decide whether to **Apply recommendation** or **Keep current plan**. If there is a preview, verify the price, quantity, account and duration. The checks and your settings determine whether the order can be sent or confirmed in advance. Existing advance approvals keep their original terms.
 
 <details>
 <summary>Still waiting for the first plan?</summary>

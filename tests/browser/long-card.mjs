@@ -49,14 +49,21 @@ async function disclosure(page, width) {
   const endpoint = "**/api/stocks/NVDA/event-watch**";
   const calls = [], spec = { form: "8-K", period: "", due: "2027-01-08" };
   const view = /\/api\/stocks\/NVDA(?:\?card=true)?$/;
+  let watches = [], advisory;
   await page.route(view, async (route) => {
     const data = await (await route.fetch()).json();
     data.plan.graph.events[0].filing_form = spec.form;
+    advisory = data.plan.advisory_id;
     return route.fulfill({ json: data });
   });
   await page.route(endpoint, async (route) => {
     const request = route.request(), url = new URL(request.url());
-    if (url.pathname.endsWith("/event-watch")) return route.fulfill({ json: { watches: [], cik: 1, blocked_reason: "" } });
+    if (url.pathname.endsWith("/event-watch")) return route.fulfill({ json: { watches, cik: 1, blocked_reason: "" } });
+    if (request.method() === "DELETE") {
+      calls.push("revoke");
+      watches = [];
+      return route.fulfill({ json: { ok: true } });
+    }
     if (url.pathname.endsWith("/draft")) {
       assert.equal(url.searchParams.get("event_id"), "c1");
       return route.fulfill({ json: { spec, days: 7, fresh_seconds: 180, orders: {
@@ -65,6 +72,13 @@ async function disclosure(page, width) {
     }
     const body = request.postDataJSON();
     calls.push(url.pathname.split("/").pop());
+    if (url.pathname.endsWith("/authorise")) {
+      assert.deepEqual(body, { confirmation: "trial-order", confirmed: true });
+      watches = [{ id: 9, advisory_id: advisory, event_id: "c1", status: "armed", paper: true, spec, source: "sec_event",
+        what: "季度财报", question: "收入高于指引吗？", expires_at: "2027-01-08T20:00:00Z", checks: { items: [], table: [], beyond: [] },
+        outcomes: [{ key: "a", label: "是" }, { key: "b", label: "否" }], orders: [] }];
+      return route.fulfill({ json: { watches } });
+    }
     assert.equal(body.event_id, "c1");
     assert.deepEqual(body.spec, spec);
     if (url.pathname.endsWith("/checks")) return route.fulfill({ json: { checks_id: "trial", rehearsal: { outcome: "unknown" },
@@ -91,6 +105,17 @@ async function disclosure(page, width) {
   await review.getByText("限价 109 卖出可卖持仓的 50%").waitFor();
   await review.getByRole("button", { name: "返回修改" }).click();
   assert.deepEqual(calls, ["checks", "confirmation"]);
+  // Signed over to the announcement, the event is arranged. Taking that back takes its receipt with it.
+  await event.getByRole("button", { name: "核对事件狙击" }).click();
+  await review.getByRole("button", { name: "确认事件狙击" }).click();
+  await card(page).locator(".long-done").getByText("已预授权").waitFor();
+  assert.equal(await event.count(), 0);
+  await card(page).locator(".long-arranged > summary").click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await card(page).locator(".long-arranged").getByRole("button", { name: "撤销事件狙击" }).click();
+  await card(page).locator(".long-done").waitFor({ state: "detached" });
+  await event.waitFor();
+  assert.deepEqual(calls.slice(-2), ["authorise", "revoke"]);
   await page.keyboard.press("Escape");
   await page.unroute(view);
   await page.unroute(endpoint);
@@ -228,7 +253,108 @@ try {
   assert.equal((await desk()).sent.length, 1, "confirming in advance sends nothing now");
   await card(page).locator(".long-arranged > summary").click();
   await card(page).locator(".long-arranged").getByRole("button", { name: "撤销" }).click();
+  await card(page).locator(".long-done").waitFor({ state: "detached" });  // the receipt goes with what it confirmed
   await stop.waitFor();
+  assert.deepEqual(await armed(), []);
+
+  // A receipt is about one thing and lasts as long as that holds. Cancelling something confirmed earlier
+  // leaves it, also when the answer comes after another decision, and that decision can still be undone.
+  const expand = async (line) => {
+    if ((await line.locator(".long-item-head").getAttribute("aria-expanded")) !== "true") await line.locator(".long-item-head").click();
+  };
+  const told = card(page).locator(".long-done");
+  const target = item(page, "s:t1");
+  const other = item(page, "s:b3");
+  const authorise = async (line) => {
+    await expand(line);
+    await line.getByText(/什么时候：/).waitFor();
+    await confirmAhead(page).click();
+  };
+  const cancel = async (line) => {
+    await card(page).locator(".long-arranged:not([open]) > summary").click();
+    await card(page).locator(".long-arranged > .stack > .stack").filter({ hasText: line }).getByRole("button", { name: "撤销" }).click();
+  };
+  const decline = async (line) => {
+    await expand(line);
+    await line.locator("[data-decide]").click();
+    await line.locator("[data-decline]").click();
+    await told.getByText("已否决这一步").waitFor();
+  };
+  const restore = async (line) => {
+    await told.locator("[data-restore]").click();
+    await line.waitFor();
+    await card(page).locator(".long-item.open").waitFor();
+  };
+  // The service acts on a request and tells the page of it before the answer. Keep that answer back until it is let go.
+  const holdBack = async (address) => {
+    let release, open = false;
+    const released = new Promise((go) => { release = go; });
+    await page.route(address, async (route) => {
+      if (open) return route.fallback();
+      const response = await route.fetch();
+      await released;
+      return route.fulfill({ response });
+    });
+    return () => { open = true; release(); };
+  };
+  const confirming = /\/api\/stocks\/NVDA\/standing$/, cancelling = /\/api\/stocks\/NVDA\/standing\/\d+$/, reading = /\/api\/stocks\/NVDA\?card=true$/;
+  const reread = () => page.waitForResponse((reply) => reading.test(reply.url()));
+  for (const line of [stop, target]) {
+    await authorise(line);
+    await line.waitFor({ state: "detached" });
+    await told.getByText("已预授权").waitFor();
+  }
+  await cancel(/跌破/);
+  await stop.waitFor();
+  assert.deepEqual((await armed()).map((row) => row.step_id), ["t1"]);
+  assert.equal(await told.getByText("已预授权").count(), 1, "the later confirmation keeps its receipt");
+  await card(page).locator(".long-arranged[open] > summary").click();
+  let answer = await holdBack(cancelling);
+  await cancel(/涨到/);
+  await target.waitFor();
+  await decline(other);
+  let again = reread();
+  answer();
+  await again;
+  assert.deepEqual(await armed(), []);
+  assert.equal(await told.getByText("已否决这一步").count(), 1, "nor does a late answer take what was decided since");
+  await restore(other);
+  // Taken back before the answer to confirming it arrives, it is not said to hold.
+  answer = await holdBack(confirming);
+  await authorise(target);
+  await cancel(/涨到/);
+  await target.waitFor();
+  const plan = await holdBack(reading);
+  answer();
+  await told.getByText("已预授权").waitFor();  // said while the plan is read again, and then it is not in it
+  plan();
+  await told.waitFor({ state: "detached" });
+  assert.deepEqual(await armed(), []);
+  // An answer to confirming that comes after another decision leaves that decision's receipt.
+  answer = await holdBack(confirming);
+  await authorise(target);
+  await target.waitFor({ state: "detached" });
+  await decline(other);
+  again = reread();
+  answer();
+  await again;
+  assert.deepEqual((await armed()).map((row) => row.step_id), ["t1"]);
+  assert.equal(await told.getByText("已否决这一步").count(), 1, "a late confirmation does not take what was decided since");
+  await restore(other);
+  // Confirmed again before the answer to cancelling it arrives, it is not taken for the one cancelled.
+  answer = await holdBack(cancelling);
+  await cancel(/涨到/);
+  await target.waitFor();
+  await authorise(target);
+  await target.waitFor({ state: "detached" });
+  await told.getByText("已预授权").waitFor();
+  again = reread();
+  answer();
+  await again;
+  assert.equal(await told.getByText("已预授权").count(), 1, "a confirmation given anew keeps its own receipt");
+  assert.deepEqual((await armed()).map((row) => row.step_id), ["t1"]);
+  await cancel(/涨到/);
+  await told.waitFor({ state: "detached" });
   assert.deepEqual(await armed(), []);
 
   // An event kept for the reader's own judgment is not asked about again: not here, not on the

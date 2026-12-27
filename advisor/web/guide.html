@@ -28,7 +28,7 @@
 </head>
 <body>
   <div id="app"></div>
-  <div id="walkthrough"></div>
+  <div id="walkthrough" data-home="/"></div>
   <script type="module">
     // Fail closed on an old browser: never import the dashboard with its normal clients here.
     if (HTMLScriptElement.supports?.("importmap") && import.meta.resolve?.("/static/js/api.js") === new URL("/static/js/guide-api.js", location.href).href
@@ -36,7 +36,7 @@
       await import("/static/js/walkthrough.js");
     } else {
       document.getElementById("walkthrough").textContent = new URLSearchParams(location.search).get("lang") === "en"
-        ? "Open this guide in a current browser." : "请用新版浏览器打开新手指引。";
+        ? "This browser is too old for the tutorial. Please open it in a current one." : "浏览器版本太旧，打不开教程，请换新版浏览器。";
     }
   </script>
 </body>

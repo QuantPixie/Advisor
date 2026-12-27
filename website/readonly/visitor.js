@@ -3,7 +3,7 @@
 import { html } from "./i18n.js";
 import { api, quoteFeed, reviewNotice } from "./api.js";
 import { useLayoutEffect, useState } from "./lib.js";
-import { home, names, tr } from "./market.js";
+import { home, names, tr, tutorial } from "./market.js";
 import { Icon, Modal } from "./ui.js";
 import * as overview from "./public-overview.js";
 
@@ -155,10 +155,13 @@ function Host({ blocked }) {
   if (!visible) return null;
   return html`<${Modal} title=${tr("Read-only demo", "只读演示")} onClose=${() => show(false)}>
     <p class="public-explainer">${tr(
-      "You can explore charts, research and paper holdings here. Run Advisor on your device to edit a watchlist, ask questions or change a plan.",
-      "这里可以查看行情、研判和模拟持仓。如需编辑自选股、向助理提问或调整计划，请在自己的设备上运行 Advisor。"
+      "Nothing can be changed in the demo. The tutorial lets you try approving a plan, editing an order and asking the assistant. To use Advisor with your own stocks, download it and run it on your device.",
+      "演示里的内容不能修改。批准计划、改订单、问助理这些操作，可以去新手教程里练一遍。想用在自己的股票上，就下载 Advisor，在自己的设备上运行。"
     )}</p>
-    <a class="btn primary public-download" data-download href=${home + "download/"}>${download}<${Icon} name="chevron" /></a>
+    <div class="public-choices">
+      <a class="btn primary" data-tutorial href=${tutorial}>${tr("Open the tutorial", "打开新手教程")}<${Icon} name="chevron" /></a>
+      <a class="btn public-download" data-download href=${home + "download/"}>${download}<${Icon} name="chevron" /></a>
+    </div>
   <//>`;
 }
 
@@ -174,18 +177,21 @@ function Offline() {
       <div class="public-label">${brand}</div>
       <h1><span role="status">${tr("Research is unavailable.", "研究数据暂不可用")}</span></h1>
       <p>${tr(
-        "The dashboard is waiting for a verified update. Try again in a moment, or read the example plan in the meantime.",
-        "看板正在等待通过核验的数据。请稍后重试，或先看一份示例计划。"
+        "The dashboard is waiting for a verified update. Try again in a moment, or go through the tutorial in the meantime.",
+        "看板正在等待通过核验的数据。请稍后重试，也可以先去练一遍新手教程。"
       )}</p>
       <div class="row wrap">
         <button class="btn primary" onClick=${() => location.reload()}>${tr("Retry", "重试")}</button>
-        <a class="btn" href=${home + "plan/"}>${tr("Read the example plan", "看示例计划")}</a>
+        <a class="btn" href=${tutorial}>${tr("Open the tutorial", "打开新手教程")}</a>
       </div>
-      <a class="public-source" href=${home + "download/"}>${download}<${Icon} name="chevron" size=${14}/></a>
+      <div class="row wrap public-source">
+        <a href=${home + "plan/"}>${tr("Read the example plan", "看示例计划")}<${Icon} name="chevron" size=${14}/></a>
+        <a href=${home + "download/"}>${download}<${Icon} name="chevron" size=${14}/></a>
+      </div>
     </section>
   </main>`;
 }
 
 const disclaimer = tr("Holdings and fills come from the paper account. AI analysis and translations can be wrong.",
   "持仓和成交仅来自独立模拟盘。AI 研判和翻译可能出错，不构成投资建议。");
-export const visitor = { pages, allows, label, brand, disclaimer, Host, Footer, Review, Offline, ...overview };
+export const visitor = { pages, allows, label, brand, disclaimer, tutorial, Host, Footer, Review, Offline, ...overview };

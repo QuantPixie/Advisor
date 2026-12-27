@@ -710,6 +710,8 @@ textarea.input { height: auto; padding: 8px 11px; resize: vertical; }
 .broker-choice .segmented, :lang(en) .row.wrap > .segmented { max-width: 100%; flex-wrap: wrap; }
 /* What the choice of language says is longer in English than its row: there it wraps, and the choice stays beside it. */
 :lang(en) .language-text { flex: 1; min-width: 240px; }
+/* Sentences said one after another: English takes a space between them, Chinese none. */
+:lang(en) :is(.sentences, .step-effects, .long-after) > *::after { content: " "; }
 /* Six brokers to choose from: on a phone they sit in even rows rather than leaving one alone on a line. */
 @media (max-width: 600px) {
   .broker-choice .segmented { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }

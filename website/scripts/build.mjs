@@ -10,7 +10,7 @@ import {
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { lockup, symbol } from "./brand.mjs";
-import { buildViewer } from "./demo.mjs";
+import { buildTutorial, buildViewer } from "./demo.mjs";
 import { contours } from "./hero.mjs";
 import { pageList } from "./pages.mjs";
 import { escapeText, repo } from "./parts.mjs";
@@ -38,7 +38,7 @@ mkdirSync("dist", { recursive: true });
 if (lstatSync("dist").isSymbolicLink()) throw new Error("The website build needs a local dist directory.");
 for (const entry of readdirSync("dist")) rmSync("dist/" + entry, { recursive: true, force: true });
 mkdirSync("dist/assets", { recursive: true });
-const viewer = buildViewer();
+const viewer = buildViewer(), tutorial = buildTutorial();
 for (const name of ["style.css", "sources.css", "visitor.css", "theme.js", "site.js", "home.js", "plan.js", "download.js", "sources.js", "mark.svg", "social.png", "social-zh.png"])
   asset("assets/" + name, name);
 // Only the screenshots named in the manifest are published.
@@ -121,6 +121,10 @@ ${
     mkdirSync("dist" + url, { recursive: true });
     if (key === "demo") {
       emit(url.slice(1) + "index.html", viewer(metadata, t, repo));
+      continue;
+    }
+    if (key === "demo/guide") {
+      emit(url.slice(1) + "index.html", tutorial(metadata, t, home, repo));
       continue;
     }
     const html = `<!DOCTYPE html>

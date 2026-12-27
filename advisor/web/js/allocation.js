@@ -113,7 +113,7 @@ export function TargetSize({ symbol, plan, busy, apply }) {
         onClick=${() => apply(1, 0, target)}>应用股数</button>
     </div>
     <div class="row between wrap small" aria-live="polite">
-      <span>${api.history ? t("练习从空仓起算") : t`已持有 ${held} 股，已预留 ${plan.reserved_shares === null ? "—" : committed} 股`}</span>
+      <span>${t`已持有 ${held} 股，已预留 ${plan.reserved_shares === null ? "—" : committed} 股`}</span>
       ${valid && html`<b class="num share-total">${t`新增 ${integer(preview.add)} 股，合计约 ${dollars(preview.amount)}`}</b>`}
     </div>
     ${marketValue !== null && html`<div class="small muted">${t`按现价计算，目标持仓总市值约 ${dollars(marketValue)}。`}</div>`}
