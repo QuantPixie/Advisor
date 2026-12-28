@@ -15,6 +15,7 @@ LABELS = {
     "ci": "dev 推送 CI",
     "mirror": "demo 同步工作流",
     "demo": "demo 分支",
+    "ready": "可演示标记",
     "diff": "Git 差异",
     "ruff": "Ruff 代码检查",
     "format": "Ruff 格式",
@@ -27,7 +28,46 @@ LABELS = {
 }
 
 
-def tip_checks(activity):
+def workflow_text(tree):
+    """ci.yml without its comments."""
+    text = (tree / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    return "\n".join(line.partition("#")[0] for line in text.splitlines())
+
+
+def marks_demo(tree):
+    """Whether this version's CI records on the commit how its checks ended. None if it cannot be read."""
+    try:
+        return bool(re.search(r"\bcontext=demo/verified\b", workflow_text(tree)))
+    except (OSError, ValueError):
+        return None
+
+
+def readiness(activity):
+    """demo moves before CI ends, so being in step with dev says nothing about being ready to show."""
+    state, fallback = activity["verified"]["state"], activity["verified"]["fallback"]
+    if "verified" in activity["incomplete"] or not activity["branches"].get("demo"):
+        return check("ready", "unknown", "未能读取 demo 提交上的标记")
+    # The run itself has to agree with the marker. latest is the run of dev's current commit.
+    latest = activity["latest"].get("ci.yml")
+    run = latest["conclusion"] if latest and latest["sha"] == activity["branches"]["demo"] else None
+    if run in {"queued", "in_progress", "waiting", "requested", "pending"}:
+        status, detail = "unknown", "CI 还没跑完，先不要演示"
+    elif state == "success" and run in {None, "success"}:
+        return check("ready", "pass", "CI 全部通过，可以演示")
+    elif state == "success":
+        # A run that was repeated and failed, or was stopped before it could write its own result.
+        status = "fail" if run in FAILED else "unknown"
+        detail = "标记与 CI 结论不一致，先不要演示"
+    elif state:
+        status, detail = "fail", "CI 有检查未通过，先不要演示"
+    else:
+        status, detail = "unknown", "提交上没有标记，按未验收处理"
+    if fallback:
+        detail += f"。最近可演示的提交是 {fallback[:8]}"
+    return check("ready", status, detail) | {"fallback": fallback}
+
+
+def tip_checks(activity, *, marked=False):
     for name, key in (("ci.yml", "ci"), ("demo.yml", "mirror")):
         run = activity["latest"].get(name)
         if "latest" in activity["incomplete"] or not run:
@@ -43,25 +83,36 @@ def tip_checks(activity):
         yield check("demo", "pass", "两个分支指向同一提交")
     else:
         yield check("demo", "fail", "两个分支指向不同提交，请复核同步进度")
+    if marked:
+        yield readiness(activity)
+
+
+def npm_commands(workflow, scripts):
+    """The workflow's text and that of every npm script it runs, directly or through another."""
+    found, queue, seen = [], [workflow], set()
+    while queue:
+        found.append(text := queue.pop())
+        for name in re.findall(r"\bnpm (?:run(?:-script)? )?([\w:-]+)", text):
+            for key in ("pre" + name, name, "post" + name):
+                if key in scripts and key not in seen:
+                    seen.add(key)
+                    queue.append(scripts[key])
+    return "\n".join(found)
 
 
 def website_gap(tree, files):
-    """Only claim what this project's CI file and npm test command show directly."""
+    """Only claim what this project's CI file and the npm scripts it runs show directly."""
     if not any(path.startswith(("website/", "advisor/web/")) for path in files):
         return False
-    ci = tree / ".github/workflows/ci.yml"
     package = tree / "website/package.json"
     try:
         scripts = json.loads(package.read_text(encoding="utf-8"))["scripts"]
-        workflow = "\n".join(line.partition("#")[0] for line in ci.read_text(encoding="utf-8").splitlines())
+        workflow = workflow_text(tree)
     except (OSError, ValueError, KeyError, TypeError):
         return None
     if not isinstance(scripts, dict) or not all(isinstance(v, str) for v in scripts.values()):
         return None
-    commands = [workflow] + [scripts.get(key, "") for key in ("pretest", "test", "posttest")]
-    return bool(scripts.get("test:browser")) and not re.search(
-        r"\btest:browser\b|\btests/browser\.mjs\b", "\n".join(commands)
-    )
+    return bool(scripts.get("test:browser")) and "tests/browser.mjs" not in npm_commands(workflow, scripts)
 
 
 def proposals(report):
@@ -81,9 +132,12 @@ def proposals(report):
             }
         )
 
+    ci_failed = any(row["key"] == "ci" and row["status"] == "fail" for row in report["checks"])
     for row in report["checks"]:
         if row["status"] == "fail":
             key = row["key"]
+            if key == "ready" and ci_failed:
+                continue  # The marker repeats what the failed run says.
             add(
                 key,
                 "P0" if key != "demo" else "P1",
@@ -138,7 +192,7 @@ def proposals(report):
         and r["conclusion"] in FAILED
         and r["sha"] in mirrored
     ]
-    if pairs:
+    if pairs and report.get("demo_marked") is False:
         add(
             "demo-readiness",
             "P1",
@@ -153,7 +207,7 @@ def proposals(report):
             "website-ci",
             "P1",
             "让官网交互测试覆盖前端改动",
-            "前端有变更。ci.yml 与官网 npm test 均未直接运行 test:browser 或 tests/browser.mjs。",
+            "前端有变更。ci.yml 和它调用的 npm 脚本都没有运行 tests/browser.mjs。",
             "在独立本地 Worker 上验证双语、明暗主题、桌面和手机。在测试副本中破坏教程入口应能检出。",
         )
     for row in report["checks"]:

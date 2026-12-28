@@ -65,6 +65,18 @@ requests or starts a fresh fake dashboard for each scenario that needs one. Leav
 loopback ports free (default 18730–18736, or pass `--port 18800` to change the first). No account,
 model or existing dashboard is needed. A failed or timed-out scenario fails the run.
 
+CI also opens the website itself. The command below builds it, serves it from a disposable local
+Worker and uses every page in both languages and themes, in about two minutes. It needs the setup
+above and never opens the deployed site.
+
+```bash
+(cd website && npm run test:local)
+```
+
+`demo` follows `dev` before CI ends. When CI on `dev` has ended, it writes a `demo/verified` status
+on the commit. See [what is ready to show](docs/paper-demo.md#how-the-demo-branch-follows-dev). A new
+CI job has to be listed in the `needs` of `demo-verified`, and `tests/test_ci_gates.py` checks that it is.
+
 [Dependency checks](.github/workflows/dependencies.yml) run on PRs that change a lockfile,
 `pyproject.toml` or the workflow itself, and on manual request.
 They query public advisory services. Known vulnerabilities or incomplete checks for the locked
@@ -104,7 +116,9 @@ such as `--since 2026-12-23T13:10:00-05:00` needs an offset. The start is inclus
 the start of the run, exclusive. Dev pushes determine which commits entered the branch. Use
 `--base SHA` to override the start of the Git comparison. The CLI reads public branches, activity,
 updated issues and PRs, Actions and releases from QuantPixie/Advisor. It checks the dev push CI and
-demo sync for the exact commit, even on quiet days. A later success stays distinct from the original
+demo sync for the exact commit, even on quiet days. Being in step with dev and being ready to show
+are reported separately. If the demo commit has no successful `demo/verified` status, the report names
+the latest dev commit in the period that has one. A later success stays distinct from the original
 failure. Missing records, a stale checkout or truncated history leave the report incomplete.
 
 The script extracts committed files into a temporary directory. It runs Ruff, mypy, pytest and

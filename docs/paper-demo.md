@@ -157,4 +157,12 @@ The website accepts one signed, strictly typed snapshot at a time. Publication i
 
 Push changes to `dev`. The [mirror workflow](https://github.com/QuantPixie/Advisor/actions/workflows/demo.yml) fast-forwards `demo` to the latest `dev` commit. The official repository also has an independent host checking both branches every 10 seconds. If they still differ after a 10-second grace period, the host can fast-forward `demo` directly, even when Actions is queued or an event is missing. It verifies the repository and ancestry first and reads both tips again afterwards. A burst of pushes can arrive in one update with all intermediate commits intact.
 
+Being in step with `dev` does not mean that the checks passed. `demo` moves within seconds and CI takes about ten minutes. When CI on `dev` has ended, it writes a `demo/verified` status on the commit. Show `demo` only when that status is `success`. `failure` means that at least one check did not pass. A commit without the status has not been verified, for example because a newer push cancelled its run. Re-running the failed jobs updates it.
+
+```sh
+gh api repos/QuantPixie/Advisor/commits/demo/status --jq '.statuses[] | select(.context == "demo/verified") | .state + ". " + .description'
+```
+
+No output means that the commit has not been verified. The status belongs to the commit, so it also shows on `main` and on pull requests that contain the same commit at their tip. It covers the code, and says nothing about what the website currently serves.
+
 Use `git ls-remote origin refs/heads/dev refs/heads/demo` to check that the two commit IDs match. If the branches diverge, the mirror leaves both histories intact. Network or permission failures can delay synchronization. Advancing the branch does not deploy the site, restart the paper operator or publish a data snapshot.

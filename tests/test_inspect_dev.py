@@ -36,6 +36,8 @@ def checkout(tmp_path, monkeypatch):
 
     git("init", "-q", "-b", "dev")
     (root / "old").write_text("first\n")
+    (root / ".github/workflows").mkdir(parents=True)
+    (root / ".github/workflows/ci.yml").write_text("run: npm test\n")
     git("add", ".")
     git("commit", "-qm", "First")
     base = git("rev-parse", "HEAD")
@@ -66,6 +68,7 @@ def activity(base, head):
         "runs": [*latest.values(), run(2, "demo.yml", "success", base), run(1, "ci.yml", "failure", base)],
         "latest": latest,
         "recovered": {"1": 3},
+        "verified": {"state": None, "fallback": None},
         "releases": [],
         "incomplete": [],
     }
@@ -240,6 +243,7 @@ def test_unresolved_workflows_and_screenshot_changes_have_review_criteria_withou
         "github": github,
         "website_gap": False,
         "prompts_changed": False,
+        "demo_marked": False,
         "checks": [{"key": "visual", "status": "pass", "changed": ["390-zh-light-home.png"]}],
     }
     items = dev_proposals.proposals(report)
@@ -271,6 +275,7 @@ def test_passing_pytest_groups_warnings_as_one_proposal_without_private_paths_or
     report = {
         "github": activity("a" * 40, "b" * 40),
         "checks": [row],
+        "demo_marked": None,
         "prompts_changed": False,
         "website_gap": False,
     }
@@ -287,3 +292,92 @@ def test_pytest_warnings_require_a_count_in_the_result_and_cap_locations(tmp_pat
     log = "".join(f"  tests/file.py:{i}: UserWarning: ignored\n" for i in reversed(range(1, 7)))
     summary = dev_checks.pytest_warnings(tmp_path, log + "2 passed, 6 warnings in 65.32s (0:01:05)")
     assert summary["warning_sites"] == [f"tests/file.py:{i}" for i in range(1, 6)]
+
+
+def marked(tmp_path, workflow="-f context=demo/verified"):
+    folder = tmp_path / ".github/workflows"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "ci.yml").write_text(workflow + "\n")
+    return dev_proposals.marks_demo(tmp_path)
+
+
+def test_a_version_that_marks_its_own_commits_needs_no_readiness_proposal(tmp_path):
+    assert dev_proposals.marks_demo(tmp_path) is None
+    assert marked(tmp_path) and marked(tmp_path, "# -f context=demo/verified") is False
+    # The first failed CI run went out to demo within seconds. That is what the proposal is about.
+    report = {
+        "github": activity("a" * 40, "b" * 40),
+        "checks": [],
+        "website_gap": False,
+        "prompts_changed": False,
+        "demo_marked": False,
+    }
+    assert [item["id"] for item in dev_proposals.proposals(report)] == ["demo-readiness"]
+    # A version that could not be read is missing evidence, never a finding about its workflow.
+    for known in (True, None):
+        assert dev_proposals.proposals(report | {"demo_marked": known}) == []
+
+
+@pytest.mark.parametrize(
+    ("state", "ci", "status", "words"),
+    [
+        ("success", "success", "pass", "可以演示"),
+        ("success", None, "pass", "可以演示"),
+        ("success", "failure", "fail", "不一致"),
+        ("success", "cancelled", "unknown", "不一致"),
+        ("success", "in_progress", "unknown", "还没跑完"),
+        ("failure", "failure", "fail", "先不要演示"),
+        (None, "in_progress", "unknown", "还没跑完"),
+        (None, "cancelled", "unknown", "按未验收处理"),
+        (None, "success", "unknown", "按未验收处理"),
+        (None, None, "unknown", "按未验收处理"),
+    ],
+)
+def test_a_synced_demo_is_ready_only_with_the_marker(tmp_path, state, ci, status, words):
+    base, head, earlier = "a" * 40, "b" * 40, "c" * 40
+    github = activity(base, head)
+    github["latest"]["ci.yml"] = ci and dict(github["latest"]["ci.yml"], conclusion=ci)
+    github["verified"] = {"state": state, "fallback": None if status == "pass" else earlier}
+    rows = {row["key"]: row for row in dev_proposals.tip_checks(github, marked=True)}
+    assert rows["demo"]["status"] == "pass"  # in step with dev in every case
+    assert rows["ready"]["status"] == status and words in rows["ready"]["detail"]
+    assert "ready" not in {row["key"] for row in dev_proposals.tip_checks(github)}
+    report = {
+        "github": github,
+        "checks": list(rows.values()),
+        "changes": None,
+        "head": head,
+        "since": SINCE.isoformat(),
+        "until": UNTIL.isoformat(),
+        "status": status,
+        "explicit_base": False,
+        "demo_marked": True,
+        "website_gap": False,
+        "prompts_changed": False,
+    }
+    report["proposals"] = dev_proposals.proposals(report)
+    urgent = [item["id"] for item in report["proposals"] if item["priority"] == "P0"]
+    assert urgent == (["ci"] if ci == "failure" else [])  # said once, although two rows fail
+    dev_report.write(report, tmp_path)
+    html = (tmp_path / "report.html").read_text()
+    assert "已同步到 dev" in html and words in html
+    assert (f"commit/{earlier}" in html) == (status != "pass")
+
+
+def test_browser_coverage_is_found_through_the_npm_scripts_ci_runs(tmp_path):
+    changed = {"website/scripts/demo.mjs"}
+    marked(tmp_path, "run: npm ci && npm test")
+    (tmp_path / "website").mkdir()
+    package = tmp_path / "website/package.json"
+    scripts = {
+        "test": "npm run build && node --test",
+        "test:browser": "node tests/browser.mjs",
+        "test:local": "npm run build && node tests/local.mjs npm run test:browser",
+    }
+    package.write_text(json.dumps({"scripts": scripts}))
+    assert dev_proposals.website_gap(tmp_path, changed)
+    marked(tmp_path, "run: npm run test:local")
+    assert not dev_proposals.website_gap(tmp_path, changed)
+    # A script by the same name that no longer opens the browser is a gap again.
+    package.write_text(json.dumps({"scripts": scripts | {"test:local": "npm run build"}}))
+    assert dev_proposals.website_gap(tmp_path, changed)

@@ -36,7 +36,7 @@ jobs:
             current=$(tip dev)
             if [[ "$current" != "$dev" ]]; then continue; fi
             if [[ "$demo" == "$dev" ]]; then
-              echo "Verified demo at $dev"
+              echo "Synced demo to $dev. CI decides whether it is ready to show."
               exit 0
             fi
             # Another push or the independent follower can win the race.
@@ -52,7 +52,7 @@ jobs:
             observed=$(tip demo)
             current=$(tip dev)
             if [[ "$observed" == "$current" ]]; then
-              echo "Verified demo at $observed"
+              echo "Synced demo to $observed. CI decides whether it is ready to show."
               exit 0
             fi
           done

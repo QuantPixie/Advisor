@@ -8,6 +8,9 @@ import { validView } from "../view.mjs";
 // Derive a fictional dashboard with the same read models, never real credentials,
 // articles or captured market data. Public checks exercise the real signed feeds.
 let sample;
+// Building takes seconds and blocks this process, along with the timeouts of any page
+// open beside it. The suite calls this before it opens one.
+export const prepare = () => { sample ||= build(); };
 function build() {
   const dir = mkdtempSync(join(tmpdir(),"advisor-fictional-"));
   try {
@@ -27,7 +30,8 @@ function build() {
 export async function fixtures(page) {
   const now = Math.floor(Date.now()/1000);
   const day = now - now % 86400;
-  const view = structuredClone((sample ||= build()).rendered);
+  prepare();
+  const view = structuredClone(sample.rendered);
   view.pulse.asof = view.index.asof = now;
   // Two distinct translations and a recoverable source. The first fixture
   // page is embedded, later pages and the drawer read the public archive.

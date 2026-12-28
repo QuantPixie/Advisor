@@ -42,6 +42,7 @@ def inspect(root, output, since, until, *, base=None, offline=False, pinned=None
             "base": None,
             "latest": {},
             "recovered": {},
+            "verified": {"state": None, "fallback": None},
             "releases": [],
             "incomplete": ["offline"],
         }
@@ -57,6 +58,7 @@ def inspect(root, output, since, until, *, base=None, offline=False, pinned=None
         "checks": checks,
         "website_gap": False,
         "prompts_changed": False,
+        "demo_marked": None,
         "explicit_base": bool(base),
     }
     try:
@@ -72,6 +74,7 @@ def inspect(root, output, since, until, *, base=None, offline=False, pinned=None
                 tree = Path(tmp)
                 dev_checks.snapshot(root, head, tree)
                 checks.append(dev_checks.check("source", "pass", "已锁定 " + head[:8]))
+                report["demo_marked"] = dev_proposals.marks_demo(tree)
                 start = base or activity["base"]
                 resolved = None
                 try:
@@ -104,7 +107,7 @@ def inspect(root, output, since, until, *, base=None, offline=False, pinned=None
                 activity = report["github"] = updated
             else:
                 checks.append(dev_checks.check("recheck", "unknown", "结束时未能确认 dev 仍是本次版本"))
-        checks[:0] = dev_proposals.tip_checks(activity)
+        checks[:0] = dev_proposals.tip_checks(activity, marked=report["demo_marked"])
     report["proposals"] = dev_proposals.proposals(report)
     statuses = {row["status"] for row in checks}
     incomplete = activity["incomplete"] or statuses - {"pass", "fail"}

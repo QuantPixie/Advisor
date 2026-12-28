@@ -44,6 +44,8 @@ article .refs span, .period span, .refs a, .checks a { white-space: nowrap }
 article .refs span { display: inline-block; margin-right: 1rem }
 article .refs span:last-child { margin-right: 0 }
 .period { text-wrap: balance }
+.demo { display: flex; flex-wrap: wrap; gap: 4px 1rem; margin-top: 1rem; padding: .7rem 1rem; border: 1px solid var(--line) }
+.demo b { color: var(--ink) }
 article p { margin: .3rem 0 0 }
 .P0, .fail { color: var(--red) }
 .P1, .partial, .unknown, .skipped { color: var(--amber) }

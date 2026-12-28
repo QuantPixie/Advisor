@@ -110,6 +110,19 @@ def write(report, output):
     branches = " · ".join(
         link("commit/" + sha, f"{name} {sha[:8]}") for name, sha in github["branches"].items()
     )
+    # Being in step with dev and being ready to show are two facts. Say both, next to each other.
+    demo = ""
+    if sha := github["branches"].get("demo"):
+        by_key = {row["key"]: row for row in report["checks"]}
+        synced = "已同步到 dev" if by_key.get("demo", {}).get("status") == "pass" else "尚未同步到 dev"
+        ready = by_key.get("ready", {"status": "unknown", "detail": "还没有验收标记，请对照 CI 结果"})
+        verdict = escape(ready["detail"])
+        if fallback := ready.get("fallback"):
+            verdict = verdict.replace(fallback[:8], link("commit/" + fallback, fallback[:8]))
+        demo = (
+            f'<p class="demo"><b>demo</b> {link("commit/" + sha, sha[:8])} <span>{synced}</span>'
+            f'<strong class="{ready["status"]}">{verdict}</strong></p>'
+        )
     changes = []
     for item in github["releases"]:
         tag = item["tag"]
@@ -149,6 +162,7 @@ content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <header>{brand}QuantPixie <span>Advisor / dev</span></header>
 <main><h1>开发巡检 <small class="{status}">本轮检查{STATUS[status]}</small></h1>
 <p class="period">{period} <span>· 纽约时间</span>{missing}</p>
+{demo}
 <div class="metrics">
 <div>纳入提交<b>{len(delta["commits"]) if delta else "—"}</b>{label}</div>
 <div>变更文件<b>{delta["files"] if delta else "—"}</b>

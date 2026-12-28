@@ -1,6 +1,7 @@
 """No GitHub session, checkout or network is needed to exercise the read-only collector."""
 
 import json
+import shutil
 import subprocess
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
@@ -41,6 +42,7 @@ def pages(monkeypatch):
         "runs": [],
         "latest": [],
         "releases": [],
+        "markers": {},
     }
 
     def gh(command, **options):
@@ -49,6 +51,13 @@ def pages(monkeypatch):
         assert not options.get("shell") and options["check"]
         route = urlsplit(command[6])
         path = route.path.removeprefix("repos/QuantPixie/Advisor/")
+        if path.startswith("commits/"):
+            assert command[7:] == ["--jq", repo_activity.FIELDS["statuses"]]
+            found = data["markers"].get(path.removeprefix("commits/").removesuffix("/statuses"), "")
+            if isinstance(found, Exception):
+                raise found
+            rows = [{"state": s.removeprefix("hand:"), "own": s[:5] != "hand:"} for s in found.split()]
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(rows).encode())
         assert command[7:] == ["--jq", repo_activity.FIELDS[path]]
         query = parse_qs(route.query)
         if path == "activity":
@@ -248,3 +257,53 @@ def test_unexpected_nulls_and_types_are_not_successful_empty_checks(pages):
     assert report["incomplete"] == ["issues", "latest", "prs", "releases", "runs"]
     assert [row["number"] for row in report["issues"]] == [3]
     assert report["latest"]["ci.yml"]["id"] == 3
+
+
+def test_demo_marker_is_read_from_the_commit_and_names_an_earlier_one_that_passed(pages):
+    old = "d" * 40
+    pages["activity"] = [push(BASE, HEAD)]
+    pages["runs"] = [run(5, "failure"), run(4, sha=MID), run(3, sha=old), run(2, sha=BASE, branch="main")]
+    pages["markers"] = {HEAD: "failure", old: "success", BASE: "success"}
+    report = repo_activity.collect(SINCE, UNTIL)
+    # MID passed CI and was never marked, and BASE was only checked on main.
+    assert report["verified"] == {"state": "failure", "fallback": old} and not report["incomplete"]
+    for found, state in (
+        ("hand:success", None),
+        ("hand:success failure success", "failure"),
+        ("hand:failure success", "failure"),
+    ):
+        pages["markers"] = {HEAD: found, old: "hand:success"}
+        assert repo_activity.collect(SINCE, UNTIL)["verified"] == {"state": state, "fallback": None}
+    pages["markers"][HEAD] = "success"
+    assert repo_activity.collect(SINCE, UNTIL)["verified"] == {"state": "success", "fallback": None}
+
+
+@pytest.mark.parametrize("marker", ["private", OSError("private")])
+def test_an_unreadable_demo_marker_is_missing_evidence(pages, marker):
+    pages["activity"] = [push(BASE, HEAD)]
+    pages["markers"] = {HEAD: marker}
+    report = repo_activity.collect(SINCE, UNTIL)
+    assert report["incomplete"] == ["verified"] and report["verified"]["state"] is None
+    assert "private" not in json.dumps(report)
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="jq is not installed")
+def test_the_filter_keeps_every_marker_in_order_and_says_who_wrote_it():
+    def status(state, context="demo/verified", login="github-actions[bot]"):
+        return {"state": state, "context": context, "creator": {"login": login}, "description": "private"}
+
+    rows = [
+        status("failure", login="somebody"),
+        status("success", context="other"),
+        {**status("success"), "creator": None},
+        status("success"),
+    ]
+    command = ["jq", "-c", repo_activity.FIELDS["statuses"]]
+    chosen = subprocess.run(
+        command, input=json.dumps(rows).encode(), capture_output=True, check=True, timeout=5
+    )
+    assert json.loads(chosen.stdout) == [
+        {"state": "failure", "own": False},
+        {"state": "success", "own": False},
+        {"state": "success", "own": True},
+    ]

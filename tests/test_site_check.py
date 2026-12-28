@@ -27,6 +27,8 @@ def test_only_homepage_screenshots_leave_the_disposable_browser(tree, tmp_path, 
         assert env["npm_config_offline"] == "true" and env["UV_NO_SYNC"] == env["UV_OFFLINE"] == "1"
         if command == ["npm", "test"]:
             return 0, ""
+        assert site_check._WORKER.is_file()
+        assert command == ["node", str(site_check._WORKER), "npm", "run", "test:browser"]
         folder = Path(env["SCREENSHOTS"])
         previews.append(folder)
         folder.mkdir()
@@ -102,7 +104,7 @@ def test_same_chromium_compares_only_the_eight_expected_views(tree, tmp_path, mo
     def run(cmd, cwd, env, _timeout):
         assert cwd == tree / "website"
         if cmd[0] == "node":
-            assert cmd[-1] == "--previews-only"
+            assert cmd[1:] == [str(site_check._WORKER)]  # no command, so only the pictures
             folder = Path(env["SCREENSHOTS"])
             folder.mkdir()
             for name in site_check.PREVIEWS:

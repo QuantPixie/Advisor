@@ -19,6 +19,8 @@ FIELDS = {
                       {id,path,event,head_branch,head_sha,status,conclusion,created_at,
                        pr:.pull_requests[0].number}]}""",
     "releases": "map({tag_name,published_at,draft,prerelease,assets:(.assets|length)})",
+    "statuses": """map(select(.context=="demo/verified")
+                   | {state,own:(.creator.login=="github-actions[bot]")})""",
 }
 
 
@@ -33,7 +35,7 @@ def _page(path, **params):
         "GET",
         f"repos/QuantPixie/Advisor/{path}?{query}",
         "--jq",
-        FIELDS[path],
+        FIELDS["statuses" if path.startswith("commits/") else path],
     ]
     result = subprocess.run(
         command,
@@ -115,6 +117,16 @@ def _run(row, at):
         "conclusion": _name(state, "[a-z_]+"),
         "at": _iso(at),
     }
+
+
+def _marker(sha):
+    """The newest marker on this commit, or None. A success somebody wrote by hand is passed over, and
+    so cannot hide what a workflow wrote. The login does not say which workflow it was."""
+    for row in _page(f"commits/{sha}/statuses"):  # newest first
+        state = _name(row["state"], "success|failure|error|pending")
+        if _flag(row["own"]) or state != "success":
+            return state
+    return None
 
 
 def collect(since: datetime, until: datetime) -> dict:
@@ -232,6 +244,22 @@ def collect(since: datetime, until: datetime) -> dict:
             if name in latest:
                 latest[name] = latest[name] or run
 
+    verified: dict[str, str | None] = {"state": None, "fallback": None}
+    if demo := branches.get("demo"):
+        with reading("verified"):
+            verified["state"] = _marker(demo)
+            if verified["state"] != "success":
+                # Something to show in the meantime. Only a commit CI marked itself will do.
+                passed = (
+                    run["sha"]
+                    for run in runs
+                    if (run["workflow"], run["branch"], run["conclusion"]) == ("ci.yml", "dev", "success")
+                )
+                for sha in [sha for sha in dict.fromkeys(passed) if sha != demo][:5]:
+                    if _marker(sha) == "success":
+                        verified["fallback"] = sha
+                        break
+
     if pushed and base == head:
         # A push was observed despite a quiet activity feed. Its parent is unknown.
         base = None
@@ -258,6 +286,7 @@ def collect(since: datetime, until: datetime) -> dict:
         "runs": runs,
         "latest": latest,
         "recovered": recovered,
+        "verified": verified,
         "releases": releases,
         "incomplete": sorted(incomplete),
     }

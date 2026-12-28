@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 
 from support import isolated_tools
 
-_WORKER = Path(__file__).with_name("site_worker.mjs").resolve()
+# This checkout serves the site, so that an earlier commit without the file can be inspected too.
+_WORKER = Path(__file__).resolve().parents[2] / "website/tests/local.mjs"
 _VIEWS = tuple(product((1440, 390), ("en", "zh"), ("dark", "light")))
 PREVIEWS = [f"{width}-{lang}-{theme}-home.png" for width, lang, theme in _VIEWS]
 
@@ -50,7 +51,9 @@ def check(root: Path, output: Path) -> list[dict]:
             current = browser
             shots = Path(home) / "previews"
             env["SCREENSHOTS"] = str(shots)
-            code, log = isolated_tools.run(["node", str(_WORKER)], site, env, 600)
+            code, log = isolated_tools.run(
+                ["node", str(_WORKER), "npm", "run", "test:browser"], site, env, 600
+            )
             if code:
                 if re.search(r"listen (EPERM|EACCES)|browserType.launch:|spawn (npm|uv) ENOENT", log):
                     browser.update(status="unknown", detail="请检查回环端口权限、Chromium 和本地依赖")
@@ -87,7 +90,7 @@ def compare(previous: Path, output: Path) -> list[str] | None:
         env = isolated_tools.environment(previous, home)
         shots = Path(home) / "previews"
         env["SCREENSHOTS"] = str(shots)
-        for cmd in (["npm", "run", "build"], ["node", str(_WORKER), "--previews-only"]):
+        for cmd in (["npm", "run", "build"], ["node", str(_WORKER)]):
             code, _ = isolated_tools.run(cmd, site, env, 180)
             if code:
                 return None
