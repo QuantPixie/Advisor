@@ -191,7 +191,12 @@ def _ids(values):
 
 
 def project(
-    path: Path, rejected: dict, *, previous: Path | None = None, skip: dict | None = None
+    path: Path,
+    rejected: dict,
+    *,
+    previous: Path | None = None,
+    skip: dict | None = None,
+    interrupted: set[int] | None = None,
 ) -> dict[str, list[int]]:
     """Filter only a temporary render copy. Preserve holes so links cannot change meaning."""
     news = _ids(rejected["news"])
@@ -231,13 +236,19 @@ def project(
             if not old or key in skip["news"] or not _restore_news(db, old, row):
                 missing.add(key)
                 db.execute("DELETE FROM news WHERE id=?", (key,))
+        latest_visible: dict[str, int] = {}
         for row in db.execute("SELECT * FROM advisories ORDER BY id").fetchall():
             key = row["id"]
             if key not in reports and not dependencies(row) & news:
+                latest_visible[row["symbol"]] = key
                 continue
             reports.add(key)
             if old and key not in skip_reports and _restore_report(db, old, row, origins[key], missing):
+                latest_visible[row["symbol"]] = key
                 continue
+            # Mark only the prior visible row, never the hidden report's identity or clock.
+            if interrupted is not None and row["symbol"] in latest_visible:
+                interrupted.add(latest_visible[row["symbol"]])
             db.execute("DELETE FROM background_notes WHERE advisory_id=?", (key,))
             db.execute(
                 "DELETE FROM analysis_attempts WHERE job_id IN "

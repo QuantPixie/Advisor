@@ -136,6 +136,20 @@
 .result-totals button[aria-pressed="true"], .result-stats button[aria-pressed="true"] {
   border-color: var(--accent); background: var(--accent-blue-soft); color: var(--accent); }
 .result-stats { font-size: 13px; font-weight: 550; }
+.result-heading { margin: 8px 0 0; font-size: 15px; font-weight: 600; color: var(--ink-title); }
+.result-split { gap: 8px; }
+.result-split .btn { height: auto; min-height: 32px; white-space: normal; text-align: left; }
+.result-split .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-blue-soft); color: var(--accent); }
+.result-methods { display: grid; gap: 6px; }
+.result-methods button { display: grid; grid-template-columns: minmax(0, 1fr) 124px 124px; gap: 12px; align-items: center;
+  border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; text-align: left;
+  background: var(--bg-metric); color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.result-methods button:hover { border-color: var(--accent); }
+.result-methods button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-blue-soft); }
+.result-method, .result-figure { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.result-method b { color: var(--ink-title); }
+.result-figure > span { font-size: 11px; color: var(--ink-2); }
+.result-figure b { font-size: 17px; color: var(--ink-title); font-variant-numeric: tabular-nums; }
 .result-report { background: none; border: none; text-align: left; padding: 2px 0; display: grid; gap: 3px; }
 .result-report > span:first-child { gap: 6px; }
 .result-report b, .result-report > span > svg { color: var(--accent); }
@@ -150,6 +164,8 @@ table.result-table.data tbody tr:hover { background: var(--bg-card-soft); }
   .result-totals button { padding: 9px 10px; }
   .result-totals b { font-size: 20px; }
   .result-controls { align-items: stretch; }
+  .result-methods button { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 10px 12px; }
+  .result-method { grid-column: 1 / -1; }
   .result-controls .segmented button { padding: 8px; }
   .result-table.data, .result-table tbody { display: block; }
   .result-table thead { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); }

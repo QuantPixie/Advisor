@@ -564,6 +564,8 @@ The scorecard covers 180 days of advice and compares each stock with the S&P 500
 - **Event probabilities and recorded verdicts.** Count each event once per plan version, using the two or three normalized probabilities on file summing to 100%. Missing or invalid distributions are listed separately. Among valid distributions, unanswered events (including branches never reached), unclear verdicts and exclusions receive no score. Use only the current matching verdict with a known source and time inside that version. Exclusions include inherited earlier verdicts and unmet branch conditions. Repeat reviews add no observations. Counts distinguish reader, model, indicator, disclosure and two-report verdicts.
   This item only says how many answers are on record and where they came from. Some are the model's own, so there is no score here.
 
+**[Five-session forecasts](relative-outlook.md).** Check the last forecast for each stock and starting close. Compare its probability and intervals against actual results. The report shows the original countercase, source checks, quote session and review deadline. A review reminder opens the existing manual analysis request. It cannot change a plan on its own.
+
 **AI probability record.** This card, below the suggestion review, shows how accurate the probabilities in the AI's plans have been.
 
 - **Storage.** When a plan is saved, each outcome's probability is stored with the time, the plan version and a fingerprint of the event definition, and cannot be changed. Plans from before the upgrade have nothing stored and are not scored.

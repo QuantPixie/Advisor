@@ -168,6 +168,13 @@ const report = row => exact(row,reportKeys) && int(row.id) && instrument(row.sym
   isObject(row.context) && isObject(row.analysis) && !!row.analysis.summary && !!row.headline;
 const day = text => typeof text === "string" && /^\d{4}-\d{2}-\d{2}$/.test(text) &&
   Number.isFinite(Date.parse(text)) && new Date(text).toISOString().slice(0,10) === text;
+function validPrediction(a) {
+  if (!Array.isArray(a) || a.length !== 6 || !int(a[0]) || a[0] > 100 ||
+      !a.every(v=>Number.isFinite(v) && Math.abs(v)<=1000)) return false;
+  const [p,lo,center,hi,floor,cap]=a;
+  return lo<=center && center<=hi && lo<hi && -100<=floor && floor<cap &&
+    (lo<=0 || p>=90) && (hi>=0 || p<=10) && (lo>=0 || p<=90) && (hi<=0 || p>=10);
+}
 function validRecord(value) {
   if (!exact(value,"since asof absent rows") || !int(value.asof) || !value.asof ||
       !exact(value.absent,"history forward") || !Array.isArray(value.rows) || value.rows.length>resultsPerFile ||
@@ -180,7 +187,9 @@ function validRecord(value) {
   }
   const ids = new Set();
   for (const row of value.rows) {
-    if (!exact(row,"id symbol written stance confirmed windows") || !instrument(row.symbol) ||
+    const base="id symbol written stance confirmed windows";
+    if (!(exact(row,base) || exact(row,base+" prediction update") &&
+          validPrediction(row.prediction) && typeof row.update==="boolean") || !instrument(row.symbol) ||
         !int(row.id) || !row.id || ids.has(row.id) || !int(row.written) || !row.written || row.written>value.asof ||
         !["buy","accumulate","hold","watch","reduce","avoid"].includes(row.stance)) return false;
     ids.add(row.id);
@@ -190,6 +199,66 @@ function validRecord(value) {
     if (!Array.isArray(row.windows) || row.windows.length!==(at===0?0:3) ||
       !row.windows.every(w=>w===null || Array.isArray(w) && w.length===5 && day(w[0]) && day(w[1]) &&
         w[0]<w[1] && w.slice(2,4).every(n=>n===null || Number.isFinite(n)) && typeof w[4]==="boolean")) return false;
+  }
+  return true;
+}
+const lineStates = "touched touched_before not_touched withdrawn conditional unknown";
+const events = "deal filing regulatory financing other news initial scheduled anomaly manual plan discussion review";
+const countKeys = "n missing unconfirmed delayed updates eligible abstained conflicts windows pending gaps superseded minute_n";
+const ratio = n => Number.isFinite(n) && n>=0 && n<=1;
+const bounded = (obj,keys,n) => keys.split(" ").every(key=>int(obj[key]) && obj[key]<=n);
+const measurements = (obj,keys) => keys.split(" ").every(key=>obj[key]===null || Number.isFinite(obj[key]));
+function paired(p,n) {
+  return exact(p,"n incomparable judged baseline direction") && bounded(p,"n incomparable judged",n) &&
+    p.n+p.incomparable<=n && p.judged<=p.n && [p.baseline,p.direction].every(s=>
+      exact(s,"right signed_pp adverse_pp") && bounded(s,"right",p.judged) &&
+      measurements(s,"signed_pp adverse_pp") && (s.adverse_pp===null || s.adverse_pp<=0));
+}
+function scored(s,n) {
+  const counts="n abstained ties judged right sector_n covered stock_covered";
+  const values="signed_pp stock_pct excess_pp sector_pp mae_pp width_pp stock_width_pct";
+  return exact(s,counts+" "+values+" paired brier") && int(s.n) && s.n<=n &&
+    bounded(s,counts,s.n) && s.right<=s.judged && s.judged+Math.max(s.abstained,s.ties)<=s.n &&
+    (s.n ? ratio(s.brier) : s.brier===null) && measurements(s,values) && paired(s.paired,s.n);
+}
+function validSummary(v) {
+  if (!exact(v,countKeys+" version last first runs spaced checkpoints bands months symbols events plan_lines") ||
+      v.version!==1 || !bounded(v,countKeys,40000) || !bounded(v,countKeys,v.n) ||
+      v.eligible+v.missing>v.n || v.conflicts+v.windows>v.eligible ||
+      !bounded(v,"updates abstained delayed",v.eligible) ||
+      ![v.first,v.last,v.runs,v.spaced].every(s=>scored(s,v.eligible)) ||
+      v.pending+v.gaps+v.last.n!==v.windows || !subset(v.plan_lines,lineStates) ||
+      !Object.values(v.plan_lines).every(int) || !exact(v.checkpoints,"1 3 5") ||
+      !Object.values(v.checkpoints).every(p=>paired(p,v.windows)) || !equal(v.checkpoints[5],v.last.paired) ||
+      !Array.isArray(v.bands) || v.bands.length>5 || !v.bands.every(b=>
+        exact(b,"low n probability frequency") && [0,20,40,60,80].includes(b.low) &&
+        int(b.n) && b.n>0 && Number.isFinite(b.probability) && b.probability>=b.low &&
+        b.probability<=b.low+(b.low===80?20:19) && ratio(b.frequency/100) && Number.isFinite(b.frequency)) ||
+      v.bands.reduce((n,b)=>n+b.n,0)!==v.last.n || !subset(v.symbols,allowed.join(" ")) ||
+      !subset(v.events,events) || !isObject(v.months) ||
+      !Object.keys(v.months).every(k=>/^\d{4}-(?:0[1-9]|1[0-2])$/.test(k))) return false;
+  return [v.symbols,v.events,v.months].every(group=>Object.values(group).every(s=>scored(s,v.last.n)) &&
+    Object.values(group).reduce((n,s)=>n+s.n,0)===v.last.n);
+}
+function validAssessment(a) {
+  if (!exact(a,"history forward")) return false;
+  return Object.values(a).every(g=>subset(g,"all "+allowed.join(" ")) && validSummary(g.all) &&
+    Object.entries(g).every(([k,s])=>k==="all" || validSummary(s)) &&
+    Object.entries(g).reduce((n,[k,s])=>n+(k==="all"?0:s.n),0)===g.all.n);
+}
+function matchesAssessment(a, rows) {
+  if (!a) return true;
+  const symbols = new Set(rows.map(r=>r.symbol));
+  for (const [basis,group] of Object.entries(a)) {
+    if (Object.keys(group).length!==symbols.size+1 || [...symbols].some(key=>!group[key])) return false;
+    for (const [symbol,v] of Object.entries(group)) {
+      const pool=rows.filter(r=>(r.confirmed===null)===(basis==="history") && (symbol==="all" || r.symbol===symbol));
+      const eligible=pool.filter(r=>r.prediction && r.confirmed!==0);
+      if (pool.length!==v.n || v.unconfirmed!==pool.filter(r=>r.confirmed===0).length ||
+          v.missing!==pool.filter(r=>!r.prediction).length || v.eligible!==eligible.length ||
+          v.abstained!==eligible.filter(r=>r.prediction[0]===50).length ||
+          v.updates!==eligible.filter(r=>r.update).length) return false;
+    }
   }
   return true;
 }
@@ -211,7 +280,9 @@ export function validView(name,v) {
     subset(row,details) && int(row.id) && int(row.bucket) && row.bucket<32 && row.id%128===Number(archive.slice(8)));
   if (name.endsWith("-home")) return exact(v,homeKeys) && Array.isArray(v.watchlist) &&
     !v.trading?.enabled && v.watchlist.every(row=>instrument(row.symbol));
-  if (name.endsWith("-scorecard")) return isObject(v) && (!Object.hasOwn(v,"record") || validRecord(v.record));
+  if (name.endsWith("-scorecard")) return isObject(v) && (!Object.hasOwn(v,"record") || validRecord(v.record)) &&
+    (!Object.hasOwn(v,"assessment") || !!v.record && validAssessment(v.assessment) &&
+      (v.record.rows.length===resultsPerFile || matchesAssessment(v.assessment,v.record.rows)));
   if (name.includes("-report-")) return report(v) && name.endsWith("-"+v.id);
   return exact(v,stockKeys) && name.endsWith("-"+v.symbol) && instrument(v.symbol) &&
     !v.trading?.enabled && quote(v.quote) && (!v.advisory || report(v.advisory) && v.advisory.symbol===v.symbol) &&
@@ -389,15 +460,19 @@ async function update(storage,data) {
     if (part.asof!==revision || i<index.result_parts && part.rows.length!==resultsPerFile) return empty(422);
     extra.push(part);
   }
+  let firstAssessment;
   for (const lang of ["zh","en"]) {
     const score=lang+"-scorecard";
-    const {record}=JSON.parse(await storage.get(keyFor(score,next.files[score])));
+    const {record,assessment}=JSON.parse(await storage.get(keyFor(score,next.files[score])));
+    if (lang==="zh") firstAssessment=assessment;
+    else if (!equal(assessment,firstAssessment)) return empty(422);
     if (lang==="zh") firstRecord=record;
     else if (!equal(record,firstRecord)) return empty(422);
     if (current?.resultsSince && current.resultsSince!==record?.since) return empty(422);
     if (record && record.asof!==revision || extra.length && (record?.rows.length!==resultsPerFile ||
         extra.some(part=>part.since!==record.since || !equal(part.absent,record.absent)))) return empty(422);
     const all = record ? [...record.rows, ...extra.flatMap(part=>part.rows)] : [];
+    if (!matchesAssessment(assessment,all)) return empty(422);
     const results=new Map(all.map(row=>[row.id,row]));
     if (all.length!==results.size) return empty(422);
     const visible = new Set(index.report_ids);
@@ -412,7 +487,8 @@ async function update(storage,data) {
       if (record) for (const row of page.history) {
         const result=results.get(row.id);
         if (!result || result.symbol!==symbol || result.stance!==row.stance ||
-            result.written*1000!==Date.parse(row.created_at)) return empty(422);
+            result.written*1000!==Date.parse(row.created_at) ||
+            !equal(result.prediction,row.prediction) || result.update!==row.update) return empty(422);
         results.delete(row.id);
       }
     }

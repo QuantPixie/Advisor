@@ -5,6 +5,7 @@ import { useQuoteFeed } from "../visitor.js";
 import { ApiError, confirmAnalysis, api, query } from "../api.js";
 import { JobUsage } from "../model-usage.js";
 import { AttemptTimes } from "../analysis-timing.js";
+import { OutlookCard, ResearchDue, sameForecast } from "../relative.js";
 import { OptionLadder, ProbabilityBar, QuarterBars, ScenarioRanges, scenarioName } from "../charts.js";
 import { ago, dateTime, day, integer, pct, plain, price, usd } from "../format.js";
 import { html, t } from "../i18n.js";
@@ -535,7 +536,8 @@ export function PastAdvisory({ id, current = false, onClose, expected }) {
     const report = await api.get(`/advisories/${id}`);
     // Numbers belong to one public edition. A withheld row can renumber the next.
     if (expected && (report.symbol !== expected.symbol || report.stance !== expected.stance ||
-        report.id !== expected.id || Date.parse(report.created_at) !== expected.written * 1000)) throw new ApiError(404);
+        report.id !== expected.id || Date.parse(report.created_at) !== expected.written * 1000 ||
+        !sameForecast(report, expected))) throw new ApiError(404);
     return report;
   }, [id, expected]);
   useLive(["advisory"], detail => {
@@ -561,7 +563,8 @@ export function PastAdvisory({ id, current = false, onClose, expected }) {
       ${data.context.news.length > 0 && html`<div class="stack tight"><div class="label">触发它的新闻</div>
         <${Bullets} items=${data.context.news.map((item) => html`<a href=${item.url} target="_blank" rel="noopener noreferrer">${item.title}</a>
           <span class="muted small"> · ${item.publisher}</span>`)} icon="doc" /></div>`}
-      <${Unfolded.Provider} value=${true}><${Credibility} advisory=${data} /><${Research} advisory=${data} /><//><//>`}
+      <${Unfolded.Provider} value=${true}><${OutlookCard} row=${data} history=${true} />
+        <${Credibility} advisory=${data} /><${Research} advisory=${data} /><//><//>`}
   <//>`;
 }
 
@@ -1059,6 +1062,7 @@ export function StockPage({ symbol }) {
       ${tab === "why" && html`<${ViewSwitch} />`}</div>
     <div class="stock-layout">
       <div class="stock-main">
+        ${!api.readOnly && html`<${ResearchDue} review=${data.research_review} job=${job} onAnalyse=${analyze} />`}
         ${tab !== "plan" && dock}
         ${tab === "plan" && html`
           <${Card}>
@@ -1086,6 +1090,7 @@ export function StockPage({ symbol }) {
             onChanged=${() => { orders.reload(); reload(); }} />`}
 
         ${tab === "why" && html`<div class="stack loose">
+          <${OutlookCard} row=${advisory} />
           ${!api.history && html`<${DecisionReplay} key=${symbol} symbol=${symbol} />`}
           ${data.holdability && html`<${IfWrong} advisory=${advisory} holdability=${data.holdability} market=${market} />`}
           <${Outlook} advisory=${advisory} options=${data.options} market=${market} />

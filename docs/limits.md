@@ -15,6 +15,8 @@ Languages: [English](limits.md) | [中文](zh/limits.md)　·　[Back to the REA
 
 Research on the public dashboard is a dated selection from completed analyses. Daily news counts can include duplicate coverage. Days without collected items do not establish an absence of news. Only the independent paper portfolio contributes to its holdings or profit and loss. The [public track record](paper-demo.md#public-track-record) measures individual displayed reports with potentially overlapping horizons. It does not represent the entire watchlist, private AI picks, trading returns or future performance.
 
+Individual reports can share prices and sources. [Five-session scores](relative-outlook.md) select one forecast per stock and starting close. Overlapping windows remain dependent. Forecasts missing at first publication stay unscored. A touch on a price chart cannot establish an order or fill.
+
 ## Model routing checks
 
 We compared direct Astra 6.3 and Opus 5.6 subscription calls in isolated sessions using archived
@@ -25,6 +27,8 @@ factual error. A search attempt alone does not establish that a source was read.
 subscription capacity depend on the provider, request size and other work on the account.
 
 ## Preview verification
+
+On 28 December 2026 the local [five-session review](relative-outlook.md) was checked against a frozen, previously reviewed public ledger. No forecast was inferred for an older report. Simulated data exercised publication batches, price gaps, withdrawals, concealed versions and the offline paired comparison. These checks establish the accounting and display behavior only. They do not measure a model upgrade. The new prompts and the raw-minute capture have not been tested against a live provider.
 
 On 28 December 2026, local fixtures exercised expired and pending checks, publication receipts and data gaps, results that trailed SPY, ticker-scoped source links and invalidation conditions. The browser checks used desktop and phone viewports, both themes and both languages. Synthetic results test the display only. No real model, data subscription, site publication or broker order was involved.
 

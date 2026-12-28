@@ -21,10 +21,13 @@ from test_service import engine, planned
 from advisor import display
 from advisor.research import BENCHMARK, CHART_INTERVALS, INTRADAY
 from advisor.store import Store
+from advisor.util import parse_iso
 from public_research.archive import populate
 from public_research.bundle import expected
+from public_research.performance import build, check_assessment
 from public_research.presentation import charts, pulse, read, render, write
 from public_research.projection import SYMBOLS
+from public_research.results import acknowledge, activate, receipts
 
 
 class Review:
@@ -118,6 +121,29 @@ def verify(out: Path):
     assert all(b"REDACT_ME" not in f.read_bytes() for f in out.glob("*.json"))
 
 
+def matured(out: Path) -> dict:
+    """A second, entirely synthetic edition for the browser's receipt and result checks."""
+    reports = [read(out, f"zh-report-{i}") for i in range(1, 4)]
+    written = "2026-08-03T13:00:00Z"
+    at = int(parse_iso(written).timestamp())
+    for report in reports:
+        report["created_at"] = written
+    daily = {
+        name: [[f"2026-08-{day:02d}", 100, 105, 95, 100 if day == 3 else end] for day in (3, 4, 5, 6, 7, 10)]
+        for name, end in (("NVDA", 98.2), ("AAPL", 103.2), ("TSLA", 103.2), ("SPY", 101.1))
+    }
+    with TemporaryDirectory() as temp:
+        log = Path(temp) / "log"
+        activate(log, at - 86400)
+        pending, _, _ = build(reports, {}, at, receipts(log), {})
+        acknowledge(log, pending["rows"], at + 3600)
+        record, assessment, details = build(reports, daily, at + 8 * 86400, receipts(log), {})
+    check_assessment(assessment, record["rows"])
+    summary = assessment["forward"]["all"]["last"]
+    assert summary["n"] == 3 and summary["right"] == 2
+    return {"record": record, "assessment": assessment, "details": details}
+
+
 async def main(out: Path):
     os.umask(0o077)
     with TemporaryDirectory() as temp, pytest.MonkeyPatch.context() as mp:
@@ -137,3 +163,5 @@ if __name__ == "__main__":
     if not directory.is_dir() or any(directory.iterdir()):
         raise ValueError("expected an empty temporary directory")
     asyncio.run(main(directory))
+    if "--scores" in sys.argv:
+        print(json.dumps(matured(directory), allow_nan=False))

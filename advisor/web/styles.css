@@ -949,6 +949,22 @@ button.feed-item { text-align: left; width: 100%; background: none; border-width
 }
 .advice { padding: 12px 14px; border-radius: var(--r-card); background: var(--surface-2); }
 .advice .label { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--ink-3); }
+.relative-review { font-size: 14px; line-height: 1.65; min-width: 0; }
+.relative-review .label { margin-bottom: 3px; }
+.research-due { margin-bottom: 14px; }
+.research-due .btn { margin-top: 9px; }
+.review-detail { border-top: 1px solid var(--line); padding-top: 10px; }
+.review-detail summary { cursor: pointer; font-weight: 550; }
+.review-detail[open] summary { margin-bottom: 10px; }
+.review-detail .stack + .stack { margin-top: 12px; }
+.review-step, .review-dates { display: grid; gap: 6px 12px; grid-template-columns: auto 1fr; }
+.review-dates { margin: 0; }
+.review-dates dt, .review-measures span { color: var(--ink-muted); font-size: 12px; }
+.review-dates dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.review-step { border-top: 1px solid var(--line); padding-block: 7px; }
+.review-measures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 8px; }
+.review-measures > div { padding: 10px 12px; border-radius: var(--r-card); background: var(--surface-2); }
+.review-measures b { display: block; font-variant-numeric: tabular-nums; font-size: 16px; }
 .note {
   display: flex; gap: 10px; padding: 11px 13px; border-radius: var(--r-card); line-height: 1.5;
   background: color-mix(in oklab, var(--warning) 12%, var(--surface)); border: 1px solid color-mix(in oklab, var(--warning) 45%, var(--line));

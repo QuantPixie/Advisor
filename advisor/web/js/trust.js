@@ -54,9 +54,20 @@ export function Trust({ signals, manipulation, event, measured }) {
 }
 
 /** What an analysis looked up on the web and leaned on, and the searches it actually ran. */
-export function Findings({ findings = [], log }) {
+const unfinished = log => ["failed","interrupted"].includes(log?.state);
+export function Findings({ findings = [], log, coverage }) {
   if (!log?.available) return html`<div class="muted">这次研判没有联网检索：当前模型通道不支持，或已在设置里关闭。结论只依据采集到的新闻、公告和行情。</div>`;
   return html`<div class="stack">
+    ${!coverage && unfinished(log) && html`<b class="note">检索未完成，线索待核实</b>`}
+    ${!coverage && log.document_count != null && findings.length > 0 && html`<div class="small muted">
+      ${t`这版列出 ${findings.length} 条线索，可识别 ${log.document_count} 份来源文档。链接数量不能证明已核对原文。`}
+    </div>`}
+    ${coverage && html`<div class="advice stack tight">
+      <b>${coverage.reused ? t("沿用此前查证") : coverage.incomplete ? t("检索未完成，线索待核实")
+        : coverage.fresh ? t("已核对原文片段") : t("没有新增的原文核对记录")}</b>
+      <div class="small">${t`允许联网 · 记录到 ${coverage.searches} 次检索 · 列出 ${coverage.findings} 条线索 · 原文匹配 ${coverage.verified} 条 · 合并后 ${coverage.documents} 份文档`}</div>
+      <div class="small muted">同一份披露的多个链接只算一份文档。核对到原句不代表各来源独立。</div>
+    </div>`}
     ${log.reused_from && html`<div class="muted">${t`这次沿用了 ${log.reused_hours} 小时前的联网查证，没有重新上网。`}</div>`}
     ${!log.reused_from && findings.length === 0 && html`<div class="muted">模型没有报告联网查到的新事实。</div>`}
     <ul class="bullets">${findings.map((item) => html`<li key=${item.claim}>
@@ -80,8 +91,9 @@ export function Credibility({ advisory }) {
 export function Research({ advisory }) {
   if (!advisory) return html`<${Card} title="联网查证" icon="search"><div class="muted">首份研判生成后显示。</div><//>`;
   const log = advisory.context.research;
-  return html`<${Card} title="联网查证" icon="search" sub=${log?.reused_from
-    ? t("这次研判采用的已有查证结果") : t("模型为这次研判上网查到、并影响了判断的事实")}
+  const reuse = log?.reused_from || advisory.context.study?.web?.reused;
+  return html`<${Card} title="联网查证" icon="search" sub=${reuse
+    ? t("这次研判采用的已有查证结果") : t("核对检索记录、引用和原文证据")}
     actions=${log?.searches.length > 0 && html`<${Chip} icon="search">检索 ${log.searches.length} 次<//>`}>
-    <${Findings} findings=${advisory.analysis.research || []} log=${log} /><//>`;
+    <${Findings} findings=${advisory.analysis.research || []} log=${log} coverage=${advisory.context.study?.web} /><//>`;
 }

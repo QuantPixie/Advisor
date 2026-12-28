@@ -31,6 +31,7 @@ from .analytics.market import (
 )
 from .analytics.options import history_row, options_metrics
 from .analytics.overlays import indicative
+from .analytics.quote_basis import quote_basis
 from .analytics.track import settled
 from .sources import SourceError
 from .sources.market_rest import aggregate
@@ -254,6 +255,7 @@ class Research:
         self.pricing_session = object()
         self.stop_observations: dict[str, stops.Observation] = {}
         self._quotes: dict[str, dict[str, Any]] = {}
+        self._quotes_asked_at: dict[str, datetime] = {}  # dates a quote's own close, never its price
         # The option chains last read, as they came: what a plan's option uses are priced from.
         self._chains: dict[str, dict[str, Any]] = {}
         self._chain_feed = ""
@@ -534,6 +536,7 @@ class Research:
         if provider is None or not symbols:
             return {}
         try:
+            asked_at = utcnow()
             asked = await provider.quotes(sorted({*symbols, BENCHMARK}))
         except SourceError as error:
             if provider is self.market:
@@ -552,6 +555,7 @@ class Research:
                     }  # the stream is ahead of this answer
                     quote["change_pct"] = pct_change(quote["price"], quote["prev_close"])
                 self._quotes[symbol] = quote
+                self._quotes_asked_at[symbol] = asked_at
                 self.check_units(symbol, quote)
         return self._quotes
 
@@ -729,20 +733,30 @@ class Research:
         return self.history is self.market and getattr(self.market, "matching_bars", True)
 
     async def market_view(self, symbol: str, *, overview: bool = False) -> dict[str, Any] | None:
+        return (await self._market_reading(symbol, overview=overview))[0]
+
+    async def _market_reading(
+        self, symbol: str, *, overview: bool = False
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """The market view, and what its price rests on as read at the same moment (not on the overview)."""
         sources = self.evidence_sources
         bars = await self.bars(symbol)
+        # A push or a refresh may replace the quote while the benchmark is read: keep the one folded
+        # in, with the moment it was asked for.
+        quote, asked_at = dict(self.quote(symbol) or {}), self._quotes_asked_at.get(symbol)
+        fetched, rows = ("", bars) if overview else self._daily(symbol)
         benchmark = await self.bars(BENCHMARK) if symbol != BENCHMARK and not overview else None
         if sources != self.evidence_sources or self.market is None:
-            return None
+            return None, None
         split = not self._same_tape()
         fraction = 1.0 if split and bars and bars[-1][0] < market_day().isoformat() else session_fraction()
         view = market_metrics(bars, benchmark_bars=benchmark, session_fraction=fraction, overview=overview)
         if split and view:
             # Technical indicators and historical returns describe the chosen history. Spot and
             # its daily move are one quote, even when historical closes are split-adjusted.
-            quote = self.quote(symbol)
-            if not quote or not quote.get("price"):
-                return None
+            quote, asked_at = dict(self.quote(symbol) or {}), self._quotes_asked_at.get(symbol)
+            if not quote.get("price"):
+                return None, None
             view.update(
                 price=quote["price"],
                 prev_close=quote.get("prev_close"),
@@ -751,7 +765,27 @@ class Research:
                 quote_source=self.market.name,
                 history_source=self.history.name,
             )
-        return view
+        if overview:
+            return view, None
+        quoted = split or view is None or bars is not rows
+        # Where the quote does not name its feed, the source's label may: "sip", "iex (...)".
+        label = (getattr(self.market, "feeds", None) or {}).get("stocks") or ""
+        feed = next((name for name in ("delayed_sip", "sip", "iex") if label.split()[:1] == [name]), None)
+        basis = quote_basis(
+            price=quote.get("price") if quoted else rows[-1][4],
+            price_origin="quote" if quoted else "daily_bar",
+            quote=quote,
+            quote_read_at=asked_at,
+            quote_source=self.market.name,
+            quote_feed=quote.get("quote_feed") or feed,
+            bars=rows,
+            bars_read_on=fetched,
+            bars_source=self.history.name if self.history else None,
+            previous_close=quote.get("prev_close") if split or view is None else bars[-2][4],
+            previous_day=bars[-2][0] if view and not split else None,
+            now=utcnow(),
+        )
+        return view, basis
 
     # --- what a stock is compared with ----------------------------------------------------
 
@@ -1726,7 +1760,7 @@ class Research:
         """
         sources, revision, broker = self.evidence_sources, self.market_revision, self.broker
         symbol, cik = watch["symbol"], watch.get("cik")
-        market = await self.market_view(symbol)
+        market, basis = await self._market_reading(symbol)
         price = market["price"] if market else (self.quote(symbol) or {}).get("price")
         chain = annual_volatility(market, prefer="hv20_pct")
         options_view = await self.options_view(symbol, price, chain, fresh=fresh) if options else None
@@ -1775,6 +1809,7 @@ class Research:
             "moves": large_moves(bars, await self.bars(BENCHMARK)) if symbol != BENCHMARK else [],
             "position": self.position(watch, price),
             "market": market,
+            "quote_basis": basis,
             "options": options_view,
             "fundamentals": fundamentals,
             "valuation": ratios,

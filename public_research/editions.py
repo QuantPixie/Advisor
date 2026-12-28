@@ -70,7 +70,9 @@ def select(state: Path, source: Path, directory: Path, rejected: Rejected) -> bo
     return bool(request)
 
 
-def filter_copy(database: Path, request: dict, previous: Path | None) -> dict:
+def filter_copy(
+    database: Path, request: dict, previous: Path | None, *, interrupted: set[int] | None = None
+) -> dict:
     if not request or fingerprint(database) != request["database"]:
         raise ValueError("review decision for another database")
     prior = request["prior"]
@@ -78,7 +80,9 @@ def filter_copy(database: Path, request: dict, previous: Path | None) -> dict:
         previous = None
     if previous and os.access(previous, os.W_OK):
         raise ValueError("mount the retained copy read-only")
-    rows = project(database, request["items"], previous=previous, skip=request["skip"])
+    rows = project(
+        database, request["items"], previous=previous, skip=request["skip"], interrupted=interrupted
+    )
     earlier = prior.get("since", {})
     identities = (f"{kind}-{key}" for kind, ids in rows.items() for key in ids)
     since = {key: earlier.get(key, request["asof"]) for key in identities}

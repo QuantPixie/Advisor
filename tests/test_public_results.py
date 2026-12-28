@@ -234,3 +234,44 @@ def test_results_cross_a_page_boundary_without_omission_or_mixing_editions(tmp_p
     write(stage, "results-1", part)
     with pytest.raises(ValueError, match="does not match"):
         seal(stage, tmp_path)
+
+
+@pytest.mark.parametrize("published", [None, [53, -5, 1, 6, -8, 9]])
+def test_an_older_render_cannot_send_a_different_forecast_after_another_commit(
+    tmp_path, monkeypatch, published
+):
+    """Another edition crossed the publication boundary after this render read its receipts."""
+    from advisor.analytics.outlook import BANDS
+
+    clock = stamp("2026-12-10T17:00")
+    monkeypatch.setattr("public_research.delivery.time.time", lambda: clock)
+    folder, stage, display = (tmp_path / name for name in ("receipts", "stage", "display"))
+    for path in (stage, display):
+        path.mkdir(mode=0o700)
+    activate(folder, clock - 90)
+    current = report(clock - 60)
+    proposal = [63, -5, 1, 6, -8, 9]
+    pending = results([current | {"prediction": proposal}], {}, clock, receipts(folder))
+    index = {"asof": clock, "symbols": ["NVDA"], "reports": {"NVDA": 1}, "buckets": [], "batches": []}
+    for name in expected(index):
+        data = {}
+        if name == "index":
+            data = index
+        elif name.endswith("-scorecard"):
+            data = {"record": pending}
+        elif "-report-" in name:
+            data = current | {"analysis": {"outlook": dict(zip(BANDS, proposal, strict=True))}}
+        write(stage, name, data)
+    seal(stage, display)
+    first = results([current | {"prediction": published}], {}, clock, receipts(folder))
+    acknowledge(folder, first["rows"], clock)
+    before = receipts(folder)
+
+    def unexpected(request):
+        pytest.fail("publisher must check forecast fingerprints before sending")
+
+    with httpx.Client(transport=httpx.MockTransport(unexpected)) as client:
+        publisher = Publisher(client, Ed25519PrivateKey.generate(), confirmations=folder)
+        with pytest.raises(ValueError, match="cannot amend"):
+            publisher.library(display)
+    assert receipts(folder) == before

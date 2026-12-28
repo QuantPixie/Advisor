@@ -1946,6 +1946,7 @@ def build_router(engine: Engine, gate: Gate, desk: Desk, build: str) -> APIRoute
         if row is None:
             raise HTTPException(404, wording.say("未找到该建议"))
         result = engine.advisory_shown(row)
+        result["context"]["replaced_at"] = store.next_advisory_at(row["symbol"], advisory_id)
         if timing := store.advisory_timing(advisory_id):
             result["context"]["timing"] = timing
         return result

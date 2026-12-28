@@ -44,7 +44,8 @@ FIELDS = frozenset(
     "note notes opinion origin person plan_candidate_reasons prior_claim publisher question quote reasoning "
     "red_flags review_response risks searches skipped source strategy_note summary summary_zh term_structure "
     "text then thesis title trend trigger valuation_view verdict watch what when why worst_case description "
-    "reason message limitations preferred hint action strategy_name subtitle next strategy_state".split()
+    "reason message limitations preferred hint action strategy_name subtitle next strategy_state "
+    "discounted countercase falsifier success delay failure".split()
 )
 # Proper names and verbatim searches are useful as written in the source. In a
 # Chinese installation translate full English prose, not symbols or protocol data.

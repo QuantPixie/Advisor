@@ -334,6 +334,13 @@ def populate(db_path: Path, store: Any, reviewer: Any, *, include_news: bool = T
     for original_record, record in zip(records, edited, strict=True):
         record["context"]["trigger_label"] = original_record["context"]["trigger_label"]
         data = record["analysis"]
+        outlook = data.get("outlook") or {}
+        shock = outlook.get("shock") or {}
+        if shock and any(not shock.get(k) or MASK in shock[k] for k in ("success", "delay", "failure")):
+            # A numeric range without the reviewed condition could be mistaken for a target.
+            outlook["shock"] = None
+        if outlook and (not outlook.get("falsifier") or MASK in outlook["falsifier"]):
+            outlook["review_below"] = outlook["review_above"] = None
         if not data["headline"].replace(MASK, "").strip(" ，,；;。！？：:、"):
             # A sentence taken from elsewhere would stand without what limits it there.
             english, chinese = UNTITLED[record["symbol"]]

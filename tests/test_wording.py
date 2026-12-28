@@ -71,6 +71,7 @@ SLOT = re.compile(r"\{(\w+)(?:\|[^{}|]*\|[^{}|]*)?\}")  # {name}, or {name|one|m
 CONVERTED = {
     "combined-accounts.js",
     "allocation.js",
+    "relative.js",
     "analysis-timing.js",
     "api.js",
     "app.js",

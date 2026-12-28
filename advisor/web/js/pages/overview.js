@@ -13,6 +13,7 @@ import { gainAt, useTicks } from "../live.js";
 import { alertLink, cardLink, itemKey, kept, putOff } from "../long-actions.js";
 import { brief, QueueCard } from "../queue.js";
 import { Stress } from "../risk.js";
+import { ForecastScore } from "../relative.js";
 import {
   Card, Chip, Delta, Empty, Grade, Icon, Meter, Moving, RiskMeter, SampleTag, Segmented, Snapshot, Sparkline, StanceBadge, SyncNotice, toast, useAsync, useClock, useLive, useMeta, useView, ViewSwitch,
   volatilityLabel, severity,
@@ -351,7 +352,8 @@ function ScoreDetails() {
   <//>`;
   const judged = data.groups.reduce((total, group) => total + (group.leaned || 0), 0);
   const taken = (data.views || []).reduce((total, view) => total + view.count, 0);
-  return html`<div class="stack"><${Card} title="建议复盘" icon="scale" sub=${t`过去 180 天的建议放到今天看对了多少，对照同期持有 ${data.benchmark}`}>
+  return html`<div class="stack"><${ForecastScore} value=${data.assessment} />
+  <${Card} title="建议复盘" icon="scale" sub=${t`过去 180 天的建议放到今天看对了多少，对照同期持有 ${data.benchmark}`}>
     <p class="small muted">从建议发出后的首个收盘起，再过一个交易日，按写入价和最新报价逐份统计。方向按未舍入的超额判断，中性建议和平局不计入正确率。基准与自身相比算平局。</p>
     ${taken > 0 && data.calendar_available === false && html`<p class="note">交易日历不可用。按已有日线日期和美东 16 时估算，可能遗漏缺失的交易日或提前收市。</p>`}
     <div class="table-wrap score-table" role="region" aria-label=${t("建议复盘")} tabindex="0">
@@ -647,6 +649,11 @@ export function OverviewPage({ params = {}, session, onSessionChanged }) {
     ${guide.open && html`<${Guide} data=${data} guide=${guide} session=${session} onSessionChanged=${onSessionChanged} reload=${reload}
       add=${html`<${AddSymbol} onAdded=${reload} />`} />`}
     <div class="banners">
+    ${!api.readOnly && watchlist.some(row => row.research_review?.reasons.length) && html`<div class="banner info">
+      <${Icon} name="search" /><div class="row wrap"><b>需要复核的研判</b>
+        ${watchlist.filter(row => row.research_review?.reasons.length).map(row =>
+          html`<a class="btn small" href=${`#/stock/${row.symbol}`}>${row.symbol}</a>`)}
+      </div></div>`}
     ${visitor && html`<${visitor.Notice} data=${feed} />`}
     ${(demo || data.data_mode === "simulated") && html`<${DemoNotice} portfolio=${data.portfolio} samples=${data.sample_answers} demo=${demo} simulated=${data.data_mode === "simulated"} />`}
     ${data.data_mode === "none" && !guide.open && !api.history && html`<div class="banner"><${Icon} name="alert" />

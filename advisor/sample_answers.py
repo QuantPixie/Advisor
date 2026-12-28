@@ -346,6 +346,21 @@ def _plan(case: _Case) -> dict[str, Any]:
 
 def _horizon(case: _Case) -> dict[str, Any]:
     return {
+        "outlook": {
+            "beat_pct": 50,
+            "expected_pp": 0,
+            "low_pp": -4,
+            "high_pp": 4,
+            "stock_low_pct": -5,
+            "stock_high_pct": 5,
+            "discounted": wording.say("示例假设现价已反映已知消息，放弃方向判断。"),
+            "countercase": wording.say("若同行反弹而个股持续走弱，可能还有风险未被计入。"),
+            "falsifier": wording.say("核对模拟行情，若收盘跌破示例区间下沿就重新检查。"),
+            "review_sessions": 2,
+            "review_below": case.at(0.95) or None,
+            "review_above": case.at(1.05) or None,
+            "shock": None,
+        },
         "long_term": {
             "potential": 50,
             "thesis": wording.say("示例没有分析这家公司的长期价值，分数取中间值。"),

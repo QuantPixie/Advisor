@@ -1,4 +1,12 @@
 {
+  "{key} 把美东盘后的消息写到了次日，请按来源的纽约时间更正。": "{key} dates an after-hours story one day late. Use the source timestamp in New York time.",
+  "{key} 把最新成交价写成了常规收盘价，请按行情时点更正。": "{key} reports the latest trade as the regular close. Correct it against the quote timestamp.",
+  "重大事件须在 outlook.shock 写明解决、延期、失败三条路径和不利价格区间。": "For this material event give resolution, delay and failure paths and the adverse price range in outlook.shock.",
+  "不利跳空区间的上限须低于本次研判所用的股价。": "The adverse gap range must lie below the stock price used in this analysis.",
+  "去掉引注后五日判断不完整，原计划保留。": "The five-session forecast is incomplete after citation checks. The existing plan stays in place.",
+  "示例假设现价已反映已知消息，放弃方向判断。": "This example assumes known news is priced in and takes no directional view.",
+  "若同行反弹而个股持续走弱，可能还有风险未被计入。": "If peers recover while the stock keeps falling, some risk may still be unpriced.",
+  "核对模拟行情，若收盘跌破示例区间下沿就重新检查。": "Check the simulated quotes. Reassess if the close falls below the sample range.",
   "你已撤回结果。请在本计划中手动确认这件事。": "You withdrew this outcome. Confirm it manually in this plan.",
   "{symbol}｜{stance}": "{symbol} | {stance}",
   "{symbol}｜{stance}｜{change}": "{symbol} | {stance} | {change}",

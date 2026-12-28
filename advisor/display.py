@@ -15,12 +15,14 @@ import os
 import stat
 import tempfile
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .analytics.track import scheduled_closes
 from .config import WEB_DIR
 from .research import BENCHMARK, CHART_INTERVALS, CHART_SERIES_KEPT, INTRADAY
-from .util import is_market_open, market_day, night_began
+from .util import MARKET_OPEN, MARKET_TZ, is_market_open, market_day, night_began
 
 SYMBOLS = ("NVDA", "AAPL", "TSLA")
 DATA = (
@@ -141,6 +143,72 @@ async def _prices(engine: Any, directory: Path) -> None:
         await asyncio.sleep(1)
 
 
+async def settled_minutes(engine: Any, selected: list[str], day) -> dict | None:
+    """One daily, read-only pass on an existing, verified SIP display. No provider fallback.
+
+    These raw, prior-session minutes never go in the signed catalog. Only derived observations
+    may be shown. Read the latest six weeks, independently of plan levels and order activity.
+    """
+    research = engine.research
+    source, revision = research.history, research.market_revision
+
+    def eligible():
+        return (
+            selected
+            and selected == _selected(engine)
+            and source is research.market is research.history
+            and revision == research.market_revision
+            and getattr(source, "name", "") == "alpaca"
+            and getattr(source, "quotes_verified", False)
+            and getattr(source, "matching_bars", False)
+            and source.feeds.get("stocks") == "sip"
+        )
+
+    if not eligible():
+        return None
+    first = day - timedelta(days=42)
+    dates = scheduled_closes(first, day)
+    symbols = [*selected, BENCHMARK]
+    opens = {
+        int(datetime.combine(d.date(), MARKET_OPEN, MARKET_TZ).timestamp()): int(d.timestamp()) for d in dates
+    }
+    start, through = min(opens), max(opens.values())
+    minutes = await source.intraday_minutes(symbols, start, through)
+    if not eligible():
+        return None
+    splits = await source.stock_splits(symbols, first, dates[-1].date())
+    closes = {}
+    for symbol in symbols:
+        if not eligible():
+            return None
+        closes[symbol] = {item["date"]: item["price"] for item in await source.session_closes(symbol, dates)}
+    if not eligible():
+        return None
+    valid = {stamp for opening, end in opens.items() for stamp in range(opening, end, 60)}
+    return {
+        "source": {"feed": "sip", "adjustment": "raw", "asof": int(time.time())},
+        "start": start,
+        "through": through,
+        "splits": splits,
+        "closes": closes,
+        "bars": {s: [bar for bar in minutes.get(s, []) if bar[0] in valid] for s in symbols},
+    }
+
+
+async def _observations(engine: Any, directory: Path) -> None:
+    last = None
+    while True:
+        try:
+            day, selected = market_day(), _selected(engine)
+            if selected and (day, selected) != last:
+                if data := await settled_minutes(engine, selected, day):
+                    await asyncio.to_thread(_save, directory, "observations", data)
+                    last = day, selected
+        except Exception as exc:
+            log.warning("Local observation update skipped (%s)", type(exc).__name__)
+        await asyncio.sleep(1800)
+
+
 async def _securities(engine: Any, directory: Path) -> None:
     while True:
         if selected := _selected(engine):
@@ -221,4 +289,5 @@ async def capture(engine: Any, directory: Path) -> None:
     async with asyncio.TaskGroup() as group:
         group.create_task(_prices(engine, directory))
         group.create_task(_securities(engine, directory))
+        group.create_task(_observations(engine, directory))
         group.create_task(_history(engine, directory))

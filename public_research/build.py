@@ -106,15 +106,20 @@ def prepare_display(
             raise ValueError("separate private candidate directory required")
     with tempfile.TemporaryDirectory() as data:
         snapshot, info = reviewed, {}
+        interrupted: set[int] = set()
         if selection:
             if selection.is_symlink() or os.access(selection, os.W_OK):
                 raise ValueError("mount the item decision read-only")
             snapshot = Path(data) / "selected.sqlite3"
             shutil.copyfile(reviewed, snapshot)
-            info = editions.filter_copy(snapshot, json.loads(selection.read_bytes()), previous)
+            info = editions.filter_copy(
+                snapshot, json.loads(selection.read_bytes()), previous, interrupted=interrupted
+            )
         shutil.copyfile(snapshot, Path(data) / "advisor.sqlite3")
         asof = info.get("request", {}).get("asof")
-        asyncio.run(render(Path(data), market, target, confirmations=receipts, asof=asof))
+        asyncio.run(
+            render(Path(data), market, target, confirmations=receipts, asof=asof, interrupted=interrupted)
+        )
         editions.record(target, snapshot, info, candidate)
 
 

@@ -425,7 +425,7 @@ def _texts(value, field=""):
         yield value
 
 
-def _tied(texts, plan) -> set[float]:
+def _tied(texts, plan, outlook=None) -> set[float]:
     """The prices that a passage anywhere in the report puts at the strike of someone's option.
 
     The reason beside a line need not say so itself. A summary, an outcome or a consultant's opinion
@@ -433,6 +433,9 @@ def _tied(texts, plan) -> set[float]:
     """
     stops = {line["price"] for key, line in _lines(plan) if key in ("stop", "stops")}
     levels = {line["price"] for _, line in _lines(plan)}
+    outlook = outlook or {}
+    levels |= {outlook.get(key) for key in ("review_below", "review_above")}
+    levels |= {(outlook.get("shock") or {}).get(key) for key in ("price_low", "price_high")}
     for event in plan.get("checkpoints") or []:
         check = event.get("check") or {}
         levels |= {check.get("value")} if check.get("metric") == "price" else set()
@@ -554,9 +557,16 @@ def relative_exits(record: dict, original: dict) -> None:
         for outcome in event.get("outcomes") or []:
             _range(outcome, level, boundary)
         edits[level] = token, boundary
-    for level in sorted(_tied(passages, raw_plan) - edits.keys()):
+    outlook = analysis.get("outlook") or {}
+    for level in sorted(_tied(passages, raw_plan, outlook) - edits.keys()):
         edits[level] = re.compile(_price_token(level)), "相应触发价"
     _option_lines(plan, raw_plan, edits)
+    for field in ("review_below", "review_above"):
+        if outlook.get(field) in edits:
+            outlook[field] = None
+    shock = outlook.get("shock") or {}
+    if shock.get("price_low") in edits or shock.get("price_high") in edits:
+        shock["price_low"] = shock["price_high"] = None
     # The page draws these as well, and puts the first of them in the place of a stop that is missing.
     action = analysis.get("action") or {}
     for key in ("invalidation_price", "entry_low", "entry_high"):

@@ -10,6 +10,14 @@
       sample sizes and overlaps. Compare trigger times only inside one version of a plan. Score
       only matching, dated event verdicts with valid probabilities and identify the source.
       A Brier score against recorded verdicts cannot establish real-world accuracy.
+    - Save the five-session SPY outlook and its evidence identity with the original advisory.
+      Keep the quote's own clock and session separate from a verified close. Archive earlier
+      calls unchanged. An adverse event range is conditional, and an early review is only an
+      invitation to request analysis. Keep these observations outside the plan and order paths.
+      Compare the last forecast per stock and starting close, including abstentions, before
+      checking returns. Preserve missing days, simultaneous conflicts and unmatched cases.
+      A comparison with the same advisory's stance is distinct from a prospective experiment.
+      See the [protocol](../docs/relative-outlook.md).
     - The record of the probabilities (`forecasts.py`) is kept apart from that. `Store.add_advisory`
       puts every whole distribution on file with its plan (`forecast_locks`: the clock's time, the
       plan, the event and a fingerprint of its definition), and a trigger refuses any rewriting. An

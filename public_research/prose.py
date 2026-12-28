@@ -57,7 +57,8 @@ PROTOCOL = {
     "original_stance": STANCE,
     "stance_changed_from": STANCE,
     "conviction": "low|medium|high",
-    "kind": r"limit|put|call|event|fact|question|resolved|review_down|review_up|sec_event|sec_filing",
+    "kind": r"limit|put|call|event|fact|question|resolved|review_down|review_up|sec_event|sec_filing"
+    r"|deal|filing|regulatory|financing|other",
     "basis": "touch|close",
     "bias": "up|down|sideways|volatile",
     "horizon": "days|weeks|months",

@@ -86,3 +86,9 @@
     pre-tracking history separate from confirmed publications. Only the private library
     publisher records a successful site commit. Never recreate lost receipts, expose their
     fingerprints or restore details of a withdrawn report. Use cohort totals for removals.
+    Bind a new forecast at first confirmation. A missing fingerprint on an existing receipt
+    never becomes a forecast. Reconcile both languages and all pages before sealing. Render
+    only reviewed prices and conditions, excluding strikes and ranges attached to private
+    information. Stop a plan observation at replacement. A withheld successor, split ambiguity,
+    missing minutes or an unresolved condition cannot establish a trade. Keep raw SIP inputs
+    and comparison digests out of the public library.

@@ -29,9 +29,10 @@ from advisor.engine import CHART_RANGES
 from advisor.research import BENCHMARK, CHART_INTERVALS, INTRADAY
 from advisor.util import MARKET_TZ, market_day, trade_day
 
+from . import performance
 from .projection import SYMBOLS
 from .reports import VALUATION, earnings, fundamentals, holdability, market, options, view
-from .results import pages, receipts, results
+from .results import pages, receipts
 
 VIEWS = ("zh", "en")
 # Only the fields the site accepts from the empty display service. New dashboard
@@ -265,8 +266,14 @@ def strip_budget(obj: Any) -> None:
             strip_budget(row)
 
 
-def public_report(row):
-    return {k: row[k] for k in VISIBLE_ADVISORY if k in row} if row else None
+def public_report(row, ledger=None):
+    if not row:
+        return None
+    report = {k: row[k] for k in VISIBLE_ADVISORY if k in row}
+    if ledger is not None and "prediction" not in ledger[row["id"]]:
+        # No forecast fingerprint at first publication, including reports on the upgrade boundary.
+        report["analysis"] = {k: v for k, v in row["analysis"].items() if k != "outlook"}
+    return report
 
 
 def defaults(app, lang):
@@ -314,7 +321,13 @@ async def notices(engine) -> list[dict]:
 
 
 async def render(
-    data_dir: Path, source: Path, output: Path, *, confirmations: Path | None = None, asof: int | None = None
+    data_dir: Path,
+    source: Path,
+    output: Path,
+    *,
+    confirmations: Path | None = None,
+    asof: int | None = None,
+    interrupted: set[int] | None = None,
 ) -> None:
     """No startup event: no polling, trading, model or API key resolution."""
     if any(os.environ.get(k) for k in ("ADVISOR_DATA_DIR", "ADVISOR_PASSWORD", "ADVISOR_DISPLAY_DIR")):
@@ -337,11 +350,18 @@ async def render(
         "reports": {},
     }
     try:
-        record, *parts = pages(
-            results(
-                engine.store.advisory_ledger(""), files.settled, metadata["asof"], receipts(confirmations)
-            )
+        entries = engine.store.advisories(limit=-1)[::-1]
+        market_observations = read(source, "observations") if (source / "observations.json").is_file() else {}
+        full, assessment, details = performance.build(
+            entries,
+            files.settled,
+            metadata["asof"],
+            receipts(confirmations),
+            market_observations,
+            interrupted=interrupted,
         )
+        record, *parts = pages(full)
+        lookup = {row["id"]: row for row in full["rows"]}
         if parts:
             metadata["result_parts"] = len(parts)
             for i, page in enumerate(parts, 1):
@@ -367,21 +387,33 @@ async def render(
                 home["alerts"] = await notices(engine)
                 home["news_page"] = await take(c, "news?limit=50")
                 for entry in home["watchlist"]:
-                    for key in ("unrealised_pct", "cost_basis", "short"):
+                    for key in ("unrealised_pct", "cost_basis", "short", "research_review"):
                         entry.pop(key, None)
                 write(output, language + "-home", home)
-                write(output, language + "-scorecard", (await take(c, "scorecard")) | {"record": record})
+                write(
+                    output,
+                    language + "-scorecard",
+                    (await take(c, "scorecard"))
+                    | {
+                        "record": record,
+                        "assessment": assessment,
+                    },
+                )
                 for symbol in files.records:
                     stock = await take(c, f"stocks/{symbol}")
                     raw = {key: stock[key] for key in STOCK_FIELDS}
                     raw["watch"] = {"muted": False, "peers": [], "sector_etf": "", "theme_etf": ""}
-                    raw["advisory"] = public_report(raw["advisory"])
+                    raw["advisory"] = public_report(raw["advisory"], lookup)
                     # Restore no personal positions on the generic plan. Keep
                     # target levels, branches, scenarios and the general caps.
                     strip_budget(raw.get("plan"))
                     raw["history"] = [
                         engine.advisory_card(row) for row in engine.store.advisories(symbol=symbol, limit=-1)
                     ]
+                    for card in raw["history"]:
+                        result = lookup[card["id"]]
+                        if "prediction" in result:
+                            card.update(prediction=result["prediction"], update=result["update"])
                     raw["facts"] = await take(c, f"stocks/{symbol}/facts")
                     raw["replay"] = await take(c, f"decision-replay?symbol={symbol}")
                     raw["news_page"] = await take(c, f"news?symbol={symbol}&limit=50")
@@ -395,8 +427,9 @@ async def render(
                     }
                     metadata["reports"][symbol] = len(raw["history"])
                     write(output, language + "-stock-" + symbol, raw)
-                for row in engine.store.advisories(limit=-1):
-                    report = public_report(engine.advisory_shown(row))
+                for row in entries:
+                    report = public_report(engine.advisory_shown(row), lookup)
+                    report["context"]["observation"] = details[row["id"]]
                     if timing := engine.store.advisory_timing(row["id"]):
                         report["context"]["timing"] = timing
                     write(output, f"{language}-report-{row['id']}", report)

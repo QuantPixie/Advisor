@@ -27,7 +27,13 @@ On the [track record](https://quantpixie.com/demo/#/results), choose 5, 20 or 60
 
 This covers the authorized public selection only. It cannot establish the performance of private watches, one-off AI suggestions or all strategies. There are no assumed fills, costs, slippage or cash weights. See the separate paper account on the overview for profit and loss and fills.
 
+The [five-session forecast](relative-outlook.md) keeps a separate denominator and includes abstentions in probability scores. Count every report or compare one vote per stock and window. In a batch, order reports by writing time. Open the report for the entry conditions, observed price touches and replacement timeline. A withheld successor makes the earlier plan's observation uncertain.
+
 ### Record first publication
+
+For an upgrade, install the site checks, offline review, renderer and publisher before enabling the new analysis schema. A first receipt now binds the six forecast numbers and the evidence-update flag when present. Earlier receipts remain readable. A report acknowledged without this fingerprint cannot acquire a forecast later. Changing or removing a bound forecast blocks publication. Preserve the receipt log and roll back only to a reader that accepts the optional `predictions` map.
+
+The opted-in display can keep a local `observations.json` for the past 42 calendar days of settled regular minutes, raw closes and split checks. This requires the same verified Alpaca SIP market and history source with display rights. A missing or incompatible capture leaves observations unknown. Keep raw minutes outside the signed library.
 
 Historical review works by default. For forward tracking, update the site's catalog checks and read-only pages first, followed by the offline renderer and library publisher. Check that display rights cover the benchmark and historical prices. Choose a new private `$RECEIPTS` path outside the market, display, signing key and database directories. Run this once in the isolated environment described below.
 

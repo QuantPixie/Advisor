@@ -619,7 +619,9 @@ def _review_issues(
                 counts[code] = counts.get(code, 0) + 1
 
     for index, refusal in enumerate(refusals):
-        include("plan", refusal, codes[index] if codes and index < len(codes) else "rule")
+        code = codes[index] if codes and index < len(codes) else "rule"
+        part = code.removeprefix("quote_") if code in {"quote_judgment", "quote_horizon"} else "plan"
+        include("horizon" if code == "event_shock" else part, refusal, code)
     for issue in review.issues:
         code = "boundary" if issue.boundary_event else "review_" + issue.part
         include(issue.part, issue.problem, code, issue.boundary_event or "")
@@ -3199,7 +3201,9 @@ class LLM:
                     causes = {"requested": sorted(rewrite)} if rewrite else {}
                     # A text edit alone cannot narrow what a structured step will do.
                     required = [
-                        part for part in ("plan", "judgment") if facts.get(f"requires_{part}_rewrite")
+                        part
+                        for part in ("plan", "judgment", "horizon")
+                        if facts.get(f"requires_{part}_rewrite")
                     ]
                     if required:
                         rewrite.update(required)

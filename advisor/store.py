@@ -3796,6 +3796,38 @@ class Store:
         """The original memo, only for an eligible analysis to consider reusing."""
         return self.scalar("SELECT research_memo FROM advisories WHERE id = ?", (advisory_id,)) or ""
 
+    def filing_clock(self, uid: str) -> dict:
+        """Dates only. The notice log may know the SEC acceptance before the story reached the queue."""
+        document = hashlib.sha256(uid.removeprefix("sec:").encode()).hexdigest()
+        return (
+            self.one(
+                "SELECT published_at AS accepted_at, detected_at FROM notice_timings "
+                "WHERE source='sec' AND document=?",
+                (document,),
+            )
+            or {}
+        )
+
+    def research_warnings(self, symbol: str, since: str, used: dict | None = None) -> list[dict]:
+        """Locally observed developments since the last thesis. These never settle a checkpoint."""
+        return self.query(
+            "SELECT n.title,n.importance,n.event_type,n.cluster_id,n.source,n.uid,n.url,"
+            "n.published_at,v.revision "
+            "FROM news_versions v INDEXED BY intraday_news_receipt "
+            "JOIN news n ON n.id=v.news_id JOIN news_symbols s ON s.news_id=n.id "
+            "WHERE v.received_at>=? AND v.legacy=0 AND s.symbol=? AND n.status!='noise' "
+            "AND v.id=(SELECT max(id) FROM news_versions WHERE news_id=n.id) "
+            "AND v.id IS NOT json_extract(?, '$.' || n.id) "
+            "ORDER BY v.received_at DESC,v.id DESC LIMIT 120",
+            (since, symbol, json.dumps(used or {})),
+        )
+
+    def next_advisory_at(self, symbol: str, advisory_id: int) -> str | None:
+        return self.scalar(
+            "SELECT created_at FROM advisories WHERE symbol=? AND id>? ORDER BY id LIMIT 1",
+            (symbol, advisory_id),
+        )
+
     def set_plan_multiplier(
         self,
         symbol: str,
@@ -3896,6 +3928,17 @@ class Store:
             "SELECT id, symbol, created_at, stance, conviction, headline, price, benchmark_price, "
             "json_extract(context, '$.data_mode') AS data_mode "
             "FROM advisories WHERE created_at >= ? ORDER BY created_at,id",
+            (since,),
+        )
+
+    def outlook_ledger(self, since: str) -> list[dict[str, Any]]:
+        """Read the forecast originally saved with each report. Older rows have no forecast."""
+        return self.query(
+            "SELECT id,symbol,created_at,stance,trigger,json_extract(context,'$.data_mode') AS data_mode,"
+            "json_extract(analysis,'$.outlook') AS analysis,"
+            "json_extract(context,'$.study') AS context,"
+            "json_extract(context,'$.wider.sector.symbol') AS sector "
+            "FROM advisories WHERE created_at>=? ORDER BY created_at,id",
             (since,),
         )
 

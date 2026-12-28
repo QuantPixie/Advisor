@@ -11,18 +11,23 @@ let sample;
 function build() {
   const dir = mkdtempSync(join(tmpdir(),"advisor-fictional-"));
   try {
-    execFileSync("uv", ["run","python","tests/browser/display_demo.py",dir], {cwd:".."});
+    const scored=JSON.parse(execFileSync("uv", ["run","python","tests/browser/display_demo.py",dir,"--scores"], {cwd:".."}));
     const rendered = Object.fromEntries(readdirSync(dir).map(file=>[file.slice(0,-5),JSON.parse(readFileSync(join(dir,file)))]));
     // Exercise the actual publication boundary before introducing any UI-only scenarios.
     for (const [name, document] of Object.entries(rendered))
       assert.ok(validView(name,document), "The website rejected the rendered "+name);
-    return rendered;
+    const {record,assessment}=scored;
+    assert.ok(validView("zh-scorecard",{record,assessment}));
+    const invalid=structuredClone(assessment);
+    invalid.forward.all.last.right=999;
+    assert.ok(!validView("zh-scorecard",{record,assessment:invalid}));
+    return {rendered,scored};
   } finally { rmSync(dir,{recursive:true,force:true}); }
 }
 export async function fixtures(page) {
   const now = Math.floor(Date.now()/1000);
   const day = now - now % 86400;
-  const view = structuredClone(sample ||= build());
+  const view = structuredClone((sample ||= build()).rendered);
   view.pulse.asof = view.index.asof = now;
   // Two distinct translations and a recoverable source. The first fixture
   // page is embedded, later pages and the drawer read the public archive.
@@ -142,18 +147,26 @@ async function checkPlans({page, at, fixture, home, width, url, fit, snap, label
 
 async function checkResults({ page, home, at, fixture: {view}, fit, audit, label, snap, url }) {
   const en = home === "/", code = en ? "en" : "zh";
-  const card = view[code + "-scorecard"], original = card.record;
-  const calls = structuredClone(original.rows);
+  const card = view[code + "-scorecard"], original = card.record, previous=card.assessment;
+  const {record,assessment,details}=structuredClone(sample.scored);
+  const calls = record.rows;
   const saved = [];
   for (const row of calls) {
     const report = view[code + "-report-" + row.id];
-    saved.push([report, report.created_at]);
-    row.written = Date.parse("2026-08-03T13:00:00Z") / 1000;
+    saved.push([report, report.created_at,report.context]);
+    report.context=structuredClone(report.context);
+    const time=offset=>new Date((row.written+offset)*1000).toISOString();
+    for (const item of report.context.news || []) {
+      item.published_at=time(-3600);
+      item.received_at=time(-300);
+    }
+    report.context.study.cutoff=time(-90);
+    report.context.study.review_at=time(31*3600);
+    report.context.observation=details[row.id];
     report.created_at = new Date(row.written * 1000).toISOString();
-    row.confirmed = row.written + 3600;
-    row.windows = [["2026-08-03","2026-08-10",row.symbol === "NVDA" ? -1.8 : 3.2,1.1,false], null, null];
   }
-  card.record = {...original, since:calls[0].written - 86400, rows:calls,
+  card.assessment=assessment;
+  card.record = {...record,
     absent:{...original.absent, forward:{total:2,paired:[2,1,0],behind:[1,1,0]}}};
   view.index.asof++;
   await Promise.all([
@@ -166,21 +179,49 @@ async function checkResults({ page, home, at, fixture: {view}, fit, audit, label
   const behind = at(".result-totals [data-filter=behind]");
   await behind.waitFor();
   assert.equal(await behind.locator("b").innerText(), "1");
+  const forecast=at(".results-page .card-toggle").filter({hasText:/五日预测|Five-session forecast|Five-day forecast/i}).first();
+  if (await forecast.getAttribute("aria-expanded")==="false") await forecast.click();
+  const measures=at(".results-page .review-measures");
+  await measures.waitFor();
+  assert.match(await measures.innerText(),/Brier/);
+  assert.match(await measures.innerText(),/0\.232/);
+  await measures.scrollIntoViewIfNeeded();
+  await fit();
+  await snap("results-forecast");
+  if (await forecast.getAttribute("aria-expanded")==="true") await forecast.click();
   assert.match(await at(".withdrawn").innerText(), /2 份已撤下|2 are no longer displayed/);
   await page.evaluate(() => scrollTo(0,0));
   await fit();
   await snap("results");
   await audit(page, label+" results");
-  await behind.click();
   const rows = at(".result-table tbody tr");
+  // Another way of counting changes the list beneath it and leaves the totals by report alone.
+  const equal = at("[data-method=equal]");
+  assert.equal(await at(".result-methods button").count(), 5);
+  assert.match(await equal.innerText(), /1\/3/);
+  await equal.click();
+  assert.equal(await equal.getAttribute("aria-pressed"), "true");
+  assert.equal(await rows.count(), 3);
+  assert.equal(await behind.locator("b").innerText(), "1");
+  await at("[data-method=each]").click();
+  await behind.click();
   assert.equal(await rows.count(), 1);
   assert.match(await rows.innerText(), /NVDA/);
   assert.match(await rows.innerText(), /−2.90/);
+  assert.ok((await rows.innerText()).includes("#"+calls.find(r=>r.symbol==="NVDA").id));
   assert.equal(await at("[data-filter=all] b").innerText(), "3");
   if (page.viewportSize().width < 600) await rows.first().scrollIntoViewIfNeeded();
   await snap("results-behind");
   await rows.locator("button").click();
   await at(".drawer .verdict-headline").first().waitFor();
+  const review=at(".drawer .relative-review").first();
+  await review.waitFor();
+  assert.match(await review.innerText(),/57%/);
+  assert.match(await review.innerText(),/2026-08-10/);
+  await review.locator(".review-detail summary").first().click();
+  await review.locator(".review-dates").scrollIntoViewIfNeeded();
+  await fit();
+  await snap("results-timeline");
   // Publishing a new edition with a reused report number must close the old detail.
   const report = view[code + "-report-" + calls.find(r=>r.symbol==="NVDA").id];
   const stamp = report.created_at;
@@ -202,7 +243,11 @@ async function checkResults({ page, home, at, fixture: {view}, fit, audit, label
   assert.equal(await rows.count(), 0);
   await fit();
   card.record = original;
-  for (const [report, created] of saved) report.created_at = created;
+  card.assessment=previous;
+  for (const [report, created, context] of saved) {
+    report.created_at = created;
+    report.context=context;
+  }
   await page.goto(url+"#/");
   await at(".overview-page .watchlist-row").first().waitFor();
 }

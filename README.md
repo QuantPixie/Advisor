@@ -28,6 +28,7 @@ Open a stock's news history to trace a claim back to its source and read later c
 
 - **Compare AI picks and size a position.** Ask for a shortlist from your watchlist and connected movers feed. Each new idea has a dated source, a rationale and an event that would invalidate it. New names are for research only. In an existing plan, drag the slider or enter a share target. Check the entry sizes, new spending and market value before applying it.
 - **[Check the public track record](docs/paper-demo.md#public-track-record).** Compare each public report with SPY over 5, 20 or 60 sessions. See every underperformer and filter for wrong directional calls separately. Historical reviews, results after publication and paper account returns are distinct.
+- **[Check the forecast](docs/relative-outlook.md).** New reports give a five-session probability of beating SPY, return ranges, a countercase and a review deadline. Compare each stock and window once and see what happened to the plan's entry levels.
 - **Read the evidence.** See the event, the sources behind the analysis, how it
   changes the plan and what could invalidate the conclusion. Rules check the
   analyst's draft and determine position limits.
@@ -115,6 +116,7 @@ conditions and limit prices, you confirm the pre-authorization. See [Event Snipe
 | [From news to a plan](docs/workflow.md) | How evidence becomes a plan and where rules intervene |
 | [Intraday desk (Beta)](docs/intraday.md) | Build and compare workflows, budget model calls, approve a plan or recurring rules and review fills |
 | [Dashboard](docs/dashboard.md) | Overview, stock page, chart, alerts and settings |
+| [Five-session forecasts](docs/relative-outlook.md) | Forecast coverage, calibration, event gaps, review reminders and prospective comparisons |
 | [Read-only API and audit archive](docs/interfaces.md) | Create and revoke tokens and read advisory, plan and alert summaries |
 | [Choose providers by task](docs/sources.md) | Quotes, charts, streams, options, news, calendars and brokerage support |
 | [Market data and brokerage](docs/connecting.md) | Providers, feeds, credentials and access |

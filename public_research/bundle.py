@@ -14,9 +14,11 @@ import tempfile
 import time
 from pathlib import Path
 
+from advisor.analytics import relative
 from advisor.research import CHART_INTERVALS, INTRADAY
 
 from .disclosure import check_document
+from .performance import check_assessment
 from .presentation import chart, pulse, read, write
 from .projection import SYMBOLS
 from .results import PAGE, assembled, check_record
@@ -106,7 +108,7 @@ def seal(staging: Path, directory: Path) -> dict:
         raise ValueError("item review requires both languages")
     manifest = {"asof": index["asof"], "symbols": index["symbols"], "files": {}}
     history: dict[str, list[dict]] = {"zh": [], "en": []}
-    records, parts = {}, {}
+    records, parts, assessments = {}, {}, {}
     for name in sorted(expected(index)):
         if not fixed(name):
             raise ValueError("unexpected document")
@@ -121,8 +123,16 @@ def seal(staging: Path, directory: Path) -> dict:
             check_document(name, value)
             if name.endswith("-scorecard") and "record" in value:
                 records[name[:2]] = value["record"]
+            if name.endswith("-scorecard") and "assessment" in value:
+                assessments[name[:2]] = value["assessment"]
             if "-report-" in name:
-                history[name[:2]].append({k: value.get(k) for k in ("id", "symbol", "created_at", "stance")})
+                row = {k: value.get(k) for k in ("id", "symbol", "created_at", "stance")}
+                if (view := (value.get("analysis") or {}).get("outlook")) is not None:
+                    study = (value.get("context") or {}).get("study") or {}
+                    row.update(
+                        prediction=relative.prediction(view), update=study.get("changes") == ["evidence"]
+                    )
+                history[name[:2]].append(row)
         key = digest(contents)
         saved = library / (key + ".json")
         if not saved.exists() or digest(saved.read_bytes()) != key:
@@ -130,7 +140,7 @@ def seal(staging: Path, directory: Path) -> dict:
                 target.write(contents)
             os.replace(target.name, saved)
         manifest["files"][name] = key
-    if records or parts:
+    if records or parts or assessments:
         if set(records) != {"zh", "en"} or records["zh"] != records["en"]:
             raise ValueError("inconsistent research records")
         record = assembled(records["zh"], [parts[i] for i in sorted(parts)])
@@ -138,6 +148,10 @@ def seal(staging: Path, directory: Path) -> dict:
             raise ValueError("record belongs to another edition")
         for reports in history.values():
             check_record(record, reports)
+        if assessments:
+            if set(assessments) != {"en", "zh"} or assessments["en"] != assessments["zh"]:
+                raise ValueError("inconsistent research assessments")
+            check_assessment(assessments["zh"], record["rows"])
     write(directory, "current", manifest)
     (directory / "review.json").unlink(missing_ok=True)
     # Unlisted records cannot be served. Let in-flight reads finish, then prune

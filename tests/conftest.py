@@ -118,6 +118,21 @@ def analysis(**overrides: Any) -> Analysis:
         "change_from_previous": "首次分析",
         "event": {"what": "财报超预期", "new_information": True, "priced_in": "partly"},
         "short_term": {"bias": "up", "range_pct": 5.0, "window_days": 5, "reasoning": "依据"},
+        "outlook": {
+            "beat_pct": 57,
+            "expected_pp": 1,
+            "low_pp": -4,
+            "high_pp": 6,
+            "stock_low_pct": -5,
+            "stock_high_pct": 7,
+            "discounted": "现价已反映盈利增长，尚未反映提价。",
+            "countercase": "销量下滑可能抵消提价的收益。",
+            "falsifier": "核对公司月报，若销量同比下降超过一成则失效。",
+            "review_sessions": 2,
+            "review_below": None,
+            "review_above": None,
+            "shock": None,
+        },
         "scenarios": [
             {
                 "name": name,

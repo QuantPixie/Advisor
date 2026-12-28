@@ -14,6 +14,7 @@ import math
 import re
 import sqlite3
 from contextlib import contextmanager
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +98,12 @@ def analysis(value: dict) -> dict:
         "background_brief guardrails original_stance stance_changed_from position_cap_table_pct",
         event="what new_information priced_in",
         short_term="bias range_pct reasoning window_days",
+        outlook=lambda row: view(
+            row,
+            "beat_pct low_pp expected_pp high_pp stock_low_pct stock_high_pct "
+            "discounted countercase falsifier review_sessions review_below review_above",
+            shock="kind success delay failure price_low price_high",
+        ),
         long_term="drivers potential risks thesis valuation_view",
         scenarios="name horizon_days narrative price_high price_low probability trigger",
         manipulation="confirm_by level model_risk red_flags risk rule_score verdict",
@@ -279,11 +286,77 @@ def signals(obj: Any) -> Any:
     )
 
 
+def _stamp(value: Any) -> bool:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _quote(basis: dict | None) -> dict:
+    result = {}
+    for name in ("latest_price", "last_confirmed_close", "previous_close"):
+        row = (basis or {}).get(name)
+        if not isinstance(row, dict):
+            continue
+        price = row.get("price")
+        if type(price) not in (float, int) or not math.isfinite(price) or price <= 0:
+            continue
+        shown = {"price": price}
+        key = "new_york_date" if name == "latest_price" else "date"
+        day = row.get(key)
+        if isinstance(day, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", day):
+            try:
+                shown[key] = date.fromisoformat(day).isoformat()
+            except ValueError:
+                pass
+        if name == "latest_price":
+            if _stamp(row.get("observed_at")):
+                shown["observed_at"] = row["observed_at"]
+                if row.get("phase") in (
+                    "regular",
+                    "pre_market",
+                    "after_hours",
+                    "overnight",
+                    "closed",
+                    "unknown",
+                ):
+                    shown["phase"] = row["phase"]
+        elif key not in shown:
+            continue
+        for flag in ("confirmed", "is_latest_completed_session"):
+            if type(row.get(flag)) is bool:
+                shown[flag] = row[flag]
+        result[name] = shown
+    return result
+
+
+def study(obj: dict) -> dict:
+    # No personal research identifiers, previous private plan, source digests, or order actions.
+    result = {key: obj[key] for key in ("cutoff", "review_at") if _stamp(obj.get(key))}
+    result["changes"] = ["evidence"] if obj.get("changes") == ["evidence"] else []
+    web = obj.get("web") or {}
+    result["web"] = {
+        k: web[k]
+        for k in ("searches", "findings", "verified", "documents")
+        if type(web.get(k)) is int and 0 <= web[k] <= 100_000
+    }
+    result["web"].update(
+        {k: web[k] for k in ("available", "fresh", "reused", "incomplete") if type(web.get(k)) is bool}
+    )
+    return result
+
+
 def context(obj: dict) -> dict:
     result = view(
         obj,
         "data_mode",
-        news="id published_at publisher title url",
+        news="id published_at publisher title url accepted_at received_at detected_at",
+        study=study,
+        quote_basis=_quote,
         sources=sources,
         # The question is an internal prompt. It may repeat private notes
         # or a reader's past decisions even when no account value appears.
@@ -322,6 +395,9 @@ def context(obj: dict) -> dict:
     )
     for row in result.get("news") or []:
         row["id"] = public_id("news", row["id"])
+        for key in ("received_at", "detected_at", "accepted_at"):
+            if not _stamp(row.get(key)):
+                row.pop(key, None)
     for row in result.get("observations") or []:
         for key in ("news_id", "prior_news_id"):
             if row.get(key):
@@ -403,7 +479,22 @@ def reports(db: sqlite3.Connection, *, bilingual: bool = False) -> list[dict]:
             (symbol,),
         ):
             data = analysis(json.loads(row["analysis"]))
-            source = context(json.loads(row["context"]))
+            raw = json.loads(row["context"])
+            source = context(raw)
+            if source.get("study") and data.get("outlook"):
+                from advisor.analytics import relative
+
+                source["study"]["comparable"] = relative.observation(
+                    {
+                        "id": row["id"],
+                        "symbol": symbol,
+                        "trigger": row["trigger"],
+                        "created_at": row["created_at"],
+                        "stance": data["stance"],
+                        "analysis": data["outlook"],
+                        "context": raw["study"],
+                    }
+                )["comparable"]
             if source.get("data_mode") not in ("none", "live"):
                 continue
             if not bilingual and (in_english(data) or in_english(source.get("advice"))):

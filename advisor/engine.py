@@ -51,7 +51,7 @@ from . import (
 from . import brief as quick_read
 from . import team as roles
 from .analyst import TRIGGERS, Analyst
-from .analytics import cite, credibility, newsflow, track
+from .analytics import cite, credibility, newsflow, outlook, relative, track
 from .analytics import plan as plan_rules
 from .analytics.market import annual_volatility, regular_session
 from .analytics.peers import is_fund
@@ -3872,6 +3872,15 @@ class Engine:
         }
         context.pop("share_scope", None)
         context.pop("share_epoch", None)
+        if context.get("study"):
+            context["study"] = {
+                k: v for k, v in context["study"].items() if k not in ("paired", "event_keys", "news_cutoff")
+            }
+        elif context.get("research") and analysis.get("research"):
+            # Count identifiable links for old reports. A link alone says nothing about verification.
+            context["research"] = context["research"] | {
+                "document_count": len({key for item in analysis["research"] if (key := outlook.origin(item))})
+            }
         if advisory.get("id") and (job_id := self.store.advisory_usage_job(advisory["id"])):
             if usage := spending.job_usage(self.store, job_id):
                 context["job_usage"] = usage
@@ -3912,6 +3921,7 @@ class Engine:
                     if advisory and not advisory.get("split_at")
                     else None,
                     "split_at": (advisory or {}).get("split_at"),
+                    "research_review": self._research_review(advisory),
                     "job": self.job_state(symbol),
                 }
             )
@@ -3994,6 +4004,23 @@ class Engine:
             "job": self.job_state(symbol),
         }
 
+    def _research_review(self, row: dict | None, setting: dict | None = None) -> dict | None:
+        if not row or not row["analysis"].get("outlook") or not row["context"].get("study"):
+            return None
+        study = row["context"]["study"]
+        return outlook.review(
+            row,
+            now=utcnow(),
+            quote=self.research.quote(row["symbol"]),
+            mode=self.research.data_mode,
+            peers=(setting or {}).get("peers"),
+            articles=self.store.research_warnings(
+                row["symbol"],
+                study.get("news_cutoff") or study.get("cutoff") or row["created_at"],
+                row["context"].get("news_versions"),
+            ),
+        )
+
     async def stock(self, symbol: str) -> dict[str, Any] | None:
         watch = self.store.watch(symbol)
         if watch is None:
@@ -4012,6 +4039,7 @@ class Engine:
             "options": _said(snapshot["options"], "mood", "term_structure"),
             "holdability": _holdability_said(snapshot["holdability"]),
             "quote": quote,
+            "research_review": self._research_review(advisory, snapshot.get("setting")),
             "account": self.research.account,
             "split_at": (advisory or {}).get("split_at"),
             "ticket": None
@@ -4370,17 +4398,25 @@ class Engine:
             # Keep the two plan tables consistent without tying up the connection used by the desk.
             with self.store.calibration_snapshot() as reader:
                 rows = [r for r in reader.advisory_ledger(iso(since)) if r.pop("data_mode") == mode]
+                predictions = [
+                    relative.observation(r)
+                    for r in reader.outlook_ledger(iso(since))
+                    if r["data_mode"] == mode and r["created_at"] <= iso(now)
+                ]
                 plans = reader.plan_ledger(iso(since), mode)
                 locked = reader.forecast_ledger(mode)
-            return rows, track.plan_record(plans, now), forecasts.score(*locked, now)
+            return rows, track.plan_record(plans, now), forecasts.score(*locked, now), predictions
 
-        ledger, plans, forecast = await asyncio.to_thread(collect)
+        ledger, plans, forecast, predictions = await asyncio.to_thread(collect)
         if history is not self.research.history or revision != self.research.market_revision:
             raise SourceChanged()
         series: dict[str, list[list[Any]]] = {}
         closes = []
         if history is not None and ledger:
-            series = await self.research.reference_bars([BENCHMARK, *(row["symbol"] for row in ledger)])
+            sectors = sorted({r["sector"] for r in predictions if r.get("sector") and r.get("prediction")})
+            series = await self.research.reference_bars(
+                [BENCHMARK, *(row["symbol"] for row in ledger), *sectors]
+            )
             if hasattr(history, "intraday_calendar"):
                 first, through = market_day(since) - timedelta(days=10), market_day(now) + timedelta(days=10)
                 with contextlib.suppress(SourceError, ValueError, TypeError, OverflowError):
@@ -4399,6 +4435,9 @@ class Engine:
         settled = [end for end in closes if market_day(end) < market_day(now)]
         market = series.get(BENCHMARK, [])
         benchmark_now = (self.research.quote(BENCHMARK) or {}).get("price")
+        assessment, _ = await asyncio.to_thread(relative.evaluate, predictions, series, int(now.timestamp()))
+        if history is not self.research.history or revision != self.research.market_revision:
+            raise SourceChanged()
         # Recheck after the last await. A plan can have been paused while prices were loading.
         changes = self.store.split_boundaries(mode)
         rows = []
@@ -4464,6 +4503,7 @@ class Engine:
             "benchmark": BENCHMARK,
             "calendar_available": calendar_available,
             "plan_record": plans,
+            "assessment": assessment,
             "forecasts": forecast,
             "coverage": {n: track.tally(began, n) for n in track.HORIZONS},
             "groups": [

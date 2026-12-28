@@ -165,6 +165,8 @@ For example, a new option order touches the desk, providers, plans, options and 
     readings. Respect reader overrides. Advisory metrics must never trigger orders.
     Separate current prices, fixed horizons, retained trigger times and recorded verdicts.
     Score an event's probabilities only as stored before the official release, by an independent verdict.
+    Keep the original five-session forecast separate from advice and fills. A review flag, quote
+    or stress scenario cannot confirm an event, change a plan or confer order authority.
 22. **Imported copies stay private and separate.** Preserve legacy callers and eligible undo.
     No forum bridge, export to the public website or trading authority follows an import.
 23. **Suggestions are ephemeral.** Bound comparisons, recheck holdings and plan identity, deduct
@@ -182,6 +184,8 @@ For example, a new option order touches the desk, providers, plans, options and 
     dated history, acknowledged publications and paper fills. Never infer a missing receipt.
     Honor withdrawal and the fifteen-minute expiry.
     Visitors cannot invoke models or brokers.
+    Preserve first-publication forecasts, leave missing ones absent and separate the writing and
+    receipt clocks. Derive plan observations only from reviewed levels and matching raw data.
 
 ## Front end
 

@@ -19,7 +19,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from advisor.analytics import track
+from advisor.analytics import relative, track
 from advisor.research import BENCHMARK
 from advisor.schemas import BULLISHNESS
 from advisor.util import finite, market_day, parse_iso
@@ -56,12 +56,18 @@ def receipts(folder: Path | None) -> dict:
         raise ValueError("invalid publication receipts") from error
     if not (
         isinstance(record, dict)
-        and record.keys() == {"since", "confirmed", "last"}
+        and record.keys() in ({"since", "confirmed", "last"}, {"since", "confirmed", "last", "predictions"})
         and type(record["since"]) is int
         and record["since"] > 0
         and isinstance(record["confirmed"], dict)
         and isinstance(record["last"], dict)
         and record["confirmed"].keys() <= record["last"].keys()
+        and isinstance(record.get("predictions", {}), dict)
+        and record.get("predictions", {}).keys() <= record["last"].keys()
+        and all(
+            isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v)
+            for v in record.get("predictions", {}).values()
+        )
         and all(type(at) is int and at >= record["since"] for at in record["confirmed"].values())
         and all(
             re.fullmatch("[a-f0-9]{64}", key) and isinstance(code, str) and re.fullmatch("[+?0-]{3}", code)
@@ -104,6 +110,30 @@ def _score(window: list | None) -> str:
     return "-" if window[2] < window[3] else "+" if window[2] > window[3] else "0"
 
 
+def _forecast(row: dict, record: dict) -> str | None:
+    """The original receipt identity also binds the numerical forecast, including an absent one."""
+    key = identity(row)
+    known = record.get("predictions", {}).get(key)
+    mark = None
+    if "prediction" in row:
+        relative.validate(row["prediction"])
+        if type(row.get("update")) is not bool:
+            raise ValueError("invalid review kind")
+        data = [*row["prediction"], row["update"]]
+        mark = hashlib.sha256(json.dumps(data, separators=(",", ":")).encode("ascii")).hexdigest()
+    if key in record.get("last", {}) and known != mark:
+        raise ValueError("cannot amend an acknowledged forecast")
+    return mark
+
+
+def check_receipts(rows: list[dict], record: dict) -> None:
+    """An edition can wait while another commits. Verify the new log before sending any file."""
+    for row in rows:
+        if row["confirmed"] and record["confirmed"].get(identity(row)) != row["confirmed"]:
+            raise ValueError("publication log does not match the sealed receipts")
+        _forecast(row, record)
+
+
 def acknowledge(folder: Path, rows: list[dict], at: int) -> None:
     """One writer, after a successful commit only. First confirmations never move."""
     record = receipts(folder)
@@ -116,6 +146,8 @@ def acknowledge(folder: Path, rows: list[dict], at: int) -> None:
         key = identity(row)
         if keys[key] != 1:
             continue  # no reliable way to distinguish these after a public renumbering
+        if mark := _forecast(row, record):
+            record.setdefault("predictions", {})[key] = mark
         if row["written"] > at:
             raise ValueError("publication predates report")
         if record["since"] < row["written"] and key not in known:
@@ -187,8 +219,13 @@ def results(ledger: list[dict], daily: dict[str, list], asof: int, receipt: dict
     closes = track.scheduled_closes(first, today)
     daily = {symbol: _unambiguous(bars) for symbol, bars in daily.items()}
     visible = set()
-    for row in rows:
+    for row, entry in zip(rows, ledger, strict=True):
         key = identity(row)
+        # A renderer upgrade must not add a forecast to a call first published without one.
+        absent_at_first = key in receipt.get("last", {}) and key not in receipt.get("predictions", {})
+        if entry.get("prediction") is not None and not absent_at_first:
+            row.update(prediction=entry["prediction"], update=entry.get("update", False))
+        _forecast(row, receipt)
         visible.add(key)
         at = None
         if since and row["written"] > since:
@@ -277,8 +314,10 @@ def check_record(record: dict, reports: list[dict]) -> None:
     if len(expected) != len(reports):
         raise ValueError("duplicate research report")
     for row in record["rows"]:
-        if row.keys() != {"id", "symbol", "written", "stance", "confirmed", "windows"}:
+        keys = {"id", "symbol", "written", "stance", "confirmed", "windows"}
+        if row.keys() not in (keys, keys | {"prediction", "update"}):
             raise ValueError("unexpected result fields")
+        _forecast(row, {})
         identity(row)
         report = expected.pop(row["id"], None)
         if not (
@@ -286,6 +325,8 @@ def check_record(record: dict, reports: list[dict]) -> None:
             and report
             and report["stance"] == row["stance"]
             and report["symbol"] == row["symbol"]
+            and report.get("prediction") == row.get("prediction")
+            and report.get("update", False) == row.get("update", False)
             and int(parse_iso(report["created_at"]).timestamp()) == row["written"]
             and 0 < row["written"] <= asof
         ):

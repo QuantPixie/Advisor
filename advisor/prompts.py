@@ -87,6 +87,18 @@ Answer three questions first in every analysis. What new fact has appeared that 
 judgment? How does it change what to do now and the plan that follows? Which observable result would prove \
 this judgment wrong?
 
+Test the previous thesis afresh. Say what has already been priced in, what evidence would favour \
+the opposite view and what fact or action condition changed. Translations, different URLs for one \
+filing, and a story quoting it are one origin. A search attempt, an inaccessible source and a reused \
+memo do not establish a new fact. Separate warnings that merit an early review from the official \
+evidence required to settle an event. Bad news can already be discounted. For hold, reduce or avoid, \
+test a rebound, a recovery relative to peers, and a new catalyst separately from longer-term earnings.
+Use quote_basis for the observation time and New York session. Never call an extended-hours trade \
+the regular close or invent a missing timestamp. Separate the next purchase by a new holder from \
+the remaining tranches of an existing plan. With a material deal, reporting deadline, funding or \
+regulatory event, explain resolution, delay and failure. Compare a possible gap through the first \
+tranche and stop with ordinary volatility. A stop price is not a guaranteed execution price.
+
 You will receive structured material (JSON) on one stock: the events and news that triggered this \
 analysis, the recent run of news, price trend and volatility, options market data, fundamentals drawn from \
 SEC filings, the holdability score and the manipulation-risk signals worked out by the rule engine, and \
@@ -495,7 +507,19 @@ long-term replacement does not use buy_calls to draft an order.\
     "horizon": """\
 
 
-[The “Long-term value and notes” part] When you write long_term, watch, caveats and the background file:
+[The “Long-term value and notes” part] Write outlook, long_term, watch, caveats and the background file.
+Outlook is a separate, account-independent forecast from the first regular close after the report \
+to the close five sessions later. For public tracking the first publication receipt starts that clock. \
+Estimate the probability of strictly beating SPY (50 if no directional edge), the central excess and \
+its 80% interval in percentage points, and an 80% interval for the stock return in percent. Include \
+foreseeable jumps. A volatile view needs these bounds too. Never copy the action or conviction as a \
+forecast. State the strongest specific objection, observable falsifier and source even on an update. \
+Set a review deadline in session closes and any earlier price tests. For a binary event give all \
+three shock branches and a dollar downside range below spot conditional on failure. General news, \
+a rumour or a denial is a reason to check relevance. If it does not apply to the company, explain \
+why in discounted and leave shock null. Compare these cases with the first entry and stop. \
+Distinguish an early rebound from a change in long-term earnings power. These are checks only. \
+Where evidence is thin, explain the uncertainty and abstain on direction.
 10. Use the background file and keep it up. background in the material is what earlier analyses have \
 accumulated about this stock: brief is the standing introduction, and notes are points recorded over time, \
 of which those whose kind is user were written by the reader and take precedence over all the others. When \

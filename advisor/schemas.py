@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import functools
 import json
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -703,6 +704,105 @@ class Consolidation(BaseModel):
     )
 
 
+def _substantive(value: Any) -> str:
+    if (
+        not isinstance(value, str)
+        or value.strip().casefold()
+        in {
+            "",
+            "n/a",
+            "none",
+            "unknown",
+            "not applicable",
+            "无",
+            "不适用",
+            "未知",
+            "待定",
+            "继续关注",
+        }
+        or re.fullmatch(
+            r"(?:(?:目前|暂时|暂|尚)?(?:没有|无|未有)(?:明确|具体|可观察)?的?(?:失效条件|反证|证据|依据|判断)"
+            r"|no (?:clear |specific )?(?:evidence|falsifier|invalidation condition)(?: yet)?)[。.!！]?",
+            value.strip(),
+            re.I,
+        )
+    ):
+        raise ValueError("Name a specific observable fact or condition")
+    return value.strip()
+
+
+Reason = Annotated[str, BeforeValidator(_substantive), Field(min_length=5, max_length=800)]
+PriceLevel = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
+Points = Annotated[float, Field(strict=True, ge=-1000, le=1000, allow_inf_nan=False)]
+
+
+class EventShock(BaseModel):
+    """A conditional price range. Never an order, checkpoint verdict or volatility estimate."""
+
+    kind: Literal["deal", "filing", "regulatory", "financing", "other"]
+    success: Reason = Field(description="Favourable resolution and evidence needed to establish it")
+    delay: Reason = Field(description="What a delay or still inconclusive evidence would mean")
+    failure: Reason = Field(
+        description="Adverse resolution, its official test and basis for the gap estimate"
+    )
+    price_low: PriceLevel = Field(description="Low end of the adverse event price range, in dollars")
+    price_high: PriceLevel = Field(description="High end of that range, in dollars")
+
+    @model_validator(mode="after")
+    def _branches(self) -> EventShock:
+        if self.price_low > self.price_high or len({self.success, self.delay, self.failure}) < 3:
+            raise ValueError("Give three distinct branches and an ordered adverse price range")
+        return self
+
+
+class Outlook(BaseModel):
+    """One five-session forecast, independent of the account, guardrails and trading plan."""
+
+    beat_pct: int = Field(
+        strict=True,
+        ge=0,
+        le=100,
+        description="Integer probability (%) of beating SPY over five sessions. 50 abstains on direction",
+    )
+    low_pp: Points = Field(description="10th percentile of stock minus SPY return in percentage points")
+    expected_pp: Points = Field(description="Central estimate of that excess return in percentage points")
+    high_pp: Points = Field(description="90th percentile of excess return in percentage points")
+    stock_low_pct: Points = Field(description="10th percentile of the stock's five-session return (%)")
+    stock_high_pct: Points = Field(description="90th percentile of the stock's five-session return (%)")
+    discounted: Reason = Field(
+        description="What the price already reflects, and what the market may be missing"
+    )
+    countercase: Reason = Field(description="Strongest contrary case with evidence that distinguishes it")
+    falsifier: Reason = Field(description="Specific observable invalidation test and where to check it")
+    review_sessions: int = Field(
+        strict=True, ge=1, le=5, description="Revisit by the next 1–5 session closes"
+    )
+    review_below: PriceLevel | None = Field(description="Price at or below which to review earlier, or null")
+    review_above: PriceLevel | None = Field(description="Price at or above which to review earlier, or null")
+    shock: EventShock | None = Field(
+        description="Required for material binary catalysts, such as a merger or filing delay. Otherwise null"
+    )
+
+    @model_validator(mode="after")
+    def _ranges(self) -> Outlook:
+        if not self.low_pp <= self.expected_pp <= self.high_pp or self.low_pp >= self.high_pp:
+            raise ValueError("Give an ordered, nonempty excess interval containing the central estimate")
+        if not -100 <= self.stock_low_pct < self.stock_high_pct:
+            raise ValueError("Give an ordered, nonempty stock return interval starting at or above -100%")
+        if (
+            (self.low_pp > 0 and self.beat_pct < 90)
+            or (self.high_pp < 0 and self.beat_pct > 10)
+            or (self.low_pp < 0 and self.beat_pct > 90)
+            or (self.high_pp > 0 and self.beat_pct < 10)
+        ):
+            raise ValueError("Probability must agree with the 10th and 90th percentiles")
+        if self.review_below and self.review_above and self.review_below >= self.review_above:
+            raise ValueError("The lower review price must be below the upper review price")
+        if len({self.discounted, self.countercase, self.falsifier}) < 3:
+            raise ValueError("Give distinct evidence, a countercase and a test")
+        return self
+
+
 class Analysis(BaseModel):
     headline: str = Field(
         description="The conclusion in one sentence of at most 18 words (30 characters in Chinese), so "
@@ -732,6 +832,7 @@ class Analysis(BaseModel):
         "months"
     )
     long_term: LongTerm
+    outlook: Outlook
     manipulation: Manipulation
     if_wrong: IfWrong
     action: Action
@@ -791,7 +892,10 @@ PARTS: dict[type[BaseModel], tuple[tuple[str, tuple[str, ...] | str], ...]] = {
     Analysis: (
         ("判断", JUDGMENT),
         ("操作计划", "plan"),
-        ("长期价值与备忘", ("long_term", "watch", "caveats", "background_brief", "background_notes")),
+        (
+            "长期价值与备忘",
+            ("outlook", "long_term", "watch", "caveats", "background_brief", "background_notes"),
+        ),
     ),
 }
 

@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .bundle import DIGEST, DOCUMENT, MAX_BYTES, TTL, digest, fixed, pending_review
 from .presentation import read
-from .results import acknowledge, assembled, identity, receipts
+from .results import acknowledge, assembled, check_receipts, receipts
 
 URL = "https://quantpixie.com/_publish/view"
 SCOPE = "advisor-view-v2"
@@ -149,11 +149,7 @@ class Publisher:
                 raise ValueError("render with the current receipt directory")
             parts = json.loads(sealed("index")).get("result_parts", 0)
             record = assembled(record, [json.loads(sealed(f"results-{i}")) for i in range(1, parts + 1)])
-            if any(
-                row["confirmed"] and log["confirmed"].get(identity(row)) != row["confirmed"]
-                for row in record["rows"]
-            ):
-                raise ValueError("publication log does not match the sealed receipts")
+            check_receipts(record["rows"], log)
 
         requested = self.send("begin", revision=version, files=files)
         if (

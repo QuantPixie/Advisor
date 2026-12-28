@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import fact_history, price_asks, prompts, timing, wording
-from .analytics import cite, overlays, position_checks, stress
+from .analytics import cite, outlook, overlays, position_checks, quote_basis, stress
 from .analytics import plan as plan_rules
 from .analytics.credibility import TIER_LABELS, manipulation_signals, risk_level
 from .analytics.fundamentals import position_cap_pct
@@ -44,7 +44,7 @@ from .llm import LLM, DraftRejected, ReusedResearch
 from .narration import tell
 from .research import BENCHMARK, Research
 from .reuse import memo_clock, reuse_request, reuse_verdict
-from .schemas import BULLISHNESS, STANCES, Analysis, as_asked
+from .schemas import BULLISHNESS, JUDGMENT, STANCES, Analysis, Outlook, as_asked
 from .settings import Settings
 from .sources import SourceError
 from .sources.sec import FILING_TEXT_CHARS, LEGACY_FILING_CHARS, Sec
@@ -574,6 +574,7 @@ class Analyst:
                     symbol, snapshot, trigger, news_ids
                 )
                 context.update(self._news_context(symbol, trigger_news, reports))
+                context["as_of"] = iso(utcnow())
                 context.update(manipulation_signals=signals, previous_plan=self._previous_plan(previous))
                 context["trigger"]["detail"] = note or None
                 context["coverage"].update(
@@ -779,6 +780,50 @@ class Analyst:
             # Keep the rule of origin next to each refusal, without copying its text into timing.
             reasons = [refusal.text for refusal in refusals]
             codes = [refusal.code for refusal in refusals]
+            # Only demonstrated contradictions block a draft. A possible gap or a crossed review
+            # level is research evidence, never a change to a plan, a verdict or a broker instruction.
+            basis = context.get("quote_basis")
+            if basis:
+                found["quote_basis"] = basis
+                found["quote_recheck"] = outlook.changed_quote(
+                    basis, self._research.quote(symbol), ruled, utcnow()
+                )
+            for key, value in judgment.items():
+                if key == "research":
+                    continue
+                part = "judgment" if key in JUDGMENT else "plan" if key == "plan" else "horizon"
+                for line in outlook.sentences(value):
+                    if quote_basis.close_conflicts(line, basis, written_at=utcnow()):
+                        reasons.append(
+                            wording.say("{key} 把最新成交价写成了常规收盘价，请按行情时点更正。", key=key)
+                        )
+                    elif quote_basis.displaced_news(line, context["trigger_news"], utcnow()):
+                        reasons.append(
+                            wording.say("{key} 把美东盘后的消息写到了次日，请按来源的纽约时间更正。", key=key)
+                        )
+                    else:
+                        continue
+                    codes.append("quote_" + part)
+                    break
+            if (
+                context["risk_review"]["binary"]
+                and (snapshot["market"] or {}).get("price")
+                and not draft.outlook.shock
+            ):
+                reasons.append(
+                    wording.say("重大事件须在 outlook.shock 写明解决、延期、失败三条路径和不利价格区间。")
+                )
+                codes.append("event_shock")
+                found["requires_horizon_rewrite"] = True
+            if (
+                draft.outlook.shock
+                and (spot := (snapshot["market"] or {}).get("price"))
+                and draft.outlook.shock.price_high >= spot
+            ):
+                reasons.append(wording.say("不利跳空区间的上限须低于本次研判所用的股价。"))
+                codes.append("event_shock")
+                found["requires_horizon_rewrite"] = True
+            found["event_gap"] = outlook.gap(ruled, (snapshot["market"] or {}).get("price"))
             for code, problems in (
                 ("events", events),
                 ("exits", exits),
@@ -838,6 +883,11 @@ class Analyst:
                 news={f"n{row['id']}": row for row in self._store.news_by_ids(shown)},
                 sections=set(evidence),
             )
+            # A field containing only an invented citation may have become empty.
+            try:
+                Outlook.model_validate(cite.plain_all(result["outlook"]))
+            except ValueError as exc:
+                raise DraftRejected(wording.say("去掉引注后五日判断不完整，原计划保留。")) from exc
             # Where the rules changed the stance the model wrote, its prose still argues for the other one:
             # the page says so already, and a second reader would only repeat it.
             conflicts = (
@@ -873,6 +923,9 @@ class Analyst:
             else getattr(first_receipt, "research_state", "")
         )
         with timing.stage("validation"):
+            # Record the final input before condensing the option chain. The comparison uses the
+            # same cutoff and supporting material for both readings of the report.
+            evidence_key = outlook.evidence_key(material(), receipt.memo, receipt.advice)
             # Keep the analyst's preference apart from the executable uses. A custom prompt or
             # invented contract cannot turn this comparison into an order or a verified first choice.
             choice = analysis.plan.options.stock_replacement.strip()
@@ -942,10 +995,36 @@ class Analyst:
             }
             if not self._store.versions_current(versions):
                 raise DraftRejected(wording.say("研判期间新闻原文有更新，请按最新版本重新研判。"))
+            written = utcnow()
+            # News collection can close earlier than memo writing or quotation checks.
+            # A late memo must not mask a separate company disclosure during the run.
+            clock = outlook.evidence_clock(context["as_of"], written, receipt.memo_at, page_checks)
+            revisions = {item["ref"]: item.get("revision") for item in context["trigger_news"]}
+            study = outlook.snapshot(
+                result,
+                previous,
+                [item | {"revision": revisions.get(f"n{item['id']}")} for item in trigger_news],
+                cutoff=clock,
+                written=written,
+                spot=market.get("price"),
+                basis=context.get("quote_basis"),
+                latest=self._research.quote(symbol),
+                state=research_state,
+                searches=len(receipt.searches),
+                available=searching,
+            )
+            study["news_cutoff"] = context["as_of"]
+            study["paired"] = {
+                "material": evidence_key,
+                "trigger": trigger,
+                "cutoff": study["cutoff"],
+                "advice_v1": result["stance"],
+                "forecast_v1": [result["outlook"][key] for key in outlook.BANDS],
+            }
             advisory_id = self._store.add_advisory(
                 {
                     "symbol": symbol,
-                    "created_at": iso(utcnow()),
+                    "created_at": iso(written),
                     "trigger": trigger,
                     "news_ids": [article["id"] for article in trigger_news],
                     "stance": result["stance"],
@@ -965,6 +1044,8 @@ class Analyst:
                             fact for item in context["trigger_news"] for fact in item["observations"]
                         ],
                         "input_coverage": context["coverage"],
+                        "quote_basis": context.get("quote_basis"),
+                        "study": study,
                         "draft_check": {
                             "passed": True,
                             "account_as_of": checked_at,
@@ -1009,6 +1090,12 @@ class Analyst:
                                 "title": article["title"],
                                 "publisher": article["publisher"],
                                 "published_at": article["published_at"],
+                                "received_at": article.get("fetched_at"),
+                                **(
+                                    self._store.filing_clock(article["uid"])
+                                    if article["source"] == "sec"
+                                    else {}
+                                ),
                                 "url": article["url"],
                             }
                             for article in trigger_news
@@ -1296,14 +1383,19 @@ class Analyst:
         )
         return {
             "company_history": fact_history.material(history[:8]),
+            "risk_review": outlook.risk_signals(trigger_news),
             "trigger_news": [
                 {
                     "ref": f"n{article['id']}",
+                    "revision": observed[article["id"]][0]["revision"] if article["id"] in observed else None,
                     "version_id": observed[article["id"]][0]["version_id"]
                     if article["id"] in observed
                     else None,
                     "observations": fact_history.material(observed.get(article["id"], [])),
                     "published_at": article["published_at"],
+                    "published_et": quote_basis.eastern(article["published_at"]),
+                    "received_at": article.get("fetched_at"),
+                    **(self._store.filing_clock(article["uid"]) if article["source"] == "sec" else {}),
                     "publisher": article["publisher"],
                     "source_grade": wording.say(TIER_LABELS[article["tier"]]),
                     "title": article["title"],
@@ -1394,6 +1486,7 @@ class Analyst:
         return {
             "as_of": iso(utcnow()),
             "price_data": PRICE_DATA[snapshot["data_mode"]],
+            "quote_basis": snapshot.get("quote_basis"),
             "symbol": symbol,
             "company": {"name": snapshot["name"], **(snapshot["profile"] or {})},
             "reader_position": snapshot["position"]
@@ -1424,5 +1517,7 @@ class Analyst:
                 "headline": previous["headline"],
                 "price_then": previous["price"],
                 "conviction": previous["conviction"],
+                "outlook": previous["analysis"].get("outlook"),
+                "review_at": (previous["context"].get("study") or {}).get("review_at"),
             },
         }
