@@ -92,7 +92,10 @@ test("both languages have working internal links, assets, canonical and sharing 
       let target = url.pathname;
       if (target.endsWith("/")) target += "index.html";
       assert.ok(existsSync("dist" + target), path + " -> " + target);
-      if (url.hash) assert.ok(read(target).includes('id="' + url.hash.slice(1) + '"'), path + " -> " + value);
+      if (url.hash === "#/results" && /^\/(zh\/)?demo\/$/.test(url.pathname)) {
+        assert.match(read("/static/js/visitor.js"), /"results"/);
+        assert.match(read("/static/js/results.js"), /export function ResultsPage/);
+      } else if (url.hash) assert.ok(read(target).includes('id="' + url.hash.slice(1) + '"'), path + " -> " + value);
     }
   }
   for (const path of ["/", "/zh/"]) {
@@ -124,7 +127,7 @@ test("the public directory includes only approved site and dashboard assets", ()
         continue;
       }
       assert.match(asset, /^(?:i18n\/en\.json|(?:styles|intraday|longcard|guide)\.css|(?:mark|relief)\.svg|vendor\/(?:fonts\/Inter-latin(?:-ext)?\.woff2|preact-htm\.module\.js|lightweight-charts\.js)|(?:js|guide)\/(?:[a-z0-9-]+|pages\/(?:overview|events|stock|news|activity|alerts|intraday(?:-commands|-draft|-history|-marks)?|local|parallel|portfolio|models|team|settings|calibration))\.js)$/);
-      const src = /^js\/(?:api|session|visitor|market|public-overview|documents)\.js$/.test(asset) ? "readonly/" + asset.slice(3)
+      const src = /^js\/(?:api|session|visitor|market|public-overview|documents|results|outcomes)\.js$/.test(asset) ? "readonly/" + asset.slice(3)
         : /^guide\/(?:guide-)?session\.js$/.test(asset) ? "readonly/session.js"
         : "../advisor/web/" + asset.replace(/^guide\/(?=api\.js$)/, "js/guide-").replace(/^guide\//, "js/");
       assert.deepEqual(readFileSync("dist/static/" + asset), readFileSync(src), asset);

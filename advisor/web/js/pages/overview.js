@@ -210,10 +210,18 @@ function Attention({ plan, urgent, unattended, stepIds, arrangements, plans, tra
   const [, retold] = useState(0);
   useLive(["kept"], () => retold((count) => count + 1), 0);
   const asked = (item) => !kept(item.symbol, plans[item.symbol]).has(item.kind === "exit" ? putOff(item.step, item.due) : itemKey(item.kind, item.step));
-  const due = plan.filter((item) => item.status === "due" && (item.kind !== "exit" || asked(item))), ahead = plan.filter((item) => item.status !== "due");
+  // A signed edition or a tab left open can outlive a scheduled check. Its date
+  // stops being upcoming without deciding anything about the event itself.
+  const now = Date.now(), horizon = now + 7 * 86400000;
+  const due = plan.filter((item) => item.status === "due" && (item.kind !== "exit" || asked(item)));
+  const ahead = plan.filter((item) => {
+    const when = Date.parse(item.due);
+    return item.status === "waiting" && now < when && when <= horizon;
+  });
   const count = due.length + urgent.length;
   const same = (left, right) => left.symbol === right.symbol && left.step === right.step;
-  const early = arrangements.filter((item, index) => arrangements.findIndex((row) => same(row, item)) === index && !due.some((row) => same(row, item)) && asked(item));
+  const early = arrangements.filter((item, index) => (item.due == null || Date.parse(item.due) > now)
+    && arrangements.findIndex((row) => same(row, item)) === index && !due.some((row) => same(row, item)) && asked(item));
   const beyond = early.filter((item) => !ahead.some((row) => same(row, item)));
   const toCard = (item) => cardLink({ symbol: item.symbol, planId: plans[item.symbol], focus: itemKey(item.kind, item.step) });
   // The lines nothing stands ready for; their price coming would only tell the reader. Where orders may
@@ -335,6 +343,8 @@ function Scorecard() {
 
 function ScoreDetails() {
   const { data, error, reload } = useAsync(() => api.get("/scorecard"), []);
+  useLive(["advisory"], detail => { if (visitor && detail?.edition) reload(); }, 0);
+  if (visitor && data) return html`<${visitor.ResultsSummary} record=${error ? null : data.record} />`;
   if (!data) return html`<${Card} title="建议复盘" icon="scale">
     ${error ? html`<div class="row wrap">${error.message} <button class="btn" onClick=${reload}>重试</button></div>`
       : html`<span class="spinner"></span>`}

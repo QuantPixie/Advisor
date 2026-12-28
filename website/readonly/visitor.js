@@ -4,7 +4,7 @@ import { html } from "./i18n.js";
 import { api, quoteFeed, reviewNotice } from "./api.js";
 import { useLayoutEffect, useState } from "./lib.js";
 import { home, names, tr, tutorial } from "./market.js";
-import { Icon, Modal } from "./ui.js";
+import { Icon, Modal, onDemand } from "./ui.js";
 import * as overview from "./public-overview.js";
 
 // The viewer has its own theme switch and can follow the system preference.
@@ -17,7 +17,10 @@ window.addEventListener("qp:theme", syncBrowserColor);
 
 const label = tr("Read only", "只读演示");
 const brand = tr("Advisor · Read only", "Advisor · 只读演示");
-const pages = ["", "stock", "news", "alerts", "activity", "team", "settings", "intraday", "models"];
+const pages = ["", "results", "stock", "news", "alerts", "activity", "team", "settings", "intraday", "models"];
+const resultsLabel = tr("Track record", "公开战绩");
+const ResultsPage = onDemand(() => import("./results.js"), "ResultsPage");
+const ResultsSummary = onDemand(() => import("./results.js"), "ResultsSummary");
 function allows({path, params}) {
   const [page = "", sub] = path;
   if (!pages.includes(page)) return false;
@@ -194,4 +197,5 @@ function Offline() {
 
 const disclaimer = tr("Holdings and fills come from the paper account. AI analysis and translations can be wrong.",
   "持仓和成交仅来自独立模拟盘。AI 研判和翻译可能出错，不构成投资建议。");
-export const visitor = { pages, allows, label, brand, disclaimer, tutorial, Host, Footer, Review, Offline, ...overview };
+export const visitor = { pages, allows, label, brand, disclaimer, tutorial, Host, Footer, Review, Offline,
+  resultsLabel, ResultsPage, ResultsSummary, ...overview };

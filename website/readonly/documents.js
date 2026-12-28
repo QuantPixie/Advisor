@@ -8,7 +8,7 @@ export class ApiError extends Error {
 }
 const notFound = () => new ApiError(404, tr("No public record", "暂无公开记录"));
 const unavailable = () => new ApiError(503, tr("Waiting for a verified update.", "正在等待核验后的更新。"));
-const file = /^(?:index|pulse|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9]\d{0,8})|chart-(?:NVDA|AAPL|TSLA)-(?:(?:1m|5m|15m|30m|1h|4h)(?:-ext)?|1d|1w|1mo)|(?:(?:en|zh)-)?(?:news|stories)-\d{1,5})$/;
+const file = /^(?:index|pulse|results-[1-9]\d?|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9]\d{0,8})|chart-(?:NVDA|AAPL|TSLA)-(?:(?:1m|5m|15m|30m|1h|4h)(?:-ext)?|1d|1w|1mo)|(?:(?:en|zh)-)?(?:news|stories)-\d{1,5})$/;
 const memory = new Map();
 const readJSON = async path => {
   const reply = await fetch(path, { credentials: "omit", cache: "no-store", redirect: "error",
@@ -31,6 +31,23 @@ export function documentFor(name, age = Infinity) {
   return pending;
 }
 export const localized = name => documentFor(language + "-" + name);
+
+export async function scorecard() {
+  const [index, card] = await Promise.all([documentFor("index"), localized("scorecard")]);
+  if (!card.record) return card;
+  const rows = [...card.record.rows];
+  const stale = () => { revision(); throw unavailable(); };
+  if (index.asof !== card.record.asof) stale();
+  for (let i=1; i<=index.result_parts; i+=4) {
+    const names = Array.from({length:Math.min(4,index.result_parts-i+1)}, (_,n)=>"results-"+(i+n));
+    for (const part of await Promise.all(names.map(name=>documentFor(name)))) {
+      if (part.asof!==index.asof) stale();
+      rows.push(...part.rows);
+    }
+  }
+  if (rows.length !== Object.values(index.reports).reduce((a,b)=>a+b,0)) stale();
+  return {...card, record:{...card.record, rows}};
+}
 export function revision() {
   for (const key of memory.keys()) if (key !== "pulse" && key !== "index")
     memory.delete(key);

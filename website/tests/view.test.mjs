@@ -280,6 +280,70 @@ test("cached charts keep the same style policy after revalidation in both locale
   }
 });
 
+test("a signed public record cannot skip a loss, change language or silently reset tracking", async()=>{
+  const {send,get}=await instance();
+  const market=intervals.map(i=>["chart-NVDA-"+i,JSON.stringify(series(i.split("-")[0]))]);
+  market.push(["pulse",JSON.stringify(pulse)]);
+  assert.equal((await send("market",{items:market})).status,204);
+  const since=now-3000000;
+  const edition=(asof, count=2)=>{
+    const {data}=library(asof);
+    const history=Array.from({length:count},(_,i)=>({symbol:"NVDA",id:i+1,stance:"buy",
+      created_at:new Date((since+100+i)*1000).toISOString()}));
+    data.index.reports.NVDA=count;
+    const removed={total:0,paired:[0,0,0],behind:[0,0,0]};
+    const result={since,asof,absent:{history:removed,forward:removed},
+      rows:history.map(({symbol,id,stance},i)=>({symbol,id,stance,written:since+100+i,confirmed:since+2000,
+        windows:[["2026-12-01","2026-12-08",id===count ? -4 : 6,2,false],null,null]}))};
+    if (count>1024) {
+      data.index.result_parts=1;
+      data["results-1"]={...result,rows:result.rows.splice(1024)};
+    }
+    for (const lang of ["en","zh"]) {
+      data[lang+"-scorecard"]={record:structuredClone(result)};
+      data[lang+"-stock-NVDA"].history=history;
+      for (const row of history) data[lang+"-report-"+row.id]={
+        ...blank("trigger news_ids conviction importance price model"),...row,
+        context:{},headline:"Fictional report",analysis:{summary:"Illustrative"},
+      };
+    }
+    return data;
+  };
+  const commit=async data=>{
+    const revision=data.index.asof;
+    const files=Object.fromEntries(Object.entries(data).map(([k,v])=>
+      [k,createHash("sha256").update(JSON.stringify(v)).digest("hex")]));
+    const request=await send("begin",{revision,files});
+    assert.equal(request.status,200);
+    const requested=await request.json();
+    for (let i=0;i<requested.length;i+=64) {
+      const items=requested.slice(i,i+64).map(k=>[k,JSON.stringify(data[k])]);
+      assert.equal((await send("stage",{revision,items})).status,204);
+    }
+    return (await send("commit",{revision})).status;
+  };
+  assert.equal(await commit(edition(now-7)),204);
+  const omitted=edition(now-6);
+  for (const lang of ["en","zh"]) omitted[lang+"-scorecard"].record.rows.pop();
+  assert.equal(await commit(omitted),422);
+  const mixed=edition(now-5);
+  mixed["en-scorecard"].record.rows[1].windows[0][2]=20;
+  assert.equal(await commit(mixed),422);
+  const reset=edition(now-4);
+  for (const lang of ["en","zh"]) delete reset[lang+"-scorecard"].record;
+  assert.equal(await commit(reset),422);
+  assert.equal((await (await get("zh-scorecard")).json()).record.rows[1].windows[0][2],-4);
+  assert.equal(await commit(edition(now-3,1025)),204);
+  const page=await (await get("results-1")).json();
+  assert.equal(page.rows.length,1);
+  assert.equal(page.rows[0].id,1025);
+  assert.equal(page.rows[0].windows[0][2],-4);
+  const stale=edition(now-2,1025);
+  stale["results-1"].asof--;
+  assert.equal(await commit(stale),422);
+  assert.equal((await (await get("index")).json()).asof,now-3);
+});
+
 test("an item hold keeps independent report links stable and releases both languages together", async()=>{
   const {send,get}=await instance();
   const market=intervals.map(i=>["chart-NVDA-"+i,JSON.stringify(series(i.split("-")[0]))]);

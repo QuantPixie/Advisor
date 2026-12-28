@@ -385,7 +385,9 @@ class Newsroom:
             feed,
         )
 
-    async def headlines(self, symbol: str, name: str, since: datetime) -> list[dict[str, Any]]:
+    async def headlines(
+        self, symbol: str, name: str, since: datetime, *, source_timeout: float | None = None
+    ) -> list[dict[str, Any]]:
         """What the sources say of any stock right now, newest first. Asked for, and kept nowhere:
         only a watched stock's news is stored, clustered and judged."""
         days = max(1, (utcnow() - since).days)
@@ -401,6 +403,16 @@ class Newsroom:
                     self._guarded("google_news", self._rss.google_news(symbol, name, since, days)),
                 )
             )
+        if source_timeout is not None:
+            # A slow feed must not cancel headlines already returned by another feed.
+            async def timely(request: Any) -> list[dict[str, Any]] | None:
+                try:
+                    async with asyncio.timeout(source_timeout):
+                        return await request
+                except TimeoutError:
+                    return None
+
+            asked = [(key, feed, timely(request)) for key, feed, request in asked]
         articles = await self._selected(asked)
         return sorted(
             (article for article in articles if article.get("title")),

@@ -59,7 +59,7 @@ a { text-decoration: none; }
 .button .icon { width: 1.125rem; height: 1.125rem; }
 .button:active { transform: scale(0.98); }
 .entry { display: flex; flex-wrap: wrap; align-items: center; gap: 0.875rem; }
-.more, .text-link, .article a:not(.button), .faq a, .fetch p a, .answers a { color: var(--highlight); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.more, .text-link, .article a:not(.button), .faq a, .fetch p a, .answers a, .ways p a { color: var(--highlight); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .more, .text-link { display: inline-flex; align-items: center; gap: 0.375rem; }
 .more { font-size: var(--tiny); }
 .more .icon { width: 1rem; height: 1rem; }

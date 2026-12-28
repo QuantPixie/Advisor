@@ -5,7 +5,8 @@ const now = () => Math.floor(Date.now() / 1000);
 const allowed = ["NVDA", "AAPL", "TSLA"];
 const instrument = s => allowed.includes(s);
 const chart = /^chart-(NVDA|AAPL|TSLA)-((?:1m|5m|15m|30m|1h|4h)(?:-ext)?|1d|1w|1mo)$/;
-const fixed = /^(?:index|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9]\d{0,8})|(?:(?:en|zh)-)?(?:news|stories)-\d{1,5})$/;
+const fixed = /^(?:index|results-[1-9]\d?|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9]\d{0,8})|(?:(?:en|zh)-)?(?:news|stories)-\d{1,5})$/;
+const resultsPerFile = 1024;
 export const viewName = k => typeof k === "string" && (fixed.test(k) || chart.test(k) || k === "pulse");
 const scope = "advisor-view-v2";
 const headers = {
@@ -115,6 +116,13 @@ function validIndex(v) {
   // Older seals contain only the source-language news archive. A bilingual
   // seal must contain both complete localizations and all original excerpts.
   let fields = "asof symbols reports batches buckets sources";
+  if (Object.hasOwn(v || {},"result_parts")) {
+    if (!isObject(v.reports) || !Object.values(v.reports).every(int) ||
+        !int(v.result_parts) || !v.result_parts ||
+        v.result_parts!==Math.floor((Object.values(v.reports).reduce((a,b)=>a+b,0)-1)/resultsPerFile))
+      return false;
+    fields += " result_parts";
+  }
   if (v?.languages) {
     if (!equal(v.languages,["en","zh"])) return false;
     fields += " languages";
@@ -146,6 +154,7 @@ function complete(index, files) {
   const needed = ["index", ...index.batches, ...index.buckets.map(k=>"stories-"+k)];
   const originals = needed.slice(1);
   for (const lang of index.languages || []) needed.push(...originals.map(name=>lang+"-"+name));
+  for (let i=1;i<=index.result_parts;i++) needed.push("results-"+i);
   const total = Object.values(index.reports).reduce((sum,n)=>sum+n,0);
   if (total>40000 || total*2>Object.keys(files).length) return false;
   for (const lang of ["en","zh"]) {
@@ -157,6 +166,33 @@ function complete(index, files) {
 }
 const report = row => exact(row,reportKeys) && int(row.id) && instrument(row.symbol) &&
   isObject(row.context) && isObject(row.analysis) && !!row.analysis.summary && !!row.headline;
+const day = text => typeof text === "string" && /^\d{4}-\d{2}-\d{2}$/.test(text) &&
+  Number.isFinite(Date.parse(text)) && new Date(text).toISOString().slice(0,10) === text;
+function validRecord(value) {
+  if (!exact(value,"since asof absent rows") || !int(value.asof) || !value.asof ||
+      !exact(value.absent,"history forward") || !Array.isArray(value.rows) || value.rows.length>resultsPerFile ||
+      !(value.since===null || int(value.since) && value.since>0 && value.since<=value.asof))
+    return false;
+  for (const counts of Object.values(value.absent)) {
+    if (!exact(counts,"total paired behind") || !int(counts.total) || !value.since && counts.total ||
+        ![counts.paired,counts.behind].every(a=>Array.isArray(a) && a.length===3 && a.every(int)) ||
+        !counts.paired.every((n,i)=>counts.behind[i]<=n && n<=counts.total)) return false;
+  }
+  const ids = new Set();
+  for (const row of value.rows) {
+    if (!exact(row,"id symbol written stance confirmed windows") || !instrument(row.symbol) ||
+        !int(row.id) || !row.id || ids.has(row.id) || !int(row.written) || !row.written || row.written>value.asof ||
+        !["buy","accumulate","hold","watch","reduce","avoid"].includes(row.stance)) return false;
+    ids.add(row.id);
+    const at = row.confirmed;
+    if (value.since && row.written>value.since
+      ? !int(at) || at>value.asof || at!==0 && at<row.written : at!==null) return false;
+    if (!Array.isArray(row.windows) || row.windows.length!==(at===0?0:3) ||
+      !row.windows.every(w=>w===null || Array.isArray(w) && w.length===5 && day(w[0]) && day(w[1]) &&
+        w[0]<w[1] && w.slice(2,4).every(n=>n===null || Number.isFinite(n)) && typeof w[4]==="boolean")) return false;
+  }
+  return true;
+}
 export function validView(name,v) {
   if (!viewName(name)) return false;
   if (!fixed.test(name)) return validMarket(name,v);
@@ -168,13 +204,14 @@ export function validView(name,v) {
   if (factory) return exact(v,factoryKeys) && v.status?.account===null &&
     !v.settings?.trading?.enabled && !v.settings?.trading?.standing;
   if (name==="index") return validIndex(v);
+  if (name.startsWith("results-")) return validRecord(v) && v.rows.length>0;
   if (archive.startsWith("news-")) return Array.isArray(v) && v.length<=10000 && v.every(row=>
     subset(row,newsKeys) && int(row.id) && row.symbols?.length && row.symbols.every(instrument));
   if (archive.startsWith("stories-")) return Array.isArray(v) && v.every(row=>
     subset(row,details) && int(row.id) && int(row.bucket) && row.bucket<32 && row.id%128===Number(archive.slice(8)));
   if (name.endsWith("-home")) return exact(v,homeKeys) && Array.isArray(v.watchlist) &&
     !v.trading?.enabled && v.watchlist.every(row=>instrument(row.symbol));
-  if (name.endsWith("-scorecard")) return isObject(v);
+  if (name.endsWith("-scorecard")) return isObject(v) && (!Object.hasOwn(v,"record") || validRecord(v.record));
   if (name.includes("-report-")) return report(v) && name.endsWith("-"+v.id);
   return exact(v,stockKeys) && name.endsWith("-"+v.symbol) && instrument(v.symbol) &&
     !v.trading?.enabled && quote(v.quote) && (!v.advisory || report(v.advisory) && v.advisory.symbol===v.symbol) &&
@@ -344,7 +381,25 @@ async function update(storage,data) {
       if (!["1d","1w","1mo"].includes(interval) && !fresh(marketTime(await storage.get(name+"-ext")))) return empty(409);
     }
   }
+  let firstRecord;
+  const extra=[];
+  for (let i=1;i<=index.result_parts;i++) {
+    const name="results-"+i;
+    const part=JSON.parse(await storage.get(keyFor(name,next.files[name])));
+    if (part.asof!==revision || i<index.result_parts && part.rows.length!==resultsPerFile) return empty(422);
+    extra.push(part);
+  }
   for (const lang of ["zh","en"]) {
+    const score=lang+"-scorecard";
+    const {record}=JSON.parse(await storage.get(keyFor(score,next.files[score])));
+    if (lang==="zh") firstRecord=record;
+    else if (!equal(record,firstRecord)) return empty(422);
+    if (current?.resultsSince && current.resultsSince!==record?.since) return empty(422);
+    if (record && record.asof!==revision || extra.length && (record?.rows.length!==resultsPerFile ||
+        extra.some(part=>part.since!==record.since || !equal(part.absent,record.absent)))) return empty(422);
+    const all = record ? [...record.rows, ...extra.flatMap(part=>part.rows)] : [];
+    const results=new Map(all.map(row=>[row.id,row]));
+    if (all.length!==results.size) return empty(422);
     const visible = new Set(index.report_ids);
     const home=lang+"-home";
     const dashboard=JSON.parse(await storage.get(keyFor(home,next.files[home])));
@@ -354,11 +409,19 @@ async function update(storage,data) {
       const page=JSON.parse(await storage.get(keyFor(stock,next.files[stock])));
       if (page.history.length!==index.reports[symbol]) return empty(422);
       if (index.report_ids && page.history.some(row=>!visible.delete(row.id))) return empty(422);
+      if (record) for (const row of page.history) {
+        const result=results.get(row.id);
+        if (!result || result.symbol!==symbol || result.stance!==row.stance ||
+            result.written*1000!==Date.parse(row.created_at)) return empty(422);
+        results.delete(row.id);
+      }
     }
+    if (results.size) return empty(422);
   }
   // A single catalog swap makes the new generation readable. Incomplete or
   // superseded uploads never become visible, even under guessed report ids.
-  await storage.put("current",{asof:revision,symbols:index.symbols,files:next.files});
+  await storage.put("current",{asof:revision,symbols:index.symbols,files:next.files,
+    ...(firstRecord?.since ? {resultsSince:firstRecord.since} : {})});
   await storage.delete("staging");
   await dispose(storage,current,next);
   return empty(204);

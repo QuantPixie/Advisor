@@ -24,6 +24,7 @@ from test_service import Broker, asking, connect, planned, priced, resting
 
 import advisor.alert_calendar
 import advisor.planner
+from advisor import wording
 from advisor.api import create_app
 from advisor.config import Config
 from advisor.settings import ENV_OVERRIDES
@@ -110,6 +111,53 @@ def dashboard(path: Path, port: int) -> Any:
         e.settings.update({"trading": {"enabled": True, "standing": True, "standing_on_model": True}})
 
     e.start = start
+
+    @app.post("/test-only/pick")
+    async def pick() -> dict:
+        # This fixture adds a research-only idea, never a watch or a position.
+        news = {
+            "source": "example",
+            "publisher": "Example Wire",
+            "symbols": ["XMPL"],
+            "published_at": iso(utcnow() - timedelta(hours=2)),
+            "url": "https://example.org/xmpl/new-order",
+            "title": "XMPL announces a new supply agreement",
+        }
+        e.connections.movers = broker
+        broker.movers = AsyncMock(return_value={"most_active": [{"symbol": "XMPL"}]})
+        quotes = await DemoBroker.quotes(broker, ["XMPL"])
+        quotes["XMPL"]["as_of"] = iso(utcnow())
+        broker.quotes = AsyncMock(return_value=quotes)
+        other = news | {
+            "title": "XMPL previously warned of supply delays",
+            "url": "https://example.org/xmpl/delays",
+            "published_at": iso(utcnow() - timedelta(days=2)),
+        }
+        e.newsroom.headlines = AsyncMock(return_value=[news, other])
+        zh = wording.language() == "zh"
+        fake.shortlist = {
+            "picks": [
+                {
+                    "symbol": "XMPL",
+                    "additional_shares": 0,
+                    "source_ref": "XMPL:1",
+                    "reason": "新供货合同可能带来增量订单，尚需核对交付条款。"
+                    if zh
+                    else "The supply agreement could add orders. Check the delivery terms.",
+                    "invalidation": "客户取消供货合同，或公司宣布交付延期。"
+                    if zh
+                    else "The customer cancels the agreement or the company delays deliveries.",
+                }
+            ]
+        }
+        return {"isolated": True}
+
+    @app.post("/test-only/end-pick")
+    async def end_pick() -> dict:
+        fake.shortlist = None
+        e.connections.movers = None
+        del broker.quotes, broker.movers, e.newsroom.headlines
+        return {"isolated": True}
 
     @app.post("/test-only/price")
     async def move(body: dict[str, Any]) -> dict[str, Any]:

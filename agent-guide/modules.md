@@ -2,6 +2,9 @@
 
 | Change | Place |
 | --- | --- |
+| Upcoming events | `Planner.pending` and `Attention` in `pages/overview.js` use the next seven days only. Keep decisions due and waiting checks separate. See `tests/test_service.py` and `website/tests/visitor.mjs`. |
+| On-demand stock picks | `allocation.py`, `pick_research.py`, `newsroom.headlines`, `analytics/track.last_week`, the allocation prompt and `web/js/allocation.js`. Check `tests/test_pick_research.py`, `tests/test_service.py` and `tests/browser/allocation.mjs`. |
+| Public track record | Completed daily bars in `display.py`, `public_research/results.py`, `presentation.py`, `bundle.py`, `delivery.py`, `website/view.mjs` and `website/readonly/{documents,outcomes,results}.js`. Check `tests/test_public_results.py`, `website/tests/{results,view}.test.mjs` and `website/tests/visitor.mjs`. |
 | Desktop signing | `.github/workflows/desktop.yml`, `desktop/apple-signing.sh`, `dist.mjs` and `sign-python.cjs`. Check `desktop/signing.test.cjs` and the native runner verification before releasing. |
 | Interruptions and split warnings | `trading.py`, `planner.py`, `store.py`, `analytics/splits.py` and `research.py`. Check `tests/test_standing_recovery.py`, `test_share_units.py` and `test_shutdown.py`. |
 | Always-on deployment | `Dockerfile`, `compose.yaml`, `advisor/container.py`, `tests/test_container.py` and `.github/workflows/container.yml`. Keep host publishing on loopback. The local desktop warning uses `__main__.serve`, `api.session`, `web/js/app.js` and `desktop/src/main.rs`. |

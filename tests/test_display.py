@@ -52,6 +52,9 @@ async def test_capture_is_local_selected_and_matches_product_charts(engine, tmp_
             assert raw["prev_close"] == expected["prev_close"]
             assert "news" not in raw and "advisories" not in raw
         assert (out / "pulse.json").is_file() and (out / "stock-NVDA.json").is_file()
+        settled = json.loads((out / "benchmark.json").read_bytes())["settled"]
+        assert set(settled) == {"NVDA", "SPY"}
+        assert settled == await engine.research.reference_bars(["NVDA", "SPY"])
         assert not engine.research.refresh_portfolio.called
     finally:
         running.cancel()

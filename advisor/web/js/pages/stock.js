@@ -2,7 +2,7 @@ import "../../vendor/lightweight-charts.js";
 // One stock: the verdict first, then every piece of evidence behind it.
 
 import { useQuoteFeed } from "../visitor.js";
-import { confirmAnalysis, api, query } from "../api.js";
+import { ApiError, confirmAnalysis, api, query } from "../api.js";
 import { JobUsage } from "../model-usage.js";
 import { AttemptTimes } from "../analysis-timing.js";
 import { OptionLadder, ProbabilityBar, QuarterBars, ScenarioRanges, scenarioName } from "../charts.js";
@@ -530,13 +530,19 @@ function PositionModal({ symbol, watch, synced, onClose, onSaved }) {
   <//>`;
 }
 
-function PastAdvisory({ id, current = false, onClose }) {
-  const { data, error, reload } = useAsync(() => api.get(`/advisories/${id}`), [id]);
+export function PastAdvisory({ id, current = false, onClose, expected }) {
+  const { data, error, reload } = useAsync(async () => {
+    const report = await api.get(`/advisories/${id}`);
+    // Numbers belong to one public edition. A withheld row can renumber the next.
+    if (expected && (report.symbol !== expected.symbol || report.stance !== expected.stance ||
+        report.id !== expected.id || Date.parse(report.created_at) !== expected.written * 1000)) throw new ApiError(404);
+    return report;
+  }, [id, expected]);
   useLive(["advisory"], detail => {
     if (api.readOnly && detail?.edition) reload();
   }, 0);
   useEffect(() => {
-    if (api.readOnly && error?.status === 404) onClose();
+    if (api.readOnly && error && (expected || error.status === 404)) onClose();
   }, [error]);
   const follow = (_, source) => source.url && window.open(source.url, "_blank", "noopener");
   return html`<${Drawer} title=${current ? t("这次研判的依据") : t("历史研判", "one analysis")} onClose=${onClose}>

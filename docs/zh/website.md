@@ -37,6 +37,7 @@ npm run test:browser
 - `scripts/compare.json` 是按产品类型做的对比，每一格都附官方出处。`checked` 所记日期满 120 天后，构建不再输出这张表，已经上线的页面也会自动隐藏。改日期之前，请逐条重新打开出处核对。
 - 专业页的券商实测表读取 `docs/broker-trials.json`，由 `tests/support/broker_table.py` 根据实测记录生成。
 - `scripts/demo.mjs` 从相邻的 `advisor/web/` 构建只读演示。页面、字体和样式与正式产品共用。演示专用的会话、数据读取和展示组件位于 `readonly/`，不连接正式 API。本地浏览器测试注入虚构快照，线上检查读取已发布的快照。
+- [公开战绩](paper-demo.md#公开战绩)在 `/zh/demo/#/results` 和 `/demo/#/results`。升级时先更新展示后端和网站的目录校验，再更新渲染及发布进程。验收时核对两种语言的全部、跑输、待结算和缺数据数量，并从明细打开同一份研判。回执仅由独立发布端记录。
 - 在线新手教程也由 `scripts/demo.mjs` 构建。看板用 import map 把 `api.js` 换成练习数据，官网的内容安全策略不允许内联脚本，所以 `buildTutorial` 把教程用到的模块另存一份到 `dist/static/guide/`，构建时就换好。`advisor/web/guide.html` 的结构变了，构建会报错停下。`tests/tutorial.mjs` 从演示页进入教程，把十项练习都走一遍，并确认没有请求发往接口。
 - `scripts/sources.en.json` 和 `scripts/sources.zh.json` 保存原站的服务商对照资料。核验结果变化时，同步更新两份资料与核验日期。
 - `assets/shots/` 是首页五步流程的截图，来自真实看板，配的是虚构公司、替身券商和假模型。截图里的页面有改动时，按[下文的办法](#重做截图)重新生成。发布目录中不得放入账户数据、凭据、Advisor 数据库或私有项目文件。

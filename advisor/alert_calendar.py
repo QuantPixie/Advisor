@@ -1,4 +1,4 @@
-"""Scheduled days off for notifications only. Order eligibility stays with the desk and broker."""
+"""Scheduled days off for notifications and reporting. Order eligibility stays with the desk and broker."""
 
 from datetime import date, timedelta
 from functools import lru_cache

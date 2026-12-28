@@ -26,6 +26,7 @@ from .archive import populate
 from .bundle import TTL, follow, mark_review, seal
 from .items import Rejected
 from .presentation import read, render
+from .results import activate
 from .reviewer import LocalReview
 
 EMPTY = (
@@ -84,6 +85,7 @@ def prepare_display(
     selection: Path | None = None,
     previous: Path | None = None,
     candidate: Path | None = None,
+    receipts: Path | None = None,
 ) -> None:
     """Build the unlocalized archive in a new, private, offline staging directory."""
     _private(target)
@@ -93,6 +95,11 @@ def prepare_display(
         raise ValueError("mount the reviewed database read-only")
     if previous and not selection:
         raise ValueError("a prior copy requires an item decision")
+    if receipts and (
+        os.access(receipts, os.W_OK)
+        or receipts.resolve() in {target.resolve(), market.resolve(), reviewed.parent.resolve()}
+    ):
+        raise ValueError("mount the separate publication receipts read-only")
     if candidate:
         _private(candidate.parent)
         if candidate.parent.resolve() in (target.resolve(), market.resolve(), reviewed.parent.resolve()):
@@ -106,17 +113,18 @@ def prepare_display(
             shutil.copyfile(reviewed, snapshot)
             info = editions.filter_copy(snapshot, json.loads(selection.read_bytes()), previous)
         shutil.copyfile(snapshot, Path(data) / "advisor.sqlite3")
-        asyncio.run(render(Path(data), market, target))
+        asof = info.get("request", {}).get("asof")
+        asyncio.run(render(Path(data), market, target, confirmations=receipts, asof=asof))
         editions.record(target, snapshot, info, candidate)
 
 
-def publishable(reviewed: Path, market: Path, directory: Path) -> dict:
+def publishable(reviewed: Path, market: Path, directory: Path, *, receipts: Path | None = None) -> dict:
     """Original single-archive deployment, for sites without an offline translator."""
     _private(directory)
     if directory.resolve() in (market.resolve(), reviewed.parent.resolve()):
         raise ValueError("use a dedicated display directory")
     with tempfile.TemporaryDirectory() as stage:
-        prepare_display(reviewed, market, Path(stage))
+        prepare_display(reviewed, market, Path(stage), receipts=receipts)
         index = seal(Path(stage), directory)
         return {"documents": len(index["files"]), "asof": index["asof"]}
 
@@ -169,14 +177,14 @@ def localize(
                 pending.write(json.dumps(jobs, ensure_ascii=False).encode())
             os.replace(pending.name, queue)
         if languages.pending:
-            if state:
+            if state and rejected is not None:
                 audit["selectable"] = editions.select(state, source, directory, rejected)
             return audit
         if state:
             now = int(time.time())
             if not now - TTL + 90 <= read(source, "index")["asof"] <= now + 30:
                 raise ValueError("stale review, prepare a fresh reading")
-        if "request" in info:
+        if state and "request" in info:
             prior = info["request"]["prior"]
             if prior and editions.prior_edition(state, directory) != prior:
                 raise ValueError("superseded prior edition")
@@ -191,6 +199,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--licensed-display", action="store_true", required=True)
     stages = parser.add_subparsers(dest="stage", required=True)
+    stages.add_parser("init-receipts").add_argument("--receipts", type=Path, required=True)
     first = stages.add_parser("review")
     for name in ("source", "model", "cache", "output"):
         first.add_argument("--" + name, type=Path, required=True)
@@ -207,6 +216,7 @@ def main() -> None:
         bilingual.add_argument("--" + name, type=Path, required=True)
     for stage in (second, prepare):
         stage.add_argument("--reviewed", type=Path, required=True)
+        stage.add_argument("--receipts", type=Path)
     for stage in (second, prepare, stages.add_parser("tape")):
         stage.add_argument("--market", type=Path, required=True)
         stage.add_argument("--directory", type=Path, required=True)
@@ -216,6 +226,9 @@ def main() -> None:
         parser.error("run in an isolated network namespace")
     if any(k.startswith(("ADVISOR_", "ALPACA_", "APCA_", "OPENAI_")) for k in os.environ):
         parser.error("clear the operator environment first")
+    if args.stage == "init-receipts":
+        activate(args.receipts, int(time.time()))
+        return
     if args.stage == "review":
         result = review(args.source, args.model, args.cache, args.output, args.device)
     elif args.stage == "prepare":
@@ -226,6 +239,7 @@ def main() -> None:
             selection=args.selection,
             previous=args.previous,
             candidate=args.candidate,
+            receipts=args.receipts,
         )
         return
     elif args.stage == "review-pending":
@@ -236,7 +250,7 @@ def main() -> None:
             args.source, args.cache, args.queue, args.directory, state=args.state, attempted=args.attempted
         )
     elif args.stage == "render":
-        result = publishable(args.reviewed, args.market, args.directory)
+        result = publishable(args.reviewed, args.market, args.directory, receipts=args.receipts)
     else:
         _private(args.directory)
         if args.directory.resolve() == args.market.resolve():

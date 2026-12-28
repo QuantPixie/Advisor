@@ -31,8 +31,20 @@ from advisor.util import MARKET_TZ, market_day, trade_day
 
 from .projection import SYMBOLS
 from .reports import VALUATION, earnings, fundamentals, holdability, market, options, view
+from .results import pages, receipts, results
 
 VIEWS = ("zh", "en")
+# Only the fields the site accepts from the empty display service. New dashboard
+# state stays local even if a later version adds it to the same API response.
+HOME_FIELDS = (
+    "data_mode market_error market_open stream benchmark watchlist advisories plan review_progress "
+    "arrangements unattended unattended_steps urgent stats llm_ready queue trading"
+).split()
+STOCK_FIELDS = (
+    "symbol data_mode sparkline asof profile filings earnings market options fundamentals valuation "
+    "holdability moves setting name quote plan background watch comparison advisory history news_flow "
+    "job waiting errors trading"
+).split()
 CONTROLS = (
     "meta",
     "settings",
@@ -197,7 +209,7 @@ class MarketFiles:
     streaming = None
 
     def __init__(self, path: Path):
-        self.feeds = {}
+        self.feeds: dict[str, str] = {}
         self.pulse = pulse(path)
         stream = self.pulse["stream"]
         if isinstance(stream, dict):
@@ -208,6 +220,9 @@ class MarketFiles:
         self.index = market(index["market"])
         self.daily = {s: chart(path, s, "1d", False)["bars"] for s in self.records}
         self.daily[BENCHMARK] = index["bars"]
+        # Earlier captures may have a provisional final bar. Exclude it, even
+        # after midnight, until the source supplies explicitly finished bars.
+        self.settled = index.get("settled", {s: bars[:-1] for s, bars in self.daily.items()})
 
     async def daily_bars(self, symbols, *args, **kwargs):
         return {s: self.daily[s] for s in symbols if s in self.daily}
@@ -298,7 +313,9 @@ async def notices(engine) -> list[dict]:
     return results
 
 
-async def render(data_dir: Path, source: Path, output: Path) -> None:
+async def render(
+    data_dir: Path, source: Path, output: Path, *, confirmations: Path | None = None, asof: int | None = None
+) -> None:
     """No startup event: no polling, trading, model or API key resolution."""
     if any(os.environ.get(k) for k in ("ADVISOR_DATA_DIR", "ADVISOR_PASSWORD", "ADVISOR_DISPLAY_DIR")):
         raise ValueError("use a sterile runtime")
@@ -314,8 +331,21 @@ async def render(data_dir: Path, source: Path, output: Path) -> None:
         raise ValueError("no settings are allowed in the display copy")
     files = MarketFiles(source)
     files.install(engine)
-    metadata = {"asof": int(time.time()), "symbols": list(files.records), "reports": {}}
+    metadata: dict[str, Any] = {
+        "asof": asof or int(time.time()),
+        "symbols": list(files.records),
+        "reports": {},
+    }
     try:
+        record, *parts = pages(
+            results(
+                engine.store.advisory_ledger(""), files.settled, metadata["asof"], receipts(confirmations)
+            )
+        )
+        if parts:
+            metadata["result_parts"] = len(parts)
+            for i, page in enumerate(parts, 1):
+                write(output, f"results-{i}", page)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://display.invalid/api/"
         ) as c:
@@ -328,9 +358,8 @@ async def render(data_dir: Path, source: Path, output: Path) -> None:
                 config["meta"]["data_mode"] = "live"
                 config["meta"]["broker"] = "Alpaca Paper"
                 write(output, language + "-defaults", config)
-                home = await take(c, "overview")
-                for key in ("portfolio", "account_error", "analysis_outage"):
-                    home.pop(key, None)
+                overview = await take(c, "overview")
+                home = {key: overview[key] for key in HOME_FIELDS}
                 home["llm_ready"] = True
                 home["market_open"] = files.pulse["open"]
                 status = files.pulse["stream"]
@@ -341,11 +370,10 @@ async def render(data_dir: Path, source: Path, output: Path) -> None:
                     for key in ("unrealised_pct", "cost_basis", "short"):
                         entry.pop(key, None)
                 write(output, language + "-home", home)
-                write(output, language + "-scorecard", await take(c, "scorecard"))
+                write(output, language + "-scorecard", (await take(c, "scorecard")) | {"record": record})
                 for symbol in files.records:
-                    raw = await take(c, f"stocks/{symbol}")
-                    for key in ("account", "position", "ticket", "rejected_draft", "last_check"):
-                        raw.pop(key, None)
+                    stock = await take(c, f"stocks/{symbol}")
+                    raw = {key: stock[key] for key in STOCK_FIELDS}
                     raw["watch"] = {"muted": False, "peers": [], "sector_etf": "", "theme_etf": ""}
                     raw["advisory"] = public_report(raw["advisory"])
                     # Restore no personal positions on the generic plan. Keep

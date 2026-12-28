@@ -3532,6 +3532,28 @@ async def test_a_holiday_cannot_consume_a_scheduled_list_of_unresolved_steps(eng
     assert engine.store.plan_states(advisory["id"])["b1"]["told_at"] == iso(now)
 
 
+async def test_week_ahead_excludes_elapsed_waits_without_resolving_or_losing_decisions(engine, monkeypatch):
+    moment = (utcnow() + timedelta(days=2)).replace(second=0, microsecond=0)
+    event = asking(
+        f"{moment.astimezone(MARKET_TZ):%Y-%m-%d %H:%M}", "发布会", "新品是否发布？", "继续", "等待"
+    )
+    advisory, _, _ = await a_plan_for(engine, [event])
+    now = moment - timedelta(days=7, seconds=1)
+    monkeypatch.setattr("advisor.planner.utcnow", lambda: now)
+    assert not engine.planner.pending()
+    now += timedelta(seconds=1)
+    assert [item["due"] for item in engine.planner.pending()] == [iso(moment)]
+    assert "未来一周" in "".join(engine.planner.briefing())
+    now = moment
+    assert not engine.planner.pending()
+    now += timedelta(days=4)
+    assert not (await engine.overview())["plan"]
+    assert "未来一周" not in "".join(engine.planner.briefing())
+    assert not engine.store.plan_states(advisory["id"])
+    engine.store.mark_step(advisory["id"], "NVDA", "c1", status="due")
+    assert [item["status"] for item in engine.planner.pending()] == ["due"]
+
+
 async def test_at_a_key_date_the_reader_is_reminded_and_the_question_is_answered(engine: Engine, monkeypatch):
     clock = {"now": utcnow()}
     monkeypatch.setattr("advisor.planner.utcnow", lambda: clock["now"])

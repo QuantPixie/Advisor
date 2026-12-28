@@ -24,7 +24,13 @@ Languages: [English](dashboard.md) | [中文](zh/dashboard.md)　·　[Back to t
 
 **[Event Sniper](event-sniper.md)** opens with the events being watched, today's findings, today's spend and the state of the sources. Below are any decisions for you, findings from the last seven days with their effect on the plan, and every monitor. Expand a monitor to check timing and cost, adjust it or pause it. Open today's spend for the budget details. Orders still require separate approval on the stock's plan.
 
-**AI stock picks.** From the overview, compare the watchlist and, when available, the most active stocks, gainers and losers. The model can return up to three names. An unwatched stock stays a research idea until you add it. Open an existing plan to try the suggested size.
+**AI stock picks.** Ask from the overview for up to three suggestions. Try a size in an existing plan. Stocks without a usable plan, including those already watched, need a source and are for research only. Select **Watch and analyse** to add a new stock. Asking saves no suggestion, changes no plan and authorizes or places no order.
+
+With a live market source and web permission for both the planner and the researcher, Advisor takes up to ten entries each from the most active, gainers and losers lists. It interleaves ranks, removes duplicates and alternates new names with unplanned watches. It checks up to six with valid quotes from the last four days. Existing plans have their own places. The dialog shows the pool, research coverage and actual number compared. If no usable evidence or existing plan is available, the model is skipped.
+
+Enabled feeds supply up to seven days of news and thirty days of SEC 8-K index entries with specific items. Headlines must match the issuer or ticker and pass the promotional filter. Up to three distinct leads per stock, including at most one filing, reach the model. It must cite a source belonging to that stock. Each card gives a link, publisher, time, rationale and a development that would invalidate the idea. Expand the other leads to check for conflicting evidence. A headline or summary may omit important details. The filing index establishes the subject of a filing. Open the link to check the full text. Invalidation is a manual check and creates no alert or stop.
+
+The five-session comparison uses the same six consecutive closes for the stock and SPY, excluding the current New York day. A gap leaves the comparison blank. The model uses the supplied material without a separate web search. Connected data providers may charge for requests.
 
 **Exact share targets.** Under a plan’s target holding, ask for an AI size suggestion, drag the slider or type a whole number. The model sees per-stock quotes, holdings, research summaries and calculated limits. Advisor checks additions against the position cap, cash, buying power and risk at the stop. It withholds a positive size if holdings, working orders, prices or the stop cannot be verified. The model may also suggest waiting.
 
@@ -43,6 +49,8 @@ The same desk lists separately installed [parallel strategies](intraday.md#paral
   title opens its card, and what you opened stays open. "Full" opens every detail, as before. Choosing
   "simple" again folds what was opened one by one.
 - **Overview** counts due steps and unread urgent alerts. Open the [action card](workflow.md) from a step.
+  The overview and digest list only checks still ahead in the next seven days. An unresolved check stays
+  in its plan after the scheduled time. Decisions already due remain on your to-do list.
   Advance arrangements and upcoming events appear separately and do not increase that count. The same card names the price lines nothing stands ready for: lines of a plan with no order
   confirmed in advance and none resting, whose price coming would only tell you. Where orders
   confirmed in advance are switched on, it says stock by stock how many could be confirmed - the

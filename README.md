@@ -26,7 +26,8 @@ Open a stock's news history to trace a claim back to its source and read later c
 
 ## What you can do
 
-- **Compare AI picks and size a position.** Ask for a shortlist from your watchlist and connected movers feed. In a stock’s plan, drag the slider or enter a share target. See the split across entries, the new spending estimate and the position’s market value before applying it.
+- **Compare AI picks and size a position.** Ask for a shortlist from your watchlist and connected movers feed. Each new idea has a dated source, a rationale and an event that would invalidate it. New names are for research only. In an existing plan, drag the slider or enter a share target. Check the entry sizes, new spending and market value before applying it.
+- **[Check the public track record](docs/paper-demo.md#public-track-record).** Compare each public report with SPY over 5, 20 or 60 sessions. See every underperformer and filter for wrong directional calls separately. Historical reviews, results after publication and paper account returns are distinct.
 - **Read the evidence.** See the event, the sources behind the analysis, how it
   changes the plan and what could invalidate the conclusion. Rules check the
   analyst's draft and determine position limits.

@@ -143,13 +143,22 @@ async def _prices(engine: Any, directory: Path) -> None:
 
 async def _securities(engine: Any, directory: Path) -> None:
     while True:
-        if _selected(engine):
+        if selected := _selected(engine):
             try:
+                history, revision = engine.research.history, engine.research.market_revision
                 index = {
                     "market": await engine.research.market_view(BENCHMARK, overview=True),
                     "bars": await engine.research.bars(BENCHMARK),
+                    # The scorecard uses completed daily series, never chart ticks.
+                    "settled": await engine.research.reference_bars([*selected, BENCHMARK]),
                     "asof": int(time.time()),
                 }
+                if (
+                    selected != _selected(engine)
+                    or history is not engine.research.history
+                    or revision != engine.research.market_revision
+                ):
+                    raise ValueError("display inputs changed")
                 await asyncio.to_thread(_save, directory, "benchmark", index)
             except Exception as exc:
                 log.warning("Local display index update skipped (%s)", type(exc).__name__)

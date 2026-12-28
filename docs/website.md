@@ -9,6 +9,8 @@ lists what has been tested, and the download page walks through the first start.
 from a running Advisor. The [read-only paper portfolio](paper-demo.md) uses the Advisor dashboard to show selected research alongside the agent’s independent account.
 The [online tutorial](https://quantpixie.com/demo/guide/) is the dashboard’s own [tutorial](first-plan.md), so visitors can practise without installing anything.
 
+The [public track record](paper-demo.md#public-track-record) lives at `/demo/#/results` and `/zh/demo/#/results`. Upgrade the display backend and the site's catalog checks before updating the renderer and publisher. Verify total, underperforming, pending and missing counts in both languages and open matching reports from the list. Only the separate library publisher records receipts.
+
 ## Edit the site
 
 Use the `website/` directory in the full Git checkout. The site is independent of the Python and

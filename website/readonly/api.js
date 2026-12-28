@@ -2,7 +2,7 @@
 // against explicitly named, signed presentation documents. Writes are local UI.
 import { initialSession, language } from "./i18n.js";
 import { activity, iso, names, status, tr } from "./market.js";
-import { ApiError, article, documentFor, known, localized, newsPage, paperFeed, revision, series } from "./documents.js";
+import { ApiError, article, documentFor, known, localized, newsPage, paperFeed, revision, scorecard, series } from "./documents.js";
 export { ApiError };
 
 export const getSession = async () => initialSession;
@@ -170,7 +170,7 @@ async function get(path) {
     if (args.has("limit")) page.items=page.items.slice(0,Number(args.get("limit")));
     return page;
   }
-  if (name==="/scorecard") return localized("scorecard");
+  if (name==="/scorecard") return scorecard();
   if (name==="/overview") {
     const home=await localized("home");
     const tick = row => {

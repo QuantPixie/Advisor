@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .bundle import DIGEST, DOCUMENT, MAX_BYTES, TTL, digest, fixed, pending_review
 from .presentation import read
+from .results import acknowledge, assembled, identity, receipts
 
 URL = "https://quantpixie.com/_publish/view"
 SCOPE = "advisor-view-v2"
@@ -68,10 +69,18 @@ class TemporaryFailure(RuntimeError):
 
 
 class Publisher:
-    def __init__(self, client: httpx.Client, key: Ed25519PrivateKey, *, follow: bool = False):
+    def __init__(
+        self,
+        client: httpx.Client,
+        key: Ed25519PrivateKey,
+        *,
+        follow: bool = False,
+        confirmations: Path | None = None,
+    ):
         self.client = client
         self.key = key
         self.follow = follow
+        self.confirmations = confirmations
         self.due: dict[str, float] = {}
         self.committed = 0
         self.reviewed = 0
@@ -118,6 +127,34 @@ class Publisher:
             raise ValueError("stale or invalid catalog")
         if version <= self.committed:
             return 0
+
+        def sealed(name):
+            key = files[name]
+            value = contents(directory / "library" / (key + ".json"))
+            if digest(value) != key:
+                raise ValueError("broken publication seal")
+            return value.decode()
+
+        record = json.loads(sealed("zh-scorecard")).get("record")
+        if record != json.loads(sealed("en-scorecard")).get("record"):
+            raise ValueError("inconsistent research records")
+        if self.confirmations is None:
+            if record and record["since"] is not None:
+                raise ValueError("publisher needs the same --receipts as the renderer")
+        else:
+            if self.confirmations.resolve().is_relative_to(directory.resolve()):
+                raise ValueError("keep receipts separate from the display")
+            log = receipts(self.confirmations)
+            if not record or record["since"] != log["since"]:
+                raise ValueError("render with the current receipt directory")
+            parts = json.loads(sealed("index")).get("result_parts", 0)
+            record = assembled(record, [json.loads(sealed(f"results-{i}")) for i in range(1, parts + 1)])
+            if any(
+                row["confirmed"] and log["confirmed"].get(identity(row)) != row["confirmed"]
+                for row in record["rows"]
+            ):
+                raise ValueError("publication log does not match the sealed receipts")
+
         requested = self.send("begin", revision=version, files=files)
         if (
             not isinstance(requested, list)
@@ -126,19 +163,15 @@ class Publisher:
         ):
             raise ValueError("unexpected file request")
 
-        def documents():
-            for name in requested:
-                key = files[name]
-                value = contents(directory / "library" / (key + ".json"))
-                if digest(value) != key:
-                    raise ValueError("broken publication seal")
-                yield name, value.decode()
-
-        for batch in chunks(documents()):
+        for batch in chunks((name, sealed(name)) for name in requested):
             self.send("stage", revision=version, items=batch)
         if read(directory, "current") != catalog:
             raise ValueError("superseded render")
         self.send("commit", revision=version)
+        if self.confirmations is not None:
+            # A timeout is not a receipt. A later idempotent confirmation may
+            # move the start forward, never back to the time the text was written.
+            acknowledge(self.confirmations, record["rows"], int(time.time()))
         self.committed = version
         return len(requested)
 
@@ -231,16 +264,19 @@ def main():
     parser.add_argument("--licensed-display", action="store_true")
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--directory", type=Path)
+    parser.add_argument("--receipts", type=Path)
     parser.add_argument("--follow", action="store_true")
     args = parser.parse_args()
     if args.channel != "withdraw" and (not args.licensed_display or not args.directory):
         parser.error("display authorization and an isolated presentation directory are required")
+    if args.receipts and args.channel != "library":
+        parser.error("only the library publisher may record acknowledgements")
     info = args.key.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
         parser.error("expected a private signing key")
     key = Ed25519PrivateKey.from_private_bytes(args.key.read_bytes())
     with httpx.Client(timeout=40, follow_redirects=False, trust_env=False) as client:
-        publisher = Publisher(client, key, follow=args.follow)
+        publisher = Publisher(client, key, follow=args.follow, confirmations=args.receipts)
         if args.channel == "withdraw":
             publisher.send("withdraw")
             return

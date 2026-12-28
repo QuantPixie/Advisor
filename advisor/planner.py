@@ -2991,7 +2991,8 @@ class Planner:
 
     def pending(self, *, progress: list[dict] | None = None) -> list[dict[str, Any]]:
         """Reader decisions and the calendar. Optionally collect background work in a separate list."""
-        items, horizon = [], utcnow() + timedelta(days=7)
+        items, now = [], utcnow()
+        horizon = now + timedelta(days=7)
         for watch in self._store.watchlist():
             current = self._current(watch["symbol"])
             if current is None:
@@ -3035,7 +3036,7 @@ class Planner:
                         review
                         and review["status"] == "waiting"
                         and review["next_check"]
-                        and parse_iso(review["next_check"]) <= utcnow()
+                        and parse_iso(review["next_check"]) <= now
                         and self.reviews
                         and self.reviews.owns(advisory, step, state)
                     )
@@ -3076,7 +3077,9 @@ class Planner:
                         and (review["status"] != "waiting" or not review["next_check"])
                     ):
                         continue
-                if status == "due" or (status == "waiting" and due is not None and due <= horizon):
+                # A waiting check may be overdue, especially in a read-only edition.
+                # Only a recorded decision can put it on the reader's to-do list.
+                if status == "due" or (status == "waiting" and due is not None and now < due <= horizon):
                     label = plan_rules.describe(step)
                     advice = ""
                     asked = (state.get("verdict") or {}).get("asked") if status == "due" else None

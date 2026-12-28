@@ -5,7 +5,7 @@ import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 
 import { dirname, posix } from "node:path";
 
 const shared = "../advisor/web/";
-const publicModules = new Set(["api", "session", "visitor", "market", "public-overview", "documents"]);
+const publicModules = new Set(["api", "session", "visitor", "market", "public-overview", "documents", "results", "outcomes"]);
 const pages = ["overview", "stock", "news", "alerts", "activity", "intraday", "team", "models", "settings", "calibration"];
 const source = file => publicModules.has(file.slice(3, -3)) && file.startsWith("js/") && file.endsWith(".js")
   ? "readonly/" + file.slice(3) : shared + file;

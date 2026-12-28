@@ -136,7 +136,7 @@ function start({ t, icon, home }) {
     ))}
     <div class="ways">
       <article>${icon("git-fork")}<h3>${t("Read the example plan", "看示例计划")}</h3><p>${t("One plan explained on one page. Nothing to install, no sign-up.", "一页讲清一份计划，无须安装，也不必注册。")}</p><a class="button ghost" href="${home}plan/">${t("Open the plan", "打开计划")}</a></article>
-      <article>${icon("chart-line")}<h3>${t("Look around the live demo", "逛只读演示")}</h3><p>${t("Saved research on real stocks, and a public paper account.", "真实股票的存档研判，还有一个公开的模拟账户。")}</p><a class="button ghost" href="${home}demo/">${t("Open the demo", "打开演示")}</a></article>
+      <article>${icon("chart-line")}<h3>${t("Look around the live demo", "逛只读演示")}</h3><p><a href="${home}demo/#/results">${t("Check the research track record", "查看研判的公开战绩")}</a>${t(", including every case that trailed SPY. Paper trading is shown separately.", "，跑输 SPY 的也逐条列出。模拟盘另列。")}</p><a class="button ghost" href="${home}demo/">${t("Open the demo", "打开演示")}</a></article>
       <article class="main">${icon("desktop")}<h3>${t("Install it on your computer", "装到自己的电脑")}</h3><p>${t("Installers for macOS, Windows and Linux.", "macOS、Windows、Linux 都有安装包。")}</p><a class="button" href="${home}download/">${icon("download-simple")}${t("Download free", "免费下载")}</a></article>
     </div>
     <p class="after"><a class="text-link" id="sources" href="${home}sources/">${icon("database")}${t("Compare data sources and brokers", "比较数据源与券商")}</a>

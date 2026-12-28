@@ -1547,6 +1547,8 @@ table.records td { color: var(--ink); font-weight: 550; }
 .share-target input[type="range"], .order-range input { width: 100%; min-width: 0; cursor: pointer; margin: 0; height: 28px; accent-color: var(--accent); }
 .share-target .suggest-btn { height: 32px; font-size: 13px; }
 .proposal-row { padding-block: 12px; border-top: 1px solid var(--line); line-height: 1.6; overflow-wrap: anywhere; }
+.pick-evidence { border-inline-start: 2px solid var(--line); padding-inline-start: 12px; }
+.pick-evidence a { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 600px) {
   .share-controls { grid-template-columns: minmax(0, 1fr) auto; }
   .share-controls input[type="range"] { grid-column: 1 / -1; height: 36px; }

@@ -7,6 +7,11 @@
     holdings, limits and plan identity. A preview never changes a watch or a plan. A share
     target belongs only to that advisory. Deduct holdings and committed buys before splitting
     the rest among entries. Never rewrite confirmations to meet the target.
+    `pick_research.py` checks up to six unplanned names with live prices, enabled news and
+    SEC 8-K items, subject to both web permissions. Match the issuer and date, keep links
+    out of prompts, and resolve the selected ref only within that stock's supplied material.
+    Require an observable invalidation condition. No share target, order or automatic watch
+    follows. Do not shift the five-session SPY comparison around missing prices.
 
 24. **Keep the public paper operator isolated.** Invariant 1 applies to every Advisor instance.
     The only autonomous operator is the separate, explicitly provisioned program in
@@ -75,3 +80,9 @@
     dedicated signature and complete catalog before switching. Withdraw on request and expire after
     fifteen minutes. No visitor can start a model, a new analysis or a broker call. See [public
     display](../docs/paper-demo.md).
+    The public record covers the full reviewed selection. Keep every report, underperformer
+    and missing observation in both languages. Measure SPY over identical scheduled closes,
+    separating direction, raw relative performance and actual paper account activity. Keep
+    pre-tracking history separate from confirmed publications. Only the private library
+    publisher records a successful site commit. Never recreate lost receipts, expose their
+    fingerprints or restore details of a withdrawn report. Use cohort totals for removals.

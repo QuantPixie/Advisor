@@ -37,7 +37,9 @@ advisor/
                 be set to: the assistant reads settings and proposes changes through it
   toolserver.py the MCP endpoint a model run reaches our tools through: the page reader's and the assistant's
   notify.py     delivery channels and push rules
-  alert_calendar.py  New York weekends and full exchange holidays for alerts
+  alert_calendar.py  New York weekends and full exchange holidays for alerts and comparisons
+  allocation.py      On-demand comparisons and bounded target sizes
+  pick_research.py   Sources and invalidation checks for names without plans
   engine.py     four background loops and the dashboard views
   intraday.py   historical replay, foreground watch and separate ledger. intraday_agents.py runs bounded workflows
                 analytics/intraday*.py calculates signals, simulations, split comparisons and receipt attribution

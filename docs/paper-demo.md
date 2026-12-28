@@ -16,6 +16,31 @@ Each report retains its date, stance, rationale, scenarios, evidence, price cond
 
 Use the sidebar to switch between [English](https://quantpixie.com/demo/#/stock/NVDA) and [简体中文](https://quantpixie.com/zh/demo/#/stock/NVDA) on the same page. Both show the same prices, candles, report IDs and references. News details offer **Show original** when a translated title or excerpt is available. The original and translated excerpts are both public. Model translations can change meaning. Check the source before relying on a number or a condition.
 
+## Public track record
+
+On the [track record](https://quantpixie.com/demo/#/results), choose 5, 20 or 60 sessions and optionally a stock. **Trailed SPY** shows every negative difference. **Wrong direction** shows incorrect calls. Select the stock and time to open the corresponding report. Filtering the list by outcome leaves the comparison totals intact.
+
+- **After publication** starts at the first acknowledgement the publisher received from the site. Reports written after tracking began wait for a receipt. Confirmation appears in the next verified edition. Multiple calls with the same stock, second and stance stay pending if they cannot be distinguished reliably. **Historical review** starts when the report was written. It cannot establish that the report was visible then. Without receipts all reports belong to this group.
+- Start at the first scheduled NYSE close strictly after the reference time and compare it with the close 5, 20 or 60 sessions later. An acknowledgement at the close starts at the next session's close. The calendar uses New York time, including scheduled holidays and early closes. Only previous days count. Future windows stay pending. Missing prices, incomplete daily series and unexpected closures leave gaps. Dates never shift to fill them.
+- Subtract SPY's return on the same dates from the stock return in percentage points. Each series uses its own provider's adjustments. Compare before rounding. A bullish call needs outperformance and a bearish call needs underperformance. Neutral calls and ties have no directional verdict. A stock up 2% against a 3% SPY gain trails by one percentage point. An avoid call in that case is directionally correct.
+- Each visible report counts once. Mean differences are shown separately for bullish, neutral and bearish calls. Consecutive like views on one stock count as one run while keeping every observation. Windows can overlap. Withdrawn reports lose their detail. With receipts, each group retains counts of removed reports, those with a published comparison and those that trailed SPY at the last comparable reading. These totals cover all stocks in that group regardless of the stock filter.
+
+This covers the authorized public selection only. It cannot establish the performance of private watches, one-off AI suggestions or all strategies. There are no assumed fills, costs, slippage or cash weights. See the separate paper account on the overview for profit and loss and fills.
+
+### Record first publication
+
+Historical review works by default. For forward tracking, update the site's catalog checks and read-only pages first, followed by the offline renderer and library publisher. Check that display rights cover the benchmark and historical prices. Choose a new private `$RECEIPTS` path outside the market, display, signing key and database directories. Run this once in the isolated environment described below.
+
+```sh
+uv run --offline --no-sync python -m public_research.build --licensed-display init-receipts --receipts "$RECEIPTS"
+```
+
+This creates a 0700 directory and a 0600 `confirmed.json`. Give write access to the library publisher alone and mount it read-only in the renderer. Add `--receipts "$RECEIPTS"` to **both** the `render` or `prepare` command below (including filtered reruns) and `delivery library`. Generate the matching edition before starting its publisher. The market publisher, translator, reviewer and website do not need this directory.
+
+Only a successful site commit records report fingerprints, first acknowledgements and the most recent comparable result category for each horizon. A failure or timeout supplies no timestamp. A subsequent acknowledgement dates from actual receipt. Back up the log separately, preserving ownership and modes. If it is missing, damaged or inconsistent with the configuration, stop updates, restore the latest matching complete backup, render and publish again, then verify the start date, confirmations and underperformer counts. Never reinitialize to reset tracking. A rollback must preserve the log and use a compatible version. The site refuses a direct downgrade to untracked data. Withdraw as described below if necessary. Do not infer lost timestamps.
+
+Both languages share the same record, sealed with the corresponding reports. More than 1,024 observations are loaded in parts. Comparison requires all parts from one edition. An older catalog without the record shows it as unavailable.
+
 ## Operating the display
 
 The feature is off by default. To run your own site, set the destination in `public_research/delivery.py`, Worker host checks and routes to a host you control. Use a separate Ed25519 key pair. Store the raw 32-byte private key in a file with mode 0600. Configure `VERIFY_VIEW` with only the Base64 representation of the raw public key and set `VIEW_DISTRIBUTION` to `licensed` on the Worker. The paper and legacy summary keys have no permission to publish full reports.

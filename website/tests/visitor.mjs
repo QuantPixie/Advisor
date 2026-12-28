@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { validView } from "../view.mjs";
 
 // Derive a fictional dashboard with the same read models, never real credentials,
 // articles or captured market data. Public checks exercise the real signed feeds.
@@ -11,7 +12,11 @@ function build() {
   const dir = mkdtempSync(join(tmpdir(),"advisor-fictional-"));
   try {
     execFileSync("uv", ["run","python","tests/browser/display_demo.py",dir], {cwd:".."});
-    return Object.fromEntries(readdirSync(dir).map(file=>[file.slice(0,-5),JSON.parse(readFileSync(join(dir,file)))]));
+    const rendered = Object.fromEntries(readdirSync(dir).map(file=>[file.slice(0,-5),JSON.parse(readFileSync(join(dir,file)))]));
+    // Exercise the actual publication boundary before introducing any UI-only scenarios.
+    for (const [name, document] of Object.entries(rendered))
+      assert.ok(validView(name,document), "The website rejected the rendered "+name);
+    return rendered;
   } finally { rmSync(dir,{recursive:true,force:true}); }
 }
 export async function fixtures(page) {
@@ -34,20 +39,13 @@ export async function fixtures(page) {
   // The fixture renderer uses the same source text for both locales. Give the
   // watchlist distinct headlines so a language mix-up is visible during review.
   for (const row of view["en-home"].watchlist) row.advisory.headline = "Buy dips in stages";
-  // Fresh fixtures otherwise have no completed trading day, skipping the
-  // scorecard whose column names are wider in English on a phone.
-  for (const locale of ["zh","en"]) {
-    view[locale+"-scorecard"].groups = [{
-      label:locale==="zh"?"逢低分批":"Buy on weakness", count:12,
-      average_return_pct:-12.31, average_excess_pct:-22.13, hit_rate_pct:33.33,
-    }];
-  }
   const demo = { v: 1, start: day-3600, asof: now, cash: 9350, gain: 12, state: "closed",
     curve: [[day-3600, 0],[now, 12]], holdings: [["AAPL", 1, 650, 180]],
     picks: [["AAPL", 650]], decisions: [[now-32, "buy", "AAPL", 650, "trend"]], fills: [[now-30, "AAPL", "buy", 1]] };
   await page.route("**/api/demo", route=>route.fulfill({json:demo}));
   await page.route("**/api/view/*",route=>{
     const key=new URL(route.request().url()).pathname.slice(10);
+    if (key.endsWith("-scorecard") && view[key]?.record) view[key].record.asof = view.index.asof;
     return route.fulfill({json:view[key] ?? null});
   });
   return {demo,view};
@@ -142,6 +140,73 @@ async function checkPlans({page, at, fixture, home, width, url, fit, snap, label
   await at(".watchlist-row").first().waitFor();
 }
 
+async function checkResults({ page, home, at, fixture: {view}, fit, audit, label, snap, url }) {
+  const en = home === "/", code = en ? "en" : "zh";
+  const card = view[code + "-scorecard"], original = card.record;
+  const calls = structuredClone(original.rows);
+  const saved = [];
+  for (const row of calls) {
+    const report = view[code + "-report-" + row.id];
+    saved.push([report, report.created_at]);
+    row.written = Date.parse("2026-08-03T13:00:00Z") / 1000;
+    report.created_at = new Date(row.written * 1000).toISOString();
+    row.confirmed = row.written + 3600;
+    row.windows = [["2026-08-03","2026-08-10",row.symbol === "NVDA" ? -1.8 : 3.2,1.1,false], null, null];
+  }
+  card.record = {...original, since:calls[0].written - 86400, rows:calls,
+    absent:{...original.absent, forward:{total:2,paired:[2,1,0],behind:[1,1,0]}}};
+  view.index.asof++;
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/api/view/"+code+"-scorecard")),
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+  ]);
+  const link = at(".overview-page a[href='#/results']");
+  await link.click();
+  await page.waitForURL(url+"#/results");
+  const behind = at(".result-totals [data-filter=behind]");
+  await behind.waitFor();
+  assert.equal(await behind.locator("b").innerText(), "1");
+  assert.match(await at(".withdrawn").innerText(), /2 份已撤下|2 are no longer displayed/);
+  await page.evaluate(() => scrollTo(0,0));
+  await fit();
+  await snap("results");
+  await audit(page, label+" results");
+  await behind.click();
+  const rows = at(".result-table tbody tr");
+  assert.equal(await rows.count(), 1);
+  assert.match(await rows.innerText(), /NVDA/);
+  assert.match(await rows.innerText(), /−2.90/);
+  assert.equal(await at("[data-filter=all] b").innerText(), "3");
+  if (page.viewportSize().width < 600) await rows.first().scrollIntoViewIfNeeded();
+  await snap("results-behind");
+  await rows.locator("button").click();
+  await at(".drawer .verdict-headline").first().waitFor();
+  // Publishing a new edition with a reused report number must close the old detail.
+  const report = view[code + "-report-" + calls.find(r=>r.symbol==="NVDA").id];
+  const stamp = report.created_at;
+  report.created_at = new Date(Date.parse(stamp)+1000).toISOString();
+  view.index.asof++;
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/api/view/"+code+"-scorecard")),
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+  ]);
+  await at(".drawer .verdict-headline").first().waitFor({state:"detached"});
+  assert.equal(await behind.getAttribute("aria-pressed"),"true");
+  assert.equal(await rows.count(), 1);
+  report.created_at = stamp;
+  await page.getByRole("tab",{name:en?"20 sessions":"20 个交易日", exact:true}).click();
+  assert.equal(await at("[data-filter=pending] b").innerText(), "3");
+  await at(".results-page select").selectOption("NVDA");
+  assert.equal(await rows.count(), 1);
+  await page.getByRole("tab",{name:en?"Historical review":"历史回看"}).click();
+  assert.equal(await rows.count(), 0);
+  await fit();
+  card.record = original;
+  for (const [report, created] of saved) report.created_at = created;
+  await page.goto(url+"#/");
+  await at(".overview-page .watchlist-row").first().waitFor();
+}
+
 export async function checkViewer({page, home, width, fit, snap, base, label, audit, local}) {
   const at = selector => page.locator(selector);
   const requests = [];
@@ -152,6 +217,18 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   };
   page.on("request", record);
   const fixture = local && await fixtures(page);
+  if (fixture) {
+    // An edition can be valid for another fifteen minutes after a waiting
+    // event's time passes. Keep real decisions and hide expired arrangements.
+    const snapshot = fixture.view[home === "/" ? "en-home" : "zh-home"];
+    const check = (label, hours, status = "waiting") => ({
+      symbol:"NVDA", step:label, label, status, kind:"checkpoint",
+      due:new Date(Date.now()+hours*3600000).toISOString(),
+    });
+    const elapsed = check("Elapsed", -1);
+    snapshot.plan = [elapsed, check("Still due", -2, "due"), check("Tomorrow", 24), check("Too far", 169)];
+    snapshot.arrangements = [elapsed];
+  }
   const url = base + home + "demo/";
   const response = await page.goto(url);
   assert.ok([200,304].includes(response.status()));
@@ -159,7 +236,8 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.equal(await at("link[rel=canonical]").getAttribute("href"), "https://quantpixie.com" + home + "demo/");
   assert.equal(await at("html").getAttribute("lang"), home === "/" ? "en" : "zh-CN");
   assert.equal(await at(".sidebar .repo-link").getAttribute("href"),"https://github.com/QuantPixie/Advisor");
-  assert.equal(await at(".sidebar .nav-link").count(), 11);
+  assert.equal(await at(".sidebar .nav-link").count(), 12);
+  assert.equal(await at(".sidebar a[href='#/results']").count(), 1);
   for (const link of [".sidebar .nav-link", ".public-tutorial"])
     assert.equal(await at(link + "[href$='/demo/guide/']").getAttribute("href"), home + "demo/guide/");
   assert.equal(await at(".sidebar .public-home").getAttribute("href"), home);
@@ -170,9 +248,14 @@ export async function checkViewer({page, home, width, fit, snap, base, label, au
   assert.deepEqual((await at(".watchlist-row .ticker-sym").allTextContents()).sort(), ["AAPL","NVDA","TSLA"]);
   assert.ok(await at(".portfolio-card").isVisible());
   if (local) {
+    const attention = await at(".attention").innerText();
+    assert.match(attention, /Still due/);
+    assert.match(attention, /Tomorrow/);
+    assert.doesNotMatch(attention, /Elapsed|Too far/);
     // The scorecard is read once it is within reach, which on a phone takes a scroll.
     await page.evaluate(() => document.querySelector(".score-marker")?.scrollIntoView());
-    await at(".score-table tbody td").first().waitFor();
+    await at(".overview-page a[href='#/results']").waitFor();
+    await checkResults({page,home,at,fixture,fit,audit,label,snap,url});
     await fit();
     await page.evaluate(() => scrollTo(0, 0));
   }

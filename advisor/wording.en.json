@@ -12,7 +12,7 @@
   "你请求选股或仓位建议": "You request stock picks or sizing",
   "比较候选并估算目标股数": "Compare candidates and estimate target shares",
   "只提建议，应用和下单都要你另行确认": "Suggestions only. Approve changes and orders separately.",
-  "账户或计划已经变化，请重新获取建议。": "The account or plan changed. Request fresh suggestions.",
+  "账户、计划、数据源或研究权限已变化，请重新获取建议。": "The account, plan, data source or research permissions changed. Request fresh suggestions.",
   "未成交买单的股数不明，暂时无法设置目标股数。": "An open buy has an unknown quantity. A share target is temporarily unavailable.",
   "目标股数须为正整数，不能同时指定倍数或手数。": "Choose a positive whole-share target without specifying a multiplier or lots.",
   "建议暂时无法生成，仍可手动设置股数。": "Suggestions are unavailable. You can still set shares manually.",

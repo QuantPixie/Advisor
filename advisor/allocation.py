@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import math
 from datetime import timedelta
+from itertools import zip_longest
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-from . import wording
+from . import pick_research, wording
 from .analytics import cite
 from .analytics import plan as rules
 from .engine import SYMBOL_PATTERN, Engine
@@ -22,6 +23,8 @@ class Pick(BaseModel):
     symbol: str
     additional_shares: int = Field(strict=True)
     reason: str
+    source_ref: str = Field(default="", description="For an unplanned stock copy one of its own source refs.")
+    invalidation: str = Field(default="", description="A specific observable event that defeats this thesis.")
 
 
 class Shortlist(BaseModel):
@@ -83,7 +86,13 @@ def _candidate(engine: Engine, watch: dict[str, Any], quote: dict) -> dict[str, 
     cash = finite(account.get("cash"))
     power = finite(account.get("buying_power"))
     if (
-        not all(n is not None and n > 0 for n in (equity, cash, power, cap, price, stop))
+        equity is None
+        or cash is None
+        or power is None
+        or cap is None
+        or price is None
+        or stop is None
+        or min(equity, cash, power, cap, price, stop) <= 0
         or not _recent(quote.get("as_of"), timedelta(days=4))
         or not _recent(research.account_as_of, timedelta(minutes=10))
         or research.working is None
@@ -118,25 +127,29 @@ async def _pool(engine: Engine, symbol: str) -> tuple[dict[str, dict], str]:
     source = ""
     if not symbol:
         provider = engine.connections.movers
-        if hasattr(provider, "movers") and engine.research.data_mode == "live":
+        if provider is not None and hasattr(provider, "movers") and engine.research.data_mode == "live":
+            label = provider.label
             try:
                 movers = await provider.movers()
             except SourceError:
                 movers = {}
             if provider is not engine.connections.movers:
                 raise ValueError(wording.say("数据源已切换，请重新读取"))
-            for key in ("most_active", "gainers", "losers"):
-                for item in movers.get(key, [])[:10]:
+            groups = [movers.get(key, [])[:10] for key in ("most_active", "gainers", "losers")]
+            for rank in zip_longest(*groups):
+                for item in rank:
+                    if not item:
+                        continue
                     ticker = item.get("symbol")
                     if isinstance(ticker, str) and SYMBOL_PATTERN.fullmatch(ticker) and ticker not in symbols:
                         symbols.append(ticker)
-                        source = provider.label
+                        source = label
     quotes = await engine.research.reference_quotes(symbols)
     pool = {}
     for ticker in symbols:
-        row = _candidate(engine, watchlist.get(ticker, {"symbol": ticker}), quotes.get(ticker, {}))
-        if row.get("advisory_id") or (row.get("price") or 0) > 0:
-            pool[ticker] = row
+        # Count missing quotes in coverage. No unplanned row reaches the model
+        # without passing both the price and the source checks below.
+        pool[ticker] = _candidate(engine, watchlist.get(ticker, {"symbol": ticker}), quotes.get(ticker, {}))
     return pool, source
 
 
@@ -145,10 +158,21 @@ async def suggest(engine: Engine, symbol: str = "", advisory_id: int | None = No
 
     def context():
         account = engine.research.account or {}
-        return (engine.research.market, engine.research.broker, account.get("id"), account.get("paper"))
+        return (
+            engine.research.market_revision,
+            engine.research.history,
+            engine.research.broker,
+            account.get("id"),
+            account.get("paper"),
+            engine.connections.movers,
+            tuple(engine.newsroom.feeds),
+            engine.settings["sources"]["sec_filings"],
+            engine.settings["sources"]["google_news"],
+            pick_research.enabled(engine),
+        )
 
     def changed():
-        return ValueError(wording.say("账户或计划已经变化，请重新获取建议。"))
+        return ValueError(wording.say("账户、计划、数据源或研究权限已变化，请重新获取建议。"))
 
     before = context()
     pool, source = await _pool(engine, symbol)
@@ -156,11 +180,60 @@ async def suggest(engine: Engine, symbol: str = "", advisory_id: int | None = No
         raise changed()
     if not pool:
         raise ValueError(wording.say("暂时没有可比较的计划或行情，请先接入行情或添加自选股。"))
+    unplanned = [ticker for ticker, row in pool.items() if not row.get("advisory_id")]
+    names = []
+    if pick_research.enabled(engine):
+        # Split the research budget fairly between new movers and unplanned watches.
+        watched = [ticker for ticker in unplanned if pool[ticker]["watched"]]
+        movers = [ticker for ticker in unplanned if not pool[ticker]["watched"]]
+        names = [
+            ticker
+            for pair in zip_longest(movers, watched)
+            for ticker in pair
+            if ticker and pick_research.priced(pool[ticker])
+        ][: pick_research.MAX_NAMES]
+    research = await pick_research.collect(engine, names)
+    if before != context():
+        raise changed()
+    for ticker in unplanned:
+        if ticker not in research or not pick_research.priced(pool[ticker]):
+            del pool[ticker]
+            continue
+        pool[ticker].update(research[ticker])
+    if not any(not row["watched"] for row in pool.values()):
+        source = ""
+    coverage = {
+        "unplanned": len(unplanned),
+        "examined": len(names),
+        "sourced": sum(not row.get("advisory_id") for row in pool.values()),
+        "excluded": 0,
+        "enabled": pick_research.enabled(engine),
+    }
+    if not pool:
+        return {
+            "picks": [],
+            "model": None,
+            "compared": 0,
+            "movers": source,
+            "at": iso(utcnow()),
+            "coverage": coverage,
+        }
+
+    def candidate(row: dict) -> dict:
+        if "sources" not in row:
+            return row
+        # Only the dashboard needs the link. Resolve the model's choice against this snapshot.
+        return row | {
+            "sources": [
+                {key: value for key, value in item.items() if key != "url"} for item in row["sources"]
+            ]
+        }
+
     data = {
         "mode": engine.research.data_mode,
         "as_of": iso(utcnow()),
         "movers": source,
-        "candidates": list(pool.values()),
+        "candidates": [candidate(row) for row in pool.values()],
     }
     answer, receipt = await engine.llm.answer(
         Shortlist, task="allocation", research=False, user=json.dumps(data, ensure_ascii=False, default=str)
@@ -190,6 +263,7 @@ async def suggest(engine: Engine, symbol: str = "", advisory_id: int | None = No
         if bool(watch) != row["watched"]:
             raise changed()
         add = 0
+        detail: dict[str, Any] = {}
         if watch and row.get("advisory_id"):
             current = _candidate(engine, watch, refreshed.get(ticker, {}))
             if any(row.get(key) != current.get(key) for key in ("advisory_id", "held", "reserved", "levels")):
@@ -203,6 +277,20 @@ async def suggest(engine: Engine, symbol: str = "", advisory_id: int | None = No
                     math.floor(available / worst),
                 )
                 available -= worst * add
+        else:
+            if watch and _candidate(engine, watch, refreshed.get(ticker, {})).get("advisory_id"):
+                raise changed()
+            evidence = pick_research.evidence(
+                row, selection.source_ref, selection.reason, selection.invalidation
+            )
+            if (
+                not evidence
+                or not pick_research.priced(row)
+                or not pick_research.priced(refreshed.get(ticker, {}))
+            ):
+                coverage["excluded"] += 1
+                continue
+            detail = evidence
         target = math.ceil(row["held"] + add) if add else None
         if target and target > rules.MAX_SAFE_SHARES:
             continue
@@ -215,11 +303,12 @@ async def suggest(engine: Engine, symbol: str = "", advisory_id: int | None = No
                 "additional_shares": add,
                 "target_shares": target,
                 "held": row.get("held"),
-                "limited": add < selection.additional_shares,
+                "limited": bool(row.get("advisory_id")) and add < selection.additional_shares,
                 "max_add": row["max_add"],
                 "price": row["price"],
                 "as_of": row["as_of"],
                 "reason": selection.reason.strip()[: wording.room(480)],
+                **detail,
             }
         )
         if len(picks) == 3:
@@ -229,5 +318,6 @@ async def suggest(engine: Engine, symbol: str = "", advisory_id: int | None = No
         "model": receipt.model,
         "compared": len(pool),
         "movers": source,
+        "coverage": coverage,
         "at": data["as_of"],
     }

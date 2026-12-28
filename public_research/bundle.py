@@ -19,9 +19,10 @@ from advisor.research import CHART_INTERVALS, INTRADAY
 from .disclosure import check_document
 from .presentation import chart, pulse, read, write
 from .projection import SYMBOLS
+from .results import PAGE, assembled, check_record
 
 DOCUMENT = re.compile(
-    r"(?:index|pulse|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9][0-9]{0,8})"
+    r"(?:index|pulse|results-[1-9][0-9]?|(?:zh|en)-(?:home|defaults|scorecard|stock-(?:NVDA|AAPL|TSLA)|report-[1-9][0-9]{0,8})"
     r"|chart-(?:NVDA|AAPL|TSLA)-(?:(?:1m|5m|15m|30m|1h|4h)(?:-ext)?|1d|1w|1mo)"
     r"|(?:(?:en|zh)-)?(?:news|stories)-[0-9]{1,5})"
 )
@@ -84,6 +85,11 @@ def expected(index: dict) -> set[str]:
             raise ValueError("both translated views are required")
         originals = result - {"index"}
         result.update(f"{lang}-{key}" for lang in index["languages"] for key in originals)
+    if "result_parts" in index:
+        parts = index["result_parts"]
+        if type(parts) is not int or not 0 < parts == (count - 1) // PAGE:
+            raise ValueError("invalid result page count")
+        result.update(f"results-{i}" for i in range(1, parts + 1))
     for lang in ("en", "zh"):
         result.update(f"{lang}-{k}" for k in ("home", "defaults", "scorecard"))
         result.update(f"{lang}-stock-{s}" for s in active)
@@ -99,6 +105,8 @@ def seal(staging: Path, directory: Path) -> dict:
     if "held" in index and "languages" not in index:
         raise ValueError("item review requires both languages")
     manifest = {"asof": index["asof"], "symbols": index["symbols"], "files": {}}
+    history: dict[str, list[dict]] = {"zh": [], "en": []}
+    records, parts = {}, {}
     for name in sorted(expected(index)):
         if not fixed(name):
             raise ValueError("unexpected document")
@@ -106,8 +114,15 @@ def seal(staging: Path, directory: Path) -> dict:
         if file.is_symlink() or not 0 < file.stat().st_size <= MAX_BYTES:
             raise ValueError("invalid presentation file")
         contents = file.read_bytes()
+        if name.startswith("results-"):
+            parts[int(name[8:])] = json.loads(contents)
         if name.startswith(("zh-", "en-", "stories-")):
-            check_document(name, json.loads(contents))
+            value = json.loads(contents)
+            check_document(name, value)
+            if name.endswith("-scorecard") and "record" in value:
+                records[name[:2]] = value["record"]
+            if "-report-" in name:
+                history[name[:2]].append({k: value.get(k) for k in ("id", "symbol", "created_at", "stance")})
         key = digest(contents)
         saved = library / (key + ".json")
         if not saved.exists() or digest(saved.read_bytes()) != key:
@@ -115,6 +130,14 @@ def seal(staging: Path, directory: Path) -> dict:
                 target.write(contents)
             os.replace(target.name, saved)
         manifest["files"][name] = key
+    if records or parts:
+        if set(records) != {"zh", "en"} or records["zh"] != records["en"]:
+            raise ValueError("inconsistent research records")
+        record = assembled(records["zh"], [parts[i] for i in sorted(parts)])
+        if record["asof"] != index["asof"]:
+            raise ValueError("record belongs to another edition")
+        for reports in history.values():
+            check_record(record, reports)
     write(directory, "current", manifest)
     (directory / "review.json").unlink(missing_ok=True)
     # Unlisted records cannot be served. Let in-flight reads finish, then prune

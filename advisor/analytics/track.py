@@ -15,10 +15,11 @@ and it is these that a hit rate is counted over.
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from ..util import MARKET_CLOSE, MARKET_TZ, finite, market_day, pct_change
+from ..alert_calendar import day_off
+from ..util import MARKET_CLOSE, MARKET_TZ, closes_early, finite, market_day, pct_change
 from . import plan
 
 HORIZONS = (5, 20, 60)  # sessions after the first close: a week, a month, a quarter
@@ -51,9 +52,45 @@ def closes_from_bars(series: list[list[list[Any]]]) -> list[datetime]:
     ]
 
 
+def scheduled_closes(first: date, before: date) -> list[datetime]:
+    """Scheduled NYSE closes for display only. Keep a missing day in its place.
+
+    There is no session or broker connection in the offline renderer. The page
+    identifies this schedule and withholds a verdict across any gap, including
+    an exceptional market closure. Never use today's potentially partial bar.
+    """
+    clocks = []
+    day = first
+    while day < before:
+        if not day_off(day):
+            clocks.append(datetime.combine(day, time(13) if closes_early(day) else MARKET_CLOSE, MARKET_TZ))
+        day += timedelta(days=1)
+    return clocks
+
+
 def change(end: Any, start: Any) -> float | None:
     end, start = finite(end), finite(start)
     return pct_change(end, start) if end and start and min(start, end) > 0 else None
+
+
+def last_week(bars: list[list[Any]], benchmark: list[list[Any]], today: date) -> dict | None:
+    """Five complete session returns to the last scheduled close, or no comparison.
+
+    Neither a stale issue nor a gap in the benchmark can shift this window.
+    """
+    days = [end.date().isoformat() for end in scheduled_closes(today - timedelta(days=16), today)[-6:]]
+    if len(days) != 6:
+        return None
+    changes = []
+    for series in (bars, benchmark):
+        selected = [row for row in series if len(row) >= 5 and row[0] in days]
+        if [row[0] for row in selected] != days or any((finite(row[4]) or 0) <= 0 for row in selected):
+            return None
+        result = finite(change(selected[-1][4], selected[0][4]))
+        if result is None:
+            return None
+        changes.append(result)
+    return {"from": days[0], "to": days[-1], **returns(*changes)}
 
 
 def returns(gain: float | None, market: float | None) -> dict[str, Any]:

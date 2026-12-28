@@ -4,15 +4,16 @@ Languages: [English](limits.md) | [中文](zh/limits.md)　·　[Back to the REA
 
 ## Before relying on a result
 
-- Alerts use the New York calendar date and the [regular NYSE holiday schedule](https://www.nyse.com/markets/hours-calendars). Weekends include Sunday evening even if overnight trading is available. Early closes follow the usual delivery rules. The calendar does not predict emergency closures. It governs notifications only. Always check the dashboard and broker receipts for pending action, including on days off.
+- Alerts use the New York calendar date and the [regular NYSE holiday schedule](https://www.nyse.com/markets/hours-calendars). Weekends include Sunday evening even if overnight trading is available. Early closes follow the usual delivery rules. The same schedule dates stock comparisons and the public record. It cannot predict emergency closures or determine order eligibility. Always check the dashboard and broker receipts for pending action, including on days off.
 - Market anomaly analyses wait in memory, including during a budget pause. Restarting clears those requests. An earlier move may no longer trigger analysis after an overnight restart.
 - News, filings, prices and models can be late, incomplete or wrong. Check the issuer, reporting period, table, units and later corrections in the original document. A headline mentioning a company does not establish who issued it.
 - AI picks cover only the candidate set shown. Limits refer to the planned size using available evidence. Gaps, slippage, partial fills, fees and assets outside the connected account affect outcomes. A model can miss evidence or misread a figure.
+- [AI stock picks](dashboard.md#overview-and-pending-actions) check up to six unplanned stocks per request, subject to prices, web permissions and enabled feeds. News is limited to seven days and SEC 8-K items to thirty. Matching titles, dates, links and references cannot establish accuracy or prove a thesis. Short tickers, missing headlines, restricted links and timeouts can exclude a stock. Check the full text and the invalidation condition yourself.
 - Rules read some of a plan's wording, in Chinese and in English. In an English plan they settle fewer price events by themselves, and the model or you decide the others. Where a rule does not know how an answer is worded, you are told, the price stays watched, and a sale is drafted without a quantity or not at all.
 - Acceptance does not establish a fill. If a connection fails or a receipt is unclear, reconcile the original order before taking further action. Extended hours, overnight orders, brackets and options depend on the broker and account. See [orders](orders.md).
 - The local demo uses simulated prices and holdings. Its analyses and answers are built-in samples that no model wrote, and they assess no news and no company. Do not act on them. The demo refuses every order, so it cannot be used to test a broker's order path. The separate public paper account simulates execution. Its fills, funding constraints and returns can differ from live trading. Intraday replay depends on contemporaneous quotes and event times. It cannot establish future performance.
 
-Research on the public dashboard is a dated selection from completed analyses. Daily news counts can include duplicate coverage. Days without collected items do not establish an absence of news. Only the independent paper portfolio contributes to its holdings or returns.
+Research on the public dashboard is a dated selection from completed analyses. Daily news counts can include duplicate coverage. Days without collected items do not establish an absence of news. Only the independent paper portfolio contributes to its holdings or profit and loss. The [public track record](paper-demo.md#public-track-record) measures individual displayed reports with potentially overlapping horizons. It does not represent the entire watchlist, private AI picks, trading returns or future performance.
 
 ## Model routing checks
 
@@ -24,6 +25,8 @@ factual error. A search attempt alone does not establish that a source was read.
 subscription capacity depend on the provider, request size and other work on the account.
 
 ## Preview verification
+
+On 28 December 2026, local fixtures exercised expired and pending checks, publication receipts and data gaps, results that trailed SPY, ticker-scoped source links and invalidation conditions. The browser checks used desktop and phone viewports, both themes and both languages. Synthetic results test the display only. No real model, data subscription, site publication or broker order was involved.
 
 On 19 December 2026, isolated model and broker doubles exercised suggestions, share targets, advance approvals and receipts. Browser checks covered English and Chinese, light and dark themes, desktop and phone widths. Read-only checks against a dedicated paper account covered account state, the clock, the trading calendar and prices. No test order was placed with a broker. No live account or physical phone was used for these checks.
 

@@ -323,6 +323,11 @@ def catalogue(source: Path, target: Path | None, translator: Languages, *, rejec
         raise ValueError("already localized")
     for name in sorted(expected(index) - {"index"}):
         raw = read(source, name)
+        if name.startswith("results-"):
+            # Numeric public results are shared across languages and checked in full at seal.
+            if target is not None:
+                write(target, name, raw)
+            continue
         check_document(name, raw)
         archive = name.startswith(("news-", "stories-"))
         if archive and target is not None:

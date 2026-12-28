@@ -169,6 +169,8 @@ For example, a new option order touches the desk, providers, plans, options and 
     No forum bridge, export to the public website or trading authority follows an import.
 23. **Suggestions are ephemeral.** Bound comparisons, recheck holdings and plan identity, deduct
     committed buys and bind targets to one advisory. Preserve all existing confirmations.
+    Unplanned names need a recent source for that stock and an explicit invalidation condition.
+    They are research-only, with no share target or trade authority.
 24. **Isolate the paper operator.** Keep its dedicated paper account, state and transport separate.
     Reconcile original receipts, halt on discrepancies and publish only allowlisted fields.
 25. **Public research is opt-in and one-way.** Validate signatures and the complete catalog.
@@ -176,6 +178,8 @@ For example, a new option order touches the desk, providers, plans, options and 
     Omit internal consultation prompts. Review Chinese and English research offline with Qwen4.
     Translate only reviewed display text in a separate offline Qwen4 process.
     Hide an instruction with its hidden condition or reason. Missing decisions block publication.
+    Include every visible report in the public record, including losses and gaps. Separate
+    dated history, acknowledged publications and paper fills. Never infer a missing receipt.
     Honor withdrawal and the fifteen-minute expiry.
     Visitors cannot invoke models or brokers.
 
