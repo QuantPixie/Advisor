@@ -1,0 +1,78 @@
+/* Standalone review. No external assets or scripts. */
+:root {
+  color-scheme: light dark;
+  --paper: #fff;
+  --ink: #11151c;
+  --muted: #525f72;
+  --line: #dce2eb;
+  --blue: #174aca;
+  --good: #08714f;
+  --red: #b3222c;
+  --amber: #955405;
+}
+* { box-sizing: border-box }
+body {
+  margin: 0 auto;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.65 system-ui, sans-serif;
+  max-width: 1080px;
+  padding: 0 clamp(18px, 4vw, 48px);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+header, footer, article, .checks li, details { border-block-end: 1px solid var(--line) }
+header, footer, article, h1 { display: flex; align-items: center; gap: .75rem; padding: 20px 0 }
+header { font-size: 21px; font-weight: 700; letter-spacing: -.5px }
+header img { width: 29px }
+header span { margin-left: auto; font: 14px monospace; letter-spacing: 0; color: var(--muted) }
+h1 { flex-wrap: wrap; margin: 26px 0 0; padding-bottom: 0; font-size: clamp(30px, 5vw, 48px); line-height: 1.3 }
+small { display: inline-block; font-size: 14px; border: 1px solid; border-radius: 20px; padding: 4px 12px }
+p, li, footer { color: var(--muted) }
+p { margin: .4rem 0 }
+h2 { font-size: 22px; margin: 2.4rem 0 0; padding-bottom: .5rem; border-bottom: 2px solid var(--ink) }
+h3 { margin: 0; font-size: 18px }
+.metrics { display: grid; grid-template-columns: repeat(4,1fr); gap: 1rem; margin-top: 2rem }
+.metrics div { border-top: 2px solid var(--blue); padding-top: 1rem; color: var(--muted); font-size: 14px }
+.metrics b { display: block; margin: 6px 0; font-size: clamp(26px, 4vw, 40px); line-height: 1.25; color: var(--ink) }
+a, summary, .P2 { color: var(--blue); text-underline-offset: 3px }
+article { align-items: baseline }
+article b { flex: 0 0 auto; white-space: nowrap; font: bold 16px monospace }
+article div { min-width: 0 }
+article .refs { font-size: 14px }
+article .refs span, .period span, .refs a, .checks a { white-space: nowrap }
+article .refs span { display: inline-block; margin-right: 1rem }
+article .refs span:last-child { margin-right: 0 }
+.period { text-wrap: balance }
+article p { margin: .3rem 0 0 }
+.P0, .fail { color: var(--red) }
+.P1, .partial, .unknown, .skipped { color: var(--amber) }
+.pass { color: var(--good) }
+ul { padding: 0; margin: 0; list-style: none }
+li { padding: .45rem 0 }
+.checks li { display: grid; grid-template-columns: 13em 5em auto; gap: 12px }
+.checks li span:first-child { color: var(--ink) }
+summary { font-weight: bold; padding: 1rem 0; cursor: pointer }
+details h3 { margin: 1rem 0 }
+.views { display: grid; grid-template-columns: 3fr 1fr; gap: 1rem; align-items: start; margin-bottom: 2rem }
+.views img { width: 100%; border: 1px solid var(--line) }
+footer { font-size: 13px; border-bottom: none; margin: 2rem 0 }
+@media (max-width: 680px) {
+  .metrics { grid-template-columns: repeat(2, 1fr) }
+  .checks li { grid-template-columns: 1fr auto; gap: 3px }
+  .checks span:last-child { grid-column: 1/-1; font-size: 14px }
+  .views { grid-template-columns: 1fr }
+  .views img:last-child { max-width: 310px; margin: auto }
+  article { gap: .5rem }
+  .period { font-size: 14px }
+  .metrics b { letter-spacing: -.5px }
+  .metrics div { font-size: 13px }
+  header { font-size: 18px }
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #10131a; --ink: #f7faff; --muted: #b2bfd3; --line: #353d4e;
+    --blue: #91baff; --good: #76eabb; --red: #ff8790; --amber: #ffbf78;
+  }
+  header img { filter: invert(1) }
+}

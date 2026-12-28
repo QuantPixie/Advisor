@@ -88,6 +88,40 @@ For Local replay, run the browser suite above, or `node tests/browser/local-repl
 
 Use generic examples and demo screenshots only. Keep private research and renamed exports outside the checkout or in `private-intraday/`. Before publishing, inspect the Git archive, source distribution and wheel for private exports, database files and strategy details. Check the wheel built directly from source too, as the desktop app uses it.
 
+## Inspect dev and review proposals
+
+On Linux, use the setup above, Node.js 24, and a GitHub CLI signed in for read access. Run this
+from a trusted checkout with the same lockfiles as dev. If Chromium is already installed elsewhere,
+set `CHROMIUM` to its executable. The first command updates the local remote-tracking reference.
+
+```bash
+git fetch --no-tags origin dev
+uv run --offline --no-sync python tests/inspect_dev.py
+```
+
+The report covers the last 24 hours. `--since 2026-12-23` starts at New York midnight. A timestamp
+such as `--since 2026-12-23T13:10:00-05:00` needs an offset. The start is inclusive and the end is
+the start of the run, exclusive. Dev pushes determine which commits entered the branch. Use
+`--base SHA` to override the start of the Git comparison. The CLI reads public branches, activity,
+updated issues and PRs, Actions and releases from QuantPixie/Advisor. It checks the dev push CI and
+demo sync for the exact commit, even on quiet days. A later success stays distinct from the original
+failure. Missing records, a stale checkout or truncated history leave the report incomplete.
+
+The script extracts committed files into a temporary directory. It runs Ruff, mypy, pytest and
+both browser suites with disposable fixtures, using the installed dependencies. It builds the
+website and compares eight homepage screenshots with the earlier commit when the versions differ.
+If pytest passes with warnings, the report groups them into one proposal with the Python version,
+total count and up to five source locations. It omits warning messages and absolute paths.
+Check each change visually. For a local replay, append `--offline --base START --head END` with two
+commit IDs from dev. The script's `--offline` skips GitHub. The one before `python` applies only to uv.
+
+Open `report.html` in the new directory printed under `~/QuantPixie-Reports` or the parent supplied
+with `--output`. The portable report is in Chinese. `report.json` contains the evidence and proposed
+acceptance tests. P0 flags a failed check, P1 calls for investigation and P2 suggests follow-up.
+Exit codes are 0 for a complete pass, 1 for a current failure and 2 for incomplete coverage, including
+offline replay. This is a one-shot local tool. It never schedules runs, writes to GitHub, calls a
+model or connects to a broker.
+
 ## What a change needs
 
 **Tests.** A change in behaviour needs a test; a change to a rule needs a test that names the rule.
