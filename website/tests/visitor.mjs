@@ -92,6 +92,9 @@ async function checkPlans({page, at, fixture, home, width, url, fit, snap, label
   });
   const block = at(".public-plans");
   const row = block.locator(".public-plan");
+  // The watchlist appears before its three stock requests finish. Let the initial plans render
+  // together before changing the fixtures, so one batch cannot contain two editions.
+  await block.waitFor();
   set(true);
   await refresh();
   await row.filter({hasText:event.outcomes[0].label}).waitFor();
