@@ -35,12 +35,16 @@ npx --yes --package=node@22.24.0 -- npm run dev
 
 Open [the local Worker](http://127.0.0.1:8794/). In a second terminal in `website/`, run
 `npm run build` after edits. The build replaces the contents of `dist/`. To check both themes,
-languages, responsive layouts, access by keyboard and read-only controls, run these commands.
+languages, responsive layouts, access by keyboard and read-only controls, run these commands. They
+need the Python environment from `uv sync --locked` too, which builds the fictional snapshots.
 
 ```sh
 npx playwright install chromium
 npm run test:browser
 ```
+
+`npm run test:local` does the same in one step, as CI does. It builds the site, serves it on a free
+port and stops the Worker afterwards, so no second terminal is needed.
 
 Alternatively set `CHROMIUM` to an installed Chrome executable. To check another installed
 Playwright engine, set `BROWSER` to `webkit` or `firefox`. Set `SCREENSHOTS` to an output directory

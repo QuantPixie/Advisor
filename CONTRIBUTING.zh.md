@@ -54,6 +54,17 @@ uv run --offline --no-sync python tests/browser/run.py
 请留出连续七个本机端口，默认使用 18730–18736，可加 `--port 18800` 更改起始端口。
 无需账户、模型或已有看板。任一用例失败或超时，整套检查就会报错。
 
+CI 还会用浏览器打开官网。下面的命令构建官网，用一次性的本地 Worker 提供页面，再用中英文和
+深浅主题把每个页面操作一遍，大约两分钟。所需环境与上面相同，不会访问线上网站。
+
+```bash
+(cd website && npm run test:local)
+```
+
+`demo` 会在 CI 结束之前跟上 `dev`。`dev` 的 CI 结束后，会在该提交上写入 `demo/verified` 状态，
+说明见[哪个版本可以演示](docs/zh/paper-demo.md#demo-分支如何跟随-dev)。新增 CI 任务时，要把它列入
+`demo-verified` 的 `needs`，`tests/test_ci_gates.py` 会检查有没有遗漏。
+
 PR 改动锁文件、`pyproject.toml` 或[依赖检查工作流](.github/workflows/dependencies.yml)时，CI 会查询公开的漏洞通报。
 也可以手动运行。Linux 上锁定的 Python 依赖有已知漏洞或检查不完整时，审计失败。
 npm 和 RustSec 将发现的问题列为警告，请逐项核对。未能生成完整报告时，检查会失败，例如公告库无法解析时。
@@ -74,6 +85,37 @@ CI 监听创建 PR、推送新提交、重新打开 PR 和将草稿转为待审�
 改动本地模拟时，运行上面的浏览器测试，或用 `node tests/browser/local-replay.mjs --engine-only` 单独检查计算。使用虚构快照，确保模拟和交易台的在线功能完全分开，包括前台盯盘回执。
 
 只用通用示例和演示截图。私人研究和改过文件名的导出文件放在仓库之外或 `private-intraday/` 目录。发布前核对 Git 归档、源码包和 wheel，排查私人导出、数据库和策略细节。桌面端直接从源目录构建 wheel，也要单独检查。
+
+## 巡检 dev 与审阅提案
+
+在 Linux 上按上文准备好依赖，使用 Node.js 24 和有只读权限的 GitHub CLI。在可信的工作区运行，
+依赖锁文件应与 dev 一致。若使用已安装的 Chromium，可把 `CHROMIUM` 指向可执行文件。
+第一条命令更新本地的远端跟踪引用。
+
+```bash
+git fetch --no-tags origin dev
+uv run --offline --no-sync python tests/inspect_dev.py
+```
+
+默认查看过去 24 小时。`--since 2026-12-23` 从纽约当天零点起算，精确时间需带时区偏移，
+例如 `--since 2026-12-23T13:10:00-05:00`。包含起点，不含本次启动时刻。按 dev 实际推送记录
+统计新纳入的提交，用 `--base SHA` 可单独指定 Git 比较起点。脚本只读 QuantPixie/Advisor
+的公开分支、活动、最近更新的 Issue 和 PR、Actions 及发布记录。即使期间没有推送，也会核对
+当前 dev 提交对应的推送 CI 和 demo 同步。是否已同步与能否演示分开报告。demo 提交没有成功的
+`demo/verified` 状态时，会列出本期内最近一个有该状态的 dev 提交。历史失败与后续通过分别列出。数据缺失、引用落后
+或历史截断时，报告会标为不完整。
+
+脚本将已提交的文件导出到临时目录，使用已安装的依赖和一次性测试数据，运行 Ruff、mypy、
+pytest、看板及官网浏览器测试。它会构建官网，起止版本不同时还会对照八张首屏截图。
+如果 pytest 通过但有警告，报告会归为一条提案，列出 Python 版本、警告总数及最多五处
+代码位置，省略警告原文与绝对路径。
+有变化的画面请人工审看。要在本地复查同一范围，在命令末尾加 `--offline --base START --head END`，
+用 dev 历史中的两个提交号代替起止参数。脚本的 `--offline` 跳过 GitHub，`python` 前的同名参数只约束 uv。
+
+打开命令输出的新目录下的 `report.html` 即可查看独立中文报告。默认保存在 `~/QuantPixie-Reports`，
+也可用 `--output` 指定父目录。`report.json` 保留证据和提案验收标准。P0 表示检查失败，
+P1 建议优先排查，P2 供后续改进。退出码 0 表示完整通过，1 表示当前有失败，2 表示检查
+不完整（含离线复查）。每次只在本地运行一轮，不设置定时任务，不写入 GitHub，不调用模型或券商。
 
 ## 一个改动需要什么
 

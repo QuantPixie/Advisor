@@ -1,5 +1,5 @@
 import { checkTutorial } from "./tutorial.mjs";
-import { checkViewer, checkRefresh } from "./visitor.mjs";
+import { checkViewer, checkRefresh, prepare } from "./visitor.mjs";
 import { release, repo } from "../scripts/parts.mjs";
 import { chromium, webkit, firefox } from "playwright";
 import assert from "node:assert/strict";
@@ -7,6 +7,7 @@ import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 
 const base = process.env.SITE_URL || "http://127.0.0.1:8794";
+const local = ["localhost","127.0.0.1"].includes(new URL(base).hostname);
 const out = process.env.SCREENSHOTS;
 if (out) await mkdir(out, { recursive: true });
 const engine = { chromium, webkit, firefox }[process.env.BROWSER || "chromium"];
@@ -252,7 +253,6 @@ async function check(width, height, lang, light) {
   }
   await at('#nav a[href$="/demo/"]').click();
   await page.waitForURL(base + home + "demo/");
-  const local = ["localhost","127.0.0.1"].includes(new URL(base).hostname);
   await checkViewer({page, home, width, fit, snap, base, label, audit, local});
   await checkTutorial({ page, base, home, lang, fit, snap, label });
   for (const path of ["pro/", "brand/", "privacy/", "terms/", "sources/", "plan/", "download/", "not-found/"]) {
@@ -365,6 +365,7 @@ async function checkMotion() {
 }
 
 try {
+  if (local) prepare();
   for (const width of [1440, 390])
     for (const lang of ["en", "zh"]) {
       await Promise.all([false, true].map((light) => check(width, width === 390 ? 844 : 900, lang, light)));

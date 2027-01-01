@@ -157,4 +157,12 @@ uv run --offline --no-sync python -m public_research.build --licensed-display re
 
 将改动推送到 `dev` 后，[同步工作流](https://github.com/QuantPixie/Advisor/actions/workflows/demo.yml)会把 `demo` 快进到 `dev` 的最新提交。官方仓库另有一台主机每 10 秒检查一次两个分支。发现差异并等待 10 秒后，如果分支仍未对齐，即使 GitHub Actions 正在排队或没有收到推送事件，主机也能直接快进 `demo`。更新前核对仓库身份和提交历史，更新后再次读取两个分支。连续推送时，可能一次跟上多条提交，所有中间提交都会保留。
 
+与 `dev` 同步不等于通过了检查。`demo` 几秒内就会更新，CI 则要十分钟左右。`dev` 的 CI 结束后，会在该提交上写入 `demo/verified` 状态。只有状态为 `success` 时才适合拿 `demo` 演示。`failure` 表示至少有一项检查没有通过。没有这个状态的提交尚未验收，例如 CI 被更新的推送取消。重跑失败的任务会更新状态。
+
+```sh
+gh api repos/QuantPixie/Advisor/commits/demo/status --jq '.statuses[] | select(.context == "demo/verified") | .state + ". " + .description'
+```
+
+没有输出就表示该提交尚未验收。状态记在提交上，所以 `main` 或 PR 的最新提交相同时也会显示。它只针对代码，不代表官网当前部署的内容。
+
 可用 `git ls-remote origin refs/heads/dev refs/heads/demo` 核对两个提交 ID 是否一致。分支分叉时会保留两边的历史。网络或权限异常可能导致延迟。分支更新不会部署官网、重启模拟盘或发布数据快照。

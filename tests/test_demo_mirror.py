@@ -87,4 +87,5 @@ def test_mirror_checks_live_tips_and_only_fast_forwards_demo(tmp_path, case, ini
     assert (tmp_path / "demo").read_text().strip() == (expected or OLD)
     if expected:
         assert (tmp_path / "dev").read_text().strip() == expected
-        assert "Verified demo at " + expected in result.stdout
+        assert "Synced demo to " + expected in result.stdout
+        assert "verified" not in result.stdout.lower()  # ci.yml says that, once its checks have ended

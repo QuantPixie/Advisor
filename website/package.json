@@ -12,6 +12,7 @@
     "dev": "npm run build && wrangler dev --local --port 8794",
     "test": "npm run build && node --test tests/*.test.mjs",
     "test:browser": "node tests/browser.mjs",
+    "test:local": "npm run build && node tests/local.mjs npm run test:browser",
     "deploy": "npm test && wrangler deploy"
   },
   "devDependencies": {

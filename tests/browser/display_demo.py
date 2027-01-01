@@ -11,11 +11,12 @@ import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from conftest import article, no_exported_credentials
+from conftest import article, no_exported_credentials, no_fund_filings
 from test_service import engine, planned
 
 from advisor import display
@@ -144,10 +145,20 @@ def matured(out: Path) -> dict:
     return {"record": record, "assessment": assessment, "details": details}
 
 
+def offline(event, args):
+    """A source nobody replaced has to fail here. Waiting for it would only make the browser suite slow."""
+    if event != "socket.getaddrinfo":
+        return
+    host = args[0].decode() if isinstance(args[0], bytes) else args[0]
+    if host not in {"127.0.0.1", "localhost"}:
+        raise RuntimeError(f"Unexpected fixture lookup: {host}")
+
+
 async def main(out: Path):
     os.umask(0o077)
     with TemporaryDirectory() as temp, pytest.MonkeyPatch.context() as mp:
         no_exported_credentials.__wrapped__(mp)
+        no_fund_filings.__wrapped__(mp, SimpleNamespace(fixturenames=()))
         for key in ("ADVISOR_DATA_DIR", "ADVISOR_PASSWORD", "ADVISOR_DISPLAY_DIR"):
             mp.delenv(key, raising=False)
         service = engine.__wrapped__(Path(temp), mp)
@@ -162,6 +173,7 @@ if __name__ == "__main__":
     directory = Path(sys.argv[1])
     if not directory.is_dir() or any(directory.iterdir()):
         raise ValueError("expected an empty temporary directory")
+    sys.addaudithook(offline)
     asyncio.run(main(directory))
     if "--scores" in sys.argv:
         print(json.dumps(matured(directory), allow_nan=False))

@@ -60,6 +60,34 @@ jobs:
         working-directory: website
         run: npm ci && npm test
 
+  website-browser:
+    name: Website browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      # The demo pages are tested with fictional snapshots, which the Python fixtures build.
+      - run: uv sync --locked
+      - name: Install the website's locked dependencies and Chromium
+        working-directory: website
+        run: |
+          npm ci --ignore-scripts
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Use every page on a local Worker, in both languages and themes
+        working-directory: website
+        env:
+          UV_NO_SYNC: "1"
+          UV_OFFLINE: "1"
+        run: npm run test:local
+
   browser:
     name: Advisor browser checks
     runs-on: ubuntu-latest
@@ -82,3 +110,39 @@ jobs:
           ./node_modules/.bin/playwright install --with-deps chromium
       - name: Run every browser scenario with disposable fixtures
         run: uv run --offline --no-sync python tests/browser/run.py
+
+  # demo follows dev within seconds, long before these checks finish. This status on the commit
+  # says how they ended. A commit without it has not been verified, whichever branch it is on.
+  demo-verified:
+    name: Write the demo status
+    needs: [check, website, website-browser, browser]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      statuses: write
+    steps:
+      # No checkout. The token can write commit statuses and nothing else.
+      - name: Say on the commit whether every check passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          state=failure
+          text="Not ready to show. At least one check did not pass."
+          if [[ "$RESULTS" =~ ^success(\ success)*$ ]]; then
+            state=success
+            text="Every check passed. Ready to show."
+          fi
+          for attempt in {1..3}; do
+            if gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" --silent \
+                -f state="$state" -f context=demo/verified -f description="$text" -f target_url="$RUN_URL"; then
+              echo "$text"
+              exit 0
+            fi
+            sleep "$((attempt * 5))"
+          done
+          echo "::error::Could not record demo/verified. The commit stays unverified. Re-run this job."
+          exit 1

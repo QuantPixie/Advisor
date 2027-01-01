@@ -23,12 +23,14 @@ npx --yes --package=node@22.24.0 -- npm test
 npx --yes --package=node@22.24.0 -- npm run dev
 ```
 
-打开[本地 Worker](http://127.0.0.1:8794/zh/)。在另一个终端进入 `website/`，修改后执行 `npm run build`。构建会替换 `dist/` 下的内容。用以下命令检查两种主题、两种语言、响应式布局、键盘操作和只读演示。
+打开[本地 Worker](http://127.0.0.1:8794/zh/)。在另一个终端进入 `website/`，修改后执行 `npm run build`。构建会替换 `dist/` 下的内容。用以下命令检查两种主题、两种语言、响应式布局、键盘操作和只读演示。虚构快照由 Python 生成，需要先在仓库根目录执行 `uv sync --locked`。
 
 ```sh
 npx playwright install chromium
 npm run test:browser
 ```
+
+`npm run test:local` 一步完成同样的检查，CI 用的也是它。它会构建官网，在空闲端口启动 Worker，测完自动停止，不需要第二个终端。
 
 也可以将 `CHROMIUM` 设为已有的 Chrome 可执行文件路径。将 `BROWSER` 设为 `webkit` 或 `firefox` 可验证已安装的其他 Playwright 浏览器引擎。设置 `SCREENSHOTS` 时请指定 `dist/` 以外的目录。
 
